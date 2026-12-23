@@ -136,7 +136,7 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
     (message, definitionShape)
   let written := error.actual.getD "name"
   let generatedNote := if (written.splitOn ".").any (·.front.isUpper) then
-      "A record `R` declares `R` and the words `R.pack`, `R.unpack`, and `R.f` and `R.set-f` for each field `f`; a variant `V` declares `V`, and `V.c` and `V.is-c` for each case `c`. " else ""
+      "A record `R` declares `R` and the words `R.pack`, `R.unpack`, and `R.f`, `R.set-f` and `R.update-f` for each field `f`; a variant `V` declares `V`, and `V.c` and `V.is-c` for each case `c`. " else ""
   let undefined (actual : String) : String × String :=
     (s!"{actual} is not a defined word, primitive or local.",
       "Define it (definitions may appear in any order), fix the spelling, or bind it as a local with `locals { name } { ... }`. Primitives are written with `prim`: " ++

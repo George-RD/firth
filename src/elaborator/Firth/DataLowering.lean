@@ -37,6 +37,30 @@ def getKey (type : String) («case» field : Nat) : PrimKey := .node (.get field
 def putKey (type : String) («case» field : Nat) : PrimKey := .node (.put field) type «case»
 def caseKey (type : String) : PrimKey := .caseOf type
 
+private def programOf (atoms : List Atom) : Firth.Interpreter.Program := atoms.foldr .cons .empty
+
+/-- A quotation of some atoms. -/
+private def block (atoms : List Atom) : Atom := .quotation (programOf atoms)
+
+/-- `r q -- r'` for the field `field` of the `fields` a record has. The other
+fields go into two quotations, one that pushes those before it and one that
+pushes those after it. So this copy of the record is gone when `q` runs, and
+`q` has the field and nothing of the record below it. With `before` and
+`after` those quotations, the stack goes
+
+    q before after f  ->  f' before after  ->  the fields before, f', the fields after -/
+private def updateAtoms (type : String) (fields field : Nat) : List Atom :=
+  let get (index : Nat) : Atom := .prim (getKey type 0 index)
+  -- `r -- [the fields] r`, or `r` alone when there are none.
+  let hold (indices : List Nat) : List Atom := indices.zipIdx.flatMap fun (index, place) =>
+    [.dup, get index, .quote, .swap] ++ if place == 0 then [] else [block [.compose], .dip]
+  let before := List.range field
+  let after := (List.range fields).drop (field + 1)
+  let change : List Atom := if before.isEmpty then [.swap, .call]
+    else [.swap, block [.swap, .call], .dip, .dip]
+  let changed := if after.isEmpty then change else [.swap, block change, .dip, .call]
+  [.swap] ++ hold before ++ hold after ++ [get field] ++ changed ++ [.prim (makeKey type 0)]
+
 /-- The atoms an operation on the type named `type` is, where its case 0 has
 `fields` fields. A record is taken apart by reading each field from it, the
 last without keeping it. -/
@@ -44,6 +68,7 @@ def operationAtoms (type : String) (fields : Nat) : TypeOperation → List Atom
   | .make «case» => [.prim (makeKey type «case»)]
   | .get «case» field => [.prim (getKey type «case» field)]
   | .put «case» field => [.prim (putKey type «case» field)]
+  | .update field => updateAtoms type fields field
   | .caseOf => [.prim (caseKey type)]
   | .isCase «case» => [.prim (caseKey type), .lit (.int «case»), .prim (.eq .int)]
   | .unpack => (List.range fields).flatMap fun field =>
@@ -67,6 +92,12 @@ def operationTable (types : List DeclaredType) : Std.HashMap String (DeclaredTyp
   types.foldl (init := {}) fun table type =>
     type.generated.foldl (init := table) fun table (word, operation) => table.insert word (type, operation)
 
+/-- The atoms of a program and of its quotations, all at one span. -/
+private def locatedAll (span : Span) : Firth.Interpreter.Program → KernelProgram
+  | .empty => []
+  | .cons (.quotation body) rest => locatedQuotation span (locatedAll span body) :: locatedAll span rest
+  | .cons atom rest => located span atom :: locatedAll span rest
+
 /-- `program` with each operation on a declared type as the kernel's atoms,
 every one at the span of the word that named it. -/
 partial def lowerOperations (operations : Std.HashMap String (DeclaredType × TypeOperation))
@@ -75,7 +106,8 @@ partial def lowerOperations (operations : Std.HashMap String (DeclaredType × Ty
     | .word name => match operationNamed operations name with
         | some ((type, arguments), operation) => match typeName? type.key arguments with
             | some key =>
-                (operationAtoms key ((type.cases.head?.map (·.fields.length)).getD 0) operation).map (located item.span)
+                locatedAll item.span (programOf
+                  (operationAtoms key ((type.cases.head?.map (·.fields.length)).getD 0) operation))
             | none => [item]
         | none => [item]
     | .quotation _ => [locatedQuotation item.span (lowerOperations operations item.children)]
