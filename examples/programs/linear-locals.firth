@@ -27,4 +27,3 @@ import "options.firth";
   locals { c a f } { c [ a ] [ 0 a prim - ] if f call };
 
 : choice-scaled (forall ρ; ρ c:Bool a:Int -- ρ y:Int) [ 3 prim * 1 prim + ] on-choice;
-
