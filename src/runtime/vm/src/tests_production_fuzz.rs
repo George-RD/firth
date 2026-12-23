@@ -804,6 +804,7 @@ fn fuzz_structured(seed: u64, cases: u64, mutant: Option<ProductionMutant>) -> (
             &registry,
             None,
             reference_host.as_mut().map(|host| host as &mut dyn Host),
+            MAX_TRACE_EVENTS,
         );
         if matches!(conformance, ExecutionOutcome::Complete(_)) {
             complete += 1;

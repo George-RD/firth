@@ -1046,6 +1046,7 @@ fn conformance_run(case: &ProductionCase) -> ConformanceRun {
         &default_registry(),
         None,
         host.as_mut().map(|host| host as &mut dyn Host),
+        MAX_TRACE_EVENTS,
     );
     (outcome, host.map(ScriptedHost::into_state))
 }
@@ -1267,6 +1268,7 @@ fn the_cross_check_rejects_a_disagreeing_result() {
         &registry,
         None,
         None,
+        MAX_TRACE_EVENTS,
     );
     let mut production = execute_production(
         &image,
@@ -1356,6 +1358,8 @@ fn vm_run_refuses_mixed_or_unknown_executor_members() {
     for changed in [
         // Fuel belongs to the conformance executor.
         production_request(&request, "\"executor\":\"production\",\"fuel\":100"),
+        // So does the trace.
+        production_request(&request, "\"executor\":\"production\",\"trace\":false"),
         // Limits belong to the production executor.
         production_request(&request, "\"fuel\":100,\"limits\":{\"steps\":1}"),
         production_request(&request, "\"executor\":\"fast\",\"fuel\":100"),
@@ -1376,6 +1380,38 @@ fn vm_run_refuses_mixed_or_unknown_executor_members() {
     let trap = response_of(&production_request(&request, "\"executor\":\"production\""));
     assert_eq!(member_str(&trap, "status"), "trap");
     assert_eq!(member_str(&trap, "trap"), "stack-fault");
+}
+
+/// The kernel charge of the instruction that faulted, by hand from the costs of
+/// `target-spec.md`: a primitive that fails is charged, one instruction whose
+/// operand is missing is not.
+#[test]
+fn a_production_fault_says_what_the_faulting_instruction_was_charged() {
+    let int = |value: i64| {
+        format!("{{\"op\":\"push-literal\",\"literal\":{{\"kind\":\"int\",\"value\":{value}}}}}")
+    };
+    let div = "{\"op\":\"prim\",\"primitive\":\"int.div\"}";
+    let word = "{\"op\":\"call-word\",\"name\":\"none\"}";
+    let drop = "{\"op\":\"drop\"}";
+    for (code, trap, kernel, fault) in [
+        (
+            format!("[{},{},{div}]", int(1), int(0)),
+            "primitive-fault",
+            3,
+            1,
+        ),
+        (format!("[{},{word}]", int(1)), "unknown-word", 2, 1),
+        (format!("[{},{drop},{drop}]", int(1)), "stack-fault", 2, 0),
+    ] {
+        let answer = response_of(&production_request(
+            &adapter_request("main", &code, 9),
+            "\"executor\":\"production\"",
+        ));
+        assert_eq!(member_str(&answer, "trap"), trap, "{code}");
+        let cost = answer.member("cost").expect("cost");
+        assert_eq!(member_int(cost, "kernel"), kernel, "{code}");
+        assert_eq!(member_int(&answer, "fault_kernel_cost"), fault, "{code}");
+    }
 }
 
 /// The documented default budgets (32 MiB of frames, 64 MiB of slots at
@@ -1405,7 +1441,8 @@ fn expected_response(members: &str) -> Json {
 
 /// The production response for each status, every member written by hand
 /// from `target-spec.md` ("Production executor"): one charge per literal
-/// and per `drop`, nothing charged for the faulting instruction.
+/// and per `drop`, nothing charged for the faulting instruction, whose
+/// operand was missing.
 #[test]
 fn production_responses_carry_the_documented_members() {
     let one = "{\"op\":\"push-literal\",\"literal\":{\"kind\":\"int\",\"value\":1}}";
@@ -1421,7 +1458,7 @@ fn production_responses_carry_the_documented_members() {
         expected_response(
             "\"status\":\"success\",\"stack\":[{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":1}}],\
                  \"cost\":{\"steps\":1,\"total\":1,\"kernel\":1},\"trap\":null,\
-                 \"trap_subcode\":null,\"location\":null,\"limit\":null"
+                 \"trap_subcode\":null,\"location\":null,\"fault_kernel_cost\":null,\"limit\":null"
         )
     );
     assert_eq!(
@@ -1433,7 +1470,7 @@ fn production_responses_carry_the_documented_members() {
             "\"status\":\"trap\",\"stack\":[],\
                  \"cost\":{\"steps\":4,\"total\":4,\"kernel\":4},\"trap\":\"stack-fault\",\
                  \"trap_subcode\":\"\",\
-                 \"location\":{\"word\":\"main\",\"pc\":4,\"image_version\":1},\"limit\":null"
+                 \"location\":{\"word\":\"main\",\"pc\":4,\"image_version\":1},\"fault_kernel_cost\":0,\"limit\":null"
         )
     );
     assert_eq!(
@@ -1445,7 +1482,7 @@ fn production_responses_carry_the_documented_members() {
             "\"status\":\"limit\",\
                  \"stack\":[{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":1}},{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":1}}],\
                  \"cost\":{\"steps\":2,\"total\":2,\"kernel\":2},\"trap\":null,\
-                 \"trap_subcode\":null,\"location\":null,\"limit\":\"step-limit\""
+                 \"trap_subcode\":null,\"location\":null,\"fault_kernel_cost\":null,\"limit\":\"step-limit\""
         )
     );
     let stack = run(
