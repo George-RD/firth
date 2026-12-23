@@ -169,7 +169,7 @@ record Entry K V { key:K value:V }     \ and the type Map K V; Map.empty is an e
 map.get ( m:Map Text V key:Text -- value:Option V )
 map.has? ( m:Map Text V key:Text -- r:Bool )
 map.put ( m:Map Text V key:Text value:V -- m:Map Text V )   \ adds or replaces
-map.update ( m:Map Text V key:Text absent:V change:[ v:V -- v:V ] -- m:Map Text V )   \ changes the value, or absent for a new key
+map.update ( m:Map Text V key:Text absent:V change:[ v:V -- v:V ] -- m:Map Text V )   \ change runs on the value, or on absent for a new key
 map.remove ( m:Map Text V key:Text -- m:Map Text V )
 map.get-by ( m:Map K V key:K before:[ a:K b:K -- r:Bool ] -- value:Option V )   \ the -by words are for keys of any type
 map.put-by ( m:Map K V key:K value:V before:[ a:K b:K -- r:Bool ] -- m:Map K V )
