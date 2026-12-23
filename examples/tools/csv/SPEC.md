@@ -145,5 +145,6 @@ often do in real exports.
 quote, `,1` and LF. Run with `k v`. The output is `k,count,sum,min,max`, LF, the
 60,000 letters without quotes, `,1,1,1,1` and LF.
 
-These inputs are too long for the step limit of `firth test`, so they run under
-`firth run`. `csv.cases.json` holds the small cases.
+These inputs run under `firth run`: `firth test` would take a million steps and
+more for them on the reference, which is slow over long texts
+(`todo.reference-text-cost`). `csv.cases.json` holds the small cases.

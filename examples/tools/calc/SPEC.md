@@ -147,4 +147,5 @@ input at twice the count, is measured and recorded. No time is promised.
   119,998 bytes. The output is `30000`.
 
 Nesting is run with `firth run` too: 1,000 `(`, then `7`, then 1,000 `)`
-gives `7`, and 1,000 `-` before `7` gives `7`. The cases stay at 20 levels.
+gives `7`, and 1,000 `-` before `7` gives `7`. `deep.cases.json` holds both as
+cases; the others stay at 20 levels.
