@@ -46,11 +46,12 @@ were worked out by hand.
 takes each ID as four integers. This program does not call it.
 `src/proofs/records.json` has no record for any word here.
 
-`SPEC.md` says of those contracts: "They are carried over in a later PR, before
-row R6 counts this program (`dec.inventory-proof-order`)". The word they are
-carried over to is `batch.allocate`. A draft of the proof exists for an earlier
-version of `batch.firth`, and counts as evidence for nothing
-(`todo.inventory-tool-proof`).
+`SPEC.md` asks for those contracts to be carried over to this program. It lands
+before that proof, as `dec.proofs-over-declared-types`, "The order of the
+inventory proof", allows. All of B1 to B15 there is open: B1 to B14 are about
+`batch.firth`, and B15 about the lines that `inventory.firth` prints. A draft of
+the proof exists for an earlier version of `batch.firth`, and counts as evidence
+for nothing (`todo.inventory-tool-proof`).
 
 For the proof `SPEC.md` sets a bound of `165 + 202n + 163n(n-1)/2` for `n` orders.
 That was the proved bound of `allocate-batch`, the word in `allocator.firth`, on

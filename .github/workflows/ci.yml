@@ -56,7 +56,7 @@ jobs:
           fi
 
   proofs:
-    # Its own job: replaying the proof records takes about 16 minutes, which
+    # Its own job: checking the proofs and the records takes long enough that it
     # pushed the language job to its limit.
     name: Proof escape hatches and proof pins
     runs-on: ubuntu-24.04

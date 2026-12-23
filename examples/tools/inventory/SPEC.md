@@ -154,12 +154,11 @@ Nothing in v1 is dropped or weakened. Each obligation reads over strings so:
 | 15 | stock and allocations are never negative; no order gets more than it asked for; left plus allocated is the initial stock | the same, per product |
 | 16 | IDs and order are preserved, each with its own quantity and reason | each `order` line has its own ID and product, in input order |
 | 17 | IDs are not numbered or checked for repeats outside Firth | the host passes bytes only |
-| 18 | the calculation ends within a bound derived from the batch bound | the bound to be proved for the allocation word on `n` orders is no higher than today's `165 + 202n + 163n(n-1)/2` |
+| 18 | the calculation ends within a bound derived from the batch bound | the bound to be proved for the allocation word on `n` orders is no higher than `165 + 202n + 163n(n-1)/2`, the bound proved for the v1 allocation word before this tool |
 | 19 | changing the policy is one change and keeps all the rest | one argument; the two importing clients in `examples/inventory/policy-change/` still differ by one token |
 
 The Lean contracts must keep their strength. Today they are about the words that
-take encoded IDs. They are carried over in a later PR, before row R6
-counts this program (`dec.inventory-proof-order`), as
+take encoded IDs. The PR that adds the program has to carry them over, as
 follows. The allocation word will take the stock, the policy, a sequence of ID
 strings and a sequence of quantities. For every input with as many IDs as
 quantities it must be proved to return what `hostSpec` in
@@ -170,6 +169,10 @@ results (`hostEncode_ok`) and the target theorem are to be restated for the new
 words and recorded in `src/proofs/records.json`. The theorems about the encoding
 (`encodeId_inj`, `hasRepeat_encodeIds`) are to be replaced by the direct
 statement that code 2 means `HasDuplicate ids`.
+
+The program may land before the proof (`dec.proofs-over-declared-types`, "The
+order of the inventory proof"). Only that order changes: the record lists what
+stays open until it is proved and recorded, as B1 to B15.
 
 ## The cases
 
