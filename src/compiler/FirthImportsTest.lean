@@ -304,6 +304,19 @@ private def privateNames : IO Unit := do
     | .ok output => if output.contains "firth.type.type-size" != refused || output.contains "counts with the file's path" != refused then
         fail s!"adapter: a large private type in {path}: {output.take 400}"
     | .error error => fail s!"adapter: {error}"
+  -- The same where nothing uses the type: in a generic word's effect, in its
+  -- body alone and in a field. `Pp.pack` eight times over makes the 511 names.
+  let nestT := (List.range 8).foldl (init := "T") fun inner _ => s!"Pp ({inner}) ({inner})"
+  let packs := String.join (List.replicate 8 "dup Pp.pack ")
+  for (place, declared) in [("effect", s!": keep (forall ρ T; ρ x:{nestT} -- ρ x:{nestT}) ;"),
+      ("body", s!": keep (forall ρ T; ρ x:T -- ρ) {packs}drop;"), ("field", s!"record Big T \{ v:{nestT} }")] do
+    for (path, refused) in [("a.firth", false), ("".pushn 'd' 180 ++ ".firth", true)] do
+      let source := src path ("export go; record Pp A B { a:A b:B }\n: go ( -- n:Int ) 1;\n" ++ declared)
+      match Firth.Agent.Elaborate.runRequest (elaborateRequest source []) with
+      | .ok output => if output.contains "\"status\":\"success\"" == refused || output.contains "firth.type.type-size" != refused ||
+            output.contains "counts with the file's path" != refused then
+          fail s!"adapter: a large type in the {place} of what nothing uses, in {path}: {output.take 400}"
+      | .error error => fail s!"adapter: {error}"
   -- A report about an instance says its word as it is written, with its file.
   let generic := src "gen.firth" ("export keep;\n: keep (forall ρ T; ρ x:T -- ρ x:T) twice;\n" ++
     ": twice (forall ρ T; ρ x:T -- ρ x:T) dup drop;")
@@ -318,6 +331,30 @@ private def privateNames : IO Unit := do
   match Firth.Agent.Elaborate.runRequest asked with
   | .ok output => if !output.contains "\"name\":\"twice..std!!gen[Int]\"" then fail s!"adapter: an instance by its written name {output}"
   | .error error => fail s!"adapter: {error}"
+  -- It is the root's own word of the name, or one that another file exports,
+  -- and never the name in the dictionary. `far.firth`, which the root cannot
+  -- see, exports `plain`, `Item` and `Tag`, and uses `plain[Int]`, `Item.pack`
+  -- and `keep[@Item]`; for the root `plain` is an ordinary word, `Item` another
+  -- type, of the world and so of no instance, and `tag` nothing.
+  let far := src "far.firth" ("export plain keep Item Tag made; record Item { x:Int } record Tag { t:Int }\n" ++
+    ": plain (forall ρ T; ρ x:T -- ρ x:T); : keep (forall ρ T; ρ x:T -- ρ x:T); : hid (forall ρ T; ρ x:T -- ρ x:T);\n" ++
+    ": made ( -- i:Item ) 1 plain hid Item.pack keep;")
+  let near := src "near.firth" "import \"far.firth\"; export via; : via ( -- n:Int ) made Item.x;"
+  for head in ["", "export own;"] do
+    let root := src "main.firth" ("import \"near.firth\"; " ++ head ++ " record Item { y:Bool }\n" ++
+      ": plain ( n:Int -- n:Int ); : Tag ( -- n:Int ) 1; : own (forall ρ T; ρ x:T -- ρ x:T); : main ( -- n:Int ) via;")
+    let mark := if head.isEmpty then "..!" else "..main"
+    let ask (name : String) := Firth.Agent.Elaborate.runRequest ((elaborateRequest root [far, near]).replace
+      "\"language_version\"" s!"\"instances\":[\"{name}\"],\"language_version\"")
+    for (name, key) in [("own[Int]", "own[Int]"), ("keep[Int]", "keep[Int]"),
+        ("keep[@Item]", s!"keep[@Item{mark}]")] do
+      match ask name with
+      | .ok output => if !output.contains s!"\"name\":\"{key}\"" then fail s!"adapter: the instance {name} is {key}: {output.take 600}"
+      | .error error => fail s!"adapter: the instance {name}: {error}"
+    for name in ["plain[Int]", "hid[Int]", "hid..far[Int]", s!"keep[@Item{mark}]", "own[@Tag]", "Item[Int]", "via[Int]"] do
+      match ask name with
+      | .ok output => fail s!"adapter: the instance {name} was given: {output.take 600}"
+      | .error error => if !error.contains s!"no generic word has the instance {name}" then fail s!"adapter: the instance {name}: {error}"
 
 /-- The loader with a standard library in `scratch`, the source root. `outside`
 is a directory beside it that holds `secret.firth`, and `scratch` holds
