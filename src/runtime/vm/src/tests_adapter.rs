@@ -30,7 +30,7 @@ fn adapter_request(entry: &str, code: &str, fuel: u64) -> String {
 /// Decodes the same instruction array the request carries, so a test never
 /// has to restate a word body in two notations.
 fn adapter_code_of(code: &str) -> Vec<Instruction> {
-    let json = parse_json(code).expect("test code parses");
+    let json = parse_json_within(code, usize::MAX).expect("test code parses");
     let Json::Array(items) = &json else {
         panic!("test code is an array")
     };

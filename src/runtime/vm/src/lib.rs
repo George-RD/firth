@@ -31,7 +31,8 @@ pub const MAX_TRACE_EVENTS: usize = 4096;
 /// instead of exhausting the native stack. This is a hosted-VM bound that the
 /// reference interpreter does not have: a deeper program is a one-sided trap.
 pub const MAX_CALL_DEPTH: usize = 256;
-/// The most bytes the CLI reads from an image file or from `vm-run` stdin.
+/// The most bytes the CLI reads from an image file, and from `vm-run` stdin
+/// unless its caller gives another limit (`AdapterLimits`).
 /// Equal to the wire decoder's own bound, so an oversize input is classified
 /// as `InputTooLarge` rather than buffered first.
 pub const MAX_INPUT_BYTES: usize = MAX_BYTES;

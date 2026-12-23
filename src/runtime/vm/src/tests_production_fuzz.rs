@@ -216,7 +216,7 @@ impl Gen {
                 let n = self.rng.below(4);
                 code.push(ins(
                     Op::PushLiteral,
-                    Some(Operand::Literal(Value::Seq(SeqValue::Ints(
+                    Some(Operand::Literal(Value::Seq(SeqValue::ints(
                         (0..n as i64).map(|k| k * 3).collect(),
                     )))),
                 ));

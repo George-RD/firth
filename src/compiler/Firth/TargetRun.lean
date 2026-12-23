@@ -472,8 +472,8 @@ private def costJson (cost : Cost) : Json :=
 /-- The observation of one run. `unsupported` is its own status, and
 `live_frames` how many frames the run held when it stopped. -/
 private def observation (decls : Firth.Interpreter.Decls) (requestId status : String) (stack : List Value) (cost : Cost)
-    (frames : Nat) (trap subcode : Json) (worlds : List Firth.World.State) : Except String String :=
-  Firth.Agent.boundedResponse (fun left => stack.foldlM (takeValue decls) left) fun _ => (jsonObject [("request_id", requestId), ("status", status),
+    (frames maxResponse : Nat) (trap subcode : Json) (worlds : List Firth.World.State) : Except String String :=
+  Firth.Agent.boundedResponse maxResponse (fun left => stack.foldlM (takeValue decls) left) fun _ => (jsonObject [("request_id", requestId), ("status", status),
     ("stack", Json.arr ((stack.reverse.map (stackValueJson decls)).toArray)),
     ("cost", costJson cost), ("trap", trap), ("trap_subcode", subcode),
     ("live_frames", jsonNat frames),
@@ -482,15 +482,15 @@ private def observation (decls : Firth.Interpreter.Decls) (requestId status : St
 
 /-- Runs one decoded request and renders its observation. The semantics keeps
 the stack top first; the response lists it bottom to top, as the VM does. -/
-def runDecoded (request : Request) : Except String String :=
+def runDecoded (request : Request) (maxResponse : Nat := Firth.Agent.maxResponseBytes) : Except String String :=
   match execute request.decls request.image request.entry request.stack request.fuel with
   | .halted stack machine =>
-      (observation request.decls request.requestId "success" stack machine.cost 0 Json.null Json.null
+      (observation request.decls request.requestId "success" stack machine.cost 0 maxResponse Json.null Json.null
         (stackWorlds stack))
   | .trapped trap machine =>
       let status := if trap == .unsupported then "unsupported" else "trap"
       (observation request.decls request.requestId status machine.stack machine.cost
-        (machine.heldFrames trap)
+        (machine.heldFrames trap) maxResponse
         (Json.str trap.code) (Json.str trap.subcode) (machineWorlds machine))
   | .outOfBound _ => err "internal: the run exceeded its proved step bound"
 
@@ -500,13 +500,14 @@ private def validateJsonMembers (input : String) : Except String Unit :=
   | .error .duplicate => err "duplicate JSON member"
   | .error .malformed => err "malformed JSON"
 
-/-- The whole runner: request bytes in, response bytes out. -/
-def runRequest (input : String) : Except String String := do
+/-- The whole runner: request bytes in, response bytes out, at most `maxResponse`
+of them. -/
+def runRequest (input : String) (maxResponse : Nat := Firth.Agent.maxResponseBytes) : Except String String := do
   validateJsonMembers input
   let json ← match Json.parse input with
     | .ok value => pure value
     | .error error => err s!"malformed JSON: {error}"
-  runDecoded (← decodeRequest json)
+  runDecoded (← decodeRequest json) maxResponse
 
 /-- Renders a refusal in the shape the other adapters use. -/
 def errorJson (message : String) : String :=

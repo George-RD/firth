@@ -84,7 +84,7 @@ fn rate(steps: u64, time: Duration) -> String {
 }
 
 fn seq_int(values: &[i64]) -> Value {
-    Value::Seq(SeqValue::Ints(values.to_vec()))
+    Value::Seq(SeqValue::ints(values.to_vec()))
 }
 
 /// Runs one benchmark at each size on the production executor, and on the

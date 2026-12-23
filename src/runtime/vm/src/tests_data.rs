@@ -415,7 +415,7 @@ fn the_deepest_type_goes_through_every_form() {
 /// The JSON of a stack value, which that of an operand equals.
 fn rendered_value(value: &Value, types: &Declarations) -> Json {
     let registry = default_registry();
-    let rendering = Rendering::new(&registry, types);
+    let rendering = Rendering::new(&registry, types, MAX_RESPONSE_BYTES);
     let text = render_json(&value_json(value, &rendering));
     if !matches!(value, Value::Int(_) | Value::Bool(_)) {
         assert_eq!(render_json(&operand_value_json(value, &rendering)), text);

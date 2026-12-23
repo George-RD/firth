@@ -39,8 +39,8 @@ const ITEM_BYTES: usize = 16;
 /// and in its nodes can hold one part many times over.
 #[derive(Debug, Clone)]
 pub enum SeqValue {
-    Ints(Vec<i64>),
-    Bools(Vec<bool>),
+    Ints(Arc<Vec<i64>>),
+    Bools(Arc<Vec<bool>>),
     Items {
         element: DataType,
         items: Arc<Vec<Value>>,
@@ -164,6 +164,14 @@ impl Drop for ProdNode {
 }
 
 impl SeqValue {
+    pub fn ints(items: Vec<i64>) -> Self {
+        Self::Ints(Arc::new(items))
+    }
+
+    pub fn bools(items: Vec<bool>) -> Self {
+        Self::Bools(Arc::new(items))
+    }
+
     pub fn len(&self) -> usize {
         match self {
             Self::Ints(items) => items.len(),
@@ -288,9 +296,13 @@ impl Data for Value {
             Self::Int(value) => Level::Leaf(Leaf::Int(value)),
             Self::Bool(value) => Level::Leaf(Leaf::Bool(value)),
             Self::Unit => Level::Leaf(Leaf::Unit),
-            Self::Text(bytes) => Level::Leaf(Leaf::Text(bytes)),
-            Self::Seq(SeqValue::Ints(items)) => Level::Leaf(Leaf::Ints(items)),
-            Self::Seq(SeqValue::Bools(items)) => Level::Leaf(Leaf::Bools(items)),
+            Self::Text(bytes) => Level::Leaf(Leaf::Text(Arc::unwrap_or_clone(bytes))),
+            Self::Seq(SeqValue::Ints(items)) => {
+                Level::Leaf(Leaf::Ints(Arc::unwrap_or_clone(items)))
+            }
+            Self::Seq(SeqValue::Bools(items)) => {
+                Level::Leaf(Leaf::Bools(Arc::unwrap_or_clone(items)))
+            }
             Self::Seq(SeqValue::Items { element, items }) => {
                 Level::Items(element, Arc::unwrap_or_clone(items))
             }
@@ -312,9 +324,9 @@ impl Data for Value {
             Level::Leaf(Leaf::Int(value)) => Self::Int(value),
             Level::Leaf(Leaf::Bool(value)) => Self::Bool(value),
             Level::Leaf(Leaf::Unit) => Self::Unit,
-            Level::Leaf(Leaf::Text(bytes)) => Self::Text(bytes),
-            Level::Leaf(Leaf::Ints(items)) => Self::Seq(SeqValue::Ints(items)),
-            Level::Leaf(Leaf::Bools(items)) => Self::Seq(SeqValue::Bools(items)),
+            Level::Leaf(Leaf::Text(bytes)) => Self::Text(Arc::new(bytes)),
+            Level::Leaf(Leaf::Ints(items)) => Self::Seq(SeqValue::Ints(Arc::new(items))),
+            Level::Leaf(Leaf::Bools(items)) => Self::Seq(SeqValue::Bools(Arc::new(items))),
             Level::Items(element, items) => Self::Seq(SeqValue::Items {
                 element,
                 items: Arc::new(items),
@@ -1072,15 +1084,15 @@ fn read_data(
                 0 => Some(Value::Unit),
                 _ => return Err(VmError::InvalidLiteralEncoding),
             },
-            DataType::Text => Some(Value::Text(reader.bytes()?.to_vec())),
+            DataType::Text => Some(Value::text(reader.bytes()?.to_vec())),
             DataType::Seq(element) => match &**element {
                 DataType::Int => {
                     let items = reader.counted(|reader| reader.signed())?;
-                    Some(Value::Seq(SeqValue::Ints(items)))
+                    Some(Value::Seq(SeqValue::ints(items)))
                 }
                 DataType::Bool => {
                     let items = reader.counted(read_bool)?;
-                    Some(Value::Seq(SeqValue::Bools(items)))
+                    Some(Value::Seq(SeqValue::bools(items)))
                 }
                 element => {
                     open.push(Open {

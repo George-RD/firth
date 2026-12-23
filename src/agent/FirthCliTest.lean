@@ -715,7 +715,7 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
   sized (1024 * 1024 + 1)
   let _ ← expectRun counter "test a case file one byte over 1 MiB" ["test", ".lake/build/firth-cli-test-size.cases.json"] 64
     (stdout := some "")
-    (stderr := some "firth: .lake/build/firth-cli-test-size.cases.json: case file: larger than 1048576 bytes; split it into several case files\nRun `firth help` for usage.\n")
+    (stderr := some "firth: .lake/build/firth-cli-test-size.cases.json: case file: larger than 1048576 bytes; split it into several case files, or give a long input as {\"file\": \"<path>\"}\nRun `firth help` for usage.\n")
   -- A disagreement and a failed case in one file: the disagreement's status.
   let diffFail ← expectRun counter "test a disagreement and a failed case" ["test", "src/agent/cli-fixtures/diff-fail.cases.json",
     "--vm", script.toString] 67
@@ -943,7 +943,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   IO.FS.writeFile sleeper "#!/bin/sh\ncat >/dev/null\nexec sleep 30\n"
   IO.setAccessRights sleeper { user := { read := true, write := true, execution := true } }
   let started ← IO.monoMsNow
-  let timedOut ← (Pipeline.runVm sleeper.toString "{}" "unit" (timeoutMs := 300)).toBaseIO
+  let timedOut ← (Pipeline.runVm sleeper.toString "{}" "unit" (timeoutMs := some 300)).toBaseIO
   let took := (← IO.monoMsNow) - started
   expectThat counter "a VM that does not answer in time is stopped and reported"
     (match timedOut with
@@ -956,18 +956,12 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   IO.setAccessRights deaf { user := { read := true, write := true, execution := true } }
   let large := String.ofList (List.replicate (1024 * 1024) 'x')
   let started ← IO.monoMsNow
-  let timedOut ← (Pipeline.runVm deaf.toString large "unit" (timeoutMs := 300)).toBaseIO
+  let timedOut ← (Pipeline.runVm deaf.toString large "unit" (timeoutMs := some 300)).toBaseIO
   let took := (← IO.monoMsNow) - started
   expectThat counter "a VM that never reads its request is stopped and reported"
     (match timedOut with
      | .error error => toString error == "firth-vm: no answer within 0 s; the VM was stopped" && took < 10000
      | .ok _ => false) s!"took {took} ms"
-  -- One byte more than the VM reads is not sent.
-  let over ← (Pipeline.runVm deaf.toString (large.push 'x') "unit").toBaseIO
-  expectThat counter "a request over 1 MiB is refused before the VM starts"
-    (match over with
-     | .error error => toString error == "firth-vm reads at most 1048576 bytes, and the request takes 1048577; it holds the program and its starting stack"
-     | .ok _ => false) "the request was sent"
   -- A VM that exits without reading a large request, and answers nothing.
   let quitter := root / ".lake" / "build" / "firth-cli-test-quitting-vm.sh"
   IO.FS.writeFile quitter "#!/bin/sh\nexit 0\n"
@@ -1011,7 +1005,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   -- (a) A wrapper that does not exec, whose child in the group never ends:
   -- after the deadline the child is gone.
   let groupie ← wrapper "group-child" s!"cat >/dev/null\nsleep 30 &\necho $! > {shq pidFile}\nwait\n"
-  let timedOut ← (Pipeline.runVm groupie.toString "{}" "unit" (timeoutMs := 500)).toBaseIO
+  let timedOut ← (Pipeline.runVm groupie.toString "{}" "unit" (timeoutMs := some 500)).toBaseIO
   expectThat counter "a VM stopped at the deadline: the error"
     (match timedOut with
      | .error error => toString error == "firth-vm: no answer within 0 s; the VM was stopped"
@@ -1019,7 +1013,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   expectThat counter "a VM stopped at the deadline: its child in the process group is killed too" (← gone pidFile)
   -- (c) A wrapper and its child that ignore SIGTERM are killed all the same.
   let deafToTerm ← wrapper "ignores-term" s!"trap '' TERM\nsleep 30 &\necho $$ $! > {shq pidFile}\nwait\n"
-  let timedOut ← (Pipeline.runVm deafToTerm.toString "{}" "unit" (timeoutMs := 500)).toBaseIO
+  let timedOut ← (Pipeline.runVm deafToTerm.toString "{}" "unit" (timeoutMs := some 500)).toBaseIO
   expectThat counter "a VM that ignores SIGTERM is stopped at the deadline"
     (match timedOut with
      | .error error => toString error == "firth-vm: no answer within 0 s; the VM was stopped"
@@ -1033,7 +1027,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
     defaultFuel "unit"
   let leaver ← wrapper "leaving" s!"sleep 30 &\necho $! > {shq pidFile}\n{shq real} vm-run\n"
   let started ← IO.monoMsNow
-  let left ← (Pipeline.runVm leaver.toString request "unit" (timeoutMs := 20000)).toBaseIO
+  let left ← (Pipeline.runVm leaver.toString request "unit" (timeoutMs := some 20000)).toBaseIO
   let took := (← IO.monoMsNow) - started
   expectThat counter "a VM that leaves a child holding its output: the answer comes at once"
     ((match left with
@@ -1065,7 +1059,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   for (stream, redirect) in [("answer", ""), ("error output", " >&2")] do
     let flood ← wrapper "flooding" s!"cat >/dev/null\necho $$ > {shq pidFile}\nhead -c 100000 /dev/zero{redirect}\nexec sleep 30\n"
     let started ← IO.monoMsNow
-    let flooded ← (Pipeline.runVm flood.toString "{}" "unit" (timeoutMs := 20000) (outputLimit := 1000)).toBaseIO
+    let flooded ← (Pipeline.runVm flood.toString "{}" "unit" (timeoutMs := some 20000) (outputLimit := 1000)).toBaseIO
     let took := (← IO.monoMsNow) - started
     expectThat counter s!"a VM {stream} over the size limit is refused at once"
       ((match flooded with
@@ -1077,7 +1071,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   -- reported, and the group, with the wrapper's `sleep`, is killed too.
   let parentKiller ← wrapper "parent-killer" s!"cat >/dev/null\necho $$ > {shq pidFile}\nkill -KILL $PPID\nexec sleep 30\n"
   let started ← IO.monoMsNow
-  let orphaned ← (Pipeline.runVm parentKiller.toString "{}" "unit" (timeoutMs := 20000)).toBaseIO
+  let orphaned ← (Pipeline.runVm parentKiller.toString "{}" "unit" (timeoutMs := some 20000)).toBaseIO
   let took := (← IO.monoMsNow) - started
   expectThat counter "a VM whose shell is killed is reported at once"
     ((match orphaned with
@@ -1089,7 +1083,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   -- `firth`'s own kill can now stop the wrapper's `sleep`.
   let siblingKiller ← wrapper "sibling-killer" (s!"cat >/dev/null\necho $$ > {shq pidFile}\n" ++
     "for p in $(cat /proc/$PPID/task/$PPID/children); do [ \"$p\" = $$ ] || kill -KILL \"$p\"; done\nkill -KILL $PPID\nexec sleep 30\n")
-  let orphaned ← (Pipeline.runVm siblingKiller.toString "{}" "unit" (timeoutMs := 20000)).toBaseIO
+  let orphaned ← (Pipeline.runVm siblingKiller.toString "{}" "unit" (timeoutMs := some 20000)).toBaseIO
   expectThat counter "a VM that kills the watcher and the shell is reported"
     (match orphaned with
      | .error error => (toString error).startsWith "firth-vm: the shell running the VM ended (status "
@@ -2772,6 +2766,104 @@ private def longRuns (counter : IO.Ref Nat) : IO Unit := do
   expectWithinMemory counter "firth test of a program that writes 10,000 lines"
     (build / "bin" / "firth").toString #["test", "--trace", cases.toString] 400 (some 15000)
 
+/-- Worlds and recursion past the VM's own defaults, 1 MiB of request and 2^20
+frames: `firth test` gives the VM the memory of the machine instead. The files
+are made here, and what a program must leave is counted from them, not taken
+from a run. The planted bugs: a wrong expected byte and a VM that reports one,
+both past the first MiB, a wrong result past 2^20 frames, and files and requests
+that the memory allowed cannot hold. -/
+private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
+  let root ← checkoutRoot
+  let dir := root / ".lake" / "build" / "firth-cli-test-larger"
+  IO.FS.createDirAll dir
+  let cases := dir / "larger.cases.json"
+  let write (source items : String) : IO Unit := IO.FS.writeFile cases
+    ("{\"schema\": \"firth.cases.v1\", \"root\": \"../../..\", \"source\": \"../../../" ++ source ++
+      "\", \"cases\": [" ++ items ++ "]}")
+  let test (name : String) (status : UInt32) (parts : List String) (options : List String := []) : IO Unit := do
+    let ran ← expectRun counter name (["test", cases.toString] ++ options) status
+    for part in parts do
+      expectThat counter s!"{name}: `{part}`" ((ran.stdout.splitOn part).length == 2) (ran.stdout.take 2000).toString
+  -- `reverse` holds a frame for each line. 1,100,000 lines are 2,200,000 bytes
+  -- and more than 2^20 = 1,048,576 frames.
+  let digit (n : Nat) := (toString (n % 10)).push '\n'
+  let lines := 1100000
+  IO.FS.writeFile (dir / "lines") (Nat.fold lines (fun n _ text => text ++ digit n) "")
+  let reversed := Nat.fold lines (fun n _ text => text ++ digit (lines - 1 - n)) ""
+  IO.FS.writeFile (dir / "reversed") reversed
+  let changed := reversed.toUTF8.set! 2000000 'x'.toUInt8
+  IO.FS.writeBinFile (dir / "changed") changed
+  let reverse (name expected : String) := s!"\{\"name\": \"{name}\", \"fuel\": 100000000, \"world\": \{\"stdin\": \{\"file\": \"lines\"}}, " ++
+    s!"\"expect_world\": \{\"stdin_rest\": \"\", \"stdout\": \{\"file\": \"{expected}\"}}}"
+  write "src/agent/cli-fixtures/executors.firth" (reverse "right" "reversed" ++ ", " ++ reverse "a wrong byte" "changed")
+  test "test 1100000 lines in reverse" 66 ["ok    right: stdout ", "stopped at their limit of 256 frames)",
+    "FAIL  a wrong byte: wrong stdout: expected ", "2 cases: 1 passed, 1 failed, 0 disagreed, 0 tool failures"]
+  -- `deep` costs 11 for each level and 8 for the last, by its source.
+  let deep (expected : Nat) := s!"\{\"name\": \"deep {expected}\", \"entry\": \"deep\", \"stack\": [1100000], \"fuel\": 100000000, \"expect\": [{expected}]}"
+  write "src/agent/cli-fixtures/executors.firth" (deep 1100000 ++ ", " ++ deep 1100001)
+  test "test 1100000 levels" 66 ["ok    deep 1100000: [1100000] (kernel cost 12100008)",
+    "FAIL  deep 1100001: wrong result: expected [1100001], the reference and the production executor gave [1100000]"]
+  -- A copy of 1.5 MiB, UTF-8 and not, whose last byte alone is a `Z`.
+  let size := 1536 * 1024
+  for (kind, byte, last, planted) in [("text", 'a'.toUInt8, "Z\"", "Y\""), ("bytes", 255, ",90]", ",91]")] do
+    let contents : ByteArray := ⟨(Array.replicate (size - 1) byte).push 'Z'.toUInt8⟩
+    IO.FS.writeBinFile (dir / kind) contents
+    IO.FS.writeBinFile (dir / s!"{kind}-changed") (contents.set! (size - 1) 'Y'.toUInt8)
+    let file (name path : String) := s!"\{\"name\": \"{name}\", \"contents\": \{\"file\": \"{path}\"}}"
+    let copy (name path : String) := s!"\{\"name\": \"{name}\", \"world\": \{\"args\": [\"a\", \"b\"], \"files\": [{file "a" kind}]}, " ++
+      s!"\"expect_world\": \{\"files\": [{file "a" kind}, {file "b" path}]}}"
+    write "examples/io/copy.firth" (copy "right" kind ++ ", " ++ copy "a wrong byte" s!"{kind}-changed")
+    test s!"test a copy of 1.5 MiB of {kind}" 66 ["ok    right: stdout \"\", status 0 (kernel cost 45)",
+      "FAIL  a wrong byte: wrong files: expected ", "2 cases: 1 passed, 1 failed, 0 disagreed, 0 tool failures"]
+    let vm := dir / "changing-vm.sh"
+    IO.FS.writeFile vm s!"#!/bin/sh\n{shq (← findVm none)} \"$@\" | sed 's/{last}/{planted}/'\n"
+    IO.setAccessRights vm { user := { read := true, write := true, execution := true } }
+    write "examples/io/copy.firth" (copy "right" kind)
+    test s!"test a copy of 1.5 MiB of {kind} on a VM that changes its last byte" 67
+      ["DIFF  right: the executors disagree: right: the world's files differs: conformance executor "] ["--vm", vm.toString]
+  -- What a case can name, and what it cannot.
+  let named (path : String) := "{\"name\": \"n\", \"world\": {\"stdin\": " ++ path ++ "}, \"expect_world\": {}}"
+  let _ ← (IO.FS.createDirAll (dir / "directory"))
+  for (path, status, part) in [("{\"file\": \"none\"}", 69, "ERROR n: tool failure: cannot read "),
+      ("{\"file\": \"directory\"}", 69, "directory: it is not a regular file")] do
+    write "examples/io/line-count.firth" (named path)
+    test s!"test a world whose input is {path}" status [part]
+  for (path, part) in [("{\"file\": \"/dev/null\"}", "cases[0].world.stdin: /dev/null: absolute paths are not accepted"),
+      ("{\"file\": \"\"}", "cases[0].world.stdin: expected a non-empty string"),
+      ("{\"file\": 7}", "cases[0].world.stdin: expected a string or"),
+      ("{\"file\": \"lines\", \"bytes\": []}", "cases[0].world.stdin: expected a string or")] do
+    write "examples/io/line-count.firth" (named path)
+    let ran ← expectRun counter s!"test a world whose input is {path}" ["test", cases.toString] 64
+    expectThat counter s!"test a world whose input is {path}: the reason" ((ran.stderr.splitOn part).length > 1) ran.stderr
+  -- Memory: a case is refused before it runs, and the VM says when it has none.
+  write "examples/io/line-count.firth" (named "{\"file\": \"lines\"}")
+  let suite ← IO.ofExcept (Cases.decode dir.toString (← IO.FS.readFile cases))
+  let some case := suite.cases.head? | throw (IO.userError "no case")
+  -- 2,200,000 bytes times 130.
+  for (memory, fits) in [(286000000, true), (285999999, false)] do
+    let loaded ← loadFiles case (some memory)
+    expectThat counter s!"a file of 2200000 bytes with {memory} bytes of memory" (match loaded with
+      | .ok case => fits && (case.world.map (·.stdin.length)) == some 2200000
+      | .error error => !fits && (error.splitOn "nothing was run").length == 2 && (error.splitOn "2200000 bytes").length == 2)
+  let loaded ← Pipeline.load "examples/io/line-count.firth" none
+  let compiled ← Pipeline.compile loaded (← Pipeline.elaborate loaded "unit") "main" "unit"
+  let world := Json.mkObj [("stdin", .str reversed), ("args", .arr #[]), ("files", .arr #[]), ("stdout", .str ""), ("stderr", .str "")]
+  let request := Pipeline.vmProductionRequest compiled [] 100000000 "unit" (some world)
+  if (← Pipeline.availableMemory).isSome then
+    for memory in [6000000, 9000000] do
+      let ran ← (Pipeline.runVm (← findVm none) request "unit" (memory := some memory)).toBaseIO
+      expectThat counter s!"a VM with {memory} bytes of memory says that it has too little" (match ran with
+        | .error error => (toString error).startsWith s!"firth-vm ran out of memory: {memory / 1048576} MiB was free when it started"
+        | .ok _ => false) (match ran with | .error error => toString error | .ok _ => "it ran")
+  let ran ← (Pipeline.runVm (← findVm none) request "unit").toBaseIO
+  expectThat counter "the VM reads a request of 2.2 MB when it has the memory" (ran matches .ok _)
+  expectThat counter "available memory: the line of /proc/meminfo, in KiB"
+    (Pipeline.meminfoAvailable "MemTotal:  9 kB\nMemAvailable:    2048 kB\n" == some 2097152 &&
+     Pipeline.meminfoAvailable "MemTotal:  9 kB\n" == none)
+  expectThat counter "available memory: what a control group has left, its cached files counted as free"
+    (Pipeline.groupAvailable "1000\n" "900\n" "active_file 50\ninactive_file 300\n" == some 400 &&
+     Pipeline.groupAvailable "max\n" "900\n" "" == none && Pipeline.groupAvailable "1000\n" "1200\n" "" == some 0)
+
 def main (args : List String) : IO UInt32 := do
   if let ["reference-run", kind] := args then return ← referenceRun (kind == "quotation")
   let counter ← failures
@@ -2784,6 +2876,7 @@ def main (args : List String) : IO UInt32 := do
   runs counter
   tests counter
   executors counter
+  largerWorlds counter
   vmProcesses counter
   closedStreams counter
   commands counter

@@ -141,11 +141,11 @@ run     Checks and compiles the program and runs <word> on the Rust VM. What
         limit from 0 to 1000000 (default 100000), so a run is bounded in steps;
         the VM stops a run at 2^20 frames or 2^22 stack values; a run that
         reaches a limit exits 70 with the stack before the step that would
-        pass it. The VM refuses a request over 1 MiB, a body over 4096
+        pass it. The VM refuses a body over 4096
         instructions and more than 4096 words; --stack holds at most 4096
-        values (more is refused with 64). Memory is not limited: a run
-        that builds ever larger values can use all of it before any step
-        limit.
+        values (more is refused with 64). For such a word the VM may have
+        the memory that is free when it starts, where the system says how
+        much (Linux), and a run that needs more is a tool failure.
 
 test    Runs every case in a case file (format firth.cases.v1; see
         docs/getting-started.md). The case file names its source files. Each
@@ -154,7 +154,9 @@ test    Runs every case in a case file (format firth.cases.v1; see
         result is compared with the case's expected stack, fault or refusal,
         or for a program with everything it wrote, the files, the input it
         left and its exit status. A case gives a program its input, arguments
-        and files (`world`); no real file or stream is touched. Given
+        and files (`world`); no real file or stream is touched. A long
+        input or content is kept in a file beside the case file and given as
+        {\"file\": \"<path>\"}. Given
         <name>.firth, the case file <name>.cases.json beside it is read.
         Results go to stdout, one line per case. A case's `fuel` (from 0 to
         1000000000) is its step budget, and its stack holds at most 4096
@@ -164,6 +166,10 @@ test    Runs every case in a case file (format firth.cases.v1; see
         one another that are not tail calls, and at 1000000 steps. A case that
         only they stopped in that way passes on the other two alone; its line
         and the last line say so.
+        The VM has no time limit here, and no limit of frames or of its stack:
+        a case ends by its `fuel` or when the memory of the machine is used
+        up. A case whose files need more memory than is free is a tool failure
+        (69) and does not run.
         --trace also compares the stacks and charges at each of the first
         4096 steps, on all but the production executor. A case that passed a
         limit above then fails (66), and one whose answer, with the stack and
@@ -737,6 +743,45 @@ structure Cache where
   elaborated : List (String × Json) := []
   compiled : List ((String × String) × Json) := []
 
+/-- The most memory, in bytes, that judging a case was measured to take for each
+byte of a file it names (`docs/getting-started.md`), times each time it names it:
+in a file that is UTF-8, and in another, whose bytes the executors exchange as
+numbers. -/
+def memoryPerByte (utf8 : Bool) : Nat := if utf8 then 130 else 200
+
+/-- The same for each byte of an answer. -/
+def memoryPerAnswerByte : Nat := 60
+
+/-- Reads the files a case names, unless `memory` does not suffice to judge a case
+with files of that size. A file too large for that is not read. -/
+def loadFiles (case : Cases.Case) (memory : Option Nat) : IO (Except String Cases.Case) := do
+  let mut read : List (String × ByteArray) := []
+  let mut size := 0
+  let mut need := 0
+  for path in case.fileNames do
+    let bytes ← match read.lookup path with
+      | some bytes => pure (some bytes)
+      | none =>
+          match ← (System.FilePath.metadata path).toBaseIO with
+          | .error error => return .error s!"cannot read {path}: {error}"
+          | .ok info =>
+              if info.type != .file then return .error s!"cannot read {path}: it is not a regular file"
+              if memory.any (· < need + info.byteSize.toNat * memoryPerByte true) then
+                size := size + info.byteSize.toNat
+                need := need + info.byteSize.toNat * memoryPerByte true
+                pure none
+              else match ← (IO.FS.readBinFile path).toBaseIO with
+              | .error error => return .error s!"cannot read {path}: {error}"
+              | .ok bytes => pure (some bytes)
+    if let some bytes := bytes then
+      read := (path, bytes) :: read
+      size := size + bytes.size
+      need := need + bytes.size * memoryPerByte (bytes.validateUTF8)
+    if let some memory := memory then
+      if memory < need then
+        return .error s!"the case names files of {size} bytes or more, and judging it takes at least {mebibytes need} of memory, where this machine has {mebibytes memory} free; nothing was run"
+  .ok <$> case.withFiles fun path => pure ((read.lookup path).getD .empty)
+
 /-- Runs the four executors on one case that compiled, and judges it. With
 `trace`, three of them are compared step by step too. -/
 def runExecutors (vm : String) (trace : Bool) (compiled elaboration : Json) (case : Cases.Case) : IO Outcome := do
@@ -752,20 +797,29 @@ def runExecutors (vm : String) (trace : Bool) (compiled elaboration : Json) (cas
     match startingValues elaboration case.entry case.stack with
     | .ok stack => pure stack
     | .error error => return .failed s!"invalid case: {error}"
+  let memory ← availableMemory
+  let case ← match ← loadFiles case memory with
+    | .ok case => pure case
+    | .error error => return .toolFailure error
+  -- The answer of an executor may be as large as this machine can hold. A
+  -- trace keeps the fixed limit, which the VM has for it too.
+  let largest := if trace then vmOutputLimit else
+    max vmOutputLimit ((memory.map (· / memoryPerAnswerByte)).getD 0)
   let decls ← IO.ofExcept (declaredTypes elaboration)
   let world := case.world.map Firth.Agent.worldJson
   let dictionary ← checkedDictionary elaboration
   -- The conformance executor and the target semantics take no larger budget.
   let request := vmRequest compiled stack (min case.fuel maxFuel) "case" world trace
-  if request.utf8ByteSize > maxRequestBytes then
-    return .toolFailure s!"the request to the VM is {request.utf8ByteSize} bytes, and it reads at most {maxRequestBytes}: the program and the case's input together are too large"
-  let production ← runVm vm (vmProductionRequest compiled stack case.fuel "case" world) "case"
+  -- The case's `fuel` bounds every run here, and the reference has no other
+  -- limit, so the VM has no deadline and no limit of frames or of the stack.
+  let onVm (request : String) : IO Json := runVm vm request "case" none largest
+  let production ← onVm (vmProductionRequest compiled stack case.fuel "case" world (some unlimited))
   expectProductionRun production world.isSome decls
-  let vmObservation ← runVm vm request "case"
+  let vmObservation ← onVm request
   expectRun "vm-run" vmObservation world.isSome decls trace
-  let target ← runTarget request "case"
+  let target ← runTarget request "case" largest
   expectRun "target-run" target world.isSome decls
-  let reference ← runReference dictionary case.entry stack case.fuel "case" world decls trace
+  let reference ← runReference dictionary case.entry stack case.fuel "case" world decls trace largest
   expectRun "reference-run" reference world.isSome decls trace
   let outcome (verdict : Verdict) (judged : Agreement → Outcome) : Outcome := match verdict with
     | .unsupported reason => .toolFailure reason
@@ -858,7 +912,7 @@ def test (options : Options) : CliM UInt32 := do
     | .ok bytes => pure bytes
     | .error error => stop exitToolFailure s!"cannot read the case file {path}: {error}"
   if bytes.size > Cases.maxCaseFileBytes then
-    stop exitUsage s!"{path}: case file: larger than {Cases.maxCaseFileBytes} bytes; split it into several case files"
+    stop exitUsage s!"{path}: case file: larger than {Cases.maxCaseFileBytes} bytes; {Cases.tooLargeAdvice}"
   let some text := String.fromUTF8? bytes
     | stop exitToolFailure s!"cannot read the case file {path}: it is not UTF-8"
   let dir := ((System.FilePath.parent path).map (·.toString)).getD "."

@@ -82,17 +82,16 @@ ingress checks together.
 The compiler refuses an image over 1 MiB and one of more than 4096 words
 (`Target.imageViolation`, `firth.compile.target-bound-exceeded`), since `firth
 run` hands the VM a whole image (`todo.world-io`, IO-4). `firth run` and `firth
-test` measure a `vm-run` request before they start the VM, and say how large it
-is. `firthCliTest` runs
+test` tell `vm-run` how large their request is, and only the memory of the machine
+limits it (`dec.firth-test-limits`). `firthCliTest` runs
 the largest image that fits, with a `Text` literal, and has one byte more
 refused; `FirthCompilerTest` checks 4096 and 4097 words against the bound, and
 that the compiler refuses the second.
-Still open: the same with a `Seq Int` literal, a 4096-word program that is
-loaded by the VM, and (b). A 4096-word program cannot pass through `vm-run`: a
-word that holds one literal takes about 400 bytes of the request's JSON, so
-2,500 such words run and 2,600 are refused as `input-too-large`, and 4,096
-take 1,711,062 bytes. `firth run` hands over the image, which has no such
-bound.
+(b) is met by that: the 1 MiB is only the default of `vm-run`, and the
+target specification states it apart from the image's.
+Still open: the same with a `Seq Int` literal, and a test of a 4096-word program
+that is loaded by the VM. Its request takes 1,711,062 bytes, which `firth` can now
+send.
 
 ## Traceability
 

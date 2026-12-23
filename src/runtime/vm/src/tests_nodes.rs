@@ -929,7 +929,7 @@ fn a_part_held_many_times_is_not_multiplied() {
     let run = run_nodes(&[doubled(40)], "drop");
     assert_eq!(run, Err(VmError::LengthLimit));
     let registry = default_registry();
-    let rendering = Rendering::new(&registry, &image.types);
+    let rendering = Rendering::new(&registry, &image.types, MAX_RESPONSE_BYTES);
     value_json(tree, &rendering);
     assert_eq!(rendering.left.get(), None);
     let shown = render_conformance_stack(core::slice::from_ref(tree), &registry);
@@ -1045,9 +1045,9 @@ fn a_trace_too_large_is_refused_as_it_is_recorded() {
             .map(TraceEvent::copied_bytes)
             .sum::<usize>()
     };
-    let text = Value::Text(vec![b'a'; 100_000]);
-    let ints = Value::Seq(SeqValue::Ints(vec![7; 50_000]));
-    let bools = Value::Seq(SeqValue::Bools(vec![true; 20_000]));
+    let text = Value::text(vec![b'a'; 100_000]);
+    let ints = Value::Seq(SeqValue::ints(vec![7; 50_000]));
+    let bools = Value::Seq(SeqValue::bools(vec![true; 20_000]));
     let pushes = |value: &Value| Quotation {
         code: vec![push(value.clone())],
         captures: vec![],
@@ -1067,7 +1067,7 @@ fn a_trace_too_large_is_refused_as_it_is_recorded() {
     };
     // 4000 captures, one of them a text of 44,000 bytes.
     let mut held = ones(3999);
-    held.push(Value::Text(vec![b'a'; 44_000]));
+    held.push(Value::text(vec![b'a'; 44_000]));
     let captures = quote(vec![], held);
     let digits = push(Value::Bytes(vec![1; 50_000]));
     let texts = push(text.clone());
@@ -1133,7 +1133,7 @@ fn a_trace_too_large_is_refused_as_it_is_recorded() {
     let last = push(Value::Int(0));
     let inner = quote(vec![call("loop"), last.clone()], ones(4000));
     let mut held = ones(3999);
-    held.push(Value::Text(vec![b'a'; 1000]));
+    held.push(Value::text(vec![b'a'; 1000]));
     let outer = quote(vec![inner, run.clone(), last], held);
     let words = vec![
         word("loop", vec![call("loop")]),
