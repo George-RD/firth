@@ -98,20 +98,19 @@ another file exports where the root has one that is written the same, which
 only `..!` tells apart: `Item@low.firth` beside the root's `Item`. This holds
 for the messages of `firth check`, `run` and `test` and for the words and
 warnings of `check --json`, and `firth_run.py check` names words and warnings
-so too. A file that does not parse has no marked names, and what a report quotes of it is left
-as it is.
+so too. A file that does not parse has no marked names, and what a report
+quotes of it is left as it is.
 `firth.name.not-exported` gives the written name and the file, as before.
 
 `--entry`, a test case's `entry` and an instance asked for by name take a name
 as written. The root file's words are looked up first, and then those that
 other files export. A private word of an imported file, generic or not, is
 refused, with that file named. So `--entry main` runs a private `main` of a
-library file, and an
-entry is never another file's word of the same name.
+library file, and an entry is never another file's word of the same name.
 
 The elaborate and compile adapters' answers, traces, images, Lean exports and
-the records of proofs have the
-dictionary's name, since that is what they are about.
+the records of proofs have the dictionary's name, since that is what they are
+about.
 
 ## Consequences
 

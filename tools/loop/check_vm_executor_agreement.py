@@ -427,10 +427,13 @@ def cases() -> list[dict[str, Any]]:
         for case in suite["cases"]:
             found.append({**case, "path": MVP / suite["source"],
                           "label": f"mvp/{suite['source']} {case['name']}"})
-    # A program and a library whose cases name private words.
-    for tests in sorted(PRIVATE.glob("*.cases.json")):
-        suite = json.loads(tests.read_text(encoding="utf-8"))
+    # A program and a library whose cases name private words. The runner reads
+    # no starting value of a declared type; `firth test` runs those cases.
+    for name in ("library", "main"):
+        suite = json.loads((PRIVATE / f"{name}.cases.json").read_text(encoding="utf-8"))
         for case in suite["cases"]:
+            if any(isinstance(value, dict) for value in case.get("stack", [])):
+                continue
             entry = case.get("entry", "main")
             found.append({**case, "entry": entry, "path": PRIVATE / suite["source"],
                           "label": f"private/{suite['source']} {entry}"})
