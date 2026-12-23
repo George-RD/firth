@@ -29,6 +29,11 @@ This is about the fourth power of the depth, and not exponential. The same
 programs without the mistake take at most 0.45 s. `FirthErasureTest.lean` bounds the
 number of `if`s erased for `else if` chains only.
 
+Finding the right place for a mistake about `^linear` quotations in nested
+`if`s is quadratic in the depth: 0.07 s to 0.31 s at 80 levels and 0.11 s to
+1.13 s at 160, before and after the last commit of #302 (measured by its
+reviewer).
+
 ## Done when
 
 - `FirthErasureTest.lean` bounds the work for this shape too, with a planted failure.
