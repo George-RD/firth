@@ -97,7 +97,7 @@ def examples(chain, tmp: Path) -> None:
 
 
 def inlined(where: Path, source: str) -> str:
-    """The program as one file: an author writes one, and calc has a library of its own."""
+    """The program as one file: an author writes one, and calc has files of its own."""
     lines, seen = [], set()
 
     def add(text: str) -> None:
@@ -109,10 +109,7 @@ def inlined(where: Path, source: str) -> str:
                     if name.startswith("std:"):
                         lines.insert(0, l)
                     else:
-                        text = (where / name).read_text()
-                        # `calc.firth` has a word `number` of its own.
-                        add(re.sub(r"(?<![\w.-])(?<!: )number(?![\w.-])", "token.number", text) if name == "tokens.firth"
-                            else text)
+                        add((where / name).read_text())
             else:
                 lines.append(l)
     add(source)
