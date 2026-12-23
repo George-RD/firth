@@ -398,8 +398,10 @@ record Two { left:Expr right:Expr }
 - Change a field from its old value with `update-`: `l [ 1 prim + ]
   Line.update-quantity`, or `o [ x prim seq.push ] Order.update-lines` for a
   local `x`. The record does not hold the field meanwhile, so the push is made
-  in place; `o o Order.lines x prim seq.push Order.set-lines` copies the whole
-  sequence at every push. In a record inside a record, nest them:
+  in place, unless something else still holds the sequence, such as `o` used
+  again later: then it is copied once. `o o Order.lines x prim seq.push
+  Order.set-lines` copies the whole sequence at every push. In a record inside a
+  record, nest them:
   `[ [ 1 prim + ] Item.update-id ] Shelf.update-item`.
 - A type's name starts with a capital letter, and a type parameter is one
   capital letter. An argument follows with a space: `o:Option Int`,
