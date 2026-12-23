@@ -193,16 +193,16 @@ private def runTypeTreeTests : IO Unit := do
   expectUnknown ": w ( x:Seq (Seq Foo) -- ) drop ;" (some ("Foo", .unknownName, 17, 20)) anySeq
   expectUnknown ": w ( x:Seq (Seq Int) -- ) drop ;" none anySeq
 
-  -- The legacy names the compile request carries, both ways.
-  expectEq (AType.ofLegacy "Seq Int" .linear) (.con "Seq" [.con "Int" [] .many] .linear) "Seq Int from its name"
-  expectEq (AType.ofLegacy "World" .linear) (.con "World" [] .linear) "World from its name"
-  expectEq seqBool.legacyName? (some "Seq Bool") "the name of Seq Bool"
-  expectEq handleType.legacyName? (some "Handle") "the name of Handle"
-  expectEq (AType.con "Seq" [seqInt] .many).legacyName? none "Seq (Seq Int) has no name"
-  expectEq (AType.con "Seq Int" [] .many).legacyName? none "a name with a space is no type's name"
-  expectEq (AType.quotation .empty .empty .many).legacyName? none "a quotation has no name"
-  for name in sourceTypeNames do
-    expectEq (AType.ofLegacy name .many).legacyName? (some name) s!"{name} round trip"
+  -- The spelling a word type and a request have for a type.
+  expectEq (canonicalType seqInt) (some "Seq(Int)") "the spelling of Seq Int"
+  expectEq (canonicalType (.con "World" [] .linear)) (some "World") "the spelling of World"
+  expectEq (canonicalType (.con "Pair" [.con "Item" [] .many, .con "Seq" [seqBool] .many] .many))
+    (some "@Pair(@Item,Seq(Seq(Bool)))") "the spelling of a declared type"
+  expectEq (canonicalType (.con "Int" [seqInt] .many)) none "Int takes no argument"
+  expectEq (canonicalType (.quotation .empty .empty .many)) none "a quotation has no spelling"
+  -- The name `Repr` prints, which only a type that was once a name has.
+  expectEq seqBool.legacyName? (some "Seq Bool") "the old name of Seq Bool"
+  expectEq (AType.con "Seq" [seqInt] .many).legacyName? none "Seq (Seq Int) had no name"
   expectEq (renderType seqInt) "Seq Int" "Seq Int rendered"
   expectEq (renderType (.con "Seq" [seqBool] .linear)) "Seq (Seq Bool)^linear" "Seq (Seq Bool) rendered"
 

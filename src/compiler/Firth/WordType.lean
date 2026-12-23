@@ -1,3 +1,5 @@
+import Firth.Data
+
 /-!
 Rendering an erased word type into the canonical target string.
 
@@ -7,12 +9,15 @@ Rendering an erased word type into the canonical target string.
 WordType ::= "(" [ "forall" RowName { "," RowName } ";" ] Stack "--" Stack ")"
 Stack    ::= [ Item { "," Item } ]
 Item     ::= RowName | Name ":" ValueType
-ValueType ::= Name [ "^many" | "^linear" ]
+ValueType ::= Type [ "^many" | "^linear" ]
             | "[" Stack "--" Stack "]" [ "^many" | "^linear" ]
 ```
 
-with no whitespace anywhere, `RowName` exactly one Unicode scalar, and `Name`
-an ASCII identifier matching `[A-Za-z_][A-Za-z0-9_]*`.
+with no whitespace anywhere, `RowName` exactly one Unicode scalar, `Name`
+an ASCII identifier matching `[A-Za-z_][A-Za-z0-9_]*`, and `Type` either `World`
+or the one spelling of a data type, `T` of the grammar in `Firth/Data.lean`:
+`Seq(Int)`, `@Pair(Int,Text)`. A declared type must be one the program
+declares.
 
 The elaborator's stack shapes carry no item labels, and the grammar requires
 one per value item, so items are labelled positionally as `v0`, `v1`, ...
@@ -75,21 +80,6 @@ structure Scheme where
   output : StackType
   deriving Repr, BEq
 
-/-- The target `Name` grammar: `[A-Za-z_][A-Za-z0-9_]*`, ASCII only. -/
-def isCanonicalIdentifier (name : String) : Bool :=
-  let bytes := name.toUTF8
-  if bytes.size == 0 then false
-  else Id.run do
-    let head := bytes.get! 0
-    let alpha := fun (byte : UInt8) =>
-      (65 ≤ byte && byte ≤ 90) || (97 ≤ byte && byte ≤ 122) || byte == 95
-    let digit := fun (byte : UInt8) => 48 ≤ byte && byte ≤ 57
-    if !alpha head then return false
-    for index in [1:bytes.size] do
-      let byte := bytes.get! index
-      if !(alpha byte || digit byte) then return false
-    return true
-
 /-- Unicode `White_Space`, which is what Rust's `char::is_whitespace` tests
 in the VM's `row_name` parser. Lean's `Char.isWhitespace` covers ASCII only. -/
 def isUnicodeWhitespace (c : Char) : Bool :=
@@ -140,18 +130,15 @@ def canonicalRowName (index : Nat) : String :=
 rejected as an invalid word type. -/
 def maxQuotationNesting : Nat := 32
 
-/-- The target spelling of a checked base type name. The two sequence types
-are written `Seq Int` and `Seq Bool` in source and `SeqInt` and `SeqBool` in
-the target, whose type names are identifiers. A source type written `SeqInt`
-or `SeqBool` is refused (`isReservedTargetTypeName`), so the mapping stays
-injective and two different source types never render the same. -/
-def targetTypeName : String → String
-  | "Seq Int" => "SeqInt"
-  | "Seq Bool" => "SeqBool"
-  | name => name
-
-def isReservedTargetTypeName (source : String) : Bool :=
-  source == "SeqInt" || source == "SeqBool"
+/-- Checks the name of a base type: `World`, or a data type in its one spelling
+(`DataType.render`) whose declared types are among `decls`. -/
+def checkBaseName (decls : Firth.Interpreter.Decls) (name : String) : Except String Unit :=
+  if name == "World" then .ok () else
+  match Firth.Interpreter.DataType.parse name with
+  | none => .error s!"not the spelling of a type: {name}"
+  | some type =>
+      if type.declared decls then .ok ()
+      else .error s!"{name} has a type that is not declared"
 
 private def renderUsage : Usage → String
   | .many => "^many"
@@ -159,32 +146,29 @@ private def renderUsage : Usage → String
 
 mutual
 
-private partial def renderValueType (rows : List (String × String)) (depth : Nat) :
+private partial def renderValueType (decls : Firth.Interpreter.Decls) (rows : List (String × String)) (depth : Nat) :
     ValueType → Except String String
-  | .base source usage =>
-      let name := targetTypeName source
-      if isReservedTargetTypeName source then
-        .error s!"type name {source} is reserved for the target spelling of a sequence type"
-      else if isCanonicalIdentifier name then .ok (name ++ renderUsage usage)
-      else .error s!"type name is not a canonical target identifier: {name}"
+  | .base name usage => do
+      checkBaseName decls name
+      pure (name ++ renderUsage usage)
   | .quotation input output usage => do
       if depth ≥ maxQuotationNesting then
         .error "quotation type nesting exceeds the target bound of 32"
-      let inputText ← renderStackType rows (depth + 1) input
-      let outputText ← renderStackType rows (depth + 1) output
+      let inputText ← renderStackType decls rows (depth + 1) input
+      let outputText ← renderStackType decls rows (depth + 1) output
       pure ("[" ++ inputText ++ "--" ++ outputText ++ "]" ++ renderUsage usage)
 
-private partial def renderItems (rows : List (String × String)) (depth index : Nat) :
+private partial def renderItems (decls : Firth.Interpreter.Decls) (rows : List (String × String)) (depth index : Nat) :
     List ValueType → Except String (List String)
   | [] => pure []
   | item :: rest => do
-      let rendered ← renderValueType rows depth item
-      let tail ← renderItems rows depth (index + 1) rest
+      let rendered ← renderValueType decls rows depth item
+      let tail ← renderItems decls rows depth (index + 1) rest
       pure ((s!"v{index}:" ++ rendered) :: tail)
 
 /-- Items arrive bottom-to-top, which is the order the canonical grammar
 writes them in; an optional row variable sits below them all. -/
-private partial def renderStackType (rows : List (String × String)) (depth : Nat) :
+private partial def renderStackType (decls : Firth.Interpreter.Decls) (rows : List (String × String)) (depth : Nat) :
     StackType → Except String String
   | .mk row items => do
       let rowText ←
@@ -194,13 +178,13 @@ private partial def renderStackType (rows : List (String × String)) (depth : Na
             match rows.find? (fun entry => entry.1 == name) with
             | some entry => pure [entry.2]
             | none => .error s!"row variable is not bound by the word type: {name}"
-      let itemTexts ← renderItems rows depth 0 items
+      let itemTexts ← renderItems decls rows depth 0 items
       pure (String.intercalate "," (rowText ++ itemTexts))
 
 end
 
 /-- Renders a resolved scheme as the canonical erased word type string. -/
-def render (scheme : Scheme) : Except String String := do
+def render (scheme : Scheme) (decls : Firth.Interpreter.Decls := []) : Except String String := do
   if scheme.rowVariables.eraseDups.length != scheme.rowVariables.length then
     throw "row binders repeat"
   if scheme.rowVariables.length > maxRowBinders then
@@ -213,8 +197,8 @@ def render (scheme : Scheme) : Except String String := do
   let binder :=
     if rows.isEmpty then ""
     else "forall" ++ String.intercalate "," (rows.map (·.2)) ++ ";"
-  let input ← renderStackType rows 0 scheme.input
-  let output ← renderStackType rows 0 scheme.output
+  let input ← renderStackType decls rows 0 scheme.input
+  let output ← renderStackType decls rows 0 scheme.output
   pure ("(" ++ binder ++ input ++ "--" ++ output ++ ")")
 
 end Firth.Compiler.WordType

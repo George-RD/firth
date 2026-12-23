@@ -2767,6 +2767,9 @@ theorem backward_adequacy
                                             | seq element items =>
                                                 simp [eraseAConfig, eraseProgram, eraseAtom,
                                                   eraseValue, step] at hstep
+                                            | node type case fields =>
+                                                simp [eraseAConfig, eraseProgram, eraseAtom,
+                                                  eraseValue, step] at hstep
                                             | text bytes =>
                                                 simp [eraseAConfig, eraseProgram, eraseAtom,
                                                   eraseValue, step] at hstep
@@ -3084,11 +3087,13 @@ theorem IoPrim.tagLift {name : Prim} {primitive : IoPrim}
     · cases computed
   · cases computed
 
+variable {decls : Decls}
+
 /-- Every primitive of `standardGamma` has a tagged step for each of its
 steps, and that step retains every linear value. -/
 theorem standardGamma_primitiveTagLift (name : Prim) :
-    PrimitiveTagLift standardPolicy standardGamma name := by
-  cases found : standardPrimitive name with
+    PrimitiveTagLift standardPolicy (standardGamma decls) name := by
+  cases found : standardPrimitive decls name with
   | none =>
       intro _ _ _ specification _ _ resolved
       exact absurd (resolved.symm.trans found) (by simp)
@@ -3107,14 +3112,14 @@ apply to it, primitive and I/O steps included. -/
 theorem standardGamma_trace_backward_adequacy
     (annotatedDictionary : String → Option AProgram)
     (hdictionary : AnnotatedDictionary dictionary annotatedDictionary)
-    (hdictionaryTyped : DictionaryWellTyped standardGamma dictionary)
+    (hdictionaryTyped : DictionaryWellTyped (standardGamma decls) dictionary)
     {start : Config} {configs : List Config} {annotatedStart : AConfig}
     (hwellformed : InstrumentedWellFormed annotatedStart)
     (herases : eraseAConfig annotatedStart = start)
-    (htyped : TypedConfig standardGamma dictionary start)
-    (htrace : Trace standardGamma dictionary costs start configs) :
+    (htyped : TypedConfig (standardGamma decls) dictionary start)
+    (htrace : Trace (standardGamma decls) dictionary costs start configs) :
     ∃ annotatedConfigs,
-      InstrumentedTrace standardPolicy standardGamma dictionary costs annotatedStart
+      InstrumentedTrace standardPolicy (standardGamma decls) dictionary costs annotatedStart
         annotatedConfigs ∧
       annotatedConfigs.map eraseAConfig = configs ∧
       (∀ config, config ∈ annotatedConfigs → InstrumentedWellFormed config) :=

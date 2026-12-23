@@ -17,6 +17,7 @@ partial def renderData : Firth.Interpreter.Literal → String
   | .unit => "unit"
   | .text bytes => s!"text{bytes}"
   | .seq element items => s!"{element.render}{items.map renderData}"
+  | .node type case fields => s!"{type}.{case}[{", ".intercalate (fields.map renderData)}]"
 
 def render : Value → String
   | .int value => toString value
@@ -46,7 +47,7 @@ def word (name : String) (code : List Instruction) : WordEntry :=
 /-- Runs `code` as the word `main` beside `words`, on `stack` (bottom to top). -/
 def runMain (code : List Instruction) (stack : List Value := []) (fuel : Nat := 100000)
     (words : List WordEntry := []) : String :=
-  summary (execute (word "main" code :: words) "main" stack.reverse fuel)
+  summary (execute [] (word "main" code :: words) "main" stack.reverse fuel)
 
 -- `2 3 +`: three instructions.
 #guard runMain [.pushLiteral (.int 2), .pushLiteral (.int 3), .prim (.int .add)] == "halted [5] 3/3"
@@ -122,8 +123,8 @@ def rows (items : List (List Int)) : Value := .data (.seq (.seq .int) (items.map
 -- A type nobody declared has no family.
 #guard runMain [.prim (.seq .empty (.named "Request"))] == "unknown-primitive [] 0/0"
 -- A literal with an item of another type is no literal.
-#guard !isLiteral (.data (.seq .text [.int 1])) && !isLiteral (.data (.seq .int [.int (2 ^ 63)])) &&
-  !isLiteral (.data (.int 1)) && isLiteral (txts [[97]])
+#guard !isLiteral [] (.data (.seq .text [.int 1])) && !isLiteral [] (.data (.seq .int [.int (2 ^ 63)])) &&
+  !isLiteral [] (.data (.int 1)) && isLiteral [] (txts [[97]])
 
 -- Each text primitive costs one unit, whatever the length.
 #guard runMain [.pushLiteral (txt [104, 195, 169, 108, 108, 111]), .prim (.text .len)] ==
@@ -190,7 +191,7 @@ def stateAfter : Outcome → List Firth.World.State
 /-- Runs `code` over `world`, and states the summary and every state left. -/
 def runOver (code : List Instruction) (world : Firth.World.State := outside) (fuel : Nat := 1000) :
     String × List Firth.World.State :=
-  let outcome := execute [word "main" code] "main" [.world world] fuel
+  let outcome := execute [] [word "main" code] "main" [.world world] fuel
   (summary outcome, stateAfter outcome)
 
 -- One line, its newline kept, and what is left unread.
@@ -292,7 +293,7 @@ def runDeep (bottom : List Instruction) (levels : Int) : String × List Firth.Wo
       .pushLiteral (.int 0), .drop] [] [], .ifThenElse]
   let main := word "main" [.pushLiteral (txt [97]), .prim (.io .writeOut),
     .pushLiteral (.int levels), .callWord "sink"]
-  let outcome := execute [main, sink] "main" [.world outside] 100000
+  let outcome := execute [] [main, sink] "main" [.world outside] 100000
   (summary outcome, stateAfter outcome)
 
 -- `[] dip` over the `World`. `main` costs 5/4 with its entry, each level
@@ -317,10 +318,10 @@ def down : WordEntry :=
 -- Each of 1000 rounds runs 6 + 3 instructions and one entry (10/9), the last
 -- runs 6 + 1 (7/7), and the frame stack never grows, so the depth bound of
 -- 256 is never reached.
-#guard summary (execute [down] "down" [.int 1000] 100000) == "halted [] 10007/9007"
+#guard summary (execute [] [down] "down" [.int 1000] 100000) == "halted [] 10007/9007"
 -- Fuel counts instructions only: 9007 are needed.
-#guard summary (execute [down] "down" [.int 1000] 9007) == "halted [] 10007/9007"
-#guard (summary (execute [down] "down" [.int 1000] 9006)).startsWith "fuel-exhausted"
+#guard summary (execute [] [down] "down" [.int 1000] 9007) == "halted [] 10007/9007"
+#guard (summary (execute [] [down] "down" [.int 1000] 9006)).startsWith "fuel-exhausted"
 
 /-- `deep ( n -- n )`: `dup 0 = [drop 0] [1 - deep 1 +] if`. The recursive
 call is not last, so every level keeps a frame. -/
@@ -335,10 +336,10 @@ def deep : WordEntry :=
 -- recurses costs 6 + 3 instructions and one entry (10/9) and, on return,
 -- `1 +` (2/2); the base level costs 6 + 2 (8/8). For n = 255 that is
 -- 255 * 12 + 8 = 3068 in total and 255 * 11 + 8 = 2813 kernel.
-#guard summary (execute [deep] "deep" [.int 255] 100000) == "halted [255] 3068/2813"
+#guard summary (execute [] [deep] "deep" [.int 255] 100000) == "halted [255] 3068/2813"
 -- For n = 256, levels 0 to 254 enter (2550/2295) and level 255 is charged its
 -- nine instructions but not the entry it is refused, with `0` on the stack.
-#guard summary (execute [deep] "deep" [.int 256] 100000) ==
+#guard summary (execute [] [deep] "deep" [.int 256] 100000) ==
   "resource-fault/call-depth-exceeded [0] 2559/2304"
 
 end Firth.Compiler.TargetSemanticsExamples

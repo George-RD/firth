@@ -77,11 +77,37 @@ In this step a data value holds no quotation and no linear value
   in the kernel, the compiler, the Lean target semantics and the VM; nested values
   in case files, `--stack` and `tools/loop/firth_run.py`; and the examples of
   a sequence of sequences and of a sequence of texts (`examples/kernel`).
-  Open: declared types as a parameter of `Γ` with the `node.*` families, their
-  host JSON form by field and case name, and the tree example. Source text has
-  no name yet for a sequence type other than `Seq Int` and `Seq Bool`, nor for
-  the primitives at other types, and a word's own type cannot name one: that is
-  the elaborator's part.
+- 22 December 2026: declared types (`dec.declared-data`). `Γ` is a function of
+  them, with the `node.*` families, and the theorems are proved at every set of
+  declarations. The compiler, the reference runner, the Lean target runner and
+  the VM take them in `types`, and a word's type names any data type as a key
+  does. `firth run` and `firth test` read and print a value by field and case
+  name, and refuse a malformed one. A tree, a record and a list are kernel
+  examples (`examples/kernel/trees.json`). A value of a recursive type may be
+  deep: the VM drops, compares, encodes and renders a list of a million nodes
+  without native recursion (`src/runtime/vm/src/tests_nodes.rs`), and the Lean
+  runners hold one of 995,658, about as many as a run within `MAX_FUEL` can
+  build (`tools/loop/test_target_semantics_agreement.py`).
+  Open:
+  - Source text has no name yet for a declared type, for a sequence type other
+    than `Seq Int` and `Seq Bool`, nor for the primitives at other types. That
+    is the elaborator's part (`todo.data-declarations-and-match`).
+  - `tools/loop/firth_run.py` passes the declarations on, but neither reads nor
+    prints a value of a declared type: it refuses one, and so any program that
+    has one on the stack at a traced step. The `firth` command does both.
+  - Checking the declarations takes time quadratic in their number
+    (`Decls.fault?` and `Decls.find` in `src/interpreter/Firth/Data.lean` search
+    a list), which thousands of types in one program would notice. Reading a
+    value from outside searches the cases of its type for each node
+    (`adapter_node` in `src/runtime/vm/src/adapter_request.rs`, `decodeDataAt`
+    in `src/agent/Firth/Agent/DataJson.lean`), so it takes time in proportion to
+    cases times nodes: 40,000 nodes of the last of 13,000 cases took the VM 5 s
+    and `firthTargetRun` 118 s in review.
+  - A contract over a word that names a declared type is refused by the proof
+    records, since a body digest does not cover the declarations
+    (`dec.declared-data`, Consequences). A word's digest has to cover them, and
+    the audit has to check that a proof is stated under the declarations its
+    export carries.
 
 ## Traceability
 

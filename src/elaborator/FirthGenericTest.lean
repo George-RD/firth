@@ -425,7 +425,7 @@ private def run? (source entry : String) (stack : List Value) : IO (List Value) 
       match entries.lookup entry with
       | none => fail s!"no word {entry}"
       | some word =>
-          match run standardGamma (entries.lookup ·) defaultCosts 10000
+          match run (standardGamma []) (entries.lookup ·) defaultCosts 10000
               { stack := stack.reverse, program := word.body } with
           | .terminal final _ _ => pure final.stack.reverse
           | result => fail s!"{entry} did not finish: {repr result}"

@@ -80,7 +80,7 @@ def renderResidualFrame (config : Config) : String :=
 def emit (name dictionary targetCost : String) (dictionaryValue : Dictionary) (config : Config) : IO Unit := do
   let initial := renderStack config.stack
   let code := renderProgram config.program
-  match run standardGamma dictionaryValue defaultCosts 64 config with
+  match run (standardGamma []) dictionaryValue defaultCosts 64 config with
   | .terminal final _ cost =>
       IO.println s!"{name}|{initial}|{dictionary}|{code}|terminal|{renderStack final.stack}|{cost}|-|{targetCost}"
   | .stuck stuck _ cost =>
@@ -97,7 +97,7 @@ def emitWorld (name targetCost : String) (world : Firth.World.State) (program : 
   let config : Config := { stack := [.world world], program }
   let json (state : Firth.World.State) :=
     (Firth.Agent.worldJson state).compress.replace "|" "\\u007c"
-  match run standardGamma emptyDictionary defaultCosts 64 config with
+  match run (standardGamma []) emptyDictionary defaultCosts 64 config with
   | .terminal final _ cost =>
       let [left] := observeWorld final.stack
         | throw <| IO.userError s!"{name}: the run left no world, or several"

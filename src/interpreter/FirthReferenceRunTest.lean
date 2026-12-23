@@ -25,8 +25,8 @@ private def expectRefused (name input needle : String) : IO Unit := do
       if error.contains needle then pure () else fail s!"{name}: refused for another reason: {error}"
 
 private def request (program stack : String) (fuel : Nat := 8) : String :=
-  "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"0.14\",\"program\":"
-    ++ program ++ "},\"initial_stack\":" ++ stack ++ ",\"dictionary\":{},\"gamma_version\":\"0.14\",\"fuel\":"
+  "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"0.15\",\"program\":"
+    ++ program ++ "},\"initial_stack\":" ++ stack ++ ",\"dictionary\":{},\"gamma_version\":\"0.15\",\"fuel\":"
     ++ toString fuel ++ "}"
 
 private def validRequest (program : String) (fuel : Nat := 8) : String :=
@@ -46,7 +46,7 @@ private def outputCost : IO Unit := do
   let writes (operation : Firth.Interpreter.IoOp)
       (start : Firth.Interpreter.Stack) : Option Firth.Interpreter.Stack :=
     (List.range 10000).foldl (fun stack _ => stack.bind fun s =>
-      (Firth.Interpreter.standardPrimitive (.io operation)).bind (·.delta (.literal (.text line) :: s))) (some start)
+      (Firth.Interpreter.standardPrimitive [] (.io operation)).bind (·.delta (.literal (.text line) :: s))) (some start)
   let before ← IO.monoMsNow
   let some [.world world] := writes .writeOut
       [.world { stdin := [], args := [], files := [], stdout := .ofBytes [], stderr := .ofBytes [] }]
@@ -92,6 +92,27 @@ def main : IO Unit := do
   for name in ["+", "addInt", "int.Add", "node.case[Missing]", "seq-int.at"] do
     expectError s!"primitive {name} rejected"
       (validRequest ("[{\"kind\":\"prim\",\"name\":\"" ++ name ++ "\"}]"))
+  -- Values of a declared type, with the member `types` that declares it.
+  let types := "[{\"name\":\"Shape\",\"cases\":[{\"name\":\"dot\",\"fields\":[]}," ++
+    "{\"name\":\"box\",\"fields\":[{\"name\":\"w\",\"type\":\"Int\"},{\"name\":\"in\",\"type\":\"@Shape\"}]}]}]"
+  let withTypes (input : String) := input.replace "\"dictionary\"" ("\"types\":" ++ types ++ ",\"dictionary\"")
+  let shape (value : String) := "[{\"kind\":\"literal\",\"literal\":{\"type\":\"node\",\"name\":\"Shape\",\"value\":" ++ value ++ "}}]"
+  let box := "{\"box\":{\"w\":3,\"in\":{\"dot\":{}}}}"
+  for (key, value, needle) in
+      [("node.get[Shape,1,0]", box, "\"stack\":[{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":3}}]"),
+       ("node.case[Shape]", box, "\"stack\":[{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":1}}]"),
+       ("node.get[Shape,1,1]", box, "\"value\":{\"dot\":{}}"),
+       ("node.get[Shape,1,0]", "{\"dot\":{}}", "\"trap\":\"primitive-fault\"")] do
+    expectContains s!"{key} of {value}"
+      (withTypes (request ("[{\"kind\":\"prim\",\"name\":\"" ++ key ++ "\"}]") (shape value))) needle
+  for (name, value, reason) in
+      [("an unknown case", "{\"disc\":{}}", "has no case disc"),
+       ("two cases", "{\"dot\":{},\"box\":{\"w\":3,\"in\":{\"dot\":{}}}}", "expected an object with one case"),
+       ("a missing field", "{\"box\":{\"w\":3}}", "missing field in"),
+       ("an extra field", "{\"dot\":{\"w\":3}}", "has no field w"),
+       ("a field of another type", "{\"box\":{\"w\":true,\"in\":{\"dot\":{}}}}", "expected an integer")] do
+    expectRefused s!"a value with {name}" (withTypes (request "[]" (shape value))) reason
+  expectRefused "a value of a type that is not declared" (request "[]" (shape box)) "unknown type Shape"
   expectContains "bottom-to-top initial stack"
     (request "[{\"kind\":\"drop\"}]"
       "[{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":1}},{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":2}}]")
@@ -160,11 +181,11 @@ def main : IO Unit := do
   expectContains "a finished program needs no fuel" (validRequest "[]" 0) "\"status\":\"success\""
   expectError "malformed JSON" "{"
   expectError "unchecked kernel"
-    "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"unchecked\",\"proof_state\":\"available\",\"gamma_version\":\"0.14\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"0.14\",\"fuel\":1}"
+    "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"unchecked\",\"proof_state\":\"available\",\"gamma_version\":\"0.15\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"0.15\",\"fuel\":1}"
   -- Gamma 0.9 ran on unbounded integers; a request for it is refused rather
   -- than run under the checked registry (`dec.int64-arithmetic`). So is one for
   -- any other registry than this one, older or newer.
-  for version in ["0.9", "0.10", "0.11", "0.12", "0.13", "0.15"] do
+  for version in ["0.9", "0.10", "0.11", "0.12", "0.13", "0.14", "0.16"] do
     expectRefused s!"unsupported Gamma {version}"
       ("{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"" ++
         version ++ "\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"" ++
@@ -235,7 +256,7 @@ def main : IO Unit := do
       (validRequest ("[{\"kind\":\"push\",\"value\":" ++ int value ++ "}]")) outside
     -- The decoder the compiler shares is not the runner's check: it must leave
     -- the literal for `firth.compile.unsupported-literal` to report.
-    match Lean.Json.parse ("[" ++ lit value ++ "," ++ quoted seq ++ "]") >>= decodeProgram with
+    match Lean.Json.parse ("[" ++ lit value ++ "," ++ quoted seq ++ "]") >>= decodeProgram [] with
     | .ok _ => pure ()
     | .error error => fail s!"decodeProgram refuses {value}: {error}"
   expectContains "an in-range dictionary body is accepted"

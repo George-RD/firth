@@ -108,7 +108,7 @@ private def cases : List Case := [
   { name := .io .writeFile, above := [text "z", text "a\x00b"], result := [bool false] }]
 
 private def registered (name : Prim) : Stack → Option Stack :=
-  match standardGamma.primitive name with
+  match (standardGamma []).primitive name with
   | some specification => specification.delta
   | none => fun _ => none
 
@@ -133,8 +133,8 @@ private def failing (delta : Prim → Stack → Option Stack) : List Prim :=
 #guard (registered (.io .readLine) [text "a", .world world]).isNone
 
 -- No primitive makes or discards a `World`, and each has a source name.
-#guard (standardGamma.primitive (.named "makeWorld")).isNone
-#guard (standardGamma.primitive (.named "consumeWorld")).isNone
+#guard ((standardGamma []).primitive (.named "makeWorld")).isNone
+#guard ((standardGamma []).primitive (.named "consumeWorld")).isNone
 #guard ioNames.all fun name => surfacePrimitives.any (·.2 == name)
 
 /-! ### Planted bugs -/

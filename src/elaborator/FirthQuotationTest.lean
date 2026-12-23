@@ -184,7 +184,7 @@ private def runWord (source : String) (stack : List Value) : IO (List Value × N
                        body := toProgram word.program } : WordEntry))
       match program.words.find? (·.name == "f") with
       | some word =>
-          match run standardGamma (entries.lookup ·) defaultCosts 10000
+          match run (standardGamma []) (entries.lookup ·) defaultCosts 10000
               { stack := stack.reverse, program := toProgram word.program } with
           | .terminal final steps cost => pure (final.stack.reverse, steps, cost)
           | result => fail s!"{source} did not finish: {repr result}"

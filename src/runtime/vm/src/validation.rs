@@ -20,6 +20,7 @@ fn validate_before_charge(
     captures: &[Value],
     consumed: &[bool],
     registry: &PrimitiveRegistry,
+    types: &Declarations,
     current_word: &str,
     pc: usize,
 ) -> Result<(), VmError> {
@@ -134,7 +135,7 @@ fn validate_before_charge(
                 return Err(VmError::InvalidPrimitiveTag);
             };
             let definition = registry
-                .find(key)
+                .find(key, types)
                 .ok_or_else(|| VmError::UnknownPrimitive(key.clone()))?;
             validate_primitive_inputs(machine, &definition)
         }
@@ -195,11 +196,12 @@ fn rebase_captures(code: &[Instruction], offset: usize) -> Result<Vec<Instructio
 
 fn run_primitive(
     key: &PrimKey,
+    types: &Declarations,
     registry: &PrimitiveRegistry,
     machine: &mut Machine,
 ) -> Result<(), VmError> {
     let definition = registry
-        .find(key)
+        .find(key, types)
         .ok_or_else(|| VmError::UnknownPrimitive(key.clone()))?;
     validate_primitive_inputs(machine, &definition)?;
     let handler = match definition.body {
@@ -217,7 +219,8 @@ fn run_primitive(
     let old_len = machine.stack.len();
     let old_stack = machine.stack.clone();
     let mut context = PrimitiveContext {
-        key,
+        definition: &definition,
+        types,
         stack: ContextStack::Conformance(&mut machine.stack),
     };
     let result = handler(&mut context).map_err(|error| match error {
@@ -302,7 +305,7 @@ fn validate_image(image: &Image) -> Result<(), VmError> {
     }
     for word in &image.words {
         if !is_canonical_identifier(word.name.as_bytes())
-            || !is_canonical_word_type(&word.erased_word_type)
+            || !is_canonical_word_type(&word.erased_word_type, &image.types)
         {
             return Err(if !is_canonical_identifier(word.name.as_bytes()) {
                 VmError::InvalidIdentifier
@@ -334,6 +337,7 @@ fn validate_image(image: &Image) -> Result<(), VmError> {
                 image.format_version,
                 image.image_version,
                 image.gamma_version,
+                &image.types,
                 &image.dictionary_digest,
             ))
     {
@@ -404,8 +408,8 @@ fn validate_value_structure(value: &Value, depth: usize) -> Result<(), VmError> 
             return Err(VmError::InvalidPrimitiveTag);
         }
         Value::PrimitiveValue { .. } => {}
-        // `measure_value` has checked the items of a sequence.
-        Value::Unit | Value::Text(_) | Value::Seq(_) => {}
+        // `measure_value` has checked what is inside a data value.
+        Value::Unit | Value::Text(_) | Value::Seq(_) | Value::Node(_) => {}
         Value::Int(_) | Value::Bool(_) | Value::Bytes(_) | Value::World => {}
     }
     Ok(())
@@ -467,5 +471,6 @@ fn is_literal(value: &Value) -> bool {
             | Value::Unit
             | Value::Text(_)
             | Value::Seq(_)
+            | Value::Node(_)
     )
 }

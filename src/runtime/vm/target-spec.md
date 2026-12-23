@@ -40,17 +40,29 @@ Value ::= Int(i64) | Bool(bool) | Bytes(bytes) | Quotation(Code[], Captures)
 forms of their own:
 
 ```text
-data ::= unit | text(bytes) | seq(T, item*)
+data ::= unit | text(bytes) | seq(T, item*) | node(N, c, item*)
 item ::= Int(i64) | Bool(bool) | data
-T    ::= Int | Bool | Unit | Text | Seq(T)
+T    ::= Int | Bool | Unit | Text | Seq(T) | @N
 ```
 
 Every item of a `seq(T, ...)` has the type `T`, and the value says what `T`
-is, so an empty sequence has one type too. Data values are `many`. Their types
+is, so an empty sequence has one type too. A `node` is a value of the declared
+type `N`: the index `c` of its case, from 0 in the order declared, and a value
+for each field of that case, of the field's type. An image states the types it
+declares (section 7). Data values are `many`. Their types
 nest at most 33 deep, one deeper than the type in a primitive's key: the VM
 refuses a deeper one with `NestingLimit`, and a sequence with an item of
 another type with `InvalidLiteralEncoding`. How an implementation holds them,
 packed or shared, is not observable.
+
+A declared type may name itself, so a value of a small type can nest to any
+depth. A value from outside, in an image or an initial stack, nests at most
+100,000 levels (`MAX_VALUE_NESTING`), where a sequence counts one and a node
+two, as in its JSON; past that an image is refused with `NestingLimit` and a
+request with the error `depth-limit`. The compiler and the Lean runners, which
+recurse over a value, keep the same bound. A value that a program makes has no such
+bound. Dropping, comparing, copying, encoding and writing out a value use no
+native recursion over it.
 
 `PrimitiveValue` is reserved for values declared by the shared primitive
 registry `Gamma`; it is not a licence for host-specific values. The initial
@@ -146,7 +158,7 @@ sequence.
 | `w` | `CALL_WORD name(w)` | Resolves and runs the current definition of `w`. |
 | `prim π` | `PRIM key(π)` | Applies deterministic `delta_pi` from `Gamma`, or calls the host once for an I/O primitive. |
 
-The default registry is target Gamma version 14 (adapter `gamma_version` "0.14").
+The default registry is target Gamma version 15 (adapter `gamma_version` "0.15").
 Version 1 (adapter "0.1") had integer addition as its only pure primitive, version 2
 ("0.2") added the other arithmetic and comparison primitives, version 3
 ("0.3") added sequences, version 4 made kernel integers signed, version 5
@@ -167,7 +179,10 @@ structured key in place of a flat name (`dec.primitive-keys`); no
 primitive's result changed. Version 14 has the sequence primitives and `eq` at
 every data type, `slice` and `concat` among them, and data values in place of
 the value tags 2, 3 and 4 (`dec.generic-sequences`). No earlier primitive's
-result changed.
+result changed. Version 15 adds declared types, which an image states in a
+section of its own, their values, and the `node` primitives, and spells the data
+types of a word type as a key does, `Seq(Int)` and `@Row`
+(`dec.declared-data`). No earlier primitive's result changed.
 
 The operand of `PRIM` is a string: the one spelling of a primitive key.
 
@@ -192,9 +207,10 @@ There are no spaces, and parentheses nest at most 32 deep. The name in `N` is
 none of `Int`, `Bool`, `Unit`, `Text`, `Seq` and `World`. Any other operand
 is a `malformed-instruction`, refused when the image is decoded and, in an
 adapter request, as an `invalid-request`. A key the registry does not have is
-well formed and an `unknown-primitive`: those are the `node` keys and every
-key with a declared type `@N`, which the grammar has for
-`todo.first-class-data`.
+well formed and an `unknown-primitive`: those are the keys that name a type the
+image does not declare, or a case or field its declaration does not have. A
+literal or a word type that names an undeclared type is refused when the image
+is decoded.
 
 Changing the registry bumps both versions, so an image or request tagged with an older
 registry is refused rather than run under a different one. The pure
@@ -223,8 +239,8 @@ target `i64` values:
 | `prim text.to-bytes` | `PRIM text.to-bytes` | `Text -- Seq Int`; the bytes, each from 0 to 255. |
 | `prim text.from-bytes` | `PRIM text.from-bytes` | `Seq Int -- Text`; the text with these bytes. An element outside 0 to 255 is a `primitive-fault`. |
 
-The families have a primitive at each data type `T` that has no declared type
-(`@N`) in it. None of them faults except where the table says so:
+The families have a primitive at each data type `T` whose declared types the
+image declares. None of them faults except where the table says so:
 
 | Target | Effect |
 | --- | --- |
@@ -237,11 +253,20 @@ The families have a primitive at each data type `T` that has no declared type
 | `PRIM seq.slice[T]` | `Seq T Int Int -- Seq T`; for `xs s e`, elements `s` up to but not including `e`. Unless `0 <= s <= e <= length`, a `primitive-fault`. |
 | `PRIM seq.concat[T]` | `Seq T Seq T -- Seq T`; the lower operand's elements, then the upper's. |
 
+For a declared type `N`, with `F₀ … Fₙ` the types of the fields of its case `c`:
+
+| Target | Effect |
+| --- | --- |
+| `PRIM node.make[N,c]` | `F₀ … Fₙ -- @N`; the value of case `c` with these fields. |
+| `PRIM node.case[N]` | `@N -- Int`; the index of the value's case. |
+| `PRIM node.get[N,c,i]` | `@N -- Fᵢ`; field `i`. A value of another case than `c` is a `primitive-fault`. |
+| `PRIM node.put[N,c,i]` | `@N Fᵢ -- @N`; the value with field `i` replaced. A value of another case than `c` is a `primitive-fault`. |
+
 Source has names for these: `prim =` is `eq[Int]`, `prim text.eq` is
 `eq[Text]`, and `prim seq-int.empty`, `len`, `at`, `push` and `set` are
 `seq.*[Int]`, and `prim seq-bool.*` the same at `Bool`. The others have no
-source name yet, nor has a sequence type other than `Seq Int` and `Seq Bool`
-(`todo.first-class-data`): only a kernel program can use them.
+source name yet, nor has a declared type or a sequence type other than `Seq Int`
+and `Seq Bool` (`todo.first-class-data`): only a kernel program can use them.
 
 Each I/O primitive takes the `World` from below its arguments and gives it back below its
 results, calls the host once and costs 1:
@@ -259,17 +284,17 @@ results, calls the host once and costs 1:
 
 Texts are bytes throughout: nothing is decoded, and `\r` is an ordinary byte.
 
-In a word's type the target spells the source types `Seq Int` and `Seq Bool`
-as `SeqInt` and `SeqBool`, so the compiler refuses a source type with either of
-those names. A text is any byte string, whether or not it is UTF-8. Every
+In a word's type a data type has the spelling it has in a key: `Seq(Int)` for
+the source's `Seq Int`, and `@Row` for a declared type. A text is any byte string, whether or not it is UTF-8. Every
 primitive of a sequence, of a text or of equality costs 1, at every type: the
 cost counts steps, not bytes, so a long `text.concat` costs the same as a short
 one, and so does `eq` on two values whatever their size
 (`todo.bulk-primitive-cost`). `PUSH_LITERAL` accepts any data value, so
 `{ 1 2 3 }` and `"abc"` each compile to one instruction. In the
 conformance grammar a text renders as `text:` and its bytes in hexadecimal,
-and a sequence or a unit as `data:` and the hexadecimal of its type and value
-in the encoding of §7. The kernel treats an out-of-range `at` as a primitive with
+and a sequence, a unit or a node as `data:` and the hexadecimal of its type and
+value in the encoding of §7, or as `data:too-large` past 64 MiB, which agrees
+with nothing. The kernel treats an out-of-range `at` as a primitive with
 no successor (its `faults` flag), so the progress theorem allows a stuck
 configuration only at such a primitive, and the VM traps there instead of
 returning a default.
@@ -549,20 +574,47 @@ repeats a type:
 
 ```text
 T ::= 0 (Int) | 1 (Bool) | 2 (Unit) | 3 (Text) | 4 T (Seq of T)
+    | 5 N (declared; N is a length-prefixed name)
 
 value at Int   a signed integer
 value at Bool  byte 0 or 1
 value at Unit  byte 0
 value at Text  a length-prefixed byte string
 value at Seq T a count, then each item at T
+value at N     the index of the case, then each field at its declared type
 ```
 
-Type byte 5 is kept for a declared type. A data value whose type is `Int` or
+A data value whose type is `Int` or
 `Bool` is refused, since tags 0 and 1 are their one encoding. Trace records are vectors of
 `(cost, image_version, word_name, code_digest, instruction_pointer,
 canonical_stack, canonical_frames, outcome)` records. This fixes
 cross-implementation identity while leaving Rust's in-memory layout
 unconstrained.
+
+An image is `format_version`, `image_version`, `gamma_version`, the types
+section, the word vector and the two image digests. The types section is always
+there, with a count of 0 when the program declares nothing:
+
+```text
+types ::= count { type }
+type  ::= name count { case }
+case  ::= name count { field }
+field ::= name T
+```
+
+A name is length-prefixed, and a type's is `N` of the key grammar in section 3,
+without the `@`. The types are sorted by the bytes of their names, so an image
+has one encoding; the order of the cases and fields is the source's, since keys
+name both by index. The decoder refuses a section that breaks a rule of
+`dec.declared-data` 1.6 (`DeclarationFault`): types not in order or twice, a
+name that no declared type can have, a type with no case, two cases or two
+fields of one name, a name of either with a character it may not have, a
+name of any of the three longer than 65,536 bytes (`MAX_NAME_BYTES`), a
+field whose type nests more than 32 deep, the parentheses in a
+declared name counted, or is not declared. Every count is
+checked against the bytes that are left before memory is reserved for it. A
+patch carries no types: its words are checked against those of the running
+image.
 
 For the bootstrap decoder, `body_digest` is SHA-256 of the canonical encoded
 `Code[]` vector, including instruction operands, nested quotation code,
@@ -577,7 +629,7 @@ slots. This is an explicit scope boundary, not a stand-in digest.
 `dictionary_digest` is SHA-256 of the canonical word vector, including each
 word's name, erased type, canonical code, three word digests, and generation.
 `image_digest` is SHA-256 of the canonical tuple
-`(format_version,image_version,gamma_version,dictionary_digest)`. Both image
+`(format_version,image_version,gamma_version,types,dictionary_digest)`. Both image
 digests follow the word vector in the wire format and are checked before an
 image is accepted or executed.
 
@@ -592,11 +644,14 @@ it contains no whitespace:
 WordType ::= "(" [ "forall" RowName { "," RowName } ";" ] Stack "--" Stack ")"
 Stack    ::= [ Item { "," Item } ]
 Item     ::= RowName | Name ":" ValueType
-ValueType ::= Name [ "^many" | "^linear" ]
+ValueType ::= ( Name | T ) [ "^many" | "^linear" ]
             | "[" Stack "--" Stack "]" [ "^many" | "^linear" ]
 ```
 
-An unannotated stack item is a row variable, and every row variable must occur
+`T` is the grammar of a type in a key (section 3), and a declared type it names
+must be in the image. An unannotated stack item is a row variable, so a declared
+type before `--` needs its usage (`v0:@R^many`), as `--` could go on its name.
+Every row variable must occur
 in the preceding `forall` binder. `Name` is a non-empty ASCII identifier;
 `RowName` is exactly one Unicode scalar (the canonical example is `ρ`), while
 `Name` is an ASCII identifier. Commas are required between adjacent stack items. Empty
@@ -659,9 +714,16 @@ depth inside a 2 MiB thread. The `firth.vm-run.v2` adapter and the `run`
 command refuse a fuel budget above `MAX_FUEL` (1,000,000; the default budget
 is 100,000). The trace is bounded separately from fuel: an execution records
 only its first `MAX_TRACE_EVENTS` (4096) events, each of at most 256 frames,
-and later steps are executed and charged without an event. The reference
-runner keeps the same prefix, and the gate compares the two prefixes and
-labels the result `agreed-prefix`. Both readers stop
+and later steps are executed and charged without an event. It also records no
+more once the texts, packed sequences, names, quotations and captures of frames
+copied into the events it has are written with more than 64 MiB
+(`TraceEvent::copied_bytes`), and `vm-run` refuses that run with
+`output-too-large`. Not counted there are the slots of the stack (at most 4096
+at the start and two more for each step before the event) and the frames, whose
+number the bounds above limit. A trace of many small stack slots can therefore
+take several GB before `vm-run` refuses it (`todo.bulk-primitive-cost`). The
+reference runner keeps the same prefix, and the gate compares the two prefixes
+and labels the result `agreed-prefix`. Both readers stop
 one byte past `MAX_INPUT_BYTES` (1 MiB) and classify the buffer as
 `InputTooLarge` at zero cost. Per-step rollback restores the stack and
 truncates the append-only trace, cost and frame vectors rather than copying
@@ -671,11 +733,16 @@ A quotation whose capture bitmap has a consumed bit set is refused with
 `InvalidCaptureBitmap` by the wire decoder, by direct validation and by the
 adapter: only an executing frame consumes a slot and no consumed slot is ever
 pushed back as a value. The adapter checks the same envelope on the
-`push-quote` operand path as on the value path. The JSON transport bounds
-nesting at `4 * MAX_NESTING + 11` levels, which admits every structure the
-decoder admits (32 admitted). Past that depth the transport and the decoder
-overlap, so a deeper quotation is refused by whichever sees it first and only
-the stable code differs; it decodes escaped surrogate pairs and refuses lone
+`push-quote` operand path as on the value path. The JSON reader
+uses no native recursion, so only the size of a document bounds its nesting. A
+quotation past 32 levels is refused with `nesting-limit` by the decoder's check
+or, from 34 levels, with `depth-limit` as it is read. The types in a request
+are sorted by name, as in an image. A response is at most 64 MiB
+(`MAX_RESPONSE_BYTES`), its names, trace and values together; one that would be
+larger is the error `output-too-large`, which is found before the response is
+built, since a small value can share its parts so often that writing it out
+would exhaust any memory. The Lean runners refuse the same with the same code.
+The reader decodes escaped surrogate pairs and refuses lone
 or inverted halves; duplicate members are detected in logarithmic time.
 
 Every observation surface carries the same admission label, stated in the
@@ -905,11 +972,12 @@ budget is 64 MiB of slots at its final size; a run measured to the
 `stack-limit` stop at 4,194,304 values peaked at about 68 MB resident, and at
 about 360 MB when the report writes the final stack out.
 
-The values of a report share nothing, so writing out a stack of many copies of
-one value can need far more memory than the run did, and so can one sequence
-that holds the same item many times: 32 steps of `dup` and `push` at growing
-types make a small value with 2^32 items written out. `eq` of two such values
-that are not one shared value takes time in proportion to that size. `firth-vm exec` reads the
+A report keeps nodes, and sequences of items other than integers and booleans,
+shared as the run did. It writes out each copy of a text and of a sequence of
+integers or booleans, so a stack of many copies of one can need far more memory
+in the report than in the run. A `vm-run` response is at most 64 MiB
+(`output-too-large`). `eq` compares a pair of shared parts once, however often
+two values hold it. `firth-vm exec` reads the
 stack only of a run that completes, and asks for no other
 (`execute_production_program`).
 

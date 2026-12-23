@@ -155,13 +155,13 @@ theorem spec_progress (gamma : Gamma) (dictionary : Dictionary) (costs : CostTab
 
 /-- Type safety for the shipped primitive table, for the specification's
 well-typed configurations: no premise about primitives remains. -/
-theorem standardGamma_specTypeSafety (dictionary : Dictionary) (costs : CostTable)
-    (dictionaryWellTyped : DictionaryWellTyped standardGamma dictionary) {config : Config}
-    (configTyping : SpecTypedConfig standardGamma dictionary config)
+theorem standardGamma_specTypeSafety {decls : Decls} (dictionary : Dictionary) (costs : CostTable)
+    (dictionaryWellTyped : DictionaryWellTyped (standardGamma decls) dictionary) {config : Config}
+    (configTyping : SpecTypedConfig (standardGamma decls) dictionary config)
     (nonterminal : config.program ≠ .empty) :
-    (∃ next, HasSuccessor standardGamma dictionary costs config next ∧
-      SpecTypedConfig standardGamma dictionary next) ∨
-      PrimitiveFault standardGamma dictionary costs config := by
+    (∃ next, HasSuccessor (standardGamma decls) dictionary costs config next ∧
+      SpecTypedConfig (standardGamma decls) dictionary next) ∨
+      PrimitiveFault (standardGamma decls) dictionary costs config := by
   rcases standardGamma_typeSafety dictionary costs dictionaryWellTyped
       (specTypedConfig_iff.mp configTyping) nonterminal with
     ⟨next, successor, nextTyping⟩ | fault

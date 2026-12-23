@@ -140,6 +140,8 @@ and the mangled name of every word the request defines. -/
 structure Context where
   word : String
   words : List (String × String)
+  /-- The types the program declares. -/
+  decls : Decls := []
   deriving Repr
 
 /- `resolveWord`, `lowerLiteral` and the lowering functions below are public
@@ -160,7 +162,7 @@ def lowerLiteral (context : Context) : Literal → Except CompileError Target.Va
       -- Any other data value is one target value, whole (§2).
       if maxTypeNesting + 1 < literal.dataType.nesting then
         .error (.typeTooDeep context.word literal.dataType.render)
-      else if !literal.wellTyped then .error (.unsupportedLiteral context.word
+      else if !literal.wellTyped context.decls then .error (.unsupportedLiteral context.word
         s!"a sequence holds a value that is not of its element type: {literal.dataType.render}")
       else if literal.inRange then .ok (.data literal)
       else .error (.unsupportedLiteral context.word
@@ -172,7 +174,7 @@ may: the VM would not read it back. -/
 def lowerPrimitive (context : Context) (key : PrimKey) :
     Except CompileError (List Target.Instruction) :=
   if maxTypeNesting < key.nesting then .error (.typeTooDeep context.word key.render)
-  else if (standardGamma.primitive key).isSome then .ok [.prim key]
+  else if ((standardGamma context.decls).primitive key).isSome then .ok [.prim key]
   else .error (.unknownPrimitive context.word key.surfaceName)
 
 mutual
@@ -249,7 +251,12 @@ private def checkingUsage : WordType.Usage → Firth.Elaborator.StackEffect.AUsa
 
 mutual
   private partial def checkingType : WordType.ValueType → Firth.Elaborator.StackEffect.AType
-    | .base name usage => .ofLegacy name (checkingUsage usage)
+    | .base "World" usage => Firth.Agent.Elaborate.surfaceBase (checkingUsage usage) .world
+    | .base name usage =>
+        match DataType.parse name with
+        | some type => Firth.Agent.Elaborate.surfaceBase (checkingUsage usage) (.data type)
+        -- `WordType.render` has refused such a name before.
+        | none => .con name [] (checkingUsage usage)
     | .quotation input output usage =>
         .quotation (checkingStack input) (checkingStack output) (checkingUsage usage)
 
@@ -277,9 +284,9 @@ private def locatedProgram : Firth.Interpreter.Program → Firth.Elaborator.Kern
 /-- Rechecks every body against the complete dictionary, never just the entry.
 All types have been rendered first, which refuses duplicate/unbound rows and
 unrepresentable quotation nesting before conversion to the real checker. -/
-private def recheckWords (words : List CheckedWord) : Except CompileError Unit := do
+private def recheckWords (decls : Decls) (words : List CheckedWord) : Except CompileError Unit := do
   let env : Firth.Elaborator.StackEffect.Env :=
-    { Firth.Agent.Elaborate.kernelTyping with
+    { Firth.Agent.Elaborate.kernelTyping decls with
       word := fun name => (words.find? (·.name == name)).map (fun word => checkingScheme word.scheme) }
   for word in words do
     match Firth.Elaborator.StackEffect.check env (checkingScheme word.scheme)
@@ -293,22 +300,22 @@ are `names` in declaration order.
 
 This does not recheck typing. It exists so a kernel program exported to Lean
 (`src/exports/`) can be rebound to the digest in the image the VM runs. -/
-def bodyDigest (names : List String) (word : String) (program : Firth.Interpreter.Program) :
-    Except CompileError ByteArray := do
-  let code ← lowerProgram { word, words := ← nameMapOf names } program
+def bodyDigest (names : List String) (word : String) (program : Firth.Interpreter.Program)
+    (decls : Decls := []) : Except CompileError ByteArray := do
+  let code ← lowerProgram { word, words := ← nameMapOf names, decls } program
   pure (Target.bodyDigest code)
 
 /-- One word lowered and its type rendered, refusing what the VM would not
 load. `compileWords` prepares every word before rechecking any. -/
-def prepareWord (mapping : List (String × String)) (word : CheckedWord) :
+def prepareWord (decls : Decls) (mapping : List (String × String)) (word : CheckedWord) :
     Except CompileError (CheckedWord × String × List Target.Instruction) := do
-  let code ← lowerProgram { word := word.name, words := mapping } word.program
+  let code ← lowerProgram { word := word.name, words := mapping, decls } word.program
   if !Target.wellFormedCode code then
     throw (.unsupportedValue word.name "quotation capture and consumed lists differ in length")
   if let some detail := Target.boundViolation code then
     throw (.targetBoundExceeded word.name detail)
   let erased ←
-    match WordType.render word.scheme with
+    match WordType.render word.scheme decls with
     | .error detail => throw (.invalidWordType word.name detail)
     | .ok rendered => pure rendered
   pure (word, erased, code)
@@ -341,10 +348,10 @@ and the second does not establish a refinement. The adapter reports that
 limitation separately; target-image/patch authentication remains a different
 boundary. `compileWords_correct` (`LoweringSimulation.lean`) is the
 correctness theorem about what this function emits. -/
-def compileWords (words : List CheckedWord) : Except CompileError (List Target.WordEntry) := do
+def compileWords (words : List CheckedWord) (decls : Decls := []) : Except CompileError (List Target.WordEntry) := do
   let mapping ← nameMap words
-  let prepared ← words.mapM (prepareWord mapping)
-  recheckWords words
+  let prepared ← words.mapM (prepareWord decls mapping)
+  recheckWords decls words
   prepared.mapM (wordEntry mapping)
 
 end Firth.Compiler.Lowering

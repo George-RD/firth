@@ -79,16 +79,16 @@ fn every_shape_of_key_reads_back_from_its_spelling() {
         ("eq[Unit]", PrimKey::Eq(DataType::Unit)),
         (
             "eq[@inv.Request]",
-            PrimKey::Eq(DataType::Named(String::from("inv.Request"))),
+            PrimKey::Eq(DataType::Named(Arc::from("inv.Request"))),
         ),
         // A name that begins with a reserved one is another name.
         (
             "eq[@Integer]",
-            PrimKey::Eq(DataType::Named(String::from("Integer"))),
+            PrimKey::Eq(DataType::Named(Arc::from("Integer"))),
         ),
         (
             "eq[@inv.Int]",
-            PrimKey::Eq(DataType::Named(String::from("inv.Int"))),
+            PrimKey::Eq(DataType::Named(Arc::from("inv.Int"))),
         ),
         ("seq.at[Int]", PrimKey::Seq(SeqOp::At, DataType::Int)),
         (
@@ -99,7 +99,7 @@ fn every_shape_of_key_reads_back_from_its_spelling() {
             "seq.len[Seq(@Pair(@Item,Bool))]",
             PrimKey::Seq(
                 SeqOp::Len,
-                seq(DataType::Named(String::from("Pair(@Item,Bool)"))),
+                seq(DataType::Named(Arc::from("Pair(@Item,Bool)"))),
             ),
         ),
         ("text.from-bytes", PrimKey::Text(TextOp::FromBytes)),
@@ -155,6 +155,7 @@ fn an_image_with_another_spelling_is_refused() {
         put_unsigned(&mut bytes, u64::from(FORMAT_VERSION));
         put_unsigned(&mut bytes, 1);
         put_unsigned(&mut bytes, GAMMA_VERSION);
+        put_unsigned(&mut bytes, 0);
         let mut words = Vec::new();
         put_unsigned(&mut words, 1);
         put_string(&mut words, "main");
@@ -171,6 +172,7 @@ fn an_image_with_another_spelling_is_refused() {
             FORMAT_VERSION,
             1,
             GAMMA_VERSION,
+            &NO_TYPES,
             &dictionary,
         )));
         decode(&bytes)
@@ -210,7 +212,7 @@ fn an_image_built_with_a_key_that_has_no_spelling_is_refused() {
     };
     let nested =
         |depth| (0..depth).fold(DataType::Int, |element, _| DataType::Seq(Arc::new(element)));
-    let named = |name: &str| DataType::Named(String::from(name));
+    let named = |name: &str| DataType::Named(Arc::from(name));
     for key in [
         PrimKey::Seq(SeqOp::At, DataType::Int),
         PrimKey::Eq(nested(32)),

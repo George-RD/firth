@@ -92,7 +92,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "0c5c0e3826ac57365250faca1eec9e5bfdb0a839f2ce62864a01eb1e8a7846ed"
 
 /-- The erased word type the image records for `quantities-in-range-from`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:Bool^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many--ρ,v0:Bool^many)"
 
 end «quantities-in-range-from»
 
@@ -149,7 +149,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "a34b52dabda875eedfce2f92d44eeb2d5e41c207305464c0f55c0e9fa6148e2c"
 
 /-- The erased word type the image records for `in-range`. -/
-def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:SeqInt^many--ρ,v0:Bool^many)"
+def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Seq(Int)^many--ρ,v0:Bool^many)"
 
 end «in-range»
 
@@ -201,7 +201,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "62b8a58f43669f01f63d1b41ed20f1c43f678dd2e1c45df3c85a22b86ca020d5"
 
 /-- The erased word type the image records for `part-distance`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqInt^many,v1:Int^many,v2:Int^many,v3:Int^many--ρ,v0:Int^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many,v2:Int^many,v3:Int^many--ρ,v0:Int^many)"
 
 end «part-distance»
 
@@ -257,7 +257,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "2a21638c1f3d65cd3fa4d0ce8a5c547d0b3a9e38195a2f23548392771fa22dd6"
 
 /-- The erased word type the image records for `same-id`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqInt^many,v1:Int^many,v2:Int^many--ρ,v0:Bool^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many,v2:Int^many--ρ,v0:Bool^many)"
 
 end «same-id»
 
@@ -347,7 +347,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "94fc109182d8a307ab9e40961666d4b4091d2869a2e15104141a745952a7dc7d"
 
 /-- The erased word type the image records for `repeat-from`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqInt^many,v1:Int^many,v2:Int^many--ρ,v0:Bool^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many,v2:Int^many--ρ,v0:Bool^many)"
 
 end «repeat-from»
 
@@ -365,7 +365,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "ef7b0fab3ac8bb31861ad1158a4c015f6eb4de93e10cf12da5ed1d6803f0d1e9"
 
 /-- The erased word type the image records for `has-repeat`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqInt^many--ρ,v0:Bool^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many--ρ,v0:Bool^many)"
 
 end «has-repeat»
 
@@ -517,7 +517,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "22ec33e053c45145986f7133e072bd718233f6e263e5944ff8917b1f5673049e"
 
 /-- The erased word type the image records for `allocate-from`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqInt^many,v1:Bool^many,v2:Int^many,v3:Int^many,v4:SeqInt^many,v5:SeqInt^many--ρ,v0:Int^many,v1:SeqInt^many,v2:SeqInt^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Bool^many,v2:Int^many,v3:Int^many,v4:Seq(Int)^many,v5:Seq(Int)^many--ρ,v0:Int^many,v1:Seq(Int)^many,v2:Seq(Int)^many)"
 
 end «allocate-from»
 
@@ -584,7 +584,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "ea9e055dafad8d892df203a8833cdcc4d9e6aa323851daa26d531681a1e0a9d7"
 
 /-- The erased word type the image records for `allocate-batch`. -/
-def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Bool^many,v2:SeqInt^many,v3:SeqInt^many--ρ,v0:Int^many,v1:Int^many,v2:SeqInt^many,v3:SeqInt^many)"
+def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Bool^many,v2:Seq(Int)^many,v3:Seq(Int)^many--ρ,v0:Int^many,v1:Int^many,v2:Seq(Int)^many,v3:Seq(Int)^many)"
 
 end «allocate-batch»
 
@@ -607,7 +607,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "80b233fd40c84c2d4d1a5f05c70f9e0b2592a38f217e0748770f34bcf5a391d9"
 
 /-- The erased word type the image records for `reserve`. -/
-def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:SeqInt^many,v2:SeqInt^many--ρ,v0:Int^many,v1:Int^many,v2:SeqInt^many,v3:SeqInt^many)"
+def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Seq(Int)^many,v2:Seq(Int)^many--ρ,v0:Int^many,v1:Int^many,v2:Seq(Int)^many,v3:Seq(Int)^many)"
 
 end «reserve»
 

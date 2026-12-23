@@ -144,6 +144,10 @@ termination_by 2 * sizeOf code
 def valueViolation (value : Value) (depth : Nat) : Option String :=
   match value with
   | .quotation body captures _ => quotationViolation body captures (depth + 1)
+  | .data literal =>
+      if literal.nesting > Firth.Interpreter.maxValueNesting then
+        some s!"a literal nests {literal.nesting} levels deep, past the target bound of {Firth.Interpreter.maxValueNesting}"
+      else none
   | _ => none
 termination_by 2 * sizeOf value
 
@@ -227,13 +231,16 @@ def putType (out : ByteArray) : Firth.Interpreter.DataType → ByteArray
 mutual
   /-- A data value whose type the reader knows. A sequence is its length and
   its items, each written the same way at the element type, so an encoding
-  cannot say that an item has another type. -/
+  cannot say that an item has another type. A value of a declared type is the
+  index of its case and the case's fields: the reader has the declarations,
+  and so their number and their types. -/
   def putData (out : ByteArray) : Firth.Interpreter.Literal → ByteArray
     | .int value => out ++ putUnsigned (zigzag value)
     | .bool value => out.push (if value then 1 else 0)
     | .unit => out.push 0
     | .text bytes => out ++ putBytes ⟨bytes.toArray⟩
     | .seq _ items => putItems (out ++ putUnsigned items.length) items
+    | .node _ case fields => putItems (out ++ putUnsigned case) fields
 
   def putItems (out : ByteArray) : List Firth.Interpreter.Literal → ByteArray
     | [] => out
@@ -335,17 +342,31 @@ def canonicalDictionary (words : List WordEntry) : ByteArray := Id.run do
 of the target primitive registry (`GAMMA_VERSION` in the VM). -/
 def formatVersion : Nat := 1
 def imageVersion : Nat := 1
-def registryVersion : Nat := 14
+def registryVersion : Nat := 15
+
+/-- The declarations of an image (§7), sorted by name: how many, then each type's
+name and cases, each case's name and fields, and each field's name and type.
+Every count comes before what it counts. -/
+def canonicalTypes (decls : Firth.Interpreter.Decls) : ByteArray := Id.run do
+  let mut out := putUnsigned decls.length
+  for decl in decls.sorted do
+    out := out ++ putString decl.name ++ putUnsigned decl.cases.length
+    for case in decl.cases do
+      out := out ++ putString case.name ++ putUnsigned case.fields.length
+      for (name, type) in case.fields do
+        out := putType (out ++ putString name) type
+  return out
 
 /-- An image file, as `encode_image` in the VM writes it (§7): the versions,
-the words sorted by name with their count, and the digests of the dictionary
-and of the image. The VM's decoder checks every part of it. -/
-def encodeImage (words : List WordEntry) : ByteArray :=
-  let versions := putUnsigned formatVersion ++ putUnsigned imageVersion ++ putUnsigned registryVersion
+the declared types, the words sorted by name with their count, and the digests of the dictionary
+and of the image, which covers the types too. The VM's decoder checks every part of it. -/
+def encodeImage (words : List WordEntry) (decls : Firth.Interpreter.Decls := []) : ByteArray :=
+  let head := putUnsigned formatVersion ++ putUnsigned imageVersion ++ putUnsigned registryVersion ++
+    canonicalTypes decls
   -- Target names are ASCII (`Lowering.mangle`), so this is the order of their bytes.
   let dictionary := canonicalDictionary (words.mergeSort fun left right => left.name ≤ right.name)
   let dictionaryDigest := Digest.sha256 dictionary
-  versions ++ dictionary ++ dictionaryDigest ++ Digest.sha256 (versions ++ dictionaryDigest)
+  head ++ dictionary ++ dictionaryDigest ++ Digest.sha256 (head ++ dictionaryDigest)
 
 /-- The largest image the VM loads, in bytes (`MAX_BYTES`). -/
 def maxImageBytes : Nat := 1024 * 1024
@@ -354,11 +375,11 @@ def maxImageBytes : Nat := 1024 * 1024
 `maxInstructions` words, and at most `maxImageBytes` bytes. The bounds of each
 word's own code are `boundViolation`'s. A program that uses its generic words
 at many types can pass either. -/
-def imageViolation (words : List WordEntry) : Option String :=
+def imageViolation (words : List WordEntry) (decls : Firth.Interpreter.Decls := []) : Option String :=
   if words.length > maxInstructions then
     some s!"the program has {words.length} words once compiled, and an image holds at most {maxInstructions}"
   else
-    let size := (encodeImage words).size
+    let size := (encodeImage words decls).size
     if size > maxImageBytes then
       some s!"the program's image is {size} bytes, and the VM loads at most {maxImageBytes}"
     else none

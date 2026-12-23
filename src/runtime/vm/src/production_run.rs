@@ -727,7 +727,8 @@ impl ProdMachine<'_, '_> {
             && shared)
             .then(|| self.stack[base].clone());
         let mut context = PrimitiveContext {
-            key: &definition.key,
+            definition,
+            types: &self.program.types,
             stack: ContextStack::Production {
                 stack: &mut self.stack,
                 floor: base,
@@ -786,6 +787,7 @@ impl ProdMachine<'_, '_> {
             match (left, right) {
                 (ProdSlot::Text(left), ProdSlot::Text(right)) => Rc::ptr_eq(left, right),
                 (ProdSlot::Seq(left), ProdSlot::Seq(right)) => Rc::ptr_eq(left, right),
+                (ProdSlot::Node(left), ProdSlot::Node(right)) => Rc::ptr_eq(left, right),
                 _ => false,
             }
         }
@@ -800,6 +802,11 @@ impl ProdMachine<'_, '_> {
                         for item in items {
                             replace(item, old, new);
                         }
+                    }
+                }
+                ProdSlot::Node(node) => {
+                    for field in &mut Rc::make_mut(node).fields {
+                        replace(field, old, new);
                     }
                 }
                 ProdSlot::Dyn(quote) => {
@@ -902,6 +909,17 @@ impl ProdMachine<'_, '_> {
                     _ => false,
                 };
                 if !inside {
+                    self.charge(prim.definition.cost, true);
+                    self.cost.primitives += 1;
+                    #[cfg(test)]
+                    if self.mutant == Some(ProductionMutant::DroppedFaultLocation) {
+                        return Err(Halt::Trap(VmError::PrimitiveFault, None));
+                    }
+                    return Err(self.trap(VmError::PrimitiveFault));
+                }
+            }
+            PrimGuard::Case { case, .. } => {
+                if !matches!(&self.stack[base], ProdSlot::Node(node) if node.case == case) {
                     self.charge(prim.definition.cost, true);
                     self.cost.primitives += 1;
                     #[cfg(test)]

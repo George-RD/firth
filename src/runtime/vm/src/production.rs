@@ -234,6 +234,9 @@ enum ProdSlot {
     Text(Rc<Vec<u8>>),
     /// A sequence, whose items are slots that share in the same way.
     Seq(Rc<ProdSeq>),
+    /// A value of a declared type, whose fields are slots that share in the
+    /// same way.
+    Node(Rc<ProdNode>),
     /// An opaque registry value (`Value::PrimitiveValue`): its tag and bytes.
     Prim(Rc<(u64, Vec<u8>)>),
     /// A quotation literal without captures, by its index in `quotes`.
@@ -351,6 +354,9 @@ struct ProdCode {
     unknown: Vec<PrimKey>,
     /// The primitives the code uses, each once.
     prims: Vec<Rc<ProdPrim>>,
+    /// Where each is in `prims`, by its spelling. An image has room for tens
+    /// of thousands of keys. It is copied only for one that is new to a run.
+    prim_index: Rc<alloc::collections::BTreeMap<String, u32>>,
     /// `ProductionMutant::ShallowLiteral`.
     #[cfg(test)]
     shallow: bool,
@@ -396,6 +402,9 @@ enum PrimGuard {
     /// length` (the second and third inputs against the first), which is
     /// checked before the call.
     Range,
+    /// The default `node.get` or `node.put`: fails only on a node of another
+    /// case, which is checked before the call.
+    Case { case: u32, writes: bool },
     /// The default `text.concat` or `seq.concat`: fails only if the lower
     /// operand cannot grow by the length of the upper one, which is reserved before the call.
     Append,
@@ -407,7 +416,7 @@ impl PrimGuard {
     fn writes(self) -> bool {
         match self {
             Self::KeepInputs | Self::Infallible => false,
-            Self::Index { writes } => writes,
+            Self::Index { writes } | Self::Case { writes, .. } => writes,
             Self::Reserve | Self::Range | Self::Append => true,
         }
     }
@@ -435,6 +444,10 @@ pub struct ProductionProgram {
     words: Vec<ProdWord>,
     /// What a `PRIM` is looked up in when it is compiled.
     registry: PrimitiveRegistry,
+    /// The default registry, which says what `prim_guard` knows.
+    defaults: PrimitiveRegistry,
+    /// The declared types of the image.
+    types: Declarations,
     tags: &'static [(u64, Usage)],
     code: ProdCode,
 }
@@ -525,6 +538,8 @@ impl ProductionProgram {
             image_version: image.image_version,
             words: Vec::new(),
             registry: registry.clone(),
+            defaults: default_registry(),
+            types: image.types.clone(),
             tags: registry.value_tags,
             code: ProdCode::empty(),
         };
@@ -622,7 +637,7 @@ impl ProductionProgram {
         else {
             return refused(VmError::UnknownWord(String::from(entry)));
         };
-        if let Err(error) = validate_initial_stack(&initial_stack) {
+        if let Err(error) = validate_initial_stack(&initial_stack, &self.types) {
             return refused(error);
         }
         let mut no_world = ScriptedHost::default();
@@ -732,6 +747,7 @@ impl ProductionProgram {
             | ProdSlot::Unit
             | ProdSlot::Text(_)
             | ProdSlot::Seq(_)
+            | ProdSlot::Node(_)
             | ProdSlot::Taken => Usage::Many,
             ProdSlot::Prim(value) => self.tag_usage(value.0),
             ProdSlot::Quote(id) => {
@@ -760,7 +776,8 @@ impl ProductionProgram {
             | Value::Bytes(_)
             | Value::Unit
             | Value::Text(_)
-            | Value::Seq(_) => Usage::Many,
+            | Value::Seq(_)
+            | Value::Node(_) => Usage::Many,
             Value::PrimitiveValue { tag, .. } => self.tag_usage(*tag),
             Value::World => Usage::Linear,
             Value::Quotation(quotation) => {
@@ -776,9 +793,13 @@ impl ProductionProgram {
 /// primitive has no handler and no guard: see `run_io`. Only a
 /// handler that is the default registry's own, for the same name, gets a
 /// constant-time guard; anything else is treated as unknown.
-fn prim_guard(definition: &PrimitiveDefinition) -> PrimGuard {
-    let is_default = default_registry()
-        .find(&definition.key)
+fn prim_guard(
+    definition: &PrimitiveDefinition,
+    types: &Declarations,
+    defaults: &PrimitiveRegistry,
+) -> PrimGuard {
+    let is_default = defaults
+        .find(&definition.key, types)
         .is_some_and(|default| {
             matches!(
                 (default.body, definition.body),
@@ -801,8 +822,13 @@ fn prim_guard(definition: &PrimitiveDefinition) -> PrimGuard {
         PrimKey::Text(TextOp::At) => PrimGuard::Index { writes: false },
         PrimKey::Text(TextOp::Slice) | PrimKey::Seq(SeqOp::Slice, _) => PrimGuard::Range,
         PrimKey::Text(TextOp::Concat) | PrimKey::Seq(SeqOp::Concat, _) => PrimGuard::Append,
+        PrimKey::Node(op @ (NodeOp::Get(_) | NodeOp::Put(_)), _, case) => PrimGuard::Case {
+            case: *case,
+            writes: matches!(op, NodeOp::Put(_)),
+        },
+        PrimKey::CaseOf(_) => PrimGuard::Infallible,
         // `text.to-bytes` and `text.from-bytes` build a new value of the size of
-        // their input, so either can fail to allocate after taking it, and
+        // their input, so either can fail to allocate after taking it, as `node.make` can, and
         // `text.from-bytes` also faults on an element outside 0 to 255. Every
         // other default handler takes only scalars.
         _ => PrimGuard::KeepInputs,
@@ -819,6 +845,7 @@ impl ProdCode {
             names: Vec::new(),
             unknown: Vec::new(),
             prims: Vec::new(),
+            prim_index: Rc::default(),
             #[cfg(test)]
             shallow: false,
         }
@@ -918,18 +945,17 @@ impl ProdCode {
                     // `validate_image` refuses a `PRIM` without its operand.
                     _ => return ProdInstr::UnknownPrim(u32::MAX),
                 };
-                if let Some(index) = self
-                    .prims
-                    .iter()
-                    .position(|prim| prim.definition.key == *key)
-                {
-                    return ProdInstr::Prim(index as u32);
+                let spelling = key.to_string();
+                if let Some(index) = self.prim_index.get(&spelling) {
+                    return ProdInstr::Prim(*index);
                 }
-                match program.registry.find(key) {
+                match program.registry.find(key, &program.types) {
                     Some(definition) => {
-                        let guard = prim_guard(&definition);
+                        let guard = prim_guard(&definition, &program.types, &program.defaults);
+                        let index = self.prims.len() as u32;
                         self.prims.push(Rc::new(ProdPrim { definition, guard }));
-                        ProdInstr::Prim((self.prims.len() - 1) as u32)
+                        Rc::make_mut(&mut self.prim_index).insert(spelling, index);
+                        ProdInstr::Prim(index)
                     }
                     None => {
                         self.unknown.push(key.clone());
@@ -1025,7 +1051,8 @@ impl ProdCode {
             | ProdSlot::Bool(_)
             | ProdSlot::Unit
             | ProdSlot::Text(_)
-            | ProdSlot::Seq(_)) => unshare_data(data).unwrap_or(Value::Unit),
+            | ProdSlot::Seq(_)
+            | ProdSlot::Node(_)) => unshare_data(data).unwrap_or(Value::Unit),
             ProdSlot::Dyn(quote) => {
                 let mut quote = Rc::unwrap_or_clone(quote);
                 let captures = core::mem::take(&mut quote.captures);

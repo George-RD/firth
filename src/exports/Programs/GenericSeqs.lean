@@ -39,7 +39,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "fd66cc8967a48cf85376c45c066f720d75b9b00c9002c3c6be1939cc71deac81"
 
 /-- The erased word type the image records for `fold[Int,Seq(Bool)]`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqInt^many,v1:SeqBool^many,v2:[ρ,v0:SeqInt^many--ρ,v0:Int^many]^many,v3:[ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:Int^many]^many,v4:[ρ,v0:SeqBool^many,v1:Int^many--ρ,v0:SeqBool^many]^many--ρ,v0:SeqBool^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Seq(Bool)^many,v2:[ρ,v0:Seq(Int)^many--ρ,v0:Int^many]^many,v3:[ρ,v0:Seq(Int)^many,v1:Int^many--ρ,v0:Int^many]^many,v4:[ρ,v0:Seq(Bool)^many,v1:Int^many--ρ,v0:Seq(Bool)^many]^many--ρ,v0:Seq(Bool)^many)"
 
 end «fold[Int,Seq(Bool)]»
 
@@ -61,7 +61,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "27953165c32d89aa895491891716c093352dd79293858219e13f085f39e2d284"
 
 /-- The erased word type the image records for `fold[Int,Seq(Int)]`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqInt^many,v1:SeqInt^many,v2:[ρ,v0:SeqInt^many--ρ,v0:Int^many]^many,v3:[ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:Int^many]^many,v4:[ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:SeqInt^many]^many--ρ,v0:SeqInt^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Seq(Int)^many,v2:[ρ,v0:Seq(Int)^many--ρ,v0:Int^many]^many,v3:[ρ,v0:Seq(Int)^many,v1:Int^many--ρ,v0:Int^many]^many,v4:[ρ,v0:Seq(Int)^many,v1:Int^many--ρ,v0:Seq(Int)^many]^many--ρ,v0:Seq(Int)^many)"
 
 end «fold[Int,Seq(Int)]»
 
@@ -196,7 +196,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "337fd873939bfd455e473859f3688646afd71967e66c88af88ca49ae2372c1c0"
 
 /-- The erased word type the image records for `fold-from[Int,Seq(Bool)]`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqInt^many,v1:Int^many,v2:SeqBool^many,v3:[ρ,v0:SeqInt^many--ρ,v0:Int^many]^many,v4:[ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:Int^many]^many,v5:[ρ,v0:SeqBool^many,v1:Int^many--ρ,v0:SeqBool^many]^many--ρ,v0:SeqBool^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many,v2:Seq(Bool)^many,v3:[ρ,v0:Seq(Int)^many--ρ,v0:Int^many]^many,v4:[ρ,v0:Seq(Int)^many,v1:Int^many--ρ,v0:Int^many]^many,v5:[ρ,v0:Seq(Bool)^many,v1:Int^many--ρ,v0:Seq(Bool)^many]^many--ρ,v0:Seq(Bool)^many)"
 
 end «fold-from[Int,Seq(Bool)]»
 
@@ -331,7 +331,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "2b50a0a1960fd674974507e87224095434281a64f09feae90d4f97b406703573"
 
 /-- The erased word type the image records for `fold-from[Int,Seq(Int)]`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqInt^many,v1:Int^many,v2:SeqInt^many,v3:[ρ,v0:SeqInt^many--ρ,v0:Int^many]^many,v4:[ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:Int^many]^many,v5:[ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:SeqInt^many]^many--ρ,v0:SeqInt^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many,v2:Seq(Int)^many,v3:[ρ,v0:Seq(Int)^many--ρ,v0:Int^many]^many,v4:[ρ,v0:Seq(Int)^many,v1:Int^many--ρ,v0:Int^many]^many,v5:[ρ,v0:Seq(Int)^many,v1:Int^many--ρ,v0:Seq(Int)^many]^many--ρ,v0:Seq(Int)^many)"
 
 end «fold-from[Int,Seq(Int)]»
 
@@ -371,7 +371,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "7be0d57809e5d43d63e5e36ea42a53b3e0071a5c0d02ae592975dd0600b2dd9f"
 
 /-- The erased word type the image records for `map[Int,Bool]`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqInt^many,v1:SeqBool^many,v2:[ρ,v0:SeqInt^many--ρ,v0:Int^many]^many,v3:[ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:Int^many]^many,v4:[ρ,v0:SeqBool^many,v1:Bool^many--ρ,v0:SeqBool^many]^many,v5:[ρ,v0:Int^many--ρ,v0:Bool^many]^many--ρ,v0:SeqBool^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Seq(Bool)^many,v2:[ρ,v0:Seq(Int)^many--ρ,v0:Int^many]^many,v3:[ρ,v0:Seq(Int)^many,v1:Int^many--ρ,v0:Int^many]^many,v4:[ρ,v0:Seq(Bool)^many,v1:Bool^many--ρ,v0:Seq(Bool)^many]^many,v5:[ρ,v0:Int^many--ρ,v0:Bool^many]^many--ρ,v0:Seq(Bool)^many)"
 
 end «map[Int,Bool]»
 
@@ -434,7 +434,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "4f0e93eb55276a6b3d0fa14ac731c1949538dcd4f8598c7ee302c0a28d755245"
 
 /-- The erased word type the image records for `filter[Int]`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqInt^many,v1:SeqInt^many,v2:[ρ,v0:SeqInt^many--ρ,v0:Int^many]^many,v3:[ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:Int^many]^many,v4:[ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:SeqInt^many]^many,v5:[ρ,v0:Int^many--ρ,v0:Bool^many]^many--ρ,v0:SeqInt^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Seq(Int)^many,v2:[ρ,v0:Seq(Int)^many--ρ,v0:Int^many]^many,v3:[ρ,v0:Seq(Int)^many,v1:Int^many--ρ,v0:Int^many]^many,v4:[ρ,v0:Seq(Int)^many,v1:Int^many--ρ,v0:Seq(Int)^many]^many,v5:[ρ,v0:Int^many--ρ,v0:Bool^many]^many--ρ,v0:Seq(Int)^many)"
 
 end «filter[Int]»
 

@@ -373,7 +373,10 @@ fn a_join_written_in_firth_is_linear() {
         };
         let pieces = Value::Seq(SeqValue::Items {
             element: DataType::Text,
-            items: (0..size).map(|index| Value::Text(piece(index))).collect(),
+            items: (0..size)
+                .map(|index| Value::Text(piece(index)))
+                .collect::<Vec<_>>()
+                .into(),
         });
         let report = run(&image, vec![pieces], ProductionLimits::default());
         assert_eq!(report.status, ProductionStatus::Complete);
@@ -485,7 +488,7 @@ fn the_vm_run_cli_runs_a_production_request_without_a_trace() {
          \"body_digest\":\"{}\",\"kernel_evidence_digest\":\"{evidence}\",\
          \"refinement_evidence_digest\":\"{evidence}\",\"generation\":0}}]}},\
          \"initial_stack\":[{{\"kind\":\"literal\",\"literal\":{{\"type\":\"int\",\"value\":50000}}}}],\
-         \"image\":{{\"image_version\":1,\"gamma_version\":14}},\"gamma_version\":\"0.14\",\
+         \"image\":{{\"image_version\":1,\"gamma_version\":15}},\"gamma_version\":\"0.15\",\
          \"executor\":\"production\",\"limits\":{{\"frames\":100000}}}}",
         digest(code)
     );

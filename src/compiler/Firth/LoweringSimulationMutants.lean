@@ -44,7 +44,7 @@ def wrongLiteral : List Target.Instruction := [.pushLiteral (.int 2), .prim (.in
 #guard realCode.length == 2
 example : realCode = [.pushLiteral (.int 1), .prim (.int .add)] := rfl
 
-theorem real_image : ImageRel names dictionary [entryOf realCode] := by
+theorem real_image : ImageRel [] names dictionary [entryOf realCode] := by
   intro name entry h
   have hn : name = "inc" := by
     simp only [names, List.find?_cons, List.find?_nil] at h
@@ -62,25 +62,25 @@ theorem interpreter_run : ∃ k, Firth.Logic.Reaches Firth.Logic.int64Gamma dict
     Firth.Interpreter.defaultCosts ⟨[.literal (.int 5)], incProgram⟩ ⟨[.literal (.int 6)], .empty⟩ 2 k :=
   ⟨_, Firth.Logic.Reaches.head rfl (Firth.Logic.Reaches.head rfl (Firth.Logic.Reaches.refl _))⟩
 
-theorem real_runs : ∃ m, execute [entryOf realCode] "inc" [.int 5] 10 = .halted [.int 6] m :=
+theorem real_runs : ∃ m, execute [] [entryOf realCode] "inc" [.int 5] 10 = .halted [.int 6] m :=
   ⟨_, rfl⟩
 
-theorem wrongPrimitive_runs : ∃ m, execute [entryOf wrongPrimitive] "inc" [.int 5] 10 = .halted [.int 4] m :=
+theorem wrongPrimitive_runs : ∃ m, execute [] [entryOf wrongPrimitive] "inc" [.int 5] 10 = .halted [.int 4] m :=
   ⟨_, rfl⟩
 
-theorem wrongLiteral_runs : ∃ m, execute [entryOf wrongLiteral] "inc" [.int 5] 10 = .halted [.int 7] m :=
+theorem wrongLiteral_runs : ∃ m, execute [] [entryOf wrongLiteral] "inc" [.int 5] 10 = .halted [.int 7] m :=
   ⟨_, rfl⟩
 
 /-- An image of `inc` that halts from `5` with a single integer other than `6`
 does not stand for `dictionary`. -/
 theorem rejected {code : List Target.Instruction} {r : Int} (hr : r ≠ 6) {m : Machine}
-    (hrun : execute [entryOf code] "inc" [.int 5] 10 = .halted [.int r] m) :
-    ¬ ImageRel names dictionary [entryOf code] := by
+    (hrun : execute [] [entryOf code] "inc" [.int 5] 10 = .halted [.int r] m) :
+    ¬ ImageRel [] names dictionary [entryOf code] := by
   intro hI
   obtain ⟨e, w, he, hw, hcode⟩ := hI "inc" ("inc", "inc") rfl
   simp [dictionary] at he
   subst he
-  have hS : ListRel (ValRel true names) [.literal (.int 5)] [.int 5] :=
+  have hS : ListRel (ValRel [] true names) [.literal (.int 5)] [.int 5] :=
     .cons (.int rfl) .nil
   rcases execute_halted hI hw hcode hS hrun with ⟨S', n, hreach, hrel⟩ | ⟨⟨_, hworld⟩, _⟩
   rotate_left
@@ -90,11 +90,11 @@ theorem rejected {code : List Target.Instruction} {r : Int} (hr : r ≠ 6) {m : 
   cases hrel with
   | cons hv _ => cases hv; exact hr rfl
 
-theorem wrongPrimitive_rejected : ¬ ImageRel names dictionary [entryOf wrongPrimitive] :=
+theorem wrongPrimitive_rejected : ¬ ImageRel [] names dictionary [entryOf wrongPrimitive] :=
   have ⟨_, h⟩ := wrongPrimitive_runs
   rejected (by decide) h
 
-theorem wrongLiteral_rejected : ¬ ImageRel names dictionary [entryOf wrongLiteral] :=
+theorem wrongLiteral_rejected : ¬ ImageRel [] names dictionary [entryOf wrongLiteral] :=
   have ⟨_, h⟩ := wrongLiteral_runs
   rejected (by decide) h
 
@@ -105,14 +105,14 @@ def worldBefore : Firth.World.State :=
 
 /-- `inc` run above a `World`: the real image keeps the state, and the first
 part of `compileWords_correct` covers the run. -/
-theorem real_runs_over_world : ∃ m, execute [entryOf realCode] "inc"
+theorem real_runs_over_world : ∃ m, execute [] [entryOf realCode] "inc"
     [.int 5, .world worldBefore] 10 = .halted [.int 6, .world worldBefore] m :=
   ⟨_, rfl⟩
 
 /-- A target that changed the state is not related to the interpreter's, so no
-theorem that ends in `ListRel (ValRel true M)` holds of it. -/
+theorem that ends in `ListRel (ValRel [] true M)` holds of it. -/
 theorem changedState_rejected {M} {a b : Firth.World.State} (h : a ≠ b) :
-    ¬ ValRel true M (.world a) (.world b) := by
+    ¬ ValRel [] true M (.world a) (.world b) := by
   intro hv
   cases hv
   exact h rfl
@@ -121,13 +121,13 @@ theorem changedState_rejected {M} {a b : Firth.World.State} (h : a ≠ b) :
 the text `b` (byte 98) goes to the wrong stream, so the two do not end in
 related stacks. -/
 theorem writeOut_as_writeErr_rejected {M} : ¬ ∃ r after,
-    sprim (.io .writeOut) [.literal (.text [98]), .world worldBefore] = some r ∧
-    tprim (.io .writeErr) [.data (.text [98]),
-      .world worldBefore] = some after ∧ ListRel (ValRel true M) r after := by
+    sprim [] (.io .writeOut) [.literal (.text [98]), .world worldBefore] = some r ∧
+    tprim [] (.io .writeErr) [.data (.text [98]),
+      .world worldBefore] = some after ∧ ListRel (ValRel [] true M) r after := by
   intro ⟨_, r, ran, hr, hrel⟩
   cases ran
   have hr' : r = [.world { worldBefore with stderr := .ofBytes [98] }] := by
-    have : tprim (.io .writeErr) [.data (.text [98]),
+    have : tprim [] (.io .writeErr) [.data (.text [98]),
         .world worldBefore] = some [.world { worldBefore with stderr := .ofBytes [98] }] := rfl
     rw [this] at hr
     cases hr
@@ -137,7 +137,7 @@ theorem writeOut_as_writeErr_rejected {M} : ¬ ∃ r after,
   | cons hv _ => exact changedState_rejected (by decide) hv
 
 /-- The control: the right key agrees on the same stacks. -/
-theorem writeOut_agrees {M} : PrimAgree true M (.io .writeOut) [.literal (.text [98]), .world worldBefore]
+theorem writeOut_agrees {M} : PrimAgree [] true M (.io .writeOut) [.literal (.text [98]), .world worldBefore]
     [.data (.text [98]), .world worldBefore] :=
   io_agree (.cons (.data rfl rfl rfl) (.cons (.world rfl) .nil))
 
@@ -159,7 +159,7 @@ def sayCode (key : Firth.Interpreter.PrimKey) : List Target.Instruction :=
 theorem say_lowers : lowerProgram { word := "inc", words := names } sayProgram =
     .ok (sayCode (.io .writeOut)) := rfl
 
-theorem say_image : ImageRel names sayDictionary [entryOf (sayCode (.io .writeOut))] := by
+theorem say_image : ImageRel [] names sayDictionary [entryOf (sayCode (.io .writeOut))] := by
   intro name entry h
   have hn : name = "inc" := by
     simp only [names, List.find?_cons, List.find?_nil] at h
@@ -195,14 +195,14 @@ theorem say_run {c : Firth.Interpreter.Config} {n k : Nat}
 /-- The image with `io.write-err` for `io.write-out` runs to its end and does not
 stand for the source. -/
 theorem writeErr_image_rejected :
-    ¬ ImageRel names sayDictionary [entryOf (sayCode (.io .writeErr))] := by
+    ¬ ImageRel [] names sayDictionary [entryOf (sayCode (.io .writeErr))] := by
   intro hI
-  obtain ⟨m, hrun⟩ : ∃ m, execute [entryOf (sayCode (.io .writeErr))] "inc" [.world worldBefore] 10 =
+  obtain ⟨m, hrun⟩ : ∃ m, execute [] [entryOf (sayCode (.io .writeErr))] "inc" [.world worldBefore] 10 =
       .halted [.world { worldBefore with stderr := .ofBytes [98] }] m := ⟨_, rfl⟩
   obtain ⟨e, w, he, hw, hcode⟩ := hI "inc" ("inc", "inc") rfl
   simp [sayDictionary] at he
   subst he
-  have hS : ListRel (ValRel true names) [.world worldBefore] [.world worldBefore] :=
+  have hS : ListRel (ValRel [] true names) [.world worldBefore] [.world worldBefore] :=
     .cons (.world rfl) .nil
   rcases execute_halted hI hw hcode hS hrun with ⟨S', n, hreach, hrel⟩ | ⟨_, cfg, n, k, hreach, hquote⟩
   · obtain rfl := (say_run hreach).2 rfl
@@ -212,13 +212,13 @@ theorem writeErr_image_rejected :
 
 /-- A write that drops the text already written is refused. -/
 theorem lostOutput_rejected {M} :
-    ¬ ValRel true M (.world (worldBefore.writeOut [98]))
+    ¬ ValRel [] true M (.world (worldBefore.writeOut [98]))
       (.world { worldBefore with stdout := .ofBytes [98] }) :=
   changedState_rejected (by decide)
 
 /-- The copy exception is needed: the interpreter's untyped rules copy a
 `World`, and the target refuses. -/
-theorem copy_is_refused : ∃ m, execute [entryOf [.dup]] "inc" [.world worldBefore] 10 =
+theorem copy_is_refused : ∃ m, execute [] [entryOf [.dup]] "inc" [.world worldBefore] 10 =
       .trapped .resourceFault m ∧
     Firth.Interpreter.step Firth.Logic.int64Gamma dictionary Firth.Interpreter.defaultCosts
         ⟨[.world worldBefore], .cons .dup .empty⟩ =
