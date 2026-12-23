@@ -251,12 +251,14 @@ def main() -> int:
         if unrecorded:
             print("fail: the allocator compiled here is not the one the proofs are about")
             failed = True
-        # An edited allocator is not the recorded one either.
-        edited = compile_program("compile-edited-allocator", mutant_root / host.SOURCE.relative_to(host.ROOT),
-                                 mutant_root, workspace, entry="allocate-batch")
-        if set(recorded_differences(edited)) != MUTANT_EDITED:
-            print("fail: the check against the proof records missed an allocator edit")
-            failed = True
+        else:
+            # An edited allocator is not the recorded one. This can only be
+            # asked while the allocator itself is.
+            edited = compile_program("compile-edited-allocator", mutant_root / host.SOURCE.relative_to(host.ROOT),
+                                     mutant_root, workspace, entry="allocate-batch")
+            if set(recorded_differences(edited)) != MUTANT_EDITED:
+                print("fail: the check against the proof records missed an allocator edit")
+                failed = True
         for policy, program in zip(CLIENTS, (before, after), strict=True):
             differing = standalone_differences(alone, program)
             print(f"{policy}: {len(alone['digests']) - len(differing)} of {len(alone['digests'])} "
