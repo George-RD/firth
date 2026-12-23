@@ -116,7 +116,7 @@ struct Machine<'h> {
     fuel: u64,
     cost: CostReport,
     trace: Vec<TraceEvent>,
-    /// What the trace is written with at least (`TraceEvent::least_bytes`).
+    /// What recording the trace copied (`TraceEvent::copied_bytes`).
     /// Past `MAX_RESPONSE_BYTES` it takes no more events.
     trace_bytes: usize,
     /// The names in the cost steps, each held once.
@@ -281,7 +281,7 @@ fn charge(
         io_ops: machine.io_ops,
         frames: machine.frames.clone(),
     };
-    machine.trace_bytes = machine.trace_bytes.saturating_add(event.least_bytes());
+    machine.trace_bytes = machine.trace_bytes.saturating_add(event.copied_bytes());
     machine.trace.push(event);
     Ok(())
 }

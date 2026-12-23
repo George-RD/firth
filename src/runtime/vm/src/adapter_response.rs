@@ -207,22 +207,23 @@ fn name_bytes(instruction: &Instruction) -> usize {
 }
 
 impl TraceEvent {
-    /// What the event is written with at least. It counts all that recording an
-    /// event copies, which is what no other value shares: the names, the bytes
-    /// of texts, the items of packed sequences, and the code of quotations. So
-    /// the machine can stop recording once the trace alone is larger than a
-    /// response may be, and `respond` refuses that trace by the same count.
-    fn least_bytes(&self) -> usize {
+    /// The bytes that recording the event copies, as they are written at least:
+    /// the names, the bytes of texts, the items of packed sequences, and the
+    /// code and captures of quotations. All else in an event is of a fixed size
+    /// for each value and frame, or shared. The response has at least these
+    /// bytes, so the machine stops recording once a trace alone copies more
+    /// than a response may hold, and `respond` refuses that trace by the same
+    /// count.
+    fn copied_bytes(&self) -> usize {
         fn live<'a>(values: &'a [Value], consumed: &'a [bool]) -> impl Iterator<Item = &'a Value> {
             let gone = |index: usize| consumed.get(index).copied().unwrap_or(false);
             let slots = values.iter().enumerate();
             slots.filter_map(move |(index, value)| (!gone(index)).then_some(value))
         }
-        // `trace_json` and `frame_json` say what the 80 and the 100 are.
-        let mut total = self.word.len().saturating_add(80);
+        let mut total = self.word.len();
         let mut values: Vec<&Value> = self.stack.iter().collect();
         for frame in &self.frames {
-            total = total.saturating_add(frame.word.len()).saturating_add(100);
+            total = total.saturating_add(frame.word.len());
             values.extend(&frame.saved);
             values.extend(live(&frame.capture_values, &frame.captures));
         }
@@ -234,20 +235,25 @@ impl TraceEvent {
                     // A digit and a comma, and `true` and a comma.
                     Value::Seq(SeqValue::Ints(items)) => items.len().saturating_mul(2),
                     Value::Seq(SeqValue::Bools(items)) => items.len().saturating_mul(5),
+                    Value::Bytes(bytes) | Value::PrimitiveValue { bytes, .. } => {
+                        bytes.len().saturating_mul(2)
+                    }
                     Value::Quotation(quotation) => {
                         quotations.push(quotation);
                         0
                     }
                     _ => 0,
                 };
-                total = total
-                    .saturating_add(least_bytes(value))
-                    .saturating_add(copied);
+                total = total.saturating_add(copied);
             }
             let Some(quotation) = quotations.pop() else {
                 return total;
             };
-            values.extend(live(&quotation.captures, &quotation.consumed));
+            // `{"kind":"int"}` or more for each capture.
+            for value in live(&quotation.captures, &quotation.consumed) {
+                total = total.saturating_add(14);
+                values.push(value);
+            }
             for instruction in &quotation.code {
                 // `{"op":"if"}`.
                 total = total
@@ -794,7 +800,7 @@ fn respond(request: &VmRunRequest, rendering: &Rendering<'_>) -> Json {
         ExecutionOutcome::Complete(report) => &report.trace,
         ExecutionOutcome::Trap(trap) => &trap.trace,
     };
-    let traced = trace.iter().map(TraceEvent::least_bytes);
+    let traced = trace.iter().map(TraceEvent::copied_bytes);
     if traced.fold(0, usize::saturating_add) > MAX_RESPONSE_BYTES {
         rendering.left.set(None);
         return Json::Null;

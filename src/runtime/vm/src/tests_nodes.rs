@@ -1042,7 +1042,7 @@ fn a_trace_too_large_is_refused_as_it_is_recorded() {
         report
             .trace
             .iter()
-            .map(TraceEvent::least_bytes)
+            .map(TraceEvent::copied_bytes)
             .sum::<usize>()
     };
     let text = Value::Text(vec![b'a'; 100_000]);
@@ -1098,8 +1098,7 @@ fn a_trace_too_large_is_refused_as_it_is_recorded() {
     let answer = run(5000).expect("small enough");
     assert!(answer.contains(r#""trap":"fuel-exhausted""#));
     assert_eq!(run(10_000).expect_err("too large").code, "output-too-large");
-    // 100,000 twice, 80 and 100 are 200,180 bytes: the 336th event passes the
-    // limit, and is the last.
+    // Twice 100,000 bytes an event: the 336th passes the limit, and is the last.
     let name = "w".repeat(100_000);
     let code = vec![instruction(Op::CallWord, Some(Operand::Word(name.clone())))];
     let image = seal_image(1, vec![word(&name, code)]);
