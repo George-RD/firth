@@ -30,28 +30,29 @@ record Batch { ids:Seq Text quantities:Seq Int lines:Seq Int }
 record Orders { orders:Seq Order batches:Seq Batch }
 
 vocab read {
-  \ Runs `add` on the fields of each line from place `i` on that has any,
-  \ until one is refused. The line number is one more than the place.
+  \ Runs `add` on the fields of each line of `t` that has any, with the number
+  \ of the line, until one is refused.
   : each-line
-    (forall ρ S; ρ lines:Seq Text i:Int so-far:S
+    (forall ρ S; ρ t:Text so-far:S
       add:[ so-far:S fields:Seq Text line:Int -- r:Result S Problem ]
       -- ρ r:Result S Problem)
-    locals { lines i so-far add }
-    { i lines prim seq.len prim =
-      [ so-far Result.ok ]
-      [ lines i prim seq.at text.words locals { fields }
-        { fields prim seq.len 0 prim =
-          [ lines i 1 prim + so-far add each-line ]
-          [ so-far fields i 1 prim + add call Result match {
-              ok { next } [ lines i 1 prim + next add each-line ]
-              error [ Result.error ]
-            } ] if } ] if };
+    locals { t so-far add } { t text.lines so-far [ add with-fields ] seq.try-fold };
+
+  \ Lines are numbered from 1 and places from 0.
+  : with-fields
+    (forall ρ S; ρ so-far:S line:Text place:Int
+      add:[ so-far:S fields:Seq Text line:Int -- r:Result S Problem ]
+      -- ρ r:Result S Problem)
+    locals { so-far line place add }
+    { line text.words locals { fields }
+      { fields prim seq.len 0 prim =
+        [ so-far Result.ok ] [ so-far fields place 1 prim + add call ] if } };
 
   \ ---- The stock file
 
   : stock-file
     (forall ρ; ρ t:Text -- ρ r:Result Stock Problem)
-    text.lines 0 prim seq.empty Map.empty Stock.pack [ add-product ] each-line;
+    prim seq.empty Map.empty Stock.pack [ add-product ] each-line;
 
   : add-product
     (forall ρ; ρ stock:Stock fields:Seq Text line:Int -- ρ r:Result Stock Problem)
@@ -96,8 +97,7 @@ vocab read {
   : order-list
     (forall ρ; ρ t:Text stock:Stock -- ρ r:Result Orders Problem)
     locals { t stock }
-    { t text.lines 0
-      prim seq.empty stock Stock.products [ drop no-orders ] seq.map Orders.pack
+    { t  prim seq.empty stock Stock.products [ drop no-orders ] seq.map Orders.pack
       [ stock add-order ] each-line };
 
   : no-orders

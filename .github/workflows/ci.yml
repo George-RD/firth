@@ -262,7 +262,7 @@ jobs:
           if-no-files-found: ignore
 
   tools:
-    # Its own job: the cases of the tools, compared step by step on the four
+    # Its own job: the cases of the tools, run with `--trace` on the four
     # executors of `firth test`, would lengthen the language job by minutes. The
     # name still says three, since a required check may go by it.
     name: Example tools on the three executors
@@ -297,6 +297,7 @@ jobs:
         run: |
           .lake/build/bin/firth test --trace examples/tools/inventory/batch.cases.json
           .lake/build/bin/firth test --trace examples/tools/inventory/inventory.cases.json
+          .lake/build/bin/firth test --trace examples/tools/inventory/problem.cases.json
       - name: Check that planted wrong expected values of inventory fail
         run: |
           status=0

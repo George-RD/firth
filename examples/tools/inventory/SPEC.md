@@ -127,8 +127,9 @@ and 0 remains of every product. `all-or-nothing` gives 30 `fulfilled` when
 
 The larger run has products `p000` to `p999` and orders 0 to 59999, with 1000 in
 place of 100 and three digits in place of two. It is 1,200,000 bytes and has the
-same results by `j`. These runs are not in `inventory.cases.json`: the conformance
-executors that run cases have a step limit and record a trace.
+same results by `j`. These runs are not in `inventory.cases.json`: the
+reference, which runs every case, is slow over long texts
+(`todo.reference-text-cost`).
 
 ## The v1 contract, kept
 
@@ -153,7 +154,7 @@ Nothing in v1 is dropped or weakened. Each obligation reads over strings so:
 | 15 | stock and allocations are never negative; no order gets more than it asked for; left plus allocated is the initial stock | the same, per product |
 | 16 | IDs and order are preserved, each with its own quantity and reason | each `order` line has its own ID and product, in input order |
 | 17 | IDs are not numbered or checked for repeats outside Firth | the host passes bytes only |
-| 18 | the calculation ends within a bound derived from the batch bound | the bound to be proved for the allocation word on `n` orders is no higher than today's `165 + 202n + 163n(n-1)/2` |
+| 18 | the calculation ends within a bound derived from the batch bound | the bound to be proved for the allocation word on `n` orders is no higher than today's `89 + 101n + 130n(n-1)/2` (`dec.if-in-place`; `165 + 202n + 163n(n-1)/2` when this page was written) |
 | 19 | changing the policy is one change and keeps all the rest | one argument; the two importing clients in `examples/inventory/policy-change/` still differ by one token |
 
 The Lean contracts must keep their strength. Today they are about the words that

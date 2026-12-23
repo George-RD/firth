@@ -52,7 +52,7 @@ vocab batch {
     locals { available ids quantities }
     { available quantities range-refusal Option match {
         some [ Option.some ]
-        none [ ids 1 repeat-from [ Refusal.repeated-id ] option.map ]
+        none [ ids 1 repeat-refusal ]
       } };
 
   : range-refusal
@@ -79,14 +79,14 @@ vocab batch {
     locals { quantity } { quantity 1 prim >= quantity most-units prim <= prim and };
 
   \ The first order from place `second` on whose ID an earlier order has.
-  : repeat-from
-    (forall ρ; ρ ids:Seq Text second:Int -- ρ repeat:Option Repeat)
+  : repeat-refusal
+    (forall ρ; ρ ids:Seq Text second:Int -- ρ refusal:Option Refusal)
     locals { ids second }
     { second ids prim seq.len prim <
       [ ids ids second prim seq.at 0 place-of locals { first }
         { first second prim <
-          [ first second Repeat.pack Option.some ]
-          [ ids second 1 prim + repeat-from ] if } ]
+          [ first second Repeat.pack Refusal.repeated-id Option.some ]
+          [ ids second 1 prim + repeat-refusal ] if } ]
       [ Option.none ] if };
 
   \ The first place from `i` on that holds `id`. There must be one.

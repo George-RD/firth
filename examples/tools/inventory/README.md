@@ -16,8 +16,10 @@ The first prints
     order B bolt 0 out-of-stock
     remaining bolt 0
 
-The second runs 103 cases on the three executors and takes several minutes. They
-were written from `SPEC.md` before the program was.
+The second runs 103 cases on the VM and the reference interpreter in about half
+a minute; CI adds `--trace`, which runs them on the two other executors as well
+and takes minutes. They were written from `SPEC.md` before the
+program was.
 
 | File | Lines | What it holds |
 | --- | --- | --- |
@@ -26,6 +28,7 @@ were written from `SPEC.md` before the program was.
 | `batch.firth` | 125 | allocates the stock of one product to its orders |
 | `problem.firth` | 41 | what is wrong with the input, and which problem comes first |
 | `batch.cases.json` | | 35 cases of `batch.allocate` alone |
+| `problem.cases.json` | | two cases of which problem is reported when two products have one |
 | `planted.cases.json` | | two cases with wrong expected results; CI checks that both fail |
 
 Lists, maps, text and numbers come from the standard library.
@@ -45,9 +48,26 @@ takes each ID as four integers. This program does not call it.
 
 `SPEC.md`, "The v1 contract, kept", asks for those contracts to be carried over
 to the word that takes ID strings. That word is `batch.allocate`, and the work
-is open. Its largest measured kernel cost is 66,382, for 64 valid orders; the
-bound `SPEC.md` sets for the proof allows 341,701. That is a measurement of the
-cases in `batch.cases.json`, not a bound.
+is open (`todo.inventory-tool-proof`).
+
+The bound that `SPEC.md` sets for the proof is that of the proved allocator,
+`89 + 101n + 130n(n-1)/2` for `n` orders (`dec.if-in-place`). **For one order
+`batch.allocate` costs more than that allows**: 196 where it allows 190, for an
+order refused under `all-or-nothing`, and 193 for a partial one. Every other
+number of orders that was measured is under it:
+
+| Orders | Highest measured kernel cost | Bound |
+| --- | --- | --- |
+| 0 | 88 | 89 |
+| 1 | **196** | 190 |
+| 2 | 355 | 421 |
+| 3 | 528 | 782 |
+| 10 | 2,131 | 6,949 |
+| 64 | 37,555 | 268,633 |
+
+Each is the highest of six batches: stock for all, for part of the first order
+and none, under each policy. The highest in `batch.cases.json` is 37,569, for 64
+orders. These are measurements, not a bound.
 
 ## Measured times
 
@@ -57,44 +77,40 @@ separate script from the rule in `SPEC.md`, and was right.
 
 | Orders | Products | Order bytes | Policy | CPU, s | Peak memory of the VM |
 | --- | --- | --- | --- | --- | --- |
-| 6,000 | 100 | 114,000 | `partial` | 4.8, 4.5 | 8 MB |
-| 6,000 | 100 | 114,000 | `all-or-nothing` | 4.3, 5.0 | 8 MB |
-| 60,000 | 1,000 | 1,200,000 | `partial` | 33 | 40 MB |
-| 60,000 | 1,000 | 1,200,000 | `all-or-nothing` | 35 | not measured |
-| 250,000 | 5,000 | 5,400,000 | `partial` | 144 | not measured |
+| 6,000 | 100 | 114,000 | `partial` | 1.1 to 1.2 | 8 MB |
+| 6,000 | 100 | 114,000 | `all-or-nothing` | 1.0 to 1.1 | 8 MB |
+| 60,000 | 1,000 | 1,200,000 | `partial` | 4.1 to 5.4 | 40 MB |
+| 60,000 | 1,000 | 1,200,000 | `all-or-nothing` | 4.0 to 5.3 | 40 MB |
+| 250,000 | 5,000 | 5,400,000 | `partial` | 20 | 155 MB |
+| 250,000 | 5,000 | 5,400,000 | `all-or-nothing` | 19 | 156 MB |
 
-CPU is the user time of `firth` and the VM, checking and compiling included.
-Measured on 22 December 2026 with the build of `4ea6f21`, on 4 cores of a
-2.8 GHz Xeon that other builds kept at a load of about 30. Waiting took four to
-five times as long as the CPU time, and the CPU time itself varied by a quarter
-between runs, so a quiet machine should do better. The number of steps was not
-measured: `firth run` does not report it.
+CPU is the user time of `firth` and the VM, checking and compiling included,
+which is about 0.5 s of it. Measured on 23 December 2026 with the compiler and VM of
+`c17d523`, on 4 cores of a 2.3 GHz Xeon that other work kept at a load of 8 to
+10. The time on the clock was up to 1.6 times the CPU time.
 
-**The time grows in proportion to the input.** With 60,000 orders, one run each,
-the parts took about:
+`firth run` does not report steps, and its step limit is too low to find them
+for these inputs. `firth test` gives the kernel cost of smaller runs of the same
+pattern: 1,284,910 for 300 orders, 2,588,311 for 600 and 5,219,229 for 1,200,
+so about 4,350 for an order, or 230 for a byte of input.
+
+**The time grows in proportion to the input.** With 60,000 orders, the parts took
+about, from two runs each of programs that stop after each part:
 
 | Part | CPU, s |
 | --- | --- |
-| splitting the orders into lines | 4.6 |
-| splitting each line into fields | 8 |
-| checking the fields, finding the product, grouping | 16 |
-| allocating, with the search for repeated IDs | 4 |
-| writing the report | 2 |
-
-Replacing the name check by `true` saved 5 s of the third part, and the search
-for the product, about 10 steps down the map, 4 s. No single word stands out:
-the cost is that of the loops over bytes. An `if` branch that names a local
-builds a quotation each time it is reached, so those loops build at least one
-for every byte.
+| checking and compiling, reading, splitting the orders into lines | 0.8 |
+| splitting each line into fields | 1.0 |
+| checking the fields, finding the product, grouping | 2.5 |
+| allocating, with the search for repeated IDs | 0.7 |
+| writing the report | 0.4 |
 
 ## What was awkward
 
 - **Text from several parts.** Each part of a line of the report needs its own
-  `prim text.concat`. `{ ... }` holds only integers and Booleans, so the parts
-  cannot be written as a sequence for `text.join` either.
-- **A loop that can stop early, with a place.** `seq.fold` cannot stop at the
-  first bad line and does not say where it is, so `read.each-line` is a loop of
-  its own.
+  `prim text.concat`. A sequence literal holds only literals, so the parts, which
+  are computed, cannot be written as one for `text.join`
+  (`todo.standard-library` asks for a word that does this).
 - **Arguments in the order of the stack.** A quotation gets its value above
   what it names, hence `[ stock swap put-product ]`.
 - **Leading zeros.** `decimal.parse` allows them and this format does not, so
