@@ -284,11 +284,11 @@ fn signed_integer_boundaries_round_trip() {
 static NO_TYPES: Declarations = Declarations(Vec::new());
 
 fn seq_int(values: &[i64]) -> Value {
-    Value::Seq(SeqValue::Ints(values.to_vec()))
+    Value::Seq(SeqValue::ints(values.to_vec()))
 }
 
 fn seq_bool(values: &[bool]) -> Value {
-    Value::Seq(SeqValue::Bools(values.to_vec()))
+    Value::Seq(SeqValue::bools(values.to_vec()))
 }
 
 fn seq_of(element: DataType, items: Vec<Value>) -> Value {

@@ -372,12 +372,13 @@ private def validateJsonMembers (input : String) : Except String Unit :=
   | .error .duplicate => err "duplicate JSON field"
   | .error .malformed => err "malformed JSON"
 
-def runRequest (input : String) : Except String String := do
+/-- Request bytes in, response bytes out, at most `maxResponse` of them. -/
+def runRequest (input : String) (maxResponse : Nat := Firth.Agent.maxResponseBytes) : Except String String := do
   validateJsonMembers input
   let json ← match Json.parse input with | .ok value => pure value | .error error => err s!"malformed JSON: {error}"
   let request ← decodeRequest json
   let execution := execute request
-  Firth.Agent.boundedResponse (takeExecution request.decls execution) fun _ => output request execution
+  Firth.Agent.boundedResponse maxResponse (takeExecution request.decls execution) fun _ => output request execution
 
 def main (args : List String) : IO Unit := do
   if !args.isEmpty then throw <| IO.userError "firthReferenceRun accepts stdin JSON only"
