@@ -119,9 +119,9 @@ exhaustion and integer overflow are failures, not successful comparisons.
 CI builds Lean, runs its suites, the proof escape-hatch audit and the
 proof-pin checks, and checks the Rust VM. It then executes the authored corpus,
 the documented multiword examples, the example programs against their expected
-results, the inventory allocator's fixed acceptance corpus and cost bound, and
-a seeded differential campaign. Python regressions exercise request wiring and
-provenance tampering. The examples are implementation fixtures, not evidence of
+results, the cases of the tools under `examples/tools/`, the inventory allocator's
+fixed acceptance corpus and cost bound, and a seeded differential campaign.
+Python regressions exercise request wiring and provenance tampering. The examples are implementation fixtures, not evidence of
 independent agent authorship; that is what the S7 eval measures. Passing the
 finite corpus is not a universal compiler proof.
 
