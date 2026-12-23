@@ -1,20 +1,25 @@
-\ Classes of ASCII bytes, and names for the ones no literal can show.
-export bytes.tab bytes.newline bytes.carriage-return
-  bytes.between? bytes.digit? bytes.letter? bytes.blank?;
+\ Classes of ASCII bytes, and names for the ones no literal can show:
+\ `line 0 prim text.at bytes.digit?`
+export bytes.tab bytes.newline bytes.carriage-return bytes.between?
+  bytes.digit? bytes.letter? bytes.blank? bytes.space?;
 
 vocab bytes {
+  \ The bytes of a tab, a newline and a carriage return.
   : tab (forall ρ; ρ -- ρ b:Int) 9;
   : newline (forall ρ; ρ -- ρ b:Int) 10;
   : carriage-return (forall ρ; ρ -- ρ b:Int) 13;
 
+  \ Whether `b` is from `low` to `high`, both included.
   : between?
     (forall ρ; ρ b:Int low:Int high:Int -- ρ r:Bool)
     locals { b low high } { b low prim >= b high prim <= prim and };
 
+  \ A digit from `0` to `9`.
   : digit?
     (forall ρ; ρ b:Int -- ρ r:Bool)
     '0' '9' between?;
 
+  \ A letter from `a` to `z` or from `A` to `Z`.
   : letter?
     (forall ρ; ρ b:Int -- ρ r:Bool)
     locals { b } { b 'a' 'z' between? b 'A' 'Z' between? prim or };
@@ -23,4 +28,9 @@ vocab bytes {
   : blank?
     (forall ρ; ρ b:Int -- ρ r:Bool)
     locals { b } { b ' ' prim = b tab prim = prim or b carriage-return prim = prim or };
+
+  \ White space, the end of a line included.
+  : space?
+    (forall ρ; ρ b:Int -- ρ r:Bool)
+    locals { b } { b blank? b newline prim = prim or };
 }

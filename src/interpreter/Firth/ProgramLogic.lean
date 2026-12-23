@@ -958,6 +958,11 @@ on them, the stack the word starts from and the stack it leaves (top first,
 above any `tail`), and bounds on steps and cost. `witness` is a proof that
 some arguments meet the precondition, so a contract cannot be vacuous: a
 precondition no input satisfies cannot be declared.
+
+`output` is a function, so on its own it says that the word returns what some
+Lean function returns. `property` says what the contract is for, such as that
+the output is sorted, and `property_holds` proves it of every argument that
+meets the precondition. A contract that has nothing to add leaves both out.
 -/
 
 /-- What a word does, for every argument that meets `pre`. -/
@@ -969,6 +974,8 @@ structure WordContract where
   steps : Args → Nat
   cost : Args → Nat
   witness : ∃ args, pre args
+  property : Args → Stack → Prop := fun _ _ => True
+  property_holds : ∀ args, pre args → property args (output args) := by intros; trivial
 
 /-- `contract` holds of `program`: from `input args` above any `tail`, for
 every `args` meeting `pre`, it leaves `output args` above the same `tail`

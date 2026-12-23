@@ -26,11 +26,12 @@ Found while writing `calc` (`todo.real-programs`), on `claude/world-source` at
    Fixed since #279, which counts the operations the author wrote. It counted
    those of the erased body, and binding several locals erases to a run of
    them. `table.name-at` and `table.add`
-   (`examples/tools/calc/lib/table.firth`) and `lines` (`calc.firth`) are each
+   (`examples/tools/calc/lib/table.firth`, which `stdlib/map.firth` replaced
+   after `4ea6f21`) and `lines` (`calc.firth`) are each
    one `locals` block, and were told that naming the values with `locals`
    usually reads better.
 2. **Warnings of imported files, every time.** `firth check calc.firth` prints
-   three warnings, all about files in `lib/`. Each names its file
+   three warnings, all about the files that `calc` had in `lib/` then. Each names its file
    (`todo.imported-warning-paths`), but the author of the root sees them on
    every check and cannot tell at a glance which are new.
 3. **A local that hides a word, silently.** This checks with no warning, and

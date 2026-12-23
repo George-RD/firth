@@ -1,0 +1,20 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "Written by hand from the comments in stdlib/result.firth.",
+  "source": "result.firth",
+  "cases": [
+    {"entry": "or-else-zero", "stack": [{"ok": {"value": 5}}], "expect": [5]},
+    {"entry": "or-else-zero", "stack": [{"error": {"value": "bad"}}], "expect": [0]},
+    {"entry": "length-of", "stack": [{"ok": {"value": "pen"}}], "expect": [{"ok": {"value": 3}}]},
+    {"entry": "length-of", "stack": [{"error": {"value": 9}}], "expect": [{"error": {"value": 9}}]},
+    {"entry": "at-line-three", "stack": [{"ok": {"value": 5}}], "expect": [{"ok": {"value": 5}}]},
+    {"entry": "at-line-three", "stack": [{"error": {"value": "bad"}}], "expect": [{"error": {"value": "line 3: bad"}}]},
+    {"name": "both steps succeed", "entry": "quarter", "stack": [12], "expect": [{"ok": {"value": 3}}]},
+    {"name": "the second step fails", "entry": "quarter", "stack": [10], "expect": [{"error": {"value": 5}}]},
+    {"name": "the first step fails", "entry": "quarter", "stack": [7], "expect": [{"error": {"value": 7}}]},
+    {"entry": "to-option-int", "stack": [{"ok": {"value": 5}}], "expect": [{"some": {"value": 5}}]},
+    {"entry": "to-option-int", "stack": [{"error": {"value": "bad"}}], "expect": [{"none": {}}]},
+    {"entry": "or-missing", "stack": [{"some": {"value": 5}}], "expect": [{"ok": {"value": 5}}]},
+    {"entry": "or-missing", "stack": [{"none": {}}], "expect": [{"error": {"value": "missing"}}]}
+  ]
+}

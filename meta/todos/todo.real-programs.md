@@ -28,7 +28,11 @@ the consumers that decide what the language and its library need.
      encoding removed and the duplicate-ID contract stated on the strings
      and proved in Lean, with its proof record bound to the new word bodies
      (the third item of `todo.language-text-values`; no proved contract is
-     dropped, `dec.real-software-direction` section 10).
+     dropped, `dec.real-software-direction` section 10). This closes only when
+     B1 to B15 of `dec.proofs-over-declared-types` are proved and recorded in
+     `src/proofs/records.json`. B1 to B14 are about `batch.firth`. B15, that each
+     `order` line printed has its own ID with its own quantity and reason, is
+     separate work with a PR of its own, and is needed too.
 - Each runs with `firth run` on the production executor and passes its cases
   under `firth test`, within stated input sizes. The reference and the
   production executor decide, and the other two must agree up to their limits

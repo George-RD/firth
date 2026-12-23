@@ -14,17 +14,15 @@ rounded towards zero, and must correct the Euclidean one. Both are easy to get
 wrong at the ends of the range: the least `Int` over -1, and the product of
 two negatives.
 
-`calc` needed all of it (`examples/tools/calc/lib/checked.firth`, 73 lines):
+`calc` needed all of it (now `stdlib/checked.firth`):
 `checked.add`, `checked.sub`, `checked.negate`, `checked.mul`,
 `checked.quotient` and `checked.remainder`.
 
 ## Acceptance criteria
 
-- The words are in the standard library (`todo.standard-library`) with
-  hand-written cases at both ends of the range, and `calc` imports them. The
-  cases in `examples/tools/calc/lib/checked.cases.json` move with them.
-- A failure is a `Result` or `Option` once declared data lands, in place of
-  the value 0 and a flag; a zero divisor is decided there too (today it traps).
+- Done: the words are in the standard library with hand-written cases at both
+  ends of the range, and `calc` imports them. A failure is `Option.none`, and so
+  is a divisor of 0.
 - Whether overflow should also be reported by primitives, which would do it in
   one step, is decided with the measured cost of the Firth words. New
   primitives change `Γ` and need a decision (rule 7).

@@ -10,7 +10,7 @@ compiler accepted, and `bodyDigest` is the `body_digest` of that program in the
 VM image. `FirthExportsTest` lowers every `body` again and fails unless it
 hashes to `bodyDigest`.
 
-`dictionary`, `standardGamma` and `defaultCosts` are exactly what the
+`dictionary`, `standardGamma types` and `defaultCosts` are exactly what the
 reference runner executes these words with.
 -/
 
@@ -25,6 +25,9 @@ def sourceDigest : String := "a57114496e1c6b34952159a618343c2a4fe402136b443d8d17
 its text. Their words come first in `words` and `dictionary`. -/
 def importedSources : List (String × String) := [
   ("examples/inventory/allocator.firth", "ea52e0abb0cad4c7fe895ee9cd9001e3ca981b84e938a1748ea43e3df5fc2c6d")]
+
+/-- The types the program declares, in the order an image has them. -/
+def types : Decls := []
 
 namespace «quantities-in-range-from..examples!inventory!allocator»
 

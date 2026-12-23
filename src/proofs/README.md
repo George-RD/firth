@@ -31,8 +31,9 @@ Also in the library:
   equation;
 - `runs_intSeq_at_int` and `runs_boolSeq_at_int`, for an index computed as an
   `Int`;
-- `int64Gamma`, the one registry (`standardGamma` in
-  `src/interpreter/Firth/Primitives.lean`), with `+`, `-`, `*`, `div`,
+- `standardGamma types` (`src/interpreter/Firth/Primitives.lean`), the registry
+  of a program that declares `types`, and `int64Gamma`, its name for a program
+  that declares none, with `+`, `-`, `*`, `div`,
   `text.len`, `seq-int.len` and `seq-bool.len` faulting on a result outside
   i64 as the VM's do (`dec.int64-arithmetic`). Its lemmas are named after the
   primitive: `runs_add`, `runs_div` (which also needs a nonzero divisor),
@@ -67,6 +68,16 @@ not the logarithmic bound Euclid's algorithm meets. Both are recorded as
 contracts (`divmodContract`, `gcdContract`); `gcd`'s record also covers the
 `abs` it calls, and `digit-sum-from` has no contract yet.
 
+`Programs/Orders.lean` proves `line-total`, a word on a record, over the types its
+program declares.
+
+`src/interpreter/Firth/DataLogic.lean` adds the rules for values of declared
+types, `eq` among them, and for `bool.and`, `or` and `not`, and `data_chain`, which proves a
+`RunsWithin` bound for a program that branches: it splits at each `if`, and each
+path compares its own total with the limits. `SeqLogic.lean` has the rule for a
+`fold` over a sequence, for every element type and every callback with a bound. Both
+are rules for proofs: no record rests on them yet.
+
 `Programs/SumTo.lean` is the worked example: under `int64Gamma`, for every
 `n ≥ 0` whose sum is in i64 range, `sum-to` returns `1 + ... + n` at a cost of
 exactly `13·n + 10`, the figure `firth_run.py` reports as `kernel_cost`.
@@ -85,7 +96,10 @@ A contract is a `WordContract` (in `ProgramLogic.lean`): a type of arguments,
 a precondition `pre`, the input and output stacks and the step and cost bounds
 as functions of the arguments, and a `witness` that some arguments satisfy
 `pre`. The witness is a field, so a contract whose precondition nothing
-satisfies cannot be declared at all. `contract.Holds gamma dictionary costs
+satisfies cannot be declared at all. A contract can also state a `property` of
+the arguments and the output, with a proof of it for every argument that meets
+`pre`: what the word is for, such as that its output is sorted, where `output`
+says only which Lean function it computes. `contract.Holds gamma dictionary costs
 program` is the statement
 
 ```lean
@@ -106,33 +120,54 @@ statement itself,
 contract.Holds gamma <export>.dictionary costs <export>.«word».body
 ```
 
-and refuses the whole run if the theorem's type is not definitionally equal to
-it. The kernel has to say so, not only Lean's elaborator, which any module can
-teach to unfold a constant to something else; the same goes for the printed fields. So a theorem with an extra hypothesis, a weaker conclusion (`∨ True`), a
-different dictionary or a hand-written precondition is refused, however it
-names the word. It also refuses an entry when:
+and refuses the whole run if the theorem's type is not that statement, written the
+same way: no definition is unfolded to compare them, and Lean's elaborator is
+not asked, since any module can teach it to unfold a constant to something else.
+The printed fields are reduced by the kernel, for the same reason. So a theorem with an extra hypothesis, a
+weaker conclusion (`∨ True`), a different dictionary or a hand-written
+precondition is refused, however it names the word, and so is one about another
+word that has the same body. It also refuses an entry when:
 
+- the proof module, or one it imports, declares a name that the interpreter, the
+  program logic or an export declares too. The audit always imports those three.
+  A module that imports none of them could otherwise declare the body of `fib`
+  itself, and its theorem would read as one about the real `fib`. Two proof
+  modules that declare one name clash in the same way, and the later is refused;
 - the theorem is not a `theorem` in the named module;
 - the theorem, its statement or any definition they use reaches an axiom
   other than `propext`, `Classical.choice` and `Quot.sound`. This refuses
   `sorryAx` and the auxiliary axioms that proofs by compiled evaluation
   (Lean's native decision tactic) declare;
-- the registry is not `int64Gamma` itself (a definition equal to it is
-  refused too, and so is one whose addition does not trap, under which a
+- the registry is not the export's own: `Firth.Exports.<module>.gamma` for a
+  program that declares types, and `int64Gamma` for any other. A definition
+  equal to it is refused too, such as the registry of another export with the
+  same types, and so is one whose addition does not trap, under which a
   record could certify a result that overflows where the reference runner and
-  the VM trap);
-- the word, or one it calls, uses a declared type: its body digest names the
-  type but does not cover the declaration, so the record would stay fresh when
-  the declaration changed (`dec.declared-data`);
+  the VM trap (`dec.proofs-over-declared-types`);
+- the export's declarations are not well formed (`Decls.fault?`), or it exports
+  no such word. A generic word is not one: name an instance, `seq.sort[Int]`;
 - the module's source file is gone, since its `.olean` may be stale.
 
 Coverage comes from the declared word alone: the record covers that word and
 every word its body calls, closed under calls, never the rest of the export.
+A record about an instance of a generic word says so in `instance_of`, and is
+evidence for that instance alone.
 Each record carries the contract's fields pretty-printed (`pre`, `input`,
-`output`, `steps`, `cost`) so a reader sees what was proved, and a contract with a
-field too deep to print whole is refused. Implicit and instance arguments are not
-printed, so `<` may be an order of the module's own: read its definitions. The
-statement digest covers those arguments too. The record also carries a
+`output`, `property`, `steps`, `cost`) so a reader sees what was proved. A field taken
+from another contract, as in `{ old with cost := c }`, is printed as what it is there,
+and a contract that does not reduce to its fields, or has a field too deep to print
+whole, is refused. That form is for reading. It is Lean's printer's, which leaves out
+parts of a term: implicit and instance arguments, coercions, universes and more, and
+a module can steer which (`X._sunfold`). A `<=` on `Int` looks like the usual one
+under any order. So `complete` holds every field again, whole: prefix form, every
+argument, every type, and `#0`, `#1` for the bound variables. It is written by
+`completeText` in `ProofRecords.lean`, which has one case for each kind of term,
+asks nothing of Lean's printer or elaborator, and says in its comment how to read
+the text. **Where the two differ, `complete` is what was proved.** Neither says what
+a helper means, so `definitions` names every definition the fields rest on that is
+not from a module of Lean, the interpreter or the exports, also what Lean made from
+one (`triangle.match_1`): read those in the source.
+The statement digest covers all of these too. The record also carries a
 digest of the statement: its text and the declaration (type, value, and an
 inductive type's constructors) of every constant it names, followed through
 every declaration this repository declares, in any namespace, so editing a
@@ -140,7 +175,11 @@ helper such as `triangle`, or an inductive type such as `Trace`, changes it. Onl
 `Init`, `Std`, `Lean` and `Lake` are not followed, since `lean-toolchain` pins
 them. Then come the axioms used, a digest of the registry and of the cost
 table (each over its definition and every repository definition it uses), the
-Lean version, and each covered word's body digest and erased type. Its
+Lean version, the types the program declares with the digest of their encoding
+in the image (`types`, `types_digest`), and each covered word's body digest and
+erased type. All the declarations are there, because the registry depends on
+all of them: a body digest names a type and does not say what its declaration
+is, so it stays the same when two fields of one type change places. Its
 evidence id is the SHA-256 of the record's text. `records.json` reports every
 exported word as
 `contract_verified`, naming the theorems that cover it, or `type_checked`.
@@ -149,12 +188,21 @@ What the audit cannot judge is whether a precondition is the right one. The
 witness shows it can be met, not that it is broad enough: a precondition of
 `x = 0` has a witness too. So review each record's printed `pre` against its
 `claim` in the `records.json` diff; a claim broader than the printed
-precondition is wrong even though the audit accepts it.
+precondition is wrong even though the audit accepts it. Check `pre` against its
+`complete` form, and read what `definitions` names.
+
+Nor does the audit compare the contract's input with the word's type. The
+theorem is about the stacks `input` gives, and the interpreter runs a word on
+any stack, so a contract can hold for inputs no typed program passes: one that
+puts `Int`s where the word `first[Text]` takes two `Text`s, or a
+node of a type nobody declared, is accepted and says nothing about the word's use.
+Compare the printed `input` with the record's `erased_type` and `types`
+(`todo.contract-inputs-typed`).
 
 `firthProofRecords --status records.json` audits every record in a written
 report again and counts it only when the audit reproduces it exactly. A record
-whose registry, cost table, word body, erased type, statement, Lean version
-or any definition the statement rests on changed, or
+whose registry, declared types, cost table, word body, erased type, statement,
+Lean version or any definition the statement rests on changed, or
 whose covers list was edited, stops making its words `contract_verified`.
 
 CI runs the script with `--check`. It fails if any contract is refused, if
@@ -163,27 +211,33 @@ the checked-in report differs, or if the audit's behaviour on the fixtures in
 its expected reason, and every entry in `accepted.json` accepted with exactly
 its expected coverage and cost table. It also reads the new report back with
 `--status`, then plants a changed cost table digest, registry digest, body
-digest, erased type, statement digest, Lean version, precondition and a
+digest, erased type, statement digest, Lean version, precondition, property,
+complete form, digest of the types, order of two fields and a
 forged cover, one at a time, and fails
-unless each withdraws `contract_verified` from the words that record covers
-and verifies nothing new. Last, it narrows the helpers behind the preconditions
+unless the record, read back alone, then makes no word `contract_verified`. Last, it narrows the helpers behind the preconditions
 of the `abs` fixtures in `src/prooftests/Helper.lean`, declared outside the
-`Firth` namespace: a definition, `Allowed`, and an inductive type, `Ok`. For
+`Firth` namespace: a definition, `Allowed`, an inductive type, `Ok`, and a definition
+with a name that Lean gives to code in `Std` (in `Boxed.lean`). For
 each it rebuilds that module (the proofs still hold and the printed
 preconditions are unchanged) and fails unless `--status` stops counting that
-record written before the edit. The file is restored and rebuilt afterwards.
+record written before the edit. The file is restored and rebuilt afterwards. It
+does the same with two fields of one type exchanged in the source of
+`Fixtures.Pairs`: no body digest changes, every proof still holds, and the
+records about that export must stop counting.
 
 ## Target theorems
 
 A contract can also name a target theorem (`target_theorem` and
 `target_module` in `contracts.json`), which carries it from the reference
 interpreter to the target semantics the compiled image runs under. The audit
-accepts it only for a contract under `int64Gamma` and the default costs, and
-only when its statement is definitionally
+accepts it only for a contract under the default costs, and only when its
+statement is
 
 ```lean
-TargetHolds contract (exportPrograms <export>.words) "<word>"
+TargetHolds contract (exportPrograms <export>.words) "<word>" <export>.types
 ```
+
+with the last argument left out for a program that declares no types
 
 (`src/compiler/Firth/ContractTarget.lean`): for every image that publishes
 each exported word under the target name `nameMapOf` gives it, as the code
@@ -199,12 +253,12 @@ each word its body.
 The record then lists that image: each word, its target name and its body
 digest, which the audit recomputes by lowering the exported program. A refused
 target theorem refuses the whole contract. `examples/inventory/run_cases.py`
-checks that the image the VM runs is that one; the VM itself is tested against
+checks that the image the VM runs is that one, with the record's types; the VM itself is tested against
 the target semantics, not proved (`specs/tcb-boundary.toml`).
 
 The fixtures cover it too: `sumToTarget` is accepted with its expected image,
-and `targetOrTrue`, `targetFalseHypothesis` and `targetOtherWord` must each be
-refused. The planted changes add a stale digest on each word of a record's
+and `targetOrTrue`, `targetFalseHypothesis`, `targetOtherWord` and
+`targetWithoutTypes` must each be refused. The planted changes add a stale digest on each word of a record's
 target image and another entry name.
 
 Adding a contract: define its `WordContract` and prove `Holds` here, add it to

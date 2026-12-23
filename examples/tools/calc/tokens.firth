@@ -1,85 +1,90 @@
 \ The tokens of a line.
-\
-\ Each word here keeps `line` on the stack, below what it takes and leaves.
-\ The line must end with a newline byte, which stops every scan, so no index
-\ is compared with the length.
-import "lib/bytes.firth";
-export token.scan token.number token.name token.end token.bad token.or-equal;
+import "std:bytes.firth";
+import "std:text.firth";
+export Token Kind Operator token.next token.text;
+
+\ `line` from `start` up to `stop` is the token.
+record Token { kind:Kind start:Int stop:Int }
+
+\ `end` is the end of the line, and `bad` a byte that starts no token.
+variant Kind { number name open close assign operator:Operator end bad }
+
+variant Operator {
+  add subtract multiply divide remainder
+  less at-most more at-least equal not-equal
+}
 
 vocab token {
-  \ The kind of a token is an integer. A symbol of one byte is its own kind,
-  \ and `or-equal` gives the kind of a symbol with `=` as its second byte.
-  : number (forall ρ; ρ -- ρ kind:Int) '0';
-  : name (forall ρ; ρ -- ρ kind:Int) 'a';
-  : end (forall ρ; ρ -- ρ kind:Int) bytes.newline;
-  : bad (forall ρ; ρ -- ρ kind:Int) 0;
-  : or-equal (forall ρ; ρ symbol:Int -- ρ kind:Int) 256 prim +;
+  \ The first token at or after `from`, where the token before it stopped. The
+  \ end of the line is placed at `from`, before any white space or comment.
+  : next
+    (forall ρ; ρ line:Text from:Int -- ρ token:Token)
+    locals { line from }
+    { line from [ bytes.blank? prim not ] text.place-where locals { start }
+      { line start byte-at locals { b }
+        { b ends-line?
+          [ Kind.end from from Token.pack ]
+          [ line start b token-at ] if } } };
 
-  \ The first token at or after `from`: its kind, where it starts and where it
-  \ stops. `from` must be where the token before stopped, since the end of the
-  \ line is placed there, before any white space or comment.
-  : scan
-    (forall ρ; ρ line:Text from:Int
-      -- ρ line:Text kind:Int start:Int stop:Int)
-    locals { from }
-    { from ' ' skip locals { start }
-      { start byte-at kind-of locals { kind }
-        { kind end prim =
-          [ end from from ]
-          [ start kind finish locals { full stop } { full start stop } ] if } } };
+  : text
+    (forall ρ; ρ line:Text token:Token -- ρ t:Text)
+    locals { line token } { line token Token.start token Token.stop prim text.slice };
 
+  \ Past the last byte there is a newline, whether or not the input has one.
   : byte-at
-    (forall ρ; ρ line:Text i:Int -- ρ line:Text b:Int)
-    locals { line i } { line line i prim text.at };
+    (forall ρ; ρ line:Text i:Int -- ρ b:Int)
+    bytes.newline text.byte-or;
 
-  \ The kind of token that a byte starts, as far as that byte tells.
-  : kind-of
-    (forall ρ; ρ b:Int -- ρ kind:Int)
-    locals { b }
-    { b number in-run? [ number ]
-      [ b name in-run? [ name ]
-        [ b end prim = b '#' prim = prim or [ end ]
-          [ b symbol? [ b ] [ bad ] if ] if ] if ] if };
-
-  \ One of `( ) * +`, `< = >`, `!`, `%`, `-` and `/`; the first two groups are
-  \ consecutive bytes.
-  : symbol?
+  : ends-line?
     (forall ρ; ρ b:Int -- ρ r:Bool)
-    locals { b }
-    { b '(' '+' bytes.between? b takes-equals? prim or
-      b '%' prim = prim or b '-' prim = prim or b '/' prim = prim or };
+    locals { b } { b bytes.newline prim = b '#' prim = prim or };
+
+  \ The token that starts at `start`, with the byte `b`.
+  : token-at
+    (forall ρ; ρ line:Text start:Int b:Int -- ρ token:Token)
+    locals { line start b }
+    { b bytes.digit?
+      [ Kind.number start line start [ bytes.digit? prim not ] text.place-where
+        Token.pack ]
+      [ b name-byte?
+        [ Kind.name start line start [ name-byte? prim not ] text.place-where
+          Token.pack ]
+        [ line start 1 prim + byte-at '=' prim =  b takes-equals? prim and
+          [ b kind-with-equals start start 2 prim + Token.pack ]
+          [ b kind-of-byte start start 1 prim + Token.pack ] if ] if ] if };
+
+  \ A digit too, which is no matter: a token that starts with one is a number.
+  : name-byte?
+    (forall ρ; ρ b:Int -- ρ r:Bool)
+    locals { b } { b bytes.letter? b bytes.digit? prim or b '_' prim = prim or };
 
   : takes-equals?
     (forall ρ; ρ b:Int -- ρ r:Bool)
-    locals { b } { b '<' '>' bytes.between? b '!' prim = prim or };
+    locals { b } { "=!<>" b text.has-byte? };
 
-  \ Where the token that starts at `start` stops, and its kind in full.
-  : finish
-    (forall ρ; ρ line:Text start:Int kind:Int -- ρ line:Text kind:Int stop:Int)
-    locals { start kind }
-    { kind number prim = kind name prim = prim or
-      [ start kind skip locals { stop } { kind stop } ]
-      [ start 1 prim + kind finish-symbol ] if };
+  \ The kind of `==`, `!=`, `<=` or `>=`, by its first byte.
+  : kind-with-equals
+    (forall ρ; ρ b:Int -- ρ kind:Kind)
+    locals { b }
+    { b '=' prim = [ Operator.equal ]
+      [ b '!' prim = [ Operator.not-equal ]
+      [ b '<' prim = [ Operator.at-most ] [ Operator.at-least ]
+      if ] if ] if Kind.operator };
 
-  : finish-symbol
-    (forall ρ; ρ line:Text next:Int kind:Int -- ρ line:Text kind:Int stop:Int)
-    locals { next kind }
-    { next byte-at '=' prim = kind takes-equals? prim and
-      [ kind or-equal next 1 prim + ]
-      [ kind '!' prim = [ bad ] [ kind ] if next ] if };
-
-  \ The first place from `i` on whose byte is not in a run of this kind.
-  : skip
-    (forall ρ; ρ line:Text i:Int kind:Int -- ρ line:Text i:Int)
-    locals { i kind }
-    { i byte-at kind in-run? [ i 1 prim + kind skip ] [ i ] if };
-
-  \ Whether `b` can be in a number, in a name, or else in white space.
-  : in-run?
-    (forall ρ; ρ b:Int kind:Int -- ρ r:Bool)
-    locals { b kind }
-    { kind number prim = [ b bytes.digit? ]
-      [ kind name prim =
-        [ b bytes.letter? b bytes.digit? prim or b '_' prim = prim or ]
-        [ b bytes.blank? ] if ] if };
+  \ The kind of a symbol of one byte.
+  : kind-of-byte
+    (forall ρ; ρ b:Int -- ρ kind:Kind)
+    locals { b }
+    { b '(' prim = [ Kind.open ]
+      [ b ')' prim = [ Kind.close ]
+      [ b '=' prim = [ Kind.assign ]
+      [ b '+' prim = [ Operator.add Kind.operator ]
+      [ b '-' prim = [ Operator.subtract Kind.operator ]
+      [ b '*' prim = [ Operator.multiply Kind.operator ]
+      [ b '/' prim = [ Operator.divide Kind.operator ]
+      [ b '%' prim = [ Operator.remainder Kind.operator ]
+      [ b '<' prim = [ Operator.less Kind.operator ]
+      [ b '>' prim = [ Operator.more Kind.operator ]
+      [ Kind.bad ]
+      if ] if ] if ] if ] if ] if ] if ] if ] if ] if };
 }
