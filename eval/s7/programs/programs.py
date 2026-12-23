@@ -564,6 +564,14 @@ def read(path: Path):
     return json.loads(path.read_text()) if path.is_file() else None
 
 
+def failed_and_alone(here: Path, log: dict | None) -> bool:
+    """Whether the first answer failed and nothing shows a second round: neither the log,
+    which is kept only once a round is over, nor an answer, solutions or results of it."""
+    first = read(here / "results-1.json")
+    return bool(log and len(log["rounds"]) == 1 and first and not first["passed"]
+                and not any((here / name).exists() for name in ("answer-2.md", "solutions-2.json", "results-2.json")))
+
+
 def undelivered(here: Path, log: dict) -> bool:
     """Whether the feedback on a failed first answer could not be delivered, by
     `undelivered-2.json`: the driver's two attempts, a minute or more apart, each with
@@ -571,16 +579,15 @@ def undelivered(here: Path, log: dict) -> bool:
     is refused, so that no failed sample can be dropped with it."""
     if not (here / "undelivered-2.json").is_file():
         return False
-    first = read(here / "results-1.json")
     try:
         one, two = read(here / "undelivered-2.json")
         apart = datetime.fromisoformat(two["at"]) - datetime.fromisoformat(one["at"])
         attempts = apart.total_seconds() >= 60 and one["answer"].strip() and two["answer"].strip()
     except (KeyError, TypeError, ValueError, AttributeError):
         attempts = False
-    if not attempts or len(log["rounds"]) != 1 or first is None or first["passed"]:
-        raise SystemExit(f"{here}: undelivered-2.json needs two attempts a minute apart, a log without a second "
-                         "round and a first answer that failed")
+    if not attempts or not failed_and_alone(here, log):
+        raise SystemExit(f"{here}: undelivered-2.json needs two attempts a minute apart, a first answer that failed "
+                         "and nothing of a second round")
     return True
 
 
@@ -589,12 +596,10 @@ def lost(here: Path, log: dict | None) -> int | None:
     was `started`, when the loss was `seen` and the tool's `answer`. A container counts as
     lost only if its author had not handed back in that round, so no finished sample can be
     dropped with the file. In round 1 it must be the only file of the sample. In round 2 the
-    files of a failed first answer are there, and nothing shows a second round: neither the
-    log, which is kept only once a round is over, nor an answer, solutions or results of it.
-    Any other file is refused."""
+    files of a failed first answer are there, and nothing shows a second round. Any other
+    file is refused."""
     if not (here / "lost.json").is_file():
         return None
-    first, second = read(here / "results-1.json"), ("answer-2.md", "solutions-2.json", "results-2.json")
     try:
         said = read(here / "lost.json")
         valid = datetime.fromisoformat(said["started"]) < datetime.fromisoformat(said["seen"]) and said["answer"].strip()
@@ -602,8 +607,7 @@ def lost(here: Path, log: dict | None) -> int | None:
         valid = False
     if valid and [p.name for p in here.iterdir()] == ["lost.json"]:
         return 1
-    if (valid and log and len(log["rounds"]) == 1 and first and not first["passed"]
-            and not any((here / name).exists() for name in second)):
+    if valid and failed_and_alone(here, log):
         return 2
     raise SystemExit(f"{here}: lost.json needs both times in order and the tool's answer, and beside it no other file, "
                      "or those of a failed first answer and nothing of a second round")

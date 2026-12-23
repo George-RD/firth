@@ -774,6 +774,12 @@ def analysis(tmp: Path) -> None:
     for name, data in (("answer-2.md", "x"), ("solutions-2.json", {}), ("results-2.json", {"passed": True, "refused": False})):
         (kept / "r8-005" / name).write_text(json.dumps(data))
         refused_for(f"a container lost beside {name}", "lost.json needs", run)
+        gone.rename(kept / "aside.json")
+        unsent = kept / "r8-005/undelivered-2.json"
+        unsent.write_text(json.dumps([{"at": said_[k], "answer": "x"} for k in ("started", "seen")]))
+        refused_for(f"undelivered feedback beside {name}", "undelivered-2.json needs", run)
+        unsent.unlink()
+        (kept / "aside.json").rename(gone)
         (kept / "r8-005" / name).unlink()
     changed_ = json.loads((kept / "r8-005/results-1.json").read_text())
     (kept / "r8-005/results-1.json").write_text(json.dumps({**changed_, "passed": True}))
