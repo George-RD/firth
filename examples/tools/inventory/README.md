@@ -16,10 +16,10 @@ The first prints
     order B bolt 0 out-of-stock
     remaining bolt 0
 
-The second runs 103 cases on the VM and the reference interpreter in about half
-a minute; CI adds `--trace`, which runs them on the two other executors as well
-and takes minutes. They were written from `SPEC.md` before the
-program was.
+The second runs 103 cases on the four executors of `firth test` in about half a
+minute. CI adds `--trace`, which also compares what each of the first 4,096 steps
+costs, on all executors but the production one, and takes minutes. The cases were
+written from `SPEC.md` before the program was.
 
 | File | Lines | What it holds |
 | --- | --- | --- |
