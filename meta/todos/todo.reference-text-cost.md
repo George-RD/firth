@@ -8,7 +8,7 @@ created: 2026-12-22
 
 ## Goal
 
-The reference runs a program of 1,000,000 steps (the limit of `firth test`) in
+The reference runs a program of 1,000,000 steps in
 seconds when it works over a text of hundreds of kilobytes. A `Text` is a list
 of bytes, so `text.len` walks all of it, `text.at` and `text.slice` walk to the
 position, and `text.concat` copies its left operand. A trace event also still

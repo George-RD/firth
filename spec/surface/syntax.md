@@ -445,7 +445,8 @@ Each consumes its inputs: `dup` a value first to keep it, `V.is-c` included.
 `R.update-f` runs its quotation on the stack below the record, which it may use
 and change if it leaves the same types there. The record no longer holds the
 field while it runs: a primitive that writes to a value held once writes in
-place, so a sequence in a field grows with no copy of it, where
+place, so a sequence in a field grows with no copy of it, unless something else
+still holds the sequence, such as `r` used again later: then it is copied once.
 `r r R.f x prim seq.push R.set-f` copies it each time.
 The operations are exported with their type. A word, a vocabulary or a type
 may not have the key of an operation (`firth.name.duplicate-canonical`).

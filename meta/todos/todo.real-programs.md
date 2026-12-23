@@ -30,7 +30,10 @@ the consumers that decide what the language and its library need.
      (the third item of `todo.language-text-values`; no proved contract is
      dropped, `dec.real-software-direction` section 10).
 - Each runs with `firth run` on the production executor and passes its cases
-  under `firth test` on all three executors, within stated input sizes.
+  under `firth test`, within stated input sizes. The reference and the
+  production executor decide, and the other two must agree up to their limits
+  (`dec.firth-test-executors`, which changed this from "on all three
+  executors").
 - The host does only what the specification gives it: starting the program
   and supplying the world. No parsing, formatting or data handling in host
   code (rule 6).

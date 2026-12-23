@@ -2,11 +2,14 @@ import Lean.Data.Json
 import agent.Firth.Agent.DataJson
 
 /-!
-The agreement check `firth test` applies to the three executors of one case:
-the Rust VM, the Lean target semantics (`firthTargetRun`'s model) and the Lean
-reference interpreter.
+The agreement checks `firth test` applies to the four executors of one case:
+the VM's production executor, which `firth run` uses, its conformance executor,
+the Lean target semantics (`firthTargetRun`'s model) and the Lean reference
+interpreter (`dec.firth-test-executors`).
 
-It reproduces, on the same JSON observations, what the Python gate compares
+`decide` compares how the four ended, and is what every case is judged by.
+`classify` compares all but the production executor step by step, for
+`firth test --trace`. `classify` reproduces, on the same JSON observations, what the Python gate compares
 (`tools/loop/mvp_agent_gate.py`): `compare_target_semantics` for the VM
 against the target semantics, and `compare` with `compare_traces` and
 `without_faulting_step` for the reference against the VM. The checks, their
@@ -47,8 +50,17 @@ namespace Firth.Cli.Compare
 
 open Lean
 
-/-- The largest fuel budget any executor accepts (`firth_vm::MAX_FUEL`). -/
+/-- The largest fuel budget the conformance executor (`firth_vm::MAX_FUEL`) and
+the target semantics accept. -/
 def maxFuel : Nat := 1000000
+
+/-- The largest fuel budget of a case. The reference and the production executor
+have no limit of their own. -/
+def maxCaseFuel : Nat := 1000000000
+
+/-- The most frames the conformance executor (`firth_vm::MAX_CALL_DEPTH`) and
+the target semantics (`TargetSemantics.maxCallDepth`) hold. -/
+def maxCallDepth : Nat := 256
 
 /-- The default fuel budget, as the gate's `FUEL`. -/
 def defaultFuel : Nat := 100000
@@ -405,14 +417,16 @@ def compare (reference target : Json) (name : String) (fuel : Nat)
 /-- Port of `compare_target_semantics`: the VM and the Lean target semantics
 must agree exactly on status, stack, cost (`steps`, `total`, `kernel`), the
 implied word-entry charge, and the trap and its subcode. A semantics run that
-ended `unsupported` never agrees. -/
-def compareTargetSemantics (vm semantics : Json) (name : String) : Except String Unit := do
+ended `unsupported` never agrees. With `exhausted`, runs that ran out of fuel
+are compared too. -/
+def compareTargetSemantics (vm semantics : Json) (name : String) (exhausted : Bool := false) :
+    Except String Unit := do
   let label := s!"{name} target semantics"
   if statusOf semantics == some (.str "unsupported") then
     fail s!"{label}: unsupported by the Lean semantics (trap {canonical (trapOf semantics)}); the VM reported status {canonical ((statusOf vm).getD .null)}, so there is no agreement to check"
   if statusOf semantics != some (.str "success") && statusOf semantics != some (.str "trap") then
     fail s!"{label}: status {canonical ((statusOf semantics).getD .null)} is neither success nor trap"
-  if trapOf vm == .str "fuel-exhausted" || trapOf semantics == .str "fuel-exhausted" then
+  if !exhausted && (trapOf vm == .str "fuel-exhausted" || trapOf semantics == .str "fuel-exhausted") then
     fail s!"{label}: a run exhausted its fuel (VM trap {canonical (trapOf vm)}, Lean trap {canonical (trapOf semantics)}), so the comparison is inconclusive"
   if statusOf vm != statusOf semantics then
     fail s!"{label}: status differs: VM {canonical ((statusOf vm).getD .null)}, Lean {canonical ((statusOf semantics).getD .null)}"
@@ -454,22 +468,36 @@ def compareTargetSemantics (vm semantics : Json) (name : String) : Except String
 
 /-! ## Classifying three observations -/
 
-/-- What three executors agreed on. `stack` is the final (or trapping) stack
+/-- A limit that only the conformance executor and the target semantics have. -/
+inductive Limit where
+  | frames
+  | steps
+  deriving BEq, Inhabited
+
+def Limit.show : Limit → String
+  | .frames => s!"{maxCallDepth} frames"
+  | .steps => s!"{maxFuel} steps"
+
+/-- What the executors agreed on. `stack` is the final (or trapping) stack
 as the VM reported it, already validated as portable values. -/
 structure Agreement where
   /-- `none` for a run that finished, the trap code for one that trapped. -/
   trap : Option String
   stack : Json
-  traceComparison : String
+  /-- How the traces compared, where they were. -/
+  traceComparison : Option String
   kernelCost : Nat
   vmCost : Nat
   /-- The state the world was left in, or `null` for a run without one. -/
   world : Json
+  /-- The limit at which the conformance executor and the target semantics
+  stopped, if they did. Then only the other two agreed. -/
+  limit : Option Limit := none
   deriving Inhabited
 
-/-- How the three observations of one case relate. -/
+/-- How the observations of one case relate. -/
 inductive Verdict where
-  /-- All three agree. -/
+  /-- They agree. -/
   | agreed (agreement : Agreement)
   /-- The fuel ran out, so nothing can be concluded; never agreement. The
   message says why. -/
@@ -587,8 +615,122 @@ def classify (vm target reference : Json) (name : String) (fuel : Nat)
           | .error message => .disagreed message
           | .ok label =>
               let cost := (member vm "cost").getD .null
-              .agreed { trap, stack := (member vm "stack").getD (.arr #[]), traceComparison := label,
+              .agreed { trap, stack := (member vm "stack").getD (.arr #[]), traceComparison := some label,
                         kernelCost := charge cost "kernel", vmCost := charge cost "total", world }
+
+/-! ## Deciding a case by four observations -/
+
+/-- The production answer in the other executors' terms: a stop at the step
+limit is a run out of fuel. -/
+def productionObservation (production : Json) : Json :=
+  if statusOf production == some (.str "limit") && member production "limit" == some (.str "step-limit") then
+    production.setObjVal! "status" (.str "trap") |>.setObjVal! "trap" (.str "fuel-exhausted")
+  else production
+
+private def costOf (observation : Json) (key : String) : Option Int :=
+  ((member observation "cost").bind (member · key)).bind asInt?
+
+/-- The limit of its own at which the conformance executor or the target
+semantics stopped, by what its answer shows and not by the fault's name alone:
+`maxCallDepth` frames held, or `maxFuel` steps taken. `frames` is how many frames
+the answer shows. -/
+def limitOf (observation : Json) (frames : Option Int) : Option Limit :=
+  if statusOf observation != some (.str "trap") then none
+  else if trapOf observation == .str "fuel-exhausted" && costOf observation "steps" == some (Int.ofNat maxFuel) then
+    some .steps
+  else if trapOf observation == .str "resource-fault" &&
+      member observation "trap_subcode" == some (.str "call-depth-exceeded") &&
+      frames == some (Int.ofNat maxCallDepth) then some .frames
+  else none
+
+/-- The conformance executor against the production executor, which are two
+executors of one machine: the status, the fault, the stack, the costs and the
+world must be the same. -/
+def compareProduction (vm production : Json) (name : String) : Except String Unit := do
+  for (key, shown) in [("status", "status"), ("trap", "fault"), ("stack", "final stack"), ("cost", "cost"),
+      ("world_observation", "world")] do
+    let left := (member vm key).getD .null
+    let right := (member production key).getD .null
+    if left != right then
+      fail s!"{name}: the {shown} differs: conformance executor {shortly left}, production executor {shortly right}"
+  let subcode := (member production "trap_subcode").getD .null
+  if !exhaustedRun vm && (member vm "trap_subcode").getD .null != subcode then
+    fail s!"{name}: the fault's subcode differs: conformance executor {canonical ((member vm "trap_subcode").getD .null)}, production executor {canonical subcode}"
+
+/-- Decides a case that ran on all four executors (`dec.firth-test-executors`).
+
+The reference and the production executor give the verdict: they must agree on
+the status, the fault, the final stack, the cost and the world. The conformance
+executor (`vm`) and the target semantics are one machine with one set of limits,
+so they must agree with each other, whatever they ended with. They must agree
+with the production executor too, unless they stopped at a limit that only they
+have (`limitOf`) and the production executor went at least as far.
+
+`fuel` is the case's; the limited two are given at most `maxFuel` of it. No trace
+is read. As in `classify`, a run that ran out of fuel is inconclusive, also when
+only the reference did (`referenceAloneExhausted`). -/
+def decide (vm target production reference : Json) (name : String) (fuel : Nat)
+    (worlds : Bool := false) (decls : Interpreter.Decls := []) : Verdict :=
+  if statusOf target == some (.str "unsupported") then
+    .unsupported s!"{name}: the Lean target semantics does not support this run (trap {canonical (trapOf target)})"
+  else
+  let production := productionObservation production
+  if statusOf production == some (.str "limit") then
+    .unsupported s!"{name}: the production executor stopped at its {((member production "limit").bind asStr?).getD "limit"}, so there is no result to judge"
+  else
+  let limit := limitOf vm (((member vm "frames").bind asArray?).map (Int.ofNat ·.length))
+  let limit := if limit == limitOf target ((member target "live_frames").bind asInt?) then limit else none
+  -- Where the case gives no more than `maxFuel`, running out of it is no limit
+  -- of theirs.
+  let limit := if limit == some .steps && fuel ≤ maxFuel then none else limit
+  let steps := (costOf production "steps").getD 0
+  let limited : Except String Unit := do
+    compareTargetSemantics vm target name (exhausted := exhaustedRun vm && exhaustedRun target)
+    let _ ← compareWorlds [("conformance executor", vm), ("target semantics", target)] name worlds
+    match limit with
+    | none => compareProduction vm production name
+    | some limit =>
+        -- A run that ends on the last step of the budget has not run out.
+        let reached := (costOf vm "steps").getD 0
+        if steps < reached || (limit == .steps && steps == reached && statusOf production == some (.str "success")) then
+          fail s!"{name}: the conformance executor and the target semantics stopped at their limit of {limit.show} after {reached} steps, and the production executor ended after {steps}"
+  match limited with
+  | .error message => .disagreed message
+  | .ok () =>
+  if exhaustedRun production && exhaustedRun reference then
+    .exhausted (match limit with
+      | none => s!"every executor ran out of fuel ({fuel} steps), which is inconclusive; raise the case's `fuel`"
+      | some _ => s!"the reference and the production executor ran out of fuel ({fuel} steps), which is inconclusive; raise the case's `fuel`")
+  else if referenceAloneExhausted production production reference fuel then
+    .exhausted s!"the reference interpreter ran out of fuel ({fuel} steps) where the VM, which agrees with the target semantics, did not: the reference spends fuel on administrative steps the VM does not count, so this is inconclusive; raise the case's `fuel`"
+  else if exhaustedRun production || exhaustedRun reference then
+    .disagreed s!"{name}: only some executors exhausted the fuel budget"
+  else if statusOf production != statusOf reference || trapOf production != trapOf reference then
+    .disagreed s!"{name}: the production executor stopped with {canonical ((statusOf production).getD .null)} {canonical (trapOf production)}, the reference with {canonical ((statusOf reference).getD .null)} {canonical (trapOf reference)}"
+  else match compareWorlds [("production executor", production), ("reference", reference)] name worlds with
+  | .error message => .disagreed message
+  | .ok world =>
+  let stackOf (observation : Json) : Json := (member observation "stack").getD .null
+  if [production, reference].any (fun observation => holdsQuotation (stackOf observation)) then
+    .unsupported s!"{name}: a final stack holds a quotation; body/capture equivalence is not implemented"
+  else
+  let judged : Except String Unit := do
+    for (side, observation) in [("production executor", production), ("reference", reference)] do
+      validatePortableStack (stackOf observation) s!"{name}: {side}" (worlds := worlds) (decls := decls)
+    if stackOf reference != stackOf production then
+      fail s!"{name}: final stack: reference {shortly (stackOf reference)}, production executor {shortly (stackOf production)}"
+    -- The reference charges the steps it takes, and an instruction that
+    -- faults is not one.
+    let fault := ((member production "fault_kernel_cost").bind asInt?).getD 0
+    let kernel := (costOf production "kernel").getD 0
+    if costOf reference "total" != some (kernel - fault) then
+      fail s!"{name}: cost: reference {(costOf reference "total").getD 0}, production executor {kernel - fault} (its kernel cost less that of the instruction that faulted)"
+  match judged with
+  | .error message => .disagreed message
+  | .ok () =>
+      .agreed { trap := asStr? (trapOf production), stack := stackOf production, traceComparison := none,
+                kernelCost := ((costOf production "kernel").getD 0).toNat,
+                vmCost := ((costOf production "total").getD 0).toNat, world, limit }
 
 /-! ## Integer number tokens -/
 
