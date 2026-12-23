@@ -35,7 +35,9 @@ answer limit. Both kept roadmap row R2 open (`todo.scripted-world-limits`).
    disagreement, and so is a stop at a limit when the first two disagree.
    The limited two are one machine with one set of limits, so they must also
    agree with each other, on a stop as on a result: one that stops where the
-   other goes on is a disagreement.
+   other goes on is a disagreement. Without `--trace` they show no stack at such a
+   stop, nor where the case's own `fuel` ended the run, so the stack is not among
+   what is compared there.
 4. A case's `fuel` may be more than 1,000,000, up to 1,000,000,000. The two
    limited executors then get 1,000,000.
 5. Plain `firth test` asks for no trace. `firth test --trace` compares the steps
@@ -65,7 +67,11 @@ answer limit. Both kept roadmap row R2 open (`todo.scripted-world-limits`).
 - Past a limit less is checked. The production executor's total cost, its step
   count and the subcode of a fault are compared with nothing, since the
   reference reports none of them. The target semantics, of which the compiler
-  theorem speaks, gives no verdict on the result. No step is compared.
+  theorem speaks, gives no verdict on the result. No step is compared, and without
+  `--trace` neither is the final stack of the two limited executors.
+- Where the case's own `fuel` ran out on every executor, the case fails as
+  inconclusive before the stack of the production executor is compared with the
+  reference's (`todo.production-checks-past-limits`). It is only shown.
   `todo.production-checks-past-limits` is about the first two.
 - Plain `firth test` no longer sees two executors that differ at a step and end
   alike. `--trace` does, within the limits.
@@ -85,4 +91,7 @@ answer limit. Both kept roadmap row R2 open (`todo.scripted-world-limits`).
 Approved by the coordinator (session
 https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K) on 23 December 2026,
 under the delegation of `dec.real-software-direction`. The independent review of
-the pull request that adds it judged it sound.
+the pull request that adds it judged it sound. The same session approved on the
+same day, after the independent review of pull request #310, that the two limited
+executors show no stack where a budget ended a run without a trace (point 3 and
+"Consequences").

@@ -35,6 +35,9 @@ structure CheckedProgram where
   generic : List CheckedWord := []
   types : List DeclaredType := []
   instances : Firth.Interpreter.Decls := []
+  /-- Every name the file declares, with what it is (`ownNames`): a generic word
+  too, and no instance of one. -/
+  names : List (String × NameKind) := []
   deriving Repr, BEq
 
 inductive PipelineDiagnostic where
@@ -1857,10 +1860,16 @@ def elaborateWith (config : PipelineConfig) (source : String) : ElaborationResul
                                primary := file.span, cause := .validation }]
           else
             let hidden := hiddenWords config written file.declarations
-            .success { words := outcomes.filterMap fun
+            let generic := outcomes.filterMap fun
+              | .checked word => if word.scheme.isGeneric then some word.name else none
+              | _ => none
+            let words := outcomes.filterMap fun
               | .checked word => some { word with warnings := word.warnings ++
                   (hidden.filter (·.1 == word.name)).map (·.2) }
-              | _ => none, types := own }
+              | _ => none
+            let names := (ownNames file.declarations).map fun name =>
+              (name.key, if name.kind == .word && generic.contains name.key then .generic else name.kind)
+            .success { words, types := own, names }
 
 def elaborate (source : String) : ElaborationResult := elaborateWith {} source
 

@@ -50,3 +50,22 @@
 \ Writes, and then faults at the depth n.
 : fault-past-limit (w:World^linear -- w:World^linear)
   "before\n" prim io.write-out 300 deep-fault drop ;
+
+\ A text on the stack under every level. `t n held-lengths` adds the length of `t`
+\ n + 1 times.
+: held-lengths (forall ρ; ρ t:Text^many n:Int^many -- ρ result:Int^many)
+  locals { t n }
+  { n 0 prim =
+    [ t prim text.len ]
+    [ t n 1 prim - held-lengths t prim text.len prim + ] if } ;
+: held-text (w:World^linear -- w:World^linear status:Int^many)
+  prim io.read-all 300 held-lengths 301000000 prim = [ 0 ] [ 1 ] if ;
+
+\ The same, and the last level divides by zero.
+: held-fault (forall ρ; ρ t:Text^many n:Int^many -- ρ result:Int^many)
+  locals { t n }
+  { n 0 prim =
+    [ t prim text.len 0 prim div ]
+    [ t n 1 prim - held-fault t prim text.len prim + ] if } ;
+: held-text-fault (w:World^linear -- w:World^linear status:Int^many)
+  prim io.read-all 20 held-fault ;

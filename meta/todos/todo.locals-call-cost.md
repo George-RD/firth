@@ -101,6 +101,39 @@ The kernel and `Γ` stay as they are in all of them.
    a word for each literal, larger images, new names in exports and errors, and
    proofs of a library word would have to carry over to each copy. It needs a
    decision of its own.
+
+   Measured on 23 December 2026 by hand, not with a compiler that does it. In
+   copies of `csv` (9dec0ea) and `json` (cf0d8f1) each `[ test ] text.place-where`
+   of the tool became a call of a word of its own beside it:
+
+   ```firth
+   : plain-end
+     (forall ρ; ρ t:Text i:Int -- ρ i:Int)
+     locals { t i }
+     { i t prim text.len prim <
+       [ t i prim text.at ends-plain?
+         [ i ] [ t i 1 prim + plain-end ] if ]
+       [ i ] if };
+   ```
+
+   The tests are `ends-plain?` (`reader.firth`) and `special?` (`writer.firth`)
+   in `csv`, and `escape.needed?` (`printer.firth`), `special?` (`string.firth`),
+   `bytes.space? prim not` (`parser.firth`) and `bytes.digit? prim not`
+   (`number.firth`) in `json`. `text.byte-from` got the same loop with `b` as
+   a third local. On the production executor of dfaaf37, with output of the same
+   length:
+
+   | Program | Machine instructions | Kernel steps |
+   | --- | --- | --- |
+   | `csv` | 1,399 M to 1,223 M (-12.6%) | 108.4 M to 95.7 M (-12%) |
+   | `json` | 1,548 M to 1,294 M (-16.4%) | 125.1 M to 106.3 M (-15%) |
+
+   The steps are for ten times the input of the instructions. `text.byte-from`
+   alone, which is a change to the library and not to the compiler, saves 1.7%
+   and 2.3% of the instructions. The copies are not in the repository. The
+   commands, the inputs and the raw output are in the description of pull
+   request #313, and neither tool is on main yet. The measurement shows what the
+   loops cost, not what a compiler that specialises words would reach.
 5. **Leave it, and name values in the programs.** No change to the compiler, and
    it works today. The cost then depends on a choice nothing tells the author of.
 

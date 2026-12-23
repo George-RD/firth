@@ -30,7 +30,7 @@ fn adapter_request(entry: &str, code: &str, fuel: u64) -> String {
 /// Decodes the same instruction array the request carries, so a test never
 /// has to restate a word body in two notations.
 fn adapter_code_of(code: &str) -> Vec<Instruction> {
-    let json = parse_json(code).expect("test code parses");
+    let json = parse_json_within(code, usize::MAX).expect("test code parses");
     let Json::Array(items) = &json else {
         panic!("test code is an array")
     };
@@ -245,8 +245,30 @@ fn a_request_without_a_trace_is_answered_without_one() {
     let trace = render_json(response_of(&small).member("trace").expect("trace"));
     assert_eq!(
         render_json(&response_of(&untraced(&small))),
-        whole.replacen(&trace, "null", 1)
+        whole
+            .replacen(&trace, "null", 1)
+            .replacen("\"frames\":[]", "\"live_frames\":0", 1)
     );
+    // A run that a budget ended shows no stack: here fuel, and 256 frames below.
+    let stopped = small.replacen("\"fuel\":9", "\"fuel\":2", 1);
+    assert_eq!(member_str(&response_of(&stopped), "trap"), "fuel-exhausted");
+    assert!(matches!(
+        response_of(&stopped).member("stack"),
+        Some(Json::Array(_))
+    ));
+    assert_eq!(
+        response_of(&untraced(&stopped)).member("stack"),
+        Some(&Json::Null)
+    );
+    let deep = untraced(&adapter_request(
+        "main",
+        &alloc::format!("[{push},{{\"op\":\"call-word\",\"name\":\"main\"}},{push}]"),
+        9000,
+    ));
+    let deep = response_of(&deep);
+    assert_eq!(member_str(&deep, "trap_subcode"), "call-depth-exceeded");
+    assert_eq!(deep.member("stack"), Some(&Json::Null));
+    assert_eq!(deep.member("live_frames"), Some(&Json::Int(256)));
     let text = "a".repeat(32 * 1024);
     let large = adapter_request(
         "main",

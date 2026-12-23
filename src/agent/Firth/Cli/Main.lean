@@ -146,11 +146,11 @@ run     Checks and compiles the program and runs <word> on the Rust VM. What
         limit from 0 to 1000000 (default 100000), so a run is bounded in steps;
         the VM stops a run at 2^20 frames or 2^22 stack values; a run that
         reaches a limit exits 70 with the stack before the step that would
-        pass it. The VM refuses a request over 1 MiB, a body over 4096
+        pass it. The VM refuses a body over 4096
         instructions and more than 4096 words; --stack holds at most 4096
-        values (more is refused with 64). Memory is not limited: a run
-        that builds ever larger values can use all of it before any step
-        limit.
+        values (more is refused with 64). For such a word the VM may have
+        the memory that is free when it starts, where the system says how
+        much (Linux), and a run that needs more is a tool failure.
 
 test    Runs every case in a case file (format firth.cases.v1; see
         docs/getting-started.md). The case file names its source files. Each
@@ -159,7 +159,9 @@ test    Runs every case in a case file (format firth.cases.v1; see
         result is compared with the case's expected stack, fault or refusal,
         or for a program with everything it wrote, the files, the input it
         left and its exit status. A case gives a program its input, arguments
-        and files (`world`); no real file or stream is touched. Given
+        and files (`world`); no real file or stream is touched. A long
+        input or content is kept in a file beside the case file and given as
+        {\"file\": \"<path>\"}. Given
         <name>.firth, the case file <name>.cases.json beside it is read.
         Results go to stdout, one line per case. A case's `fuel` (from 0 to
         1000000000) is its step budget, and its stack holds at most 4096
@@ -169,6 +171,10 @@ test    Runs every case in a case file (format firth.cases.v1; see
         one another that are not tail calls, and at 1000000 steps. A case that
         only they stopped in that way passes on the other two alone; its line
         and the last line say so.
+        The VM has no time limit here, and no limit of frames or of its stack:
+        a case ends by its `fuel` or when the memory of the machine is used
+        up. A case whose files need more memory than is free is a tool failure
+        (69) and does not run.
         --trace also compares the stacks and charges at each of the first
         4096 steps, on all but the production executor. A case that passed a
         limit above then fails (66), and one whose answer, with the stack and
@@ -198,8 +204,9 @@ Exit status:
   69  tool failure: a file or case file could not be read, or a built
       program written, there is no
       standard library for a program that imports from it, the VM is missing,
-      cannot run programs (an older build), failed, ran past 60 seconds or gave an answer or error output over 64
-      MiB, no temporary directory could be made, an executor's answer was
+      cannot run programs (an older build), failed, ran past 60 seconds under run, gave an answer or error output
+      over its limit, the memory did not suffice for the VM, its answer or
+      a case, no temporary directory could be made, an executor's answer was
       malformed, a run the comparison cannot judge, or an internal
       error
   70  run: the program trapped, reached a limit (the --fuel step limit,
@@ -349,10 +356,7 @@ def plainStack (stack : Json) : String :=
 /-! ## check -/
 
 private def fileOfWord (elaboration : Json) (word : String) : Option String :=
-  (((member elaboration "sources").bind asArray?).getD []).findSome? fun entry =>
-    if (((member entry "words").bind asArray?).getD []).contains (.str word) then
-      (member entry "source_path").bind asStr?
-    else none
+  (declaredWord elaboration word).map (·.path)
 
 private def diagnostics (elaboration : Json) : List Json :=
   ((member elaboration "diagnostics").bind asArray?).getD []
@@ -399,11 +403,11 @@ def refusalText (loaded : Loaded) (elaboration : Json) (compiled : Option Json) 
     | some _ => [Json.null]
   "\n\n".intercalate parts ++ s!"\n\n{display loaded.main.path}: refused ({Render.count errors.length "error"})"
 
-/-- A word among `words` as a person reads it: with its file when its name
-alone is another's. -/
-private def shownWord (elaboration : Json) (words : List String) (word : String) : String :=
+/-- A word as a person reads it: with its file when its name alone is
+another's. -/
+private def shownWord (elaboration : Json) (word : String) : String :=
   let name := shown elaboration word
-  if name == word && namedWord elaboration words word != some word then
+  if name == word && (named elaboration word).map (·.key) != some word then
     s!"{name}@{(fileOfWord elaboration word).getD "?"}" else name
 
 /-- `json` with every string in it as a person reads it (`shown`). -/
@@ -428,7 +432,7 @@ def check (options : Options) : CliM UInt32 := do
     say (if options.json then elaboration.compress else refusalText loaded elaboration none)
     return exitRefused
   let (words, generic) := sourceWords elaboration
-  let shownWord := shownWord elaboration (words ++ generic)
+  let shownWord := shownWord elaboration
   -- A generic word is checked for every type, and compiled at each type a
   -- word of the program uses it at. A library of generic words alone leaves
   -- nothing to compile.
@@ -475,7 +479,7 @@ def parseStack (text : String) : CliM Json := do
   | .error error => stop exitUsage s!"--stack: not JSON ({error})"
 
 /-- Parses `--stack` and checks it against the entry's declared inputs.
-`entry` is its name in the dictionary (`namedWord`). -/
+`entry` is its name in the dictionary (`named`). -/
 def startingStack (elaboration : Json) (entry : String) (text : String) : CliM (List Json) := do
   let json ← parseStack text
   if let .error error := checkValues json then stop exitUsage s!"--stack: {error}"
@@ -489,15 +493,22 @@ file's, and those another file exports. -/
 private def entryNames (elaboration : Json) (words : List String) : List String :=
   words.filterMap fun word =>
     let name := Firth.Elaborator.writtenName word
-    if namedWord elaboration words name == some word then some name else none
+    if (named elaboration name).any fun found => found.key == word && found.kind == "word" then some name else none
 
 /-- The dictionary's name for the entry a person names, or why it is none. -/
 private def entryWord (elaboration : Json) (entry : String) : Except String String :=
   let (words, generic) := sourceWords elaboration
-  if let some word := namedWord elaboration words entry then pure word
-  else if (namedWord elaboration generic entry).isSome then
-    .error s!"`{entry}` is generic: it is compiled for the types a word calls it with, so it cannot be the entry itself. Name a word that calls it, as in `: main ( -- ) ... {entry} ... ;`"
-  else if words.isEmpty && generic.isEmpty then
+  match named elaboration entry with
+  | some found => match found.kind with
+    | "word" => pure found.key
+    | "generic" =>
+      .error s!"`{entry}` is generic: it is compiled for the types a word calls it with, so it cannot be the entry itself. Name a word that calls it, as in `: main ( -- ) ... {entry} ... ;`"
+    | "operation" =>
+      .error s!"`{entry}` is an operation that a type generates: it is compiled where a word calls it, so it cannot be the entry itself. Name a word that calls it, as in `: main ( -- ) ... {entry} ... ;`"
+    | kind =>
+      .error s!"`{entry}` is a {kind}, a type and not a word, so it cannot be the entry. Name a word that uses it"
+  | none =>
+  if words.isEmpty && generic.isEmpty then
     .error s!"unknown entry word `{entry}`; the program declares types and no words"
   else if let some file := keptIn elaboration entry then
     .error s!"`{entry}` is a word of `{file}`, which does not export it, so no other file can name it and it is no entry of this program; export it there, or run that file by itself"
@@ -515,8 +526,9 @@ private def chooseEntry (options : Options) (elaboration : Json) (command : Stri
       | .ok word => pure word
   | none =>
       let words := wordNames elaboration
-      let some word := namedWord elaboration words "main"
-        | stop exitUsage s!"{command} needs --entry <word>: the program has no `main`; it defines {", ".intercalate ((entryNames elaboration words).map (s!"`{·}`"))}"
+      let main := named elaboration "main"
+      let some word := main.bind fun found => if found.kind == "word" then some found.key else none
+        | stop exitUsage s!"{command} needs --entry <word>: the program has no `main`{if main.isSome then " that can be the entry" else ""}; it defines {", ".intercalate ((entryNames elaboration words).map (s!"`{·}`"))}"
       if !takesWorld elaboration word then
         stop exitUsage s!"{command} needs --entry <word>: `main` is {if command == "run" then "run" else "built"} without it only when it is a program, which takes the World"
       pure word
@@ -685,7 +697,10 @@ def describe (observation : Json) : String :=
     | none => trap
   let costs := ["total", "kernel"].filterMap fun key =>
     ((member cost key).bind asInt?).map (s!"{key} {·}")
-  s!"{status}{trap}, stack {plainStack ((member observation "stack").getD (.arr #[]))}, cost {", ".intercalate costs}"
+  let stack := match (member observation "stack").getD (.arr #[]) with
+    | .null => "not shown"
+    | stack => plainStack stack
+  s!"{status}{trap}, stack {stack}, cost {", ".intercalate costs}"
 
 /-- The exit status on a program's final stack: 0 when there is only the
 `World`, and the `Int` above it otherwise. No other stack is a program's, so
@@ -778,6 +793,59 @@ structure Cache where
   elaborated : List (String × Json) := []
   compiled : List ((String × String) × Json) := []
 
+/-- The most memory, in bytes, that judging a case was measured to take for each
+byte of a file it names (`docs/getting-started.md`), times each time it names it:
+in a file that is UTF-8, and in another, whose bytes the executors exchange as
+numbers. -/
+def memoryPerByte (utf8 : Bool) : Nat := if utf8 then 130 else 200
+
+/-- The same for each byte of an answer. -/
+def memoryPerAnswerByte : Nat := 60
+
+/-- The most bytes an executor may answer with. `named` is the size of the files that
+the case names, once for each time it names them. A run that leaves the world the
+case expects leaves no more than `named` in it, beside what the case file holds itself.
+JSON takes at most 6 bytes for each, and the reference shows the world twice. So no
+such run is stopped here once `loadFiles` has let its case through. Where a budget
+ends a run of the two limited executors, they show no stack. The stack at a fault
+is compared, so it does count, and can be larger: it, and what else a run leaves,
+may take what `memory` can hold. -/
+def largestAnswer (named : Nat) (memory : Option Nat) : Nat :=
+  max (vmOutputLimit + 12 * named) ((memory.map (· / memoryPerAnswerByte)).getD 0)
+
+/-- Reads the files a case names, unless `memory` may not suffice to judge a case
+with files of that size: the need is an estimate from the costliest contents
+measured. A file too large for that is not read. Gives the size of the files too,
+once for each time the case names them. -/
+def loadFiles (case : Cases.Case) (memory : Option Nat) : IO (Except String (Cases.Case × Nat)) := do
+  let mut read : List (String × ByteArray) := []
+  let mut size := 0
+  let mut need := 0
+  for path in case.fileNames do
+    let bytes ← match read.lookup path with
+      | some bytes => pure (some bytes)
+      | none =>
+          match ← (System.FilePath.metadata path).toBaseIO with
+          | .error error => return .error s!"cannot read {path}: {error}"
+          | .ok info =>
+              if info.type != .file then return .error s!"cannot read {path}: it is not a regular file"
+              if memory.any (· < need + info.byteSize.toNat * memoryPerByte true) then
+                size := size + info.byteSize.toNat
+                need := need + info.byteSize.toNat * memoryPerByte true
+                pure none
+              else match ← (IO.FS.readBinFile path).toBaseIO with
+              | .error error => return .error s!"cannot read {path}: {error}"
+              | .ok bytes => pure (some bytes)
+    if let some bytes := bytes then
+      read := (path, bytes) :: read
+      size := size + bytes.size
+      need := need + bytes.size * memoryPerByte (bytes.validateUTF8)
+    if let some memory := memory then
+      if memory < need then
+        return .error s!"the case names files of {size} bytes or more, and judging it may take up to {mebibytes need} of memory, where this machine has {mebibytes memory} free; nothing was run"
+  let case ← case.withFiles fun path => pure ((read.lookup path).getD .empty)
+  pure (.ok (case, size))
+
 /-- Runs the four executors on one case that compiled, and judges it. With
 `trace`, three of them are compared step by step too. `word` is the
 dictionary's name for the case's entry. -/
@@ -794,20 +862,32 @@ def runExecutors (vm : String) (trace : Bool) (compiled elaboration : Json) (wor
     match startingValues elaboration word case.stack with
     | .ok stack => pure stack
     | .error error => return .failed s!"invalid case: {shown elaboration error}"
+  let memory ← availableMemory
+  let (case, named) ← match ← loadFiles case memory with
+    | .ok loaded => pure loaded
+    | .error error => return .toolFailure error
+  -- A trace keeps the fixed limit, which the VM has for it too.
+  let largest := if trace then vmOutputLimit else largestAnswer named memory
+  let answer (run : IO Json) : IO Json := try run catch error =>
+    let text := toString error
+    throw <| IO.userError (if !trace && (text.splitOn s!"larger than {largest} bytes").length > 1 then
+      s!"{text}; that is the most an answer to this case may have, from the size of its files and the memory that is free"
+      else text)
   let decls ← IO.ofExcept (declaredTypes elaboration)
   let world := case.world.map Firth.Agent.worldJson
   let dictionary ← checkedDictionary elaboration
   -- The conformance executor and the target semantics take no larger budget.
   let request := vmRequest compiled stack (min case.fuel maxFuel) "case" world trace
-  if request.utf8ByteSize > maxRequestBytes then
-    return .toolFailure s!"the request to the VM is {request.utf8ByteSize} bytes, and it reads at most {maxRequestBytes}: the program and the case's input together are too large"
-  let production ← runVm vm (vmProductionRequest compiled stack case.fuel "case" world) "case"
+  -- The case's `fuel` bounds every run here, and the reference has no other
+  -- limit, so the VM has no deadline and no limit of frames or of the stack.
+  let onVm (request : String) : IO Json := answer (runVm vm request "case" none largest)
+  let production ← onVm (vmProductionRequest compiled stack case.fuel "case" world (some unlimited))
   expectProductionRun production world.isSome decls
-  let vmObservation ← runVm vm request "case"
+  let vmObservation ← onVm request
   expectRun "vm-run" vmObservation world.isSome decls trace
-  let target ← runTarget request "case"
-  expectRun "target-run" target world.isSome decls
-  let reference ← runReference dictionary word stack case.fuel "case" world decls trace
+  let target ← answer (runTarget request "case" largest)
+  expectRun "target-run" target world.isSome decls trace
+  let reference ← answer (runReference dictionary word stack case.fuel "case" world decls trace largest)
   expectRun "reference-run" reference world.isSome decls trace
   let outcome (verdict : Verdict) (judged : Agreement → Outcome) : Outcome := match verdict with
     -- What the executors answered names a type as the dictionary does.
@@ -902,7 +982,7 @@ def test (options : Options) : CliM UInt32 := do
     | .ok bytes => pure bytes
     | .error error => stop exitToolFailure s!"cannot read the case file {path}: {error}"
   if bytes.size > Cases.maxCaseFileBytes then
-    stop exitUsage s!"{path}: case file: larger than {Cases.maxCaseFileBytes} bytes; split it into several case files"
+    stop exitUsage s!"{path}: case file: larger than {Cases.maxCaseFileBytes} bytes; {Cases.tooLargeAdvice}"
   let some text := String.fromUTF8? bytes
     | stop exitToolFailure s!"cannot read the case file {path}: it is not UTF-8"
   let dir := ((System.FilePath.parent path).map (·.toString)).getD "."

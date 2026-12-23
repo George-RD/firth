@@ -19,7 +19,8 @@ fn text_json(bytes: &[u8]) -> Json {
     }
 }
 
-/// The most bytes one response has. A value that a program made can hold one
+/// The most bytes one response has, unless the caller gives another limit
+/// (`AdapterLimits`). A value that a program made can hold one
 /// part so many times that writing it out would take more than any memory, and
 /// a trace shows the stack before every step.
 pub const MAX_RESPONSE_BYTES: usize = 64 << 20;
@@ -28,7 +29,7 @@ pub const MAX_RESPONSE_BYTES: usize = 64 << 20;
 struct Rendering<'a> {
     registry: &'a PrimitiveRegistry,
     types: &'a Declarations,
-    /// The bytes of `MAX_RESPONSE_BYTES` that are left, or `None` once they did
+    /// The bytes of the response's limit that are left, or `None` once they did
     /// not suffice, and the response is an error. Each part takes no more than
     /// it is written with, before it is built, and `vm_run` counts the whole
     /// response in the end: this keeps what is built within a few times that.
@@ -36,11 +37,15 @@ struct Rendering<'a> {
 }
 
 impl<'a> Rendering<'a> {
-    fn new(registry: &'a PrimitiveRegistry, types: &'a Declarations) -> Self {
+    fn new(
+        registry: &'a PrimitiveRegistry,
+        types: &'a Declarations,
+        max_response_bytes: usize,
+    ) -> Self {
         Self {
             registry,
             types,
-            left: core::cell::Cell::new(Some(MAX_RESPONSE_BYTES)),
+            left: core::cell::Cell::new(Some(max_response_bytes)),
         }
     }
 
@@ -647,7 +652,8 @@ fn world_observation_json(world: Option<&WorldState>) -> Json {
 
 /// The `firth.observation.v1` members in their pinned order, followed by the
 /// VM-only extensions `frames`, `trap_subcode` and `verification` that the
-/// manifest declares for this adapter.
+/// manifest declares for this adapter. An answer without a trace has the number
+/// `live_frames` in place of `frames`.
 #[allow(clippy::too_many_arguments)]
 fn observation_json(
     request_id: &str,
@@ -657,7 +663,7 @@ fn observation_json(
     cost: Json,
     trap: Json,
     world: Json,
-    frames: Json,
+    frames: (&str, Json),
     trap_subcode: Json,
 ) -> Json {
     Json::Object(vec![
@@ -671,7 +677,7 @@ fn observation_json(
         (String::from("cost"), cost),
         (String::from("trap"), trap),
         (String::from("world_observation"), world),
-        (String::from("frames"), frames),
+        (String::from(frames.0), frames.1),
         (String::from("trap_subcode"), trap_subcode),
         (String::from("verification"), verification_json()),
     ])
@@ -760,18 +766,26 @@ pub fn run_vm_request(
     request: &VmRunRequest,
     registry: &PrimitiveRegistry,
 ) -> Result<Json, AdapterError> {
-    let rendering = Rendering::new(registry, &request.image.types);
+    run_vm_request_within(request, registry, MAX_RESPONSE_BYTES)
+}
+
+fn run_vm_request_within(
+    request: &VmRunRequest,
+    registry: &PrimitiveRegistry,
+    max_response_bytes: usize,
+) -> Result<Json, AdapterError> {
+    let rendering = Rendering::new(registry, &request.image.types, max_response_bytes);
     let response = respond(request, &rendering);
     if rendering.left.get().is_none() {
-        return Err(too_large());
+        return Err(too_large(max_response_bytes));
     }
     Ok(response)
 }
 
-fn too_large() -> AdapterError {
+fn too_large(max_response_bytes: usize) -> AdapterError {
     AdapterError::new(
         "output-too-large",
-        &alloc::format!("the response is larger than {MAX_RESPONSE_BYTES} bytes"),
+        &alloc::format!("the response is larger than {max_response_bytes} bytes"),
     )
 }
 
@@ -839,6 +853,15 @@ fn respond(request: &VmRunRequest, rendering: &Rendering<'_>) -> Json {
             Json::Null
         }
     };
+    // Without a trace only how many frames there are, whose values can be many
+    // times the program's.
+    let frames = |frames: &[FrameTrace]| {
+        if request.traced {
+            ("frames", frames_json(frames, rendering))
+        } else {
+            ("live_frames", Json::Int(frames.len() as i64))
+        }
+    };
     let world = world_observation_json(host.map(ScriptedHost::into_state).as_ref());
     match outcome {
         ExecutionOutcome::Complete(report) => observation_json(
@@ -849,18 +872,29 @@ fn respond(request: &VmRunRequest, rendering: &Rendering<'_>) -> Json {
             cost_json(report.cost.instructions, &report.cost),
             Json::Null,
             world,
-            frames_json(&report.frames, rendering),
+            frames(&report.frames),
             Json::Null,
         ),
         ExecutionOutcome::Trap(trap) => observation_json(
             &request.request_id,
             "trap",
-            stack_json(&trap.stack, rendering),
+            // Where the run got to when its budget ended decides nothing, and it
+            // can hold a copy of a text for every frame.
+            if !request.traced
+                && matches!(
+                    trap.error,
+                    VmError::FuelExhausted | VmError::CallDepthExceeded
+                )
+            {
+                Json::Null
+            } else {
+                stack_json(&trap.stack, rendering)
+            },
             trace(&trap.trace),
             cost_json(trap.cost.instructions, &trap.cost),
             Json::Str(String::from(trap.code)),
             world,
-            frames_json(&trap.frames, rendering),
+            frames(&trap.frames),
             Json::Str(String::from(trap.error.stable_subcode())),
         ),
     }
@@ -868,10 +902,37 @@ fn respond(request: &VmRunRequest, rendering: &Rendering<'_>) -> Json {
 
 /// The whole `firth.vm-run.v2` adapter: request bytes in, response bytes out.
 pub fn vm_run(input: &str) -> Result<String, AdapterError> {
-    let request = decode_vm_run_request(input)?;
-    let response = render_json(&run_vm_request(&request, &default_registry())?);
-    if response.len() > MAX_RESPONSE_BYTES {
-        return Err(too_large());
+    vm_run_within(input, AdapterLimits::default())
+}
+
+/// The most bytes the adapter reads and answers with. The caller sets them
+/// (`firth-vm vm-run --max-request <n> --max-response <n>`), since only it knows
+/// what it asks for and what the machine can hold. A trace keeps
+/// `MAX_RESPONSE_BYTES`, whatever the caller gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AdapterLimits {
+    pub max_request_bytes: usize,
+    pub max_response_bytes: usize,
+}
+
+impl Default for AdapterLimits {
+    fn default() -> Self {
+        Self {
+            max_request_bytes: MAX_INPUT_BYTES,
+            max_response_bytes: MAX_RESPONSE_BYTES,
+        }
+    }
+}
+
+fn vm_run_within(input: &str, limits: AdapterLimits) -> Result<String, AdapterError> {
+    let request = decode_vm_run_request_within(input, limits.max_request_bytes)?;
+    let response = render_json(&run_vm_request_within(
+        &request,
+        &default_registry(),
+        limits.max_response_bytes,
+    )?);
+    if response.len() > limits.max_response_bytes {
+        return Err(too_large(limits.max_response_bytes));
     }
     Ok(response)
 }
@@ -881,7 +942,12 @@ pub fn vm_run(input: &str) -> Result<String, AdapterError> {
 /// caller's read bound is classified as oversize rather than as unreadable, and
 /// bytes that are not UTF-8 are not a JSON document.
 pub fn vm_run_bytes(input: &[u8]) -> Result<String, AdapterError> {
-    if input.len() > MAX_INPUT_BYTES {
+    vm_run_bytes_within(input, AdapterLimits::default())
+}
+
+/// `vm_run_bytes` with the caller's limits.
+pub fn vm_run_bytes_within(input: &[u8], limits: AdapterLimits) -> Result<String, AdapterError> {
+    if input.len() > limits.max_request_bytes {
         return Err(AdapterError::new(
             JsonError::TooLarge.stable_code(),
             "the request exceeds the input bound",
@@ -893,7 +959,7 @@ pub fn vm_run_bytes(input: &[u8]) -> Result<String, AdapterError> {
             "the request is not an accepted JSON document",
         )
     })?;
-    vm_run(input)
+    vm_run_within(input, limits)
 }
 
 /// Renders a refusal as the same `{"status":"error","error":...}` shape the
