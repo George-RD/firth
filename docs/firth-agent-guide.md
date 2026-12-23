@@ -110,8 +110,8 @@ seq.try-fold ( xs:Seq T acc:U f:[ acc:U x:T place:Int -- r:Result U E ] -- r:Res
 seq.map ( xs:Seq T f:[ x:T -- y:U ] -- ys:Seq U )
 seq.filter ( xs:Seq T keep:[ x:T -- r:Bool ] -- ys:Seq T )
 seq.find ( xs:Seq T wanted:[ x:T -- r:Bool ] -- o:Option T )
-seq.any? ( xs:Seq T test:[ x:T -- r:Bool ] -- r:Bool )
-seq.all? ( xs:Seq T test:[ x:T -- r:Bool ] -- r:Bool )
+seq.any? ( xs:Seq T test:[ x:T -- r:Bool ] -- r:Bool )   \ false for an empty xs
+seq.all? ( xs:Seq T test:[ x:T -- r:Bool ] -- r:Bool )   \ true for an empty xs
 seq.range ( start:Int stop:Int -- ns:Seq Int )   \ without stop
 seq.take ( xs:Seq T n:Int -- ys:Seq T )   \ the first n, or all
 seq.skip ( xs:Seq T n:Int -- ys:Seq T )   \ without the first n
