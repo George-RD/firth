@@ -107,18 +107,18 @@ Python program.
 | `wide-1.csv`: two rows of 100,002 fields | 0.4 MB | 1.6, 1.3 | 3.0, 2.3 |
 | `wide-2.csv`: two rows of 200,002 fields | 0.8 MB | 2.5, 2.5 | 4.3, 4.4 |
 | `quotes.csv`: one field of 200,000 doubled quotes | 0.4 MB | 1.2, 1.3 | 1.7, 2.3 |
-| `tiny-rows.csv`: 500,000 rows of 2 bytes, one group | 1 MB | 9.0, 7.6 | 15.0, 11.7 |
-| `all-groups.csv`: 142,857 rows, each its own group | 1 MB | 19.3, 18.1 | 33.3, 59.0 |
-| `commas.csv`: two rows of 500,001 fields, all but one empty in the second | 1 MB | 4.2, 3.9 | 9.5, 7.4 |
+| `tiny-rows.csv`: 500,000 rows of 2 bytes, one group | 1 MB | 9.1, 9.1 | 12.2, 12.1 |
+| `all-groups.csv`: 142,857 rows, each its own group | 1 MB | 17.4, 17.7 | 23.4, 22.1 |
+| `commas.csv`: two rows of 500,001 fields, all but one empty in the second | 1 MB | 4.5, 3.9 | 6.0, 5.6 |
 
 Measured on 23 December 2026 with the program and library of `b5ac07a` and the
 `firth` and release `firth-vm` of `b834b3e`, on 4 cores shared with other builds.
-The load average was about 7, and 19 for the last three. Checking and compiling
+The load average was about 7, and 17 for the last three. Checking and compiling
 the program takes about 0.5 s of the CPU time.
 
 From 1 MB to 5 MB, and from 100,002 to 200,002 fields, the time grows no
 faster than the input. The shape matters more than the size: 1 MB of sales takes
-2.3 s and 1 MB of short rows with a group each, the dearest shape tried, 19 s.
+2.3 s and 1 MB of short rows with a group each, the dearest shape tried, 18 s.
 Each row looks its group up in the map and puts it back, in steps in proportion
 to the logarithm of the number of groups.
 
