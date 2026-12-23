@@ -259,7 +259,12 @@ fn a_failed_replacement_leaves_no_temporary_file() {
     let directory = TestDirectory::new("failed");
     let target = directory.0.join("target");
     std::fs::create_dir(&target).expect("directory");
-    assert!(write_and_rename(&target, None, b"x").is_err());
+    assert!(
+        write_and_rename(&target, None, &mut |file| std::io::Write::write_all(
+            file, b"x"
+        ))
+        .is_err()
+    );
     assert_eq!(directory.entries(), ["target"]);
 }
 
@@ -328,36 +333,247 @@ fn a_replacement_is_private_from_the_start_and_a_new_file_is_not() {
     assert_eq!(mode(&new), usual);
 }
 
-/// A set-user-ID or set-group-ID bit goes when the file changes hands, and
-/// only then. As root the rule is also seen on a file; other users cannot
-/// give one away.
+/// The set-user-ID and set-group-ID bits stay on a file that was the writer's.
+/// Root can write another user's file: it stays theirs, without the bits,
+/// since they did not write what it now holds.
 #[cfg(unix)]
 #[test]
-fn a_replaced_file_lends_nobody_the_rights_of_its_new_owner() {
+fn a_replaced_file_keeps_its_owner_and_lends_nobody_new_rights() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
-    for (old, same, expected) in [
-        (0o104_755, true, 0o104_755),
-        (0o104_755, false, 0o100_755),
-        (0o102_750, false, 0o100_750),
-        (0o106_711, false, 0o100_711),
-        (0o101_644, false, 0o101_644),
-    ] {
-        assert_eq!(replaced_mode(old, same), expected, "{old:o} {same}");
-    }
     let directory = TestDirectory::new("set-id");
     let (mut host, _) = real_host(vec![], None, None);
     let path = directory.0.join("f");
     std::fs::write(&path, "old").expect("file");
-    if std::fs::metadata(&path).expect("file").uid() != 0 {
-        return;
+    let own = std::fs::metadata(&path).expect("file");
+    let mut cases = vec![(own.uid(), own.gid(), 0o6755)];
+    if own.uid() == 0 {
+        cases.extend([(1234, own.gid(), 0o755), (0, 4321, 0o755)]);
     }
-    for (user, group) in [(Some(65534), None), (None, Some(65534))] {
-        std::fs::write(&path, "old").expect("file");
-        chown(&path, user, group).expect("chown");
+    for (user, group, mode) in cases {
+        chown(&path, Some(user), Some(group)).expect("chown");
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o6755)).expect("mode");
         assert_eq!(host.write_file(&directory.name("f"), b"new"), Ok(true));
         let new = std::fs::metadata(&path).expect("file");
-        assert_eq!((new.uid(), new.gid()), (0, 0));
-        assert_eq!(new.mode() & 0o7777, 0o755);
+        assert_eq!((new.uid(), new.gid()), (user, group));
+        assert_eq!(new.mode() & 0o7777, mode);
+    }
+}
+
+/// Something that happens to a file while it is replaced. Each leaves another
+/// time of the last change of state, also where the clock behind it is coarse,
+/// or no file.
+#[cfg(unix)]
+fn change(what: &str, old: &std::path::Path) {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let set = |path: &std::path::Path, mode| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("mode");
+    };
+    let changed = || {
+        let state = std::fs::metadata(old).expect("file");
+        (state.ctime(), state.ctime_nsec())
+    };
+    match what {
+        "made private" => set(old, 0o600),
+        "made private and shared again" => {
+            let before = changed();
+            while changed() == before {
+                set(old, 0o600);
+                set(old, 0o640);
+            }
+        }
+        "deleted" => std::fs::remove_file(old).expect("file"),
+        _ => {
+            let other = old.with_file_name("other");
+            std::fs::write(&other, "other").expect("file");
+            set(&other, 0o640);
+            std::fs::rename(&other, old).expect("rename");
+        }
+    }
+}
+
+/// The new file is its owner's alone until it has its contents: they can be
+/// long, and what the old file allowed at the start can be taken away since.
+/// Then it gets the permissions the old file has if nothing has changed, and
+/// takes the name if nothing has changed after that either.
+#[cfg(unix)]
+#[test]
+fn a_file_that_changes_while_it_is_replaced_is_left_as_it_is() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = TestDirectory::new("changes");
+    let old = directory.0.join("old");
+    let mode = |file: &std::fs::File| {
+        let metadata = file.metadata().expect("file");
+        metadata.permissions().mode() & 0o7777
+    };
+    let changes = [
+        ("made private", Some("old")),
+        ("made private and shared again", Some("old")),
+        ("deleted", None),
+        ("replaced", Some("other")),
+    ];
+    for (what, left) in changes {
+        for while_written in [true, false] {
+            let _ = std::fs::remove_file(&old);
+            std::fs::write(&old, "old").expect("file");
+            std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o640)).expect("mode");
+            let was = std::fs::metadata(&old).expect("file");
+            if !while_written {
+                let old = old.clone();
+                BEFORE_LAST_LOOK.set(alloc::boxed::Box::new(move || change(what, &old)));
+            }
+            let mut modes = Vec::new();
+            let written = write_and_rename(&old, Some(&was), &mut |file| {
+                modes.push(mode(file));
+                if while_written {
+                    change(what, &old);
+                }
+                std::io::Write::write_all(file, b"new")?;
+                modes.push(mode(file));
+                Ok(())
+            });
+            BEFORE_LAST_LOOK.set(alloc::boxed::Box::new(|| {}));
+            assert_eq!(
+                written.expect_err("the old file changed").kind(),
+                std::io::ErrorKind::WouldBlock,
+                "{what} {while_written}"
+            );
+            assert_eq!(modes, [0o600, 0o600]);
+            let found = std::fs::read_to_string(&old).ok();
+            assert_eq!(found.as_deref(), left);
+            let names: &[&str] = if left.is_some() { &["old"] } else { &[] };
+            assert_eq!(directory.entries(), names, "{what} {while_written}");
+        }
+    }
+}
+
+/// A write that finds the old file changed starts again, with the permissions
+/// the file has then, or makes a new one if it is gone, and does not go on for
+/// ever.
+#[cfg(unix)]
+#[test]
+fn a_write_starts_again_when_the_old_file_changes() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = TestDirectory::new("again");
+    let old = directory.0.join("old");
+    let set = |mode| {
+        std::fs::set_permissions(&old, std::fs::Permissions::from_mode(mode)).expect("mode");
+    };
+    std::fs::write(&old, "old").expect("file");
+    set(0o644);
+    let mut attempts = 0;
+    let written = replace_file_again(&old, &mut |file| {
+        attempts += 1;
+        if attempts < 3 {
+            set(0o604 - attempts);
+        }
+        std::io::Write::write_all(file, b"new")
+    });
+    assert!(written.is_ok());
+    assert_eq!(attempts, 3);
+    let mode = std::fs::metadata(&old).expect("file").permissions().mode();
+    assert_eq!(mode & 0o7777, 0o602);
+    assert_eq!(std::fs::read(&old).expect("file"), b"new");
+
+    let mut mode = 0;
+    let written = replace_file_again(&old, &mut |_| {
+        mode += 1;
+        set(0o600 + mode);
+        Ok(())
+    });
+    assert_eq!(
+        written.expect_err("it changed each time").kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    assert_eq!(std::fs::read(&old).expect("file"), b"new");
+
+    let mut attempts = 0;
+    let written = replace_file_again(&old, &mut |file| {
+        attempts += 1;
+        if attempts == 1 {
+            change("deleted", &old);
+        }
+        std::io::Write::write_all(file, b"newer")
+    });
+    assert!(written.is_ok());
+    assert_eq!(attempts, 2);
+    assert_eq!(std::fs::read(&old).expect("file"), b"newer");
+    assert_eq!(directory.entries(), ["old"]);
+}
+
+/// Only a name that nothing has says that a file has gone.
+#[cfg(unix)]
+#[test]
+fn a_link_that_leads_nowhere_is_not_a_file_that_has_gone() {
+    let directory = TestDirectory::new("gone");
+    let (link, name) = (directory.0.join("link"), directory.0.join("none"));
+    std::os::unix::fs::symlink(&name, &link).expect("link");
+    let not_found = || std::io::Error::from(std::io::ErrorKind::NotFound);
+    let refused = || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+    assert_eq!(
+        gone(&link, not_found()).kind(),
+        std::io::ErrorKind::NotFound
+    );
+    assert_eq!(
+        gone(&name, not_found()).kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    assert_eq!(
+        gone(&name, refused()).kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+}
+
+/// A file that comes to a name that had none, or comes back to it, is another
+/// old file: it is not replaced by one that lets in more.
+#[cfg(unix)]
+#[test]
+fn a_file_that_appears_during_a_write_keeps_its_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = TestDirectory::new("appears");
+    let path = directory.0.join("f");
+    let private = || {
+        std::fs::write(&path, "private").expect("file");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("mode");
+    };
+    for deleted in [false, true] {
+        let _ = std::fs::remove_file(&path);
+        if deleted {
+            private();
+        }
+        let mut attempts = 0;
+        let written = replace_file_again(&path, &mut |file| {
+            attempts += 1;
+            match (deleted, attempts) {
+                (true, 1) => change("deleted", &path),
+                (true, 2) | (false, 1) => private(),
+                _ => {}
+            }
+            std::io::Write::write_all(file, b"new")
+        });
+        assert!(written.is_ok());
+        assert_eq!(attempts, if deleted { 3 } else { 2 });
+        let mode = std::fs::metadata(&path).expect("file").permissions().mode();
+        assert_eq!(mode & 0o7777, 0o600);
+        assert_eq!(std::fs::read(&path).expect("file"), b"new");
+        assert_eq!(directory.entries(), ["f"]);
+    }
+}
+
+/// Both ways to put a new file at a name, since a file system may lack the first.
+#[test]
+fn a_new_file_never_takes_the_name_of_another() {
+    let directory = TestDirectory::new("rename-new");
+    let (from, to) = (directory.0.join("from"), directory.0.join("to"));
+    for rename in [rename_new, look_and_rename] {
+        std::fs::write(&from, "new").expect("file");
+        rename(&from, &to).expect("nothing has the name");
+        std::fs::write(&from, "newer").expect("file");
+        assert_eq!(
+            rename(&from, &to).expect_err("a file has the name").kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        assert_eq!(std::fs::read(&to).expect("file"), b"new");
+        assert_eq!(std::fs::read(&from).expect("file"), b"newer");
+        std::fs::remove_file(&to).expect("file");
     }
 }

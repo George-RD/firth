@@ -85,15 +85,18 @@ build   Checks and compiles a program once and writes it to one file, which
         without hard links. Of two builds over one built program the later
         wins. A name for the output that is not UTF-8, or holds U+FFFD, is
         refused (64).
-        To replace a built program it runs firth-vm (see --vm under Options
-        for how it is found), which gives the new file the old one's
-        permissions, group and owner, and nobody more than they had. Where
-        either file has an access control list, or `ls` is not GNU's and so
-        may not show one, a file that others could use becomes its owner's
-        alone. Where the group cannot be kept, the new group and everybody
-        else get only what both the old group and everybody else had. Where
-        the owner cannot, neither gets more than the old owner had. A line on
-        stderr says when the permissions are not the old ones.
+        To replace a built program it runs firth-vm (see --vm under Options for
+        how it is found), which gives the new file the old one's
+        permissions, access control list, group and owner, and nobody
+        else more than they had. Where the owner cannot be kept, the
+        file is then the builder's, who has the owner's permissions. The
+        lists are Linux's POSIX ones; others are not seen. Where a list
+        cannot be kept, or its directory's removed, the file becomes its
+        owner's alone. Where the group cannot be kept, the new group and
+        everybody else get only what both the old group and everybody
+        else had. Where the owner cannot, neither gets more than the old
+        owner had. A line on stderr says when the permissions are not
+        the old ones.
         A built program runs only on a firth-vm with the same image format
         and primitives; another version is refused by name (65).
         The VM checks that the file is a sound image and that its entry has

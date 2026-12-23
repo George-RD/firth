@@ -12,7 +12,7 @@ Replacing a built program never lets anybody read or write it who could not
 before, never waits for another process, never loses another process's file and
 leaves no other file behind. What is open below keeps this from being true.
 The code is `writeProgramFile` in `src/agent/Firth/Cli/Pipeline.lean` and
-`firth-vm write-replacement` (`src/runtime/vm/src/replacement.rs`).
+`firth-vm write-replacement` (`src/runtime/vm/src/replacement.rs` and `replaced.rs`).
 
 ## Done
 
@@ -23,6 +23,9 @@ planted defect; the first two failed on the code of ecdacb6 too.
   users the list names.
 - A set-group-ID directory, which gave it to the directory's group.
 - A pipe at the new file's name, which blocked the build.
+- An access control list, for which the new file used to be its owner's alone: the
+  old file's POSIX list is kept, and one from the directory is removed. The lists
+  of macOS, NFSv4 and SMB are not seen (`todo.real-host-limits`).
 
 ## Open
 
@@ -37,17 +40,25 @@ planted defect; the first two failed on the code of ecdacb6 too.
 - **A killed build.** `SIGKILL` of `firth` while it writes leaves the old file
   and one `.firth-build-<process>-<time>.tmp` beside it (seen in the review of
   #299), which nothing removes later.
-- **Rights that are lost.** Where the old or the new file has an access control
-  list, or `ls` is not GNU's and cannot say, the new file is its owner's alone,
-  so a group that could read the old one no longer can. `build` says so. To keep
-  them, the list has to be read, and copied or removed, which Rust's standard
-  library cannot do without `unsafe` or another crate.
+- **A refused rename in a sticky directory.** Root without `CAP_FOWNER` that
+  builds over another user's program there can neither rename the new file,
+  which is the old owner's by then, nor remove it, so it stays. `io.write-file`
+  takes the file back first; `build` renames in another process than the one that
+  made the file. By reading, not tried.
+- **macOS.** A question nobody has tested, for `firth build` and
+  `io.write-file` alike: whether a list that a new file inherits from its
+  directory there lets a user it names in even at mode 600. Neither command looks
+  at such lists (`todo.real-host-limits`).
 
 ## Acceptance criteria
 
 - The last moment is closed for a new output and for a replaced one, or a
   decision accepts it.
 - A killed build's file is removed by a later build, or a decision accepts it.
-- A mode 640 program built again in a directory with a default access control
-  list can still be read by its group and by nobody the old file did not let in,
-  or a decision accepts that it is its owner's alone.
+- Met: a mode 640 program built again in a directory with a default access control
+  list can still be read by its group and by nobody the old file did not let in
+  (`firthCliTest`, "build: a list a directory gives its new files lets nobody
+  into a rebuilt one").
+- A build whose rename is refused leaves no file, or a decision accepts it.
+- The question about macOS is answered by a test there, and nobody gains, or a
+  decision accepts what happens.
