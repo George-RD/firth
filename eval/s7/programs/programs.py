@@ -16,7 +16,9 @@ brackets, such as `a sum past the bound [int64]`; `analyse.py` reads them.
     programs.py repair SOLUTIONS RESULTS --lang L  repair-N.md, or nothing
     programs.py log LOG --prompt P --sample S --task T --ids IDS
                                                    log.json, what the raw log shows
-    programs.py score --plan TSV --kept DIR --tasks DIR
+    programs.py statuses --plan TSV --kept DIR --known FILE
+                                                   the status that each sample's files give
+    programs.py score --plan TSV --kept DIR --known FILE --tasks DIR
                                                    hidden-N.json in every kept sample
     programs.py agree --plan TSV --kept DIR --tasks DIR
                                                    agree.json: `firth test` on the passing
@@ -322,7 +324,7 @@ def run_program(source: str | None, lang: str, cases: list[dict], chain: Toolcha
     program, after it started, a known good program is run: if that fails too, scoring
     stops; if it runs and the same comes again on this program, the failure belongs to
     this program. A program that does not start raises NotStarted, a ToolchainError,
-    which stops scoring in both languages."""
+    which stops scoring in both languages. `run_again` keeps why it was run twice."""
     def failed(cause: str, said: str | None) -> dict:
         return {"refused": False, "said": said, "cases": [
             {"name": c["name"], "ok": False, "cause": cause, "differs": [], "got": None} for c in cases]}
@@ -331,12 +333,13 @@ def run_program(source: str | None, lang: str, cases: list[dict], chain: Toolcha
     else:
         try:
             out = attempt(source, lang, cases, chain, jobs)
-        except Broken:
+        except Broken as first:
             preflight(lang, chain)
             try:
                 out = attempt(source, lang, cases, chain, jobs)
             except Broken as e:
                 out = failed("toolchain", str(e))
+            out["run_again"] = str(first)
     for c, case in zip(out["cases"], cases):
         c["want"] = case["want"]
     out["passed"] = all(c["ok"] for c in out["cases"])
@@ -540,13 +543,13 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
 
 # Scoring the kept samples
 
-def read_plan(path: Path) -> list[dict]:
-    """The rows of the plan: sample, task, lang, model, session, status and cause. The
-    status is `kept`, `void` or `crash`; `analyse.py` checks it against the kept files."""
+def read_plan(path: Path, ruled: bool = True) -> list[dict]:
+    """The rows of the plan: sample, task, lang, model, session, status and cause. With
+    RULED every status must be `kept`, `void` or `crash`; `settled` checks them."""
     with path.open(newline="") as f:
         rows = list(csv.DictReader(f, delimiter="\t"))
     for r in rows:
-        if r["status"] not in ("kept", "void", "crash") or r["lang"] not in PROGRAM:
+        if ruled and r["status"] not in ("kept", "void", "crash") or r["lang"] not in PROGRAM:
             raise SystemExit(f"{path}: {r['sample']}: status {r['status']!r} or language {r['lang']!r} not known; "
                              "every sample is ruled on before any is scored")
     if twice := {r["sample"] for r in rows if sum(r["sample"] == q["sample"] for q in rows) > 1}:
@@ -554,39 +557,127 @@ def read_plan(path: Path) -> list[dict]:
     return rows
 
 
+def read(path: Path):
+    return json.loads(path.read_text()) if path.is_file() else None
+
+
+def derived(r: dict, here: Path, known: set[str]) -> tuple[str, str]:
+    """The status of a sample and its cause, from the audit, the context scan and the
+    log alone. What these do not settle needs a ruling."""
+    transcript, seen, log = (read(here / f"{n}.json") for n in ("transcript", "context-seen", "log"))
+    if not (transcript and seen and log):
+        raise SystemExit(f"{here}: no transcript.json, context-seen.json or log.json")
+    if not log["rounds"]:
+        raise SystemExit(f"{here}: its log shows no message of this evaluation, so no round can be read")
+    models = set(transcript["models"]) - {"<synthetic>"}  # what the harness puts on its own error lines
+    if transcript["flagged"]:
+        return "void", "audit"
+    if models - {r["model"]}:
+        return "void", "another model"
+    if seen["cross_sample"] or log["other_agents"]:
+        return "void", "another sample in its context"
+    if log["crash"]:
+        return "crash", f"API error in round {log['crash']}"
+    if not models:
+        return "void", "no model in its transcript"
+    items = {i["kind"] + (f" {i['chars']}" if i["kind"] == "other" else "") for i in seen["injected"]}
+    new, ruling = (items | set(log["injected"])) - known, read(here / "ruling.json")
+    if bool(new) != bool(ruling):
+        raise SystemExit(f"{here}: " + (f"an item that is not known and no ruling: {', '.join(sorted(new))}" if new
+                                        else "a ruling on a sample that the files settle"))
+    if ruling:
+        if ruling["status"] not in ("kept", "void") or not ruling["reason"].strip():
+            raise SystemExit(f"{here}: a ruling says `kept` or `void`, and why")
+        return ruling["status"], "ruled on: " + ", ".join(sorted(new))
+    return "kept", ""
+
+
+def read_known(path: Path) -> set[str]:
+    return {line.strip() for line in path.read_text().splitlines() if line.strip()}
+
+
+def settled(rows: list[dict], kept: Path, known: set[str]) -> None:
+    """Refuse a plan that the samples on disk contradict: one that is not in the plan, a
+    gap in the numbers, or another status than the files give. Each row gets its cause."""
+    names, there = {r["sample"] for r in rows}, {p.name for p in kept.iterdir() if p.is_dir()}
+    if more := there - names:
+        raise SystemExit(f"{kept}: samples that the plan does not list: {', '.join(sorted(more))}")
+    if gaps := {f"r8-{n:03}" for n in range(1, len(rows) + 1)} - names:
+        raise SystemExit(f"the plan has {len(rows)} samples and does not number them from r8-001 without a gap: "
+                         f"no {', '.join(sorted(gaps))}")
+    for r in rows:
+        status, r["cause"] = derived(r, kept / r["sample"], known)
+        if status != r["status"]:
+            raise SystemExit(f"{kept / r['sample']}: {status} by its files ({r['cause'] or 'nothing against it'}), "
+                             f"and {r['status']} in the plan")
+
+
+def statuses(plan: Path, kept: Path, known: Path) -> str:
+    """The status and cause of every sample by its files, for the plan. It needs no
+    hidden results. A sample that is not settled yet says why."""
+    out = []
+    for r in read_plan(plan, ruled=False):
+        try:
+            status, cause = derived(r, kept / r["sample"], read_known(known))
+        except SystemExit as e:
+            status, cause = "open", str(e)
+        out.append(f"{r['sample']}\t{status}\t{cause}\n")
+    return "".join(out)
+
+
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def makers(source: str | None, lang: str, task: Path, files: tuple[str, ...], chain: Toolchain | None) -> dict:
+    """The hashes of all that makes a result."""
+    here = Path(__file__).resolve()
+    python = {"python": sys.version, "interpreter": digest(Path(harness.sandbox_python()))} if lang == "python" else {}
+    return {"cases": {name: digest(task / name) for name in files}, "programs.py": digest(here), **python,
+            **{n: digest(here.parents[1] / n) for n in ("harness.py", "isolate.py")},
+            "source": source and hashlib.sha256(source.encode()).hexdigest(),
+            **(chain.hashes() if chain and lang == "firth" else {})}
 
 
 def result(source: str | None, lang: str, task: Path, files: tuple[str, ...], chain: Toolchain | None,
            jobs: int) -> dict:
     """The result of SOURCE on the cases of FILES in TASK, with what made it."""
-    here = Path(__file__).resolve()
     cases = [(name, c) for name in files for c in load_cases(task / name)]
     got = run_program(source, lang, [c for _, c in cases], chain, jobs)
     for c, (name, _) in zip(got["cases"], cases):
         c["visible"] = name == VISIBLE
-    python = {"python": sys.version, "interpreter": digest(Path(harness.sandbox_python()))} if lang == "python" else {}
-    return {"task": task.name, "lang": lang, **got,
-            "hashes": {"cases": {name: digest(task / name) for name in files}, "programs.py": digest(here), **python,
-                       **{n: digest(here.parents[1] / n) for n in ("harness.py", "isolate.py")},
-                       "source": source and hashlib.sha256(source.encode()).hexdigest(),
-                       **(chain.hashes() if chain and lang == "firth" else {})}}
+    return {"task": task.name, "lang": lang, **got, "hashes": makers(source, lang, task, files, chain)}
 
 
-def score(plan: Path, kept: Path, tasks: Path, chain: Toolchain, jobs: int) -> None:
-    rows = [r for r in read_plan(plan) if r["status"] == "kept"]
-    for lang in sorted({r["lang"] for r in rows}):
-        preflight(lang, chain)
+def score(plan: Path, kept: Path, tasks: Path, known: Path, chain: Toolchain, jobs: int) -> None:
+    """Every kept answer on every case, once: a result that is there already stays when the
+    same things made it, and stops scoring when others did. Nothing runs before the whole
+    plan agrees with the files. A second round without a new program keeps the first result."""
+    rows, todo = read_plan(plan), []
+    settled(rows, kept, read_known(known))
+    files = (VISIBLE, HIDDEN)
     for r in rows:
-        for n in (1, 2):
-            solutions = kept / r["sample"] / f"solutions-{n}.json"
-            if n == 2 and not solutions.is_file():
+        for n in (1, 2) if r["status"] == "kept" else ():
+            here, task = kept / r["sample"], tasks / r["task"]
+            if n == 2 and not (here / "solutions-2.json").is_file():
                 continue
-            source = json.loads(solutions.read_text()).get(r["task"]) if solutions.is_file() else None
-            got = result(source, r["lang"], tasks / r["task"], (VISIBLE, HIDDEN), chain, jobs)
-            (kept / r["sample"] / f"hidden-{n}.json").write_text(json.dumps(got, indent=1) + "\n")
-            print(f"{r['sample']} answer {n}: {sum(c['ok'] for c in got['cases'])} of {len(got['cases'])}", flush=True)
+            source = (read(here / f"solutions-{n}.json") or {}).get(r["task"])
+            old = read(here / f"hidden-{n}.json")
+            if old is None:
+                todo.append((here, n, source, r["lang"], task))
+            elif (old["task"], old["lang"], old["hashes"]) != (
+                    r["task"], r["lang"], makers(source, r["lang"], task, files, chain)):
+                raise SystemExit(f"{here}: hidden-{n}.json is there, made by another answer, cases or tools")
+    for lang in sorted({lang for _, _, _, lang, _ in todo}):
+        preflight(lang, chain)
+    for here, n, source, lang, task in todo:
+        first = read(here / "hidden-1.json") if n == 2 else None
+        if first and first["hashes"] == makers(source, lang, task, files, chain):
+            got = {k: v for k, v in first.items() if k != "run_again"}
+        else:
+            got = result(source, lang, task, files, chain, jobs)
+        (here / f"hidden-{n}.json").write_text(json.dumps(got, indent=1) + "\n")
+        print(f"{here.name} answer {n}: {sum(c['ok'] for c in got['cases'])} of {len(got['cases'])}", flush=True)
 
 
 def agree(source: str, cases: Path, chain: Toolchain) -> list[dict]:
@@ -637,7 +728,7 @@ def main() -> int:
     cli.add_argument("--toolchain", type=Path, default=Path("/opt/firth-r8"))
     cli.add_argument("--jobs", type=int, default=2)
     sub = cli.add_subparsers(dest="cmd", required=True)
-    commands = {n: sub.add_parser(n) for n in ("prompt", "take", "run", "repair", "log", "score", "agree")}
+    commands = {n: sub.add_parser(n) for n in ("prompt", "take", "run", "repair", "log", "statuses", "score", "agree")}
     commands["prompt"].add_argument("task", type=Path)
     commands["take"].add_argument("answer", type=Path)
     commands["take"].add_argument("--after", type=Path)
@@ -652,15 +743,16 @@ def main() -> int:
     commands["log"].add_argument("--ids", type=Path, required=True, help="lines of a sample and its agent id")
     for n in ("prompt", "run", "repair"):
         commands[n].add_argument("--lang", required=True, choices=sorted(PROGRAM))
-    for n in ("score", "agree"):
-        for option in ("--plan", "--kept", "--tasks"):
-            commands[n].add_argument(option, type=Path, required=True)
+    for n, options in (("statuses", "plan kept known"), ("score", "plan kept known tasks"), ("agree", "plan kept tasks")):
+        for option in options.split():
+            commands[n].add_argument("--" + option, type=Path, required=True)
     a = cli.parse_args()
     chain = Toolchain(a.toolchain)
     if a.cmd == "prompt":
         print(prompt(a.task, a.lang), end="")
     elif a.cmd == "take":
-        text = harness.read_regular(a.answer, harness.plain_parent(a.answer))
+        # An author may end a round without an answer. Its solutions are then those before it.
+        text = harness.read_regular(a.answer, harness.plain_parent(a.answer)) if os.path.lexists(a.answer) else ""
         print(json.dumps({**(json.loads(a.after.read_text()) if a.after else {}), **harness.extract(text)}, indent=1))
     elif a.cmd == "run":
         preflight(a.lang, chain)
@@ -672,8 +764,10 @@ def main() -> int:
         ids = dict(line.split()[:2] for line in a.ids.read_text().splitlines() if line.strip())
         lines = [line for line in a.log.read_text().splitlines() if line.strip()]
         print(json.dumps(read_log(lines, a.prompt, a.sample, a.task, ids), indent=1))
+    elif a.cmd == "statuses":
+        print(statuses(a.plan, a.kept, a.known), end="")
     elif a.cmd == "score":
-        score(a.plan, a.kept, a.tasks, chain, a.jobs)
+        score(a.plan, a.kept, a.tasks, a.known, chain, a.jobs)
     else:
         agree_all(a.plan, a.kept, a.tasks, chain)
     return 0

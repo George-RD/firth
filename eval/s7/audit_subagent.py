@@ -253,7 +253,7 @@ def audit(events: list[dict], prompt: Path, run_dir: Path, kept: Path, rounds: i
     # (reviewer, on #190).
     bad += [f"{kept / f'answer-{n}.md'}: no successful write or edit of the author's made it"
             for n in numbered(kept, "answer", "md") if f"answer-{n}.md" not in produced]
-    bad += solutions_mismatch(kept)
+    bad += solutions_mismatch(kept, produced if last_write else None)
     bad += repair_mismatch(kept, lang)
     bad += [f"{p}: beyond the {rounds} feedback round(s) the prompt allowed"
             for p in sorted(kept.iterdir()) if beyond(p.name, rounds)]
@@ -353,19 +353,23 @@ def repair_mismatch(kept: Path, lang: str) -> list[str]:
     return bad
 
 
-def solutions_mismatch(kept: Path) -> list[str]:
+def solutions_mismatch(kept: Path, written: set[str] | None = None) -> list[str]:
     """Each kept solutions-N.json that is not solutions-(N-1) updated with the
-    tasks extracted from answer-N.md (Codex, on #147)."""
+    tasks extracted from answer-N.md (Codex, on #147). With WRITTEN, the answer
+    files the log shows a successful write of, an answer that was never written
+    may be missing when its solutions are kept and are those of the round before."""
     bad, prev = [], {}
     last = max(numbered(kept, "answer", "md") + numbered(kept, "solutions", "json"), default=0)
     for n in range(1, last + 1):
         if not (kept / f"answer-{n}.md").is_file():
             # A gap would otherwise end the walk before later rounds were compared.
             # Keep walking so a later round's mismatch is listed too (CodeRabbit, on #152).
-            bad.append(f"{kept / f'answer-{n}.md'}: missing (Codex, on #152)")
+            sol = kept / f"solutions-{n}.json"
+            got = json.loads(sol.read_text()) if sol.is_file() else None
+            if written is None or f"answer-{n}.md" in written or got != prev:
+                bad.append(f"{kept / f'answer-{n}.md'}: missing (Codex, on #152)")
             # Later rounds build on this round's kept solutions (Codex, on #154).
-            if (kept / f"solutions-{n}.json").is_file():
-                prev = json.loads((kept / f"solutions-{n}.json").read_text())
+            prev = prev if got is None else got
             continue
         want = {**prev, **extract((kept / f"answer-{n}.md").read_text())}
         sol = kept / f"solutions-{n}.json"
@@ -399,7 +403,8 @@ def main() -> int:
                      help="S7 run 14: the author hook's decision log; calls it stopped are kept, not flagged")
     cli.add_argument("--last-write", action="store_true",
                      help="compare only the last successful write of each answer file with the kept "
-                          "copy, and count the writes; without it every write must match")
+                          "copy, count the writes, and accept a round without an answer; without "
+                          "it every write must match and every answer must be kept")
     cli.add_argument("--lang", required=True, choices=["firth", "python"],
                      help="the language the author wrote, which decides how its feedback is rebuilt")
     a = cli.parse_args()

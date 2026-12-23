@@ -2,17 +2,25 @@
 """The tables and the stated answer of a run of whole programs
 (`todo.s7-real-software-tier`), from the plan and the kept files alone.
 
-    analyse.py --plan run-plan.tsv --kept DIR --model M --tasks N --known FILE
-               [--samples 3] [--headroom-missed] [--ruled-out TASK ...]
+    analyse.py --plan run-plan.tsv --kept DIR --manifest MANIFEST.sha256 --known FILE
+               --model M [M ...] [--samples 3] [--pool] [--headroom-missed] [--ruled-out TASK ...]
+
+The models are all those of the run. The manifest, as `sha256sum` writes it, is that of
+the run's set: each task with a `hidden.cases.json` in it is expected of every model,
+on the case files with these hashes. The plan numbers its samples from `r8-001` without
+a gap, and every directory in DIR is a sample of the plan.
 
 Every sample has `transcript.json` (`audit.py`), `context-seen.json`
 (`context_seen.py`) and `log.json` (`programs.py log`). Voids and crashes follow from
 these three, and a plan that says otherwise is refused. FILE lists the injected items
 that are known, one kind for each line, with its length when the kind is `other`. A
 sample with another item needs `ruling.json`, with the status `kept` or `void` and the
-reason. A kept sample also has `answer-N.md`, `solutions-N.json`, `results-N.json` and
+reason. When a sample was scored and its files make it a void after all, its
+`hidden-N.json` is moved to `late-hidden-N.json`, which the report names. A kept sample
+also has `answer-N.md`, `solutions-N.json`, `results-N.json` and
 `hidden-N.json` (`programs.py score`); Firth samples may have `agree.json`. A run with one
-language, such as a calibration pool, gets the tables and no comparison.
+language, such as a calibration pool, gets the tables and no comparison. With `--pool`
+no cell closes: the pool needs all its samples.
 
 An answer passes when every visible and every hidden case passes. A second round
 without a program leaves the first answer standing, which then fails, since only an
@@ -39,7 +47,7 @@ from math import comb, lcm
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from programs import read_plan  # noqa: E402
+from programs import HIDDEN, VISIBLE, digest, read, read_known, read_plan, settled  # noqa: E402
 
 GAP = Fraction(1, 6)
 CEILING, HEADROOM, FLOOR = Fraction(11, 12), Fraction(5, 6), Fraction(1, 12)
@@ -126,53 +134,24 @@ def answer(v: dict, headroom_missed: bool) -> str:
 SCORERS = ("programs.py", "harness.py", "isolate.py")
 
 
-def read(path: Path):
-    return json.loads(path.read_text()) if path.is_file() else None
+def expected(manifest: Path) -> dict[str, dict[str, str]]:
+    """The tasks of the set, each with the hashes of its two case files."""
+    out: dict[str, dict[str, str]] = collections.defaultdict(dict)
+    for line in manifest.read_text().splitlines():
+        value, _, name = line.partition("  ")
+        if Path(name).name in (VISIBLE, HIDDEN):
+            out[Path(name).parent.name][Path(name).name] = value
+    return {task: files for task, files in out.items() if HIDDEN in files}
 
 
-def derived(r: dict, here: Path, known: set[str]) -> tuple[str, str]:
-    """The status of a sample and its cause, from the audit, the context scan and the
-    log alone. What these do not settle needs a ruling."""
-    transcript, seen, log = (read(here / f"{n}.json") for n in ("transcript", "context-seen", "log"))
-    if not (transcript and seen and log):
-        raise SystemExit(f"{here}: no transcript.json, context-seen.json or log.json")
-    if not log["rounds"]:
-        raise SystemExit(f"{here}: its log shows no message of this evaluation, so no round can be read")
-    models = set(transcript["models"]) - {"<synthetic>"}  # what the harness puts on its own error lines
-    if transcript["flagged"]:
-        return "void", "audit"
-    if models - {r["model"]}:
-        return "void", "another model"
-    if seen["cross_sample"] or log["other_agents"]:
-        return "void", "another sample in its context"
-    if log["crash"]:
-        return "crash", f"API error in round {log['crash']}"
-    if not models:
-        return "void", "no model in its transcript"
-    items = {i["kind"] + (f" {i['chars']}" if i["kind"] == "other" else "") for i in seen["injected"]}
-    new, ruling = (items | set(log["injected"])) - known, read(here / "ruling.json")
-    if bool(new) != bool(ruling):
-        raise SystemExit(f"{here}: " + (f"an item that is not known and no ruling: {', '.join(sorted(new))}" if new
-                                        else "a ruling on a sample that the files settle"))
-    if ruling:
-        if ruling["status"] not in ("kept", "void") or not ruling["reason"].strip():
-            raise SystemExit(f"{here}: a ruling says `kept` or `void`, and why")
-        return ruling["status"], "ruled on: " + ", ".join(sorted(new))
-    return "kept", ""
-
-
-def load(plan: list[dict], kept: Path, known: set[str]) -> list[dict]:
-    """The kept samples. Every row of PLAN gets the cause that its files give."""
-    out, cases, tools = [], {}, {}
+def load(plan: list[dict], kept: Path, cases: dict[str, dict[str, str]]) -> list[dict]:
+    """The kept samples of a plan that is settled. CASES are the hashes of `expected`."""
+    out, tools = [], {}
     for r in plan:
         here = kept / r["sample"]
-        status, r["cause"] = derived(r, here, known)
-        if status != r["status"]:
-            raise SystemExit(f"{here}: {status} by its files ({r['cause'] or 'nothing against it'}), "
-                             f"and {r['status']} in the plan")
-        if status != "kept":
+        if r["status"] != "kept":
             if any(here.glob("hidden-*.json")):
-                raise SystemExit(f"{here}: a {status} that has hidden results")
+                raise SystemExit(f"{here}: a {r['status']} that has hidden results")
             continue
         s = {**r, "hidden": [h for n in (1, 2) if (h := read(here / f"hidden-{n}.json"))],
              "results": [read(here / f"results-{n}.json") for n in (1, 2)],
@@ -192,6 +171,8 @@ def load(plan: list[dict], kept: Path, known: set[str]) -> list[dict]:
             raise SystemExit(f"{here}: no results-1.json, so what its author was told is not known")
         if len(s["hidden"]) == 2 and s["results"][0]["passed"]:
             raise SystemExit(f"{here}: a second answer after a first that passed every visible case")
+        if not s["results"][0]["passed"] and len(s["log"]["rounds"]) < 2:
+            raise SystemExit(f"{here}: a first answer that is missing or failed, and no feedback round")
         for h, source in zip(s["hidden"], s["sources"]):
             made = {k: v for k, v in h["hashes"].items() if k not in ("cases", "source")}
             for who, what in ((r["lang"], made), ("all", {k: made.get(k) for k in SCORERS})):
@@ -201,8 +182,8 @@ def load(plan: list[dict], kept: Path, known: set[str]) -> list[dict]:
                 raise SystemExit(f"{here}: scored as {h['task']} in {h['lang']}, and the plan says otherwise")
             if h["hashes"]["source"] != (source and hashlib.sha256(source.encode()).hexdigest()):
                 raise SystemExit(f"{here}: what was scored is not the kept answer")
-            if cases.setdefault(r["task"], h["hashes"]["cases"]) != h["hashes"]["cases"]:
-                raise SystemExit(f"{here}: scored on other cases than another sample of {r['task']}")
+            if h["hashes"]["cases"] != cases[r["task"]]:
+                raise SystemExit(f"{here}: scored on other cases than the manifest's")
         out.append(s)
     return out
 
@@ -278,15 +259,15 @@ def tally(items) -> str:
     return ", ".join(f"{k} {n}" for k, n in sorted(collections.Counter(items).items())) or "none"
 
 
-def closed_cells(plan: list[dict], samples: int) -> set[tuple[str, str]]:
+def closed_cells(plan: list[dict], samples: int, pool: bool) -> set[tuple[str, str]]:
     """The cells, a task and a language, closed by their third void or crash. Any other
-    cell must have all its samples."""
+    cell must have all its samples, and in a POOL every cell."""
     out = set()
     cells = collections.defaultdict(collections.Counter)
     for r in plan:
         cells[r["task"], r["lang"]]["kept" if r["status"] == "kept" else "lost"] += 1
     for (task, lang), n in cells.items():
-        if n["lost"] >= VOIDS_CLOSE:
+        if n["lost"] >= VOIDS_CLOSE and not pool:
             out.add((task, lang))
         elif n["kept"] != samples:
             raise SystemExit(f"{task} in {lang}: {n['kept']} kept samples, not {samples}, and the cell is not closed")
@@ -303,11 +284,29 @@ def line(v: dict) -> str:
             + (f" (ceiling: {', '.join(v['ceiling'])})" if v["ceiling"] else ""))
 
 
-def report(plan: list[dict], kept: Path, per_cell: int, headroom_missed: bool, ruled_out: set[str], count: int,
-           known: set[str]) -> str:
-    if len({r["task"] for r in plan}) != count:
-        raise SystemExit(f"the plan has {len({r['task'] for r in plan})} tasks, not {count}")
-    samples, closed = load(plan, kept, known), closed_cells(plan, per_cell)
+def reports(plan: Path, kept: Path, manifest: Path, known: Path, models: list[str], per_cell: int = 3,
+            pool: bool = False, headroom_missed: bool = False, ruled_out: set[str] = frozenset()) -> str:
+    """The report on each model of the run, after the whole plan agrees with the files."""
+    rows, cases = read_plan(plan), expected(manifest)
+    if other := {r["model"] for r in rows} - set(models):
+        raise SystemExit(f"{plan}: a model that is not of the run: {', '.join(sorted(other))}")
+    for model in models:
+        tasks = {r["task"] for r in rows if r["model"] == model}
+        if tasks != set(cases):
+            raise SystemExit(f"{plan}: the tasks of {model} are not those of the manifest: "
+                             f"{', '.join(sorted(tasks ^ set(cases)))}")
+    settled(rows, kept, read_known(known))
+    say = [f"Plan {digest(plan)}, known items {digest(known)}, manifest {digest(manifest)}.",
+           f"Tasks expected: {len(cases)}."]
+    for model in models:
+        mine = [r for r in rows if r["model"] == model]
+        say += ["", f"# {model}", "", report(mine, kept, cases, per_cell, pool, headroom_missed, ruled_out)]
+    return "\n".join(say) + "\n"
+
+
+def report(plan: list[dict], kept: Path, hashes: dict, per_cell: int, pool: bool, headroom_missed: bool,
+           ruled_out: set[str]) -> str:
+    samples, closed = load(plan, kept, hashes), closed_cells(plan, per_cell, pool)
     out = {task for task, _ in closed}
     if unknown := ruled_out - {r["task"] for r in plan}:
         raise SystemExit(f"--ruled-out names no task of the plan: {', '.join(sorted(unknown))}")
@@ -353,18 +352,29 @@ def report(plan: list[dict], kept: Path, per_cell: int, headroom_missed: bool, r
         failed = [(s, [c for c in s["hidden"][-1]["cases"] if not c["ok"]]) for s in mine]
         sort = [("silent" if any(kind(c) == "silent" for c in cs) else "loud" if any(kind(c) == "loud" for c in cs)
                  else "only the error text") for _, cs in failed if cs]
-        read = [s["log"]["prompt_lines"] for s in mine if s["log"]]
-        single = [s for s in mine if failed_visible(s) and len(s["hidden"]) == 1]
+        lines = [s["log"]["prompt_lines"] for s in mine if s["log"]]
+        single = [s for s in mine if failed_visible(s) and "answer-2.md" not in s["transcript"]["answer_writes"]]
+        again = [(r["sample"], name, got["run_again"].splitlines()[0][:200]) for r in plan if r["lang"] == lang
+                 for kind_ in ("results", "hidden") for n in (1, 2) if (name := f"{kind_}-{n}.json")
+                 and (got := read(kept / r["sample"] / name)) and got.get("run_again")]
         say += [f"{lang}:",
-                f"- first answers that failed a visible case and have no second: {len(single)}, of which "
-                f"{sum(len(s['log']['rounds']) < 2 for s in single)} were not asked for one",
+                f"- first answers that failed a visible case and have no second: {len(single)}",
+                f"- programs run again after a tool failure or a kill: {len(again)}"
+                + "".join(f"; {sample} {name}: {why}" for sample, name, why in again),
                 f"- voids and crashes: {tally(lost[lang])}",
                 f"- causes, failed cases of the last answer: {tally(c['cause'] for _, cs in failed for c in cs)}",
                 f"- failed samples by worst case: {tally(sort)}; failed cases: "
                 f"{tally(kind(c) for _, cs in failed for c in cs)}",
                 f"- minutes to the first answer, median and range: {spread([minutes(s) for s in mine])}",
                 f"- characters of the first program: {spread([s['sources'][0] and len(s['sources'][0]) for s in mine])}",
-                f"- read the prompt to all its lines: {sum(a >= b > 0 for a, b in read)} of {len(read)} with a log"]
+                f"- read the prompt to all its lines: {sum(a >= b > 0 for a, b in lines)} of {len(lines)} with a log"]
+    for r in plan:
+        here = kept / r["sample"]
+        if ruling := read(here / "ruling.json"):
+            item = r["cause"].removeprefix("ruled on: ")
+            say.append(f"Ruling: {r['sample']}, {item}: {ruling['status']}. {ruling['reason']}")
+        say += [f"Hidden results moved aside: {r['sample']} ({r['lang']}, {r['status']}) {p.name}: "
+                f"{'passed' if read(p)['passed'] else 'failed'}" for p in sorted(here.glob("late-hidden-*.json"))]
     # Every author's tokens count, of void and crashed samples too.
     logs = [json.loads(p.read_text()) for r in plan if (p := kept / r["sample"] / "log.json").is_file()]
     say += ["", f"Output tokens: {sum(log['output_tokens'] for log in logs)}, "
@@ -390,18 +400,16 @@ def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     cli.add_argument("--plan", type=Path, required=True)
     cli.add_argument("--kept", type=Path, required=True)
-    cli.add_argument("--model", required=True)
-    cli.add_argument("--tasks", type=int, required=True, help="how many tasks the set has")
+    cli.add_argument("--model", nargs="+", required=True, help="every model of the run")
+    cli.add_argument("--manifest", type=Path, required=True, help="the committed hashes of the set's files")
     cli.add_argument("--known", type=Path, required=True, help="the injected items fixed before the first sample")
     cli.add_argument("--samples", type=int, default=3, help="the kept samples a task has in each language")
+    cli.add_argument("--pool", action="store_true", help="a calibration pool, whose cells never close")
     cli.add_argument("--headroom-missed", action="store_true", help="the last calibration pool was a miss")
     cli.add_argument("--ruled-out", nargs="*", default=[], help="tasks where a reading nobody listed was admitted")
     a = cli.parse_args()
-    plan = [r for r in read_plan(a.plan) if r["model"] == a.model]
-    if not plan:
-        raise SystemExit(f"no sample of {a.model} in {a.plan}")
-    known = {line.strip() for line in a.known.read_text().splitlines() if line.strip()}
-    print(f"# {a.model}\n\n" + report(plan, a.kept, a.samples, a.headroom_missed, set(a.ruled_out), a.tasks, known))
+    print(reports(a.plan, a.kept, a.manifest, a.known, a.model, a.samples, a.pool, a.headroom_missed,
+                  set(a.ruled_out)), end="")
     return 0
 
 

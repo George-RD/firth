@@ -111,6 +111,8 @@ def inlined(where: Path, source: str) -> str:
     return re.sub(r"^export\b[^;]*;", "", text, flags=re.M)
 
 
+CONNECT = ("import errno, socket\ntry:\n    socket.create_connection(('1.1.1.1', 53), 5)\n    print('connected')\n"
+           "except OSError as e: print('unreachable' if e.errno == errno.ENETUNREACH else e.errno)\n")
 PY = {  # planted program, the case, the cause it must get
     "right": ("import sys\nsys.stdout.write(sys.stdin.read())\nopen('o', 'w').write(sys.argv[1])\n",
               case("x\r\ny", ["é"], stdout="x\r\ny", files=[{"name": "o", "contents": "é"}]), None),
@@ -129,7 +131,7 @@ PY = {  # planted program, the case, the cause it must get
                                  case(), "wrong message or status"),
     "processes without end": ("import os, sys, time\ntry:\n    for n in range(1000):\n        if os.fork() == 0: time.sleep(60)\n"
                               "except OSError: print('refused', 100 < n < 256)\n", case(stdout="refused True\n"), None),
-    "a connection": ("import socket\nsocket.create_connection(('1.1.1.1', 53), 5)\n", case(), "trap or traceback"),
+    "a connection": (CONNECT, case(stdout="unreachable\n"), None),
     "a traceback": ("int('x')\n", case(status=1), "trap or traceback"),
     "an endless loop": ("while True: pass\n", case(), "time"),
     "an endless printer": ("while True: print('x' * 65536)\n", case(), "output limit"),
@@ -194,6 +196,10 @@ def planted_programs(chain) -> None:
         got = one(fill(d), "python", case(stdout="refused\n"), chain)
         check(got["got"]["stdout"] == "all written\n", f"a planted sandbox without the limit on {d} is caught", got)
         programs.isolate.sandbox_command = boxed
+    programs.isolate.sandbox_command = lambda *a, **k: boxed(*a, **{**k, "network": True})
+    got = one(CONNECT, "python", case(stdout="unreachable\n"), chain)
+    check(not got["ok"], "a planted sandbox with a network is caught", got)
+    programs.isolate.sandbox_command = boxed
     # The same usage error from a program that reads all its input and from one that reads none.
     c = case("x" * 200_000, stderr="usage\n", status=2)
     for read in ("", "sys.stdin.read()\n"):
@@ -295,7 +301,9 @@ def broken_tools(chain) -> None:
                     threading.Thread(target=kill_program, args=(command, "python" if lang == "python" else "firth-vm")).start()
                 return contained(command, **k)
             programs.isolate.contained = killing
-            got = programs.run_program(source, lang, [case(stdout="ok\n")], chain)["cases"][0]
+            whole = programs.run_program(source, lang, [case(stdout="ok\n")], chain)
+            got = whole["cases"][0]
+            check(whole["run_again"].startswith("the program was killed from outside"), f"{lang}: the result says why", whole)
             check(got["cause"] == cause and len(runs) == 3, f"{lang}: killed from outside "
                   + ("every time, it fails" if cause else "once, it is run once more"), (len(runs), got))
     programs.isolate.contained = contained
@@ -560,7 +568,7 @@ def analysis(tmp: Path) -> None:
     # t1 both languages pass, but r8-003 (Python) only on its second answer;
     # t2 Python prints wrong output with the wanted status in one marked case (silent),
     # Firth is refused once and wrong in its error text alone once.
-    def files(here: Path, lines: list, rounds=1, flagged=(), crash=None, tokens=100) -> None:
+    def files(here: Path, lines: list, rounds=1, flagged=(), crash=None, tokens=100, written=1) -> None:
         """What the audit, the context scan and the log reader keep of one sample."""
         here.mkdir(parents=True, exist_ok=True)
         (here / "log.json").write_text(json.dumps({
@@ -569,9 +577,14 @@ def analysis(tmp: Path) -> None:
         (here / "context-seen.json").write_text(json.dumps({"injected": [
             {"kind": "attachment:date", "chars": 5}, {"kind": "other", "chars": 183}], "cross_sample": []}))
         (here / "transcript.json").write_text(json.dumps({
-            "models": ["<synthetic>", "m"], "flagged": list(flagged), "answer_writes": {"answer-1.md": 1},
+            "models": ["<synthetic>", "m"], "flagged": list(flagged), "answer_writes": {
+                f"answer-{n}.md": 1 for n in range(1, written + 1)},
             "started": "2026-01-01T00:00:00Z", "tool_calls": [{"path": "answer-1.md", "at": "2026-01-01T00:04:00Z"}]}))
-    known = {"attachment:date", "other 183"}
+    known, manifest = tmp / "known.txt", tmp / "MANIFEST.sha256"
+    known.write_text("attachment:date\nother 183\n")
+    manifest.write_text("".join(f"{t}-{name}  tasks/{t}/{name}.cases.json\n" for t in ("t1", "t2")
+                                for name in ("visible", "hidden")) + "0  tasks/t1/SPEC.md\n")
+    of = lambda t: {f"{name}.cases.json": f"{t}-{name}" for name in ("visible", "hidden")}
     kept, plan = tmp / "run", ["sample\ttask\tlang\tmodel\tsession\tstatus\tcause"]
     def got(name="a", cause=None, differs=(), status=0, visible=False) -> dict:
         return {"name": name, "ok": cause is None, "cause": cause, "differs": list(differs), "visible": visible,
@@ -597,17 +610,18 @@ def analysis(tmp: Path) -> None:
         plan.append(f"{here.name}\t{task}\t{lang}\tm\t{'s1' if i < 5 else 's2'}\tkept\t")
         for n, cases in enumerate(answers, 1):
             (here / f"hidden-{n}.json").write_text(json.dumps({"task": task, "lang": lang, "cases": cases, "hashes": {
-                "source": hashlib.sha256(b"x" * 10).hexdigest(), "cases": {"hidden.cases.json": task}}}))
+                "source": hashlib.sha256(b"x" * 10).hexdigest(), "cases": of(task)}}))
             (here / f"solutions-{n}.json").write_text(json.dumps({task: "x" * 10}))
-        files(here, [9, 10] if i == 1 else [10, 10], rounds=len(answers))
-        (here / "results-1.json").write_text(json.dumps({"refused": False, "passed": i != 3}))
+        files(here, [9, 10] if i == 1 else [10, 10], rounds=2 if i in (3, 5) else 1, written=len(answers))
+        (here / "results-1.json").write_text(json.dumps({"refused": False, "passed": i not in (3, 5)}))
     (kept / "r8-005/results-1.json").write_text(json.dumps({"refused": True, "passed": False, "said":
         "  code: firth.type.stack-mismatch\n  code: firth.linearity.x\n  code: firth.type.other\n  code: firth.name.y\n"}))
     plan += ["r8-009\tt1\tfirth\tm\ts1\tvoid\t", "r8-010\tt1\tfirth\tm\ts1\tcrash\t"]
     files(kept / "r8-009", [1, 10], flagged=["read another file"], tokens=7)
     files(kept / "r8-010", [1, 10], crash=2, tokens=0)
     (tmp / "plan.tsv").write_text("\n".join(plan) + "\n")
-    run = lambda n=2, out=("t2",): analyse.report(programs.read_plan(tmp / "plan.tsv"), kept, n, False, set(out), 2, known)
+    run = lambda n=2, out=("t2",), models=("m",), pool=False: analyse.reports(
+        tmp / "plan.tsv", kept, manifest, known, list(models), n, pool, False, set(out))
     text = run()
     for what in ("| firth | 2 of 4 | 2 of 4 | 2 of 4 |", "| python | 2 of 4 | 3 of 4 | 4 of 5 |",
                  "Within two rounds: Firth 0.500, Python 0.750, difference -0.250",
@@ -616,8 +630,9 @@ def analysis(tmp: Path) -> None:
                  "without the marked cases: Firth 0.500, Python 1.000", "| t1 | 2 of 2 | 2 of 2 | 1 of 2 | 2 of 2 |",
                  "cells closed by three of them: firth 2, closed 0; python 0, closed 0. Tasks left out: 0.",
                  "The voids and crashes of the two languages differ by 2 or more.", "- voids and crashes: API error in round 2 1, audit 1",
-                 "firth:\n- first answers that failed a visible case and have no second: 1, of which 1 were not asked for one",
-                 "python:\n- first answers that failed a visible case and have no second: 0,",
+                 "firth:\n- first answers that failed a visible case and have no second: 1\n",
+                 "python:\n- first answers that failed a visible case and have no second: 0\n",
+                 "Tasks expected: 2.", f"Plan {programs.digest(tmp / 'plan.tsv')}, known items {programs.digest(known)}",
                  "| s1 | 2 of 2 | 2 of 2 |", "| s2 | 0 of 2 | 1 of 2 |",
                  "loud 1, only the error text 1; failed cases:", "failed samples by worst case: silent 1; failed cases: silent 1",
                  "median and range: 4 (4 to 4)", "3 of 4 with a log", "Output tokens: 807, from the logs of 10 of 10 samples", "| stack effects | 1 | firth.type.stack-mismatch 1 |",
@@ -650,6 +665,7 @@ def analysis(tmp: Path) -> None:
             or "a written second answer that was not taken")
     changed("r8-001/transcript.json", lambda d: d.update(models=["<synthetic>"]) or "a kept sample without a model")
     changed("r8-001/log.json", lambda d: d.update(rounds=[]) or "a log without a message of the evaluation")
+    changed("r8-005/log.json", lambda d: d["rounds"].pop() and "a failed first answer without a feedback round")
     changed("r8-003/results-1.json", lambda d: d.update(passed=True)
             or "a second answer after a first that passed every visible case")
     changed("r8-001/hidden-1.json", lambda d: d["hashes"].update({"programs.py": "1"}) or "a score by another scorer")
@@ -677,11 +693,54 @@ def analysis(tmp: Path) -> None:
     scan = kept / "r8-001/context-seen.json"
     text = scan.read_text()
     scan.write_text(json.dumps({"injected": [{"kind": "attachment:news", "chars": 9}], "cross_sample": []}))
-    check("| firth | 2 of 4 |" in run(), "a sample with an item that is not known counts once it is ruled on")
+    text_ = run()
+    check("| firth | 2 of 4 |" in text_, "a sample with an item that is not known counts once it is ruled on")
+    check("Ruling: r8-001, attachment:news: kept. a notice of the harness about itself" in text_, "the report has the ruling", text_)
     scan.write_text(text)
     (kept / "r8-001/ruling.json").unlink()
-    refuses("another number of tasks than the declared one is refused", lambda: analyse.report(
-        programs.read_plan(tmp / "plan.tsv"), kept, 2, False, set(), 3, known))
+    # The result of a void that was scored is moved aside, and the report names it.
+    late = kept / "r8-009/late-hidden-1.json"
+    late.write_text(json.dumps({"passed": True}))
+    check("Hidden results moved aside: r8-009 (firth, void) late-hidden-1.json: passed" in run(),
+          "hidden results that were moved aside are reported")
+    late.unlink()
+    again = kept / "r8-007/hidden-1.json"
+    text = again.read_text()
+    again.write_text(json.dumps({**json.loads(text), "run_again": "firth run ended with 69: planted\nmore"}))
+    text_ = run()
+    check("python:" in text_ and "kill: 1; r8-007 hidden-1.json: firth run ended with 69: planted\n" in text_
+          and "a kill: 0\n" in text_, "the report counts a program that was run again, by language", text_)
+    again.write_text(text)
+
+    # The plan against the disk.
+    def planned(what: str, reason: str, lines: list, **k) -> None:
+        before = (tmp / "plan.tsv").read_text()
+        (tmp / "plan.tsv").write_text("\n".join(lines) + "\n")
+        try:
+            got = run(**k)
+        except SystemExit as e:
+            check(reason in str(e), f"{what} is refused", e)
+        else:
+            check(False, f"{what} is refused", got)
+        (tmp / "plan.tsv").write_text(before)
+    extra = kept / "r8-011"
+    shutil.copytree(kept / "r8-002", extra)
+    planned("an extra author in the place of a failed one", "does not list: r8-006",
+            [l if "r8-006" not in l else l.replace("r8-006", "r8-011") for l in plan])
+    shutil.rmtree(extra)
+    planned("a void row left out", "does not list: r8-009", [l for l in plan if "r8-009" not in l])
+    aside = (kept / "r8-009").rename(tmp / "aside")
+    planned("a void row left out with its directory", "no r8-009", [l for l in plan if "r8-009" not in l])
+    aside.rename(kept / "r8-009")
+    planned("a row given to another model", "a model that is not of the run: n",
+            [l.replace("\tm\t", "\tn\t") if "r8-006" in l else l for l in plan])
+    planned("a row given to another model of the run", "the tasks of n are not", [
+        l.replace("\tm\t", "\tn\t") if "r8-006" in l else l for l in plan], models=("m", "n"))
+    planned("a task left out", "not those of the manifest: t2", [l for l in plan if "\tt2\t" not in l])
+    before = manifest.read_text()
+    manifest.write_text(before.replace("t1-hidden", "other"))
+    planned("a run on other cases than the manifest's", "other cases than the manifest's", plan)
+    manifest.write_text(before)
     (tmp / "twice.tsv").write_text("\n".join([*plan, plan[1]]) + "\n")
     refuses("a sample listed twice is refused", lambda: programs.read_plan(tmp / "twice.tsv"))
     second = kept / "r8-003/hidden-2.json"
@@ -713,14 +772,31 @@ def analysis(tmp: Path) -> None:
                     (base / name / "solutions-1.json").write_text(json.dumps({f"t{t}": "x" * 10}))
                     (base / name / "hidden-1.json").write_text(json.dumps({
                         "task": f"t{t}", "lang": lang, "cases": [good if lang == "firth" else silent], "hashes": {
-                            "source": hashlib.sha256(b"x" * 10).hexdigest(), "cases": {}}}))
+                            "source": hashlib.sha256(b"x" * 10).hexdigest(), "cases": of(f"t{t}")}}))
         (tmp / "closed.tsv").write_text("\n".join(lines) + "\n")
-        text = analyse.report(programs.read_plan(tmp / "closed.tsv"), base, 3, False, set(), 5, known)
+        manifest.write_text("".join(f"t{t}-{name}  t{t}/{name}.cases.json\n" for t in range(5) for name in ("visible", "hidden")))
+        text = analyse.reports(tmp / "closed.tsv", base, manifest, known, ["m"])
+        refuses(f"{n} closed cells in a pool are refused", lambda: analyse.reports(
+            tmp / "closed.tsv", base, manifest, known, ["m"], pool=True))
         line = next(l for l in text.splitlines() if l.startswith("Within two rounds"))
         check(want in line and f"firth {3 * n}, closed {n}; python 0, closed 0. Tasks left out: {n}." in text,
               f"{n} closed tasks: {want}", text)
+    files(kept / "r8-011", [1, 10], flagged=["x"])
+    manifest.write_text(before)
+    (tmp / "plan.tsv").write_text("\n".join([*plan, "r8-011\tt1\tfirth\tm\ts1\tvoid\t"]) + "\n")
+    check("Tasks left out: 1." in run(out=()) and "Tasks left out: 0." in run(out=(), pool=True),
+          "a third void closes a cell in the scored run and not in a pool")
     (tmp / "plan.tsv").write_text(plan[0] + "\nr8-001\tt1\tfirth\tm\ts1\tplanned\t\n")
     refuses("a sample that is not ruled on is refused", run)
+
+
+def sample_files(here: Path, rounds: int, flagged=()) -> None:
+    """What the audit, the context scan and the log reader keep, for `score`."""
+    for name, data in (("log", {"rounds": [{"ending": "handed back", "complete": True}] * rounds, "crash": None,
+                                "other_agents": [], "injected": {}}),
+                       ("context-seen", {"injected": [], "cross_sample": []}),
+                       ("transcript", {"models": ["m"], "flagged": list(flagged)})):
+        (here / f"{name}.json").write_text(json.dumps(data))
 
 
 def scoring(chain, tmp: Path) -> None:
@@ -730,25 +806,48 @@ def scoring(chain, tmp: Path) -> None:
     (task / "visible.cases.json").write_text(json.dumps({"cases": [{"name": "v", "world": {}, "expect_world": {"stdout": "ok\n"}}]}))
     (task / "hidden.cases.json").write_text(json.dumps({"cases": [{"name": "a", "world": {}, "expect_world": {"stdout": "ok\n"}}]}))
     good, wrong = programs.KNOWN_GOOD["firth"], programs.KNOWN_GOOD["firth"].replace("ok", "no")
-    plan = ["sample\ttask\tlang\tmodel\tsession\tstatus\tcause"]
-    for i, (lang, status, answers) in enumerate((("firth", "kept", [wrong, good]), ("python", "kept", [None]),
-                                                 ("python", "void", ["print('ok')"])), 1):
-        here = tmp / f"samples/r8-{i:03}"
+    chance = "import os\nprint(os.urandom(8).hex())\n"
+    plan, samples, known = ["sample\ttask\tlang\tmodel\tsession\tstatus\tcause"], tmp / "samples", tmp / "none.txt"
+    known.write_text("")
+    for i, (lang, status, answers) in enumerate((("firth", "kept", [wrong, good]), ("python", "kept", [None]), (
+            "python", "void", ["print('ok')"]), ("python", "kept", [chance, chance])), 1):
+        here = samples / f"r8-{i:03}"
         here.mkdir(parents=True)
         plan.append(f"{here.name}\tsay-ok\t{lang}\tm\ts1\t{status}\t")
         for n, a in enumerate(answers, 1):
             (here / f"solutions-{n}.json").write_text(json.dumps({"say-ok": a} if a else {}))
-    (tmp / "p.tsv").write_text("\n".join(plan) + "\n")
-    with contextlib.redirect_stdout(io.StringIO()):
-        programs.score(tmp / "p.tsv", tmp / "samples", tmp / "tasks", chain, 1)
-    programs.agree_all(tmp / "p.tsv", tmp / "samples", tmp / "tasks", chain)
-    read = lambda s: json.loads((tmp / "samples" / s).read_text())
+        sample_files(here, len(answers), ["x"] if status == "void" else [])
+    p = tmp / "p.tsv"
+
+    def score() -> str:
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            programs.score(p, samples, tmp / "tasks", known, chain, 1)
+        return out.getvalue()
+    # A flagged sample that the plan calls kept.
+    p.write_text("\n".join(plan).replace("void", "kept") + "\n")
+    refuses("scoring refuses a flagged sample that the plan keeps", score)
+    check(not list(samples.glob("*/hidden-*")), "and has run no hidden case, of that sample or another")
+    p.write_text("\n".join(plan).replace("\tvoid\t", "\tplanned\t") + "\n")
+    check(programs.statuses(p, samples, known) == "r8-001\tkept\t\nr8-002\tkept\t\nr8-003\tvoid\taudit\nr8-004\tkept\t\n",
+          "the statuses come from the files, before scoring and whatever the plan says", programs.statuses(p, samples, known))
+    p.write_text("\n".join(plan) + "\n")
+    score()
+    programs.agree_all(p, samples, tmp / "tasks", chain)
+    read = lambda name: json.loads((samples / name).read_text())
     check([read(f"r8-001/hidden-{n}.json")["passed"] for n in (1, 2)] == [False, True], "each answer is scored on its own")
     check([c["visible"] for c in read("r8-001/hidden-2.json")["cases"]] == [True, False],
           "the visible and the hidden cases are both scored")
     check(read("r8-002/hidden-1.json")["cases"][0]["cause"] == "no answer", "a sample without a program fails")
-    check(not (tmp / "samples/r8-003/hidden-1.json").exists(), "a void sample is not scored")
+    check(not (samples / "r8-003/hidden-1.json").exists(), "a void sample is not scored")
     check(read("r8-001/agree.json")[0]["verdict"] == "passed", "the passing answer goes through `firth test`")
+    first = (samples / "r8-004/hidden-1.json").read_text()
+    check(json.loads(first) == read("r8-004/hidden-2.json"), "a second round without a new program keeps the first result")
+    (samples / "r8-002/hidden-1.json").unlink()
+    check([l.split(":")[0] for l in score().splitlines()] == ["r8-002 answer 1"]
+          and (samples / "r8-004/hidden-1.json").read_text() == first,
+          "scoring again runs what is missing and leaves a program that depends on chance as it was")
+    (samples / "r8-004/hidden-1.json").write_text(json.dumps({**json.loads(first), "hashes": {}}))
+    refuses("a result that is there and was made by something else is refused", score)
 
 
 def round_trip(chain, tmp: Path) -> None:
@@ -764,7 +863,7 @@ def round_trip(chain, tmp: Path) -> None:
     def cli(script: str, *args, status=0) -> str:
         p = subprocess.run([sys.executable, str(HERE / script), *map(str, args)], capture_output=True, text=True)
         if p.returncode != status:
-            check(False, f"{script} {args[0]} ends with {status}", p.stderr)
+            check(False, f"{script} {args[0]} ends with {status}", p.stderr[-600:])
         return p.stdout if status == 0 else p.stderr
     tool = ("--toolchain", chain.root)
     prompt = tmp / "prompt-firth.md"
@@ -798,6 +897,74 @@ def round_trip(chain, tmp: Path) -> None:
     check("takes only" in cli("audit.py", *options, "--check-cmd=x", status=1), "the audit takes no option that allows more")
     log.write_text(log.read_text() + json.dumps(use("Read", "x", file_path=str(ROOT / "AGENTS.md"))) + "\n")
     check("AGENTS.md" in cli("audit.py", *options, status=1), "a planted read of another file is flagged")
+    missing_answers(tmp, tool, cli)
+
+
+def missing_answers(tmp: Path, tool: tuple, cli) -> None:
+    """Authors without an answer in a round, from the log through the audit, the scoring and
+    the analysis. The first three are failed or passing samples, and the last is a void."""
+    task, base, prompt = tmp / "missing/tasks/say", tmp / "missing/kept", tmp / "missing/prompt.md"
+    task.mkdir(parents=True)
+    prompt.write_text("Write ok.\n")
+    for name in ("visible", "hidden"):
+        (task / f"{name}.cases.json").write_text(json.dumps({"cases": [
+            {"name": name, "world": {}, "expect_world": {"stdout": "ok\n"}}]}))
+    (tmp / "missing/MANIFEST.sha256").write_text("".join(
+        f"{programs.digest(f)}  say/{f.name}\n" for f in sorted(task.iterdir())))
+    known, ids, plan = tmp / "missing/known", tmp / "missing/ids", tmp / "missing/plan.tsv"
+    known.write_text("")
+    ids.write_text("")
+    rows = ["sample\ttask\tlang\tmodel\tsession\tstatus\tcause"]
+    full = said("assistant", [{"type": "text", "text": "API Error: the response exceeded the output token maximum"}],
+                isApiErrorMessage=True, error="max_output_tokens")
+    for i, (what, answers, lost, status) in enumerate((
+            ("no first answer and a good second one", (None, "ok"), False, "kept"),
+            ("no answer in either round", (None, None), False, "kept"),
+            ("a failed first answer and no second one", ("no", None), False, "kept"),
+            ("a written first answer whose kept copy is lost", ("no", "ok"), True, "void")), 1):
+        here, log = base / f"r8-{i:03}", tmp / f"missing/{i}.jsonl"
+        here.mkdir(parents=True)
+        events = []
+        for n, word in enumerate(answers, 1):
+            events.append(said("user", programs.OURS[n - 1] + str(n)))
+            file = here / f"answer-{n}.md"
+            if word:
+                text = f"### task: say\n```firth\n{programs.KNOWN_GOOD['firth'].replace('ok', word)}```\n"
+                file.write_text(text)
+                events += [use("Write", f"w{n}", file_path=str(file), content=text), use("SubagentHandback", f"h{n}", message="x")]
+            else:
+                events.append(full)
+            if lost and n == 1:
+                file.unlink()
+            after = ("--after", here / "solutions-1.json") if n == 2 else ()
+            (here / f"solutions-{n}.json").write_text(cli("programs.py", "take", file, *after))
+            (here / f"results-{n}.json").write_text(cli(
+                "programs.py", *tool, "run", here / f"solutions-{n}.json", "--task", task, "--lang", "firth"))
+            if n == 1:
+                (here / "repair-1.md").write_text(cli("programs.py", "repair", here / "solutions-1.json",
+                                                      here / "results-1.json", "--lang", "firth"))
+        for e in events:
+            e["timestamp"] = "2026-01-01T00:00:00Z"
+            if e["type"] == "assistant":
+                e["message"]["model"] = "m"
+        log.write_text("".join(json.dumps(e) + "\n" for e in events))
+        (here / "log.json").write_text(cli("programs.py", "log", log, "--prompt", prompt, "--sample", here.name,
+                                           "--task", "say", "--ids", ids))
+        (here / "context-seen.json").write_text(json.dumps({"injected": [], "cross_sample": []}))
+        p = subprocess.run([sys.executable, str(HERE / "audit.py"), str(log), "--prompt", str(prompt), "--dir", str(here),
+                            "--rounds", "1", "--lang", "firth"], capture_output=True, text=True)
+        (here / "transcript.json").write_text(p.stdout)
+        check(("answer-1.md: missing" in p.stderr) == lost and p.returncode == lost,
+              f"{what}: the audit {'flags it' if lost else 'passes it'}", p.stderr)
+        rows.append(f"{here.name}\tsay\tfirth\tm\ts1\t{status}\t")
+    plan.write_text("\n".join(rows) + "\n")
+    where = ("--plan", plan, "--kept", base, "--known", known)
+    check([l.split("\t")[1] for l in cli("programs.py", "statuses", *where).splitlines()] == ["kept", "kept", "kept", "void"],
+          "the three without an answer are kept and the lost one is a void")
+    cli("programs.py", *tool, "score", *where, "--tasks", task.parent)
+    text = cli("analyse.py", *where, "--manifest", tmp / "missing/MANIFEST.sha256", "--model", "m")
+    check("| firth | 0 of 3 | 1 of 3 |" in text and "have no second: 2\n" in text and "crashes: audit 1\n" in text,
+          "in the analysis one passes on its second answer and two are failed samples", text)
 
 
 def main() -> int:
