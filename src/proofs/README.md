@@ -71,6 +71,13 @@ contracts (`divmodContract`, `gcdContract`); `gcd`'s record also covers the
 `Programs/Orders.lean` proves `line-total`, a word on a record, over the types its
 program declares.
 
+`src/interpreter/Firth/DataLogic.lean` adds the rules for values of declared
+types and for `bool.and`, `or` and `not`, and `data_chain`, which proves a
+`RunsWithin` bound for a program that branches: it splits at each `if`, and each
+path compares its own total with the limits. `SeqLogic.lean` has the rule for a
+`fold` over a sequence, for every element type and every callback with a bound. Both
+are rules for proofs: no record rests on them yet.
+
 `Programs/SumTo.lean` is the worked example: under `int64Gamma`, for every
 `n ≥ 0` whose sum is in i64 range, `sum-to` returns `1 + ... + n` at a cost of
 exactly `13·n + 10`, the figure `firth_run.py` reports as `kernel_cost`.
