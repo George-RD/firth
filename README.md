@@ -137,8 +137,9 @@ eval README.
   imported by name (`import "std:decimal.firth";`), not loaded automatically.
 - Input and output use standard streams, arguments and whole files; there is no
   network. Source refinement annotations are rejected rather than checked.
-- Non-tail recursion stops at 2^20 frames under `firth run` and `firth test`,
-  which say so (`todo.scripted-world-limits`).
+- Non-tail recursion stops at 2^20 frames under `firth run`, which says so
+  (`todo.vm-production-executor`). `firth test` goes as deep as a case's `fuel`
+  and the memory allow.
 - No package manager or language server. The standard library is small:
   `docs/firth-agent-guide.md` section 2 lists all of it.
 - Goals S2 (sustained differential fuzzing), S3 (live patching), S4 (a

@@ -4,5 +4,6 @@
    {"entry": "down", "stack": [255], "expect": [255]},
    {"entry": "down", "stack": [300], "expect": [300]},
    {"entry": "boxed", "stack": [300], "expect": [{"n": 300}]},
+   {"entry": "down", "stack": [1100000], "fuel": 100000000, "expect": [1100000]},
    {"entry": "down-fault", "stack": [300], "expect_trap": "primitive-fault"}
  ]}

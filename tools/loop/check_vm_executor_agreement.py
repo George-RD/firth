@@ -110,7 +110,7 @@ def compile_program(name: str, source: Path, entry: str,
         scratch, f"{name} elaborate")
     gate.expect_status(elaboration, "success", f"{name} elaborate")
     # A case names its entry as the source does (`dec.private-names`).
-    entry = entry_word(elaboration, entry)
+    entry = gate.dictionary_entry(elaboration, entry)
     compiled = gate.adapter(
         [str(gate.LEAN_BIN / "firthCompile")],
         {"request_id": name, "entry": entry, "checked_words": elaboration["checked_words"],
@@ -134,12 +134,6 @@ def starts_with_declared_type(elaboration: dict[str, Any], word: str) -> bool:
     return any("@" in item.get("name", "")
                for entry in elaboration["erased_word_types"] if entry.get("word") == word
                for item in entry["type"]["input"]["items"])
-
-
-def entry_word(elaboration: dict[str, Any], entry: str) -> str:
-    """The dictionary's name for a case's entry. An unknown one is left for the
-    compiler to refuse."""
-    return gate.dictionary_name(elaboration, list(gate.checked_dictionary(elaboration)), entry) or entry
 
 
 class Compiler:
@@ -169,7 +163,7 @@ class Compiler:
             # The entry starts with the `World` alone, stated in `world`.
             initial_stack, world = [], {"world": whole_world(case["world"])}
         else:
-            word = entry_word(elaboration, case["entry"])
+            word = gate.dictionary_entry(elaboration, case["entry"])
             if case.get("library") and starts_with_declared_type(elaboration, word):
                 raise DeclaredStart
             initial_stack = gate.initial_values(case["stack"])

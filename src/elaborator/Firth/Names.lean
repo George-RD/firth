@@ -227,28 +227,83 @@ private def TypeEntry.toType (entry : TypeEntry) (members : List MemberDecl) : D
                       fields := members.filterMap fun member => member.type.map (member.name, ·) }]
       | .variant => members.map fun member => { name := member.name, fields := payload member } }
 
+/-- The names of every `export` declaration in the file, in order. -/
+def exportedNames (declarations : List Declaration) : List LocatedName :=
+  declarations.flatMap fun
+    | .export names _ => names
+    | _ => []
+
+/-- What a name that a file declares is. -/
+inductive NameKind where
+  | word
+  /-- A word that a call chooses types or usages for (`Scheme.isGeneric`). Only
+  the checker tells it from any other word. -/
+  | generic
+  | type (kind : TypeKind)
+  /-- A word that a type generates. -/
+  | operation
+  deriving Repr, BEq
+
+/-- How an answer of the elaborator writes a kind. -/
+def NameKind.text : NameKind → String
+  | .word => "word"
+  | .generic => "generic"
+  | .type kind => kind.keyword
+  | .operation => "operation"
+
+/-- A name a file declares. An operation of a type belongs to the type. -/
+structure OwnName where
+  key : String
+  kind : NameKind
+  span : Span
+  /-- The word or type an `export` has to list to offer it. -/
+  owner : String
+  exported : Bool
+
+/-- Where each operation of a type is written: at the member of its name, or
+else at the one it is generated for. `record R { a:Int set-a:Int }`, which is
+refused, has both for `set-a`. -/
+private def writtenOperations (type : DeclaredType) : Std.HashMap String Span :=
+  type.operationSources.foldl (init := {}) fun spans (operation, member) =>
+    match member with
+    | none => spans
+    | some member => if member.name == operation then spans.insert operation member.span
+        else spans.insertIfNew operation member.span
+
+/-- `ownNames` in source order. Each kind of declaration has a case of its own
+here, so that a new one cannot be forgotten. -/
+private partial def declaredNames (exported : List String) (scopeName : String) : List Declaration → List OwnName
+  | [] => []
+  | .import _ :: rest | .export _ _ :: rest | .use _ :: rest => declaredNames exported scopeName rest
+  | .word word :: rest =>
+      let key := qualified scopeName word.name
+      { key, kind := .word, span := word.span, owner := key, exported := exported.contains key } ::
+        declaredNames exported scopeName rest
+  | .type decl :: rest =>
+      let key := qualified scopeName decl.name.name
+      let type := ({ key, decl, scopeName, uses := [] } : TypeEntry).toType decl.members
+      let spans := writtenOperations type
+      { key, kind := .type decl.kind, span := decl.name.span, owner := key, exported := exported.contains key } ::
+        (type.operations.map fun operation =>
+          { key := key ++ "." ++ operation, kind := .operation
+            span := (spans.get? operation).getD decl.name.span, owner := key, exported := exported.contains key }) ++
+        declaredNames exported scopeName rest
+  -- The name of a vocabulary names no word or type, and a word may have the
+  -- same: `: a` beside `vocab a { ... }`.
+  | .vocabulary name body _ :: rest =>
+      declaredNames exported (qualified scopeName name) body ++ declaredNames exported scopeName rest
+
+/-- Every name a file declares: its words, and then its types, each with the
+operations it generates. They share one table, so that no name has two
+meanings, and whoever asks what a name is asks this list. -/
+def ownNames (declarations : List Declaration) : List OwnName :=
+  let (words, types) := (declaredNames ((exportedNames declarations).map (·.name)) "" declarations).partition (·.kind == .word)
+  words ++ types
+
 /-- The keys of a file's types and of the operations they generate, each with
-where it is written. They share one table with the words, so that no name
-has two meanings. -/
+where it is written. -/
 def typeKeys (declarations : List Declaration) : List (String × Span) :=
-  (typeKeysOf declarations).flatMap (·.2)
-where
-  /-- Where each operation is written: at the member of its name, or else at the
-  one it is generated for. `record R { a:Int set-a:Int }`, which is refused, has
-  both for `set-a`. -/
-  written (type : DeclaredType) : Std.HashMap String Span :=
-    type.operationSources.foldl (init := {}) fun spans (operation, member) =>
-      match member with
-      | none => spans
-      | some member => if member.name == operation then spans.insert operation member.span
-          else spans.insertIfNew operation member.span
-  /-- The same for each type, by its key. -/
-  typeKeysOf (declarations : List Declaration) : List (String × List (String × Span)) :=
-    (collectTypes "" [] declarations).map fun entry =>
-      let type := entry.toType entry.decl.members
-      let spans := written type
-      (entry.key, (entry.key, entry.decl.name.span) :: type.operations.map fun operation =>
-        (entry.key ++ "." ++ operation, (spans.get? operation).getD entry.decl.name.span))
+  ((ownNames declarations).filter (·.kind != .word)).map fun name => (name.key, name.span)
 
 private def checkUnique (values : List (String × Span)) : Except ParseError Unit := do
   let mut seen : List String := []
@@ -746,8 +801,7 @@ def resolveEach (declarations : List Declaration) (external : String → Bool :=
     Except ParseError (List (WordDefinition × Option ParseError) × Option ParseError) := do
   let words := collectWords declarations
   let vocabularies := collectVocabularies "" declarations
-  let ownTypes := typeKeys declarations
-  checkUnique (words.map (fun word => (word.name, word.span)) ++ ownTypes)
+  checkUnique ((ownNames declarations).map fun name => (name.key, name.span))
   checkUnique (vocabularies ++ declaredTypeKeys declarations)
   let (exported, hidden) := imported.partition (·.exported)
   let (visibleTypes, hiddenTypes) := importedTypes.partition (·.exported)
@@ -765,28 +819,6 @@ def resolveEach (declarations : List Declaration) (external : String → Bool :=
     (ownVocabularies ++ importedVocabularies.filter (!ownVocabularies.contains ·)) hidden types external "" []
     declarations
   pure (resolved.map fun (word, error) => (word, error.map withExports), stop.map withExports)
-
-/-- The names of every `export` declaration in the file, in order. -/
-def exportedNames (declarations : List Declaration) : List LocatedName :=
-  declarations.flatMap fun
-    | .export names _ => names
-    | _ => []
-
-/-- A name a file defines: an operation of a type belongs to the type. -/
-structure OwnName where
-  key : String
-  span : Span
-  /-- The word or type an `export` has to list to offer it. -/
-  owner : String
-  exported : Bool
-
-/-- Every name a file defines: its words, its types and their operations. -/
-def ownNames (declarations : List Declaration) : List OwnName :=
-  let exported := (exportedNames declarations).map (·.name)
-  (collectWords declarations).map (fun word =>
-      { key := word.name, span := word.span, owner := word.name, exported := exported.contains word.name }) ++
-    (typeKeys.typeKeysOf declarations).flatMap fun (owner, keys) =>
-      keys.map fun (key, span) => { key, span, owner, exported := exported.contains owner }
 
 /-- Each `export` name that is neither a word or type this file declares nor
 a type a file it imports exports (`firth.name.unresolved`), that is an

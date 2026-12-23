@@ -29,8 +29,8 @@ pub enum Value {
     Quotation(Quotation),
     /// The one value of `Unit`.
     Unit,
-    /// A `Text`: any bytes.
-    Text(Vec<u8>),
+    /// A `Text`: any bytes, held by a reference as a node is.
+    Text(Arc<Vec<u8>>),
     /// A sequence of data values.
     Seq(SeqValue),
     /// A value of a declared type. It is held by a reference, so copying one
@@ -63,6 +63,11 @@ impl Quotation {
 }
 
 impl Value {
+    /// The `Text` with these bytes.
+    pub fn text(bytes: Vec<u8>) -> Self {
+        Self::Text(Arc::new(bytes))
+    }
+
     /// Returns the encoded value's declared ownership class.
     pub fn usage(&self, registry: &PrimitiveRegistry) -> Usage {
         match self {

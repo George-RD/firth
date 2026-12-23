@@ -62,9 +62,9 @@ was refused by the compiler, and `World` could not be reached from source.
 
 The work landed in five stages. One criterion is not met, and this todo stays
 open for it: the VM and the reference agree on scripted worlds. `firth test`
-compares the reference with the production executor, which stops at 2^20 frames
-where the reference goes on, and only on a program and world of at most 1 MiB
-together (`todo.scripted-world-limits`). What else the stages left open is now in
+compares the reference with the production executor within the limits that
+`dec.firth-test-limits` states; what it cannot judge yet is in
+`todo.scripted-world-limits`. What else the stages left open is now in
 `todo.real-host-limits`, `todo.scripted-world-limits`,
 `todo.compiler-linear-captures`, `todo.firth-command` and
 `todo.program-fault-location`.
@@ -80,7 +80,6 @@ together (`todo.scripted-world-limits`). What else the stages left open is now i
   scripted and a real host, `firth-vm exec` and its exit statuses
   (`dec.vm-host-interface`, `target-spec.md`). The `io-*` rows of `kernel.tsv`
   compare the VM with the reference on scripted worlds. Left open by it:
-  - A `vm-run` request is at most 1 MiB, so a scripted world is too.
   - The real host reads a whole file, and the real standard input, into memory
     with no limit of its own; `/dev/zero` ends in a host error or a kill.
   - A standard stream closed before the start is the null device, so what is
@@ -107,9 +106,6 @@ together (`todo.scripted-world-limits`). What else the stages left open is now i
   miscompile above.
   Examples with hand-written cases are in `examples/io/` (echo, a line counter,
   a file copy, `wc`, decimal numbers). Left open by it:
-  - A case is run through one `vm-run` request of at most 1 MiB, program and
-    input together. There is no form for a larger input or for one kept in a
-    file beside the case file.
   - `firth build`, which would write the image `firth run` makes, is in
     `todo.firth-command`.
   - `todo.program-fault-location`.

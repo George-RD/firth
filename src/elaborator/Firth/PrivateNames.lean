@@ -98,7 +98,11 @@ def inWord (names : Renaming) (word : CheckedWord) : CheckedWord :=
     needs := word.needs.map fun need => { need with holder := need.holder.map names.inType } }
 
 def inChecked (names : Renaming) (program : CheckedProgram) : CheckedProgram :=
-  { program with words := program.words.map names.inWord, types := program.types.map names.inDeclared }
+  { program with
+    words := program.words.map names.inWord
+    types := program.types.map names.inDeclared
+    names := program.names.map fun (name, kind) =>
+      (if kind matches .type _ then names.type name else names.word name, kind) }
 
 /-- What a file gives its importers. Its words keep their written names there:
 an importer calls only the exported ones, which have no others, and is told of

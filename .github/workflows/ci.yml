@@ -164,6 +164,8 @@ jobs:
           grep -qx "6 cases: 0 passed, 6 failed, 0 disagreed, 0 tool failures" /tmp/data-planted.log
       - name: Run every example on both VM executors against each other and the expected results
         run: python3 tools/loop/check_vm_executor_agreement.py --no-build 2>&1 | tee /tmp/language-vm-executors.log
+      - name: Time the production executor on its benchmarks, wc and calc (a report, no threshold)
+        run: python3 tools/loop/run_production_bench.py 2>&1 | tee /tmp/language-production-bench.log
       - name: Check the frozen S7 MVP authoring tasks and their Firth references
         run: python3 eval/s7/test_mvp.py 2>&1 | tee /tmp/language-s7-mvp.log
       - name: Check that the S7 author tool-list check refuses planted logs
