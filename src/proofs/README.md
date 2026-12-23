@@ -73,7 +73,8 @@ exactly `13·n + 10`, the figure `firth_run.py` reports as `kernel_cost`.
 
 Proofs here are built by `lake build`. A build can be told to add a declaration
 without the kernel's check, so `python3 tools/loop/check_zero_admit.py` sends
-every declaration under `src` to the Lean kernel again, and CI runs it.
+every declaration under `src` to the Lean kernel again, except `unsafe` and
+`partial` ones, which no proof can use. CI runs it.
 
 ## Contracts and proof records
 

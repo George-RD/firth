@@ -61,8 +61,8 @@ SHA-256 of its canonical text.
 This audit reads the environment that `lake build` produced from source, and
 does not check proofs itself. A build has the Lean kernel check a declaration
 unless something in the source tells it not to. That none did is what
-`firthAxiomAudit` establishes, by sending every declaration of every module under
-`src` to the kernel again. `tools/loop/check_zero_admit.py` runs it, and CI runs
+`firthAxiomAudit` establishes, by sending the declarations of every module under
+`src` to the kernel again (its header says what each kind is held to). `tools/loop/check_zero_admit.py` runs it, and CI runs
 both, so a record is evidence only where that check passes too.
 
 Every exported word is then reported as `contract_verified`, naming the
