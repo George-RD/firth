@@ -142,8 +142,9 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   `executor`, `status`, `stack`, `cost`, and the nulls, trap, location and
   limit each status allows), and exits 0, 70 for a trap or a limit, or 69
   for a malformed answer. Summing a 2,000-element sequence answers in 527
-  bytes, where the conformance executor's answer is 97,255,640 bytes, over
-  the 64 MiB output limit (firthCliTest "run sum over 2000 elements").
+  bytes, where the conformance executor's answer was 97,255,640 bytes, over
+  the 64 MiB output limit (firthCliTest "run sum over 2000 elements"). On
+  23 December 2026 `firth test` passes that sum, and not one over 3,000.
 - Open: `firth test` keeps the conformance executor, which it needs: it
   compares traces. Its answer holds up to 4096 trace events, each with the
   whole stack and the frames, so it grows with events times (stack plus
@@ -214,7 +215,7 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   (`todo.reference-trace-residual-program`, with measurements).
 - Open: only Linux is tested, in CI and by hand, though
   `docs/getting-started.md` tells a macOS user what to install. The commands need
-  `/bin/sh`, `mktemp`, `mkfifo`, `rm` and `ls`, and `/dev/fd`. Done is
+  `/bin/sh`, `mktemp`, `mkfifo` and `rm`, and `/dev/fd`. Done is
   `firthCliTest`, or a part of it that covers all four commands, passing on
   macOS, or a statement that only Linux is supported.
 - Open: `firth test` stops a case after 60 seconds on the VM, and no option

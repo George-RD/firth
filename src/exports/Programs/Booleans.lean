@@ -104,20 +104,10 @@ def body : Program :=
   .cons (.pick 2) <|
   .cons (.prim (.seq .len .bool)) <|
   .cons (.prim (.cmp .lt)) <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons .compose <|
   .cons (.quotation (
     .cons (.pick 1) <|
     .cons (.pick 1) <|
     .cons (.prim (.seq .at .bool)) <|
-    .cons (.roll 2) <|
-    .cons .quote <|
-    .cons (.roll 2) <|
-    .cons .quote <|
-    .cons .compose <|
     .cons (.quotation (
       .cons .swap <|
       .cons .swap <|
@@ -125,14 +115,16 @@ def body : Program :=
       .cons (.prim (.int .add)) <|
       .cons (.word "all-from") <|
       .empty)) <|
-    .cons .compose <|
     .cons (.quotation (
+      .cons .drop <|
+      .cons .drop <|
       .cons (.lit (.bool false)) <|
       .empty)) <|
     .cons .ifThenElse <|
     .empty)) <|
-  .cons .compose <|
   .cons (.quotation (
+    .cons .drop <|
+    .cons .drop <|
     .cons (.lit (.bool true)) <|
     .empty)) <|
   .cons .ifThenElse <|
@@ -140,7 +132,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `all-from`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "0eda9561a62692792f5aff3a1444b8ac678150e92c0f76ae437a5f726e12ce36"
+def bodyDigest : String := "f216814cd88b9366fbc79e035fa6a54cb45d7524a4dac04f09f6f233ac619d57"
 
 /-- The erased word type the image records for `all-from`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(Bool)^many,v1:Int^many--ρ,v0:Bool^many)"

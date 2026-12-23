@@ -72,17 +72,6 @@ def body : Program :=
   .cons (.pick 4) <|
   .cons (.prim (.seq .len .int)) <|
   .cons (.prim (.cmp .lt)) <|
-  .cons (.roll 4) <|
-  .cons .quote <|
-  .cons (.roll 4) <|
-  .cons .quote <|
-  .cons .compose <|
-  .cons (.pick 3) <|
-  .cons .quote <|
-  .cons .compose <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons .compose <|
   .cons (.quotation (
     .cons (.pick 3) <|
     .cons (.pick 3) <|
@@ -110,17 +99,19 @@ def body : Program :=
     .cons (.roll 3) <|
     .cons (.word "fold-from[Int,Seq(Bool)]") <|
     .empty)) <|
-  .cons .compose <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons (.quotation (.empty)) <|
-  .cons .compose <|
+  .cons (.quotation (
+    .cons .drop <|
+    .cons .swap <|
+    .cons .drop <|
+    .cons .swap <|
+    .cons .drop <|
+    .empty)) <|
   .cons .ifThenElse <|
   .empty
 
 /-- The image's `body_digest` for `fold-from[Int,Seq(Bool)]`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "f31130d1ece2e368ae3ba3a8d928dddb9563de55f707c4f1c92cdd296fc3b5e0"
+def bodyDigest : String := "48e3e7802bbd5488eafb538b9d725666822d9d7c28d62fa8c64d0924c9db9f45"
 
 /-- The erased word type the image records for `fold-from[Int,Seq(Bool)]`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many,v2:Seq(Bool)^many,v3:[ρ,v0:Seq(Bool)^many,v1:Int^many--ρ,v0:Seq(Bool)^many]^many--ρ,v0:Seq(Bool)^many)"
@@ -135,17 +126,6 @@ def body : Program :=
   .cons (.pick 4) <|
   .cons (.prim (.seq .len .int)) <|
   .cons (.prim (.cmp .lt)) <|
-  .cons (.roll 4) <|
-  .cons .quote <|
-  .cons (.roll 4) <|
-  .cons .quote <|
-  .cons .compose <|
-  .cons (.pick 3) <|
-  .cons .quote <|
-  .cons .compose <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons .compose <|
   .cons (.quotation (
     .cons (.pick 3) <|
     .cons (.pick 3) <|
@@ -173,17 +153,19 @@ def body : Program :=
     .cons (.roll 3) <|
     .cons (.word "fold-from[Int,Seq(Int)]") <|
     .empty)) <|
-  .cons .compose <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons (.quotation (.empty)) <|
-  .cons .compose <|
+  .cons (.quotation (
+    .cons .drop <|
+    .cons .swap <|
+    .cons .drop <|
+    .cons .swap <|
+    .cons .drop <|
+    .empty)) <|
   .cons .ifThenElse <|
   .empty
 
 /-- The image's `body_digest` for `fold-from[Int,Seq(Int)]`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "9cd0bd2135d42e6e4ef86578200b6e97a0e2da30dae42be47d5dc4576f656356"
+def bodyDigest : String := "4943444903ba68106dd32d68e60ef93583135064c64c35599a96719bafea5f63"
 
 /-- The erased word type the image records for `fold-from[Int,Seq(Int)]`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many,v2:Seq(Int)^many,v3:[ρ,v0:Seq(Int)^many,v1:Int^many--ρ,v0:Seq(Int)^many]^many--ρ,v0:Seq(Int)^many)"
@@ -240,21 +222,15 @@ def body : Program :=
       .cons .dip <|
       .empty)) <|
     .cons .dip <|
-    .cons (.pick 1) <|
-    .cons .quote <|
-    .cons .swap <|
-    .cons .quote <|
-    .cons .compose <|
+    .cons (.roll 2) <|
     .cons (.quotation (
       .cons .swap <|
       .cons .swap <|
       .cons (.prim (.seq .push .int)) <|
       .empty)) <|
-    .cons .compose <|
-    .cons .swap <|
-    .cons .quote <|
-    .cons (.quotation (.empty)) <|
-    .cons .compose <|
+    .cons (.quotation (
+      .cons .drop <|
+      .empty)) <|
     .cons .ifThenElse <|
     .empty)) <|
   .cons .compose <|
@@ -263,7 +239,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `filter[Int]`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "416d08411c8c4a4383d8ef7cc1c23f96c34144a775670cbe14457bba266543a2"
+def bodyDigest : String := "b9a7b9ddd401eca66531e8911046b00c8247d38911b24ebab295fee57a511f68"
 
 /-- The erased word type the image records for `filter[Int]`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:[ρ,v0:Int^many--ρ,v0:Bool^many]^many--ρ,v0:Seq(Int)^many)"

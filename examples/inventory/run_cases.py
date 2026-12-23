@@ -47,20 +47,19 @@ FUEL = gate.MAX_FUEL
 ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
 ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,32}")
 INT64 = range(-(2**63), 2**63)
-# Worst-case kernel cost for a batch of n requests: 165 to enter and validate
-# an empty batch, 202 per request, and 163 per pair of requests for the
-# repeated-ID scan (its costliest pair shape). 202 was the costliest request
-# (the partial branch) when the bound was proved; since #213 the partial
-# branch costs 192 and insufficient-stock 191, so it holds with that slack. At
-# n = 64 that is 341,701. It is proved for the reference interpreter
+# Worst-case kernel cost for a batch of n requests: 89 to enter and validate
+# an empty batch, 101 per request (the partial branch, the costliest), and 130
+# per pair of requests for the repeated-ID scan (its costliest pair shape). At
+# n = 64 that is 268,633. It is proved for the reference interpreter
 # (`batchCost` and `allocate_batch` in src/proofs/Inventory/Allocate.lean) and
-# measured by measure_cost.py. Every corpus run is checked against it. tools/loop/check_cost_bound.py checks this
-# function equals Lean's `batchCost` for 0 to 64 requests and every corpus size.
+# measured by measure_cost.py. Every corpus run is checked against it.
+# tools/loop/check_cost_bound.py checks this function equals Lean's `batchCost`
+# for 0 to 64 requests and every corpus size.
 # Fuel counts instructions, not cost: the target theorem
 # (src/proofs/Inventory/Target.lean) needs at least the proved step bound,
-# 361,269 at n = 64, which is inside FUEL.
+# which is the same number, and is inside FUEL.
 def cost_bound(n: int) -> int:
-    return 165 + 202 * n + 163 * n * (n - 1) // 2
+    return 89 + 101 * n + 130 * n * (n - 1) // 2
 
 
 def proved_images(records: dict[str, Any]) -> list[tuple[str, str, dict[str, str], list[Any]]]:

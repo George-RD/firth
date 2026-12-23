@@ -228,6 +228,8 @@ so does a run in which fewer programs are accepted than refused.
 python3 src/diffharness/check_locals_erasure.py --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-locals
 python3 src/diffharness/check_locals_erasure.py --callbacks --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-callbacks
 python3 src/diffharness/check_locals_erasure.py --callbacks --planted-bug later --seed 0 --cases 30
+python3 src/diffharness/check_locals_erasure.py --branches --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-branches
+python3 src/diffharness/check_locals_erasure.py --branches --planted-bug swapped-join --seed 0 --cases 30
 ```
 
 With `--callbacks` each word also takes one or two quotations and runs them
@@ -237,3 +239,11 @@ helper may take fewer values than the helper declares, or one more, and the
 branches of an `if` may reach to different depths. `--planted-bug` compiles
 one helper (`once` or `later`) with the operands of a subtraction swapped, which still
 type-checks, and passes only when the comparison reports a mismatch.
+
+With `--branches` the words are mostly literal `if`s (`dec.if-in-place`):
+nested, under other values, with branches that use, drop and keep different
+locals, and with a quotation that must be used once on every path. A word
+that builds no quotation of its own fails if its kernel program holds a
+`quote` or a `compose`. The planted bug `swapped-join` exchanges two
+locals after an `if` when its false branch ran, as if the branches had left
+them in different orders.

@@ -138,6 +138,8 @@ The codes that `dec.typed-records-and-variants` and
 `arm-binder-names`, `arm-body`, `literal-arm` and `malformed-match`. Each has a
 planted case in `src/elaborator/FirthDataTest.lean`, and `spec/surface/syntax.md` sections
 2.2 and 4.1 and `spec/types/type-system.md` section 5 say when each is given.
+(`dec.if-in-place` amends this list: `firth.linearity.match-arm-capture` is
+removed, since an arm may use a linear local.)
 
 A wrong number of type arguments is `firth.type.wrong-type-arity` in a
 declaration and stays `firth.type.unknown-type` in a stack effect, where

@@ -195,7 +195,7 @@ class LiveAgreement(unittest.TestCase):
             return gate.rebuild(dict(self.ENTRY), Path(directory), stack=[10, 2, False])
 
     def test_real_responses_agree(self) -> None:
-        self.assertEqual(self.rebuild()["cost"], 69)
+        self.assertEqual(self.rebuild()["cost"], 63)
 
     def test_a_perturbed_lean_response_fails_the_gate(self) -> None:
         real = gate.adapter

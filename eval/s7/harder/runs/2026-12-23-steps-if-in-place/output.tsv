@@ -1,0 +1,41 @@
+nest20	155883	success	True
+astar10	40216	success	True
+dotstar10	53133	success	True
+alt20	219673	success	True
+star20	146238	success	True
+a*x10 on a	52583	success	True
+a*x10 on ab	40063	success	True
+a*x10 on abc	38992	success	True
+.*x10 on a	53133	success	True
+.*x10 on ab	53133	success	True
+.*x10 on abc	53133	success	True
+(a*)*x4 on a	51085	success	True
+(a*)*x4 on ab	42573	success	True
+(a*)*x4 on abc	36630	success	True
+(a|b)*x5 on a	223628	success	True
+(a|b)*x5 on ab	224828	success	True
+(a|b)*x5 on abc	82158	success	True
+(.*)+x4 on a	63825	success	True
+(.*)+x4 on ab	63825	success	True
+(.*)+x4 on abc	63825	success	True
+a?x10 on a	74359	success	True
+a?x10 on ab	73135	success	True
+a?x10 on abc	72806	success	True
+(a*b*)* on a	75358	success	True
+(a*b*)* on ab	128478	success	True
+(a*b*)* on abc	56724	success	True
+a+x10 on a	80943	success	True
+a+x10 on ab	73911	success	True
+a+x10 on abc	73827	success	True
+(a|.)*x3 on a	226392	success	True
+(a|.)*x3 on ab	226968	success	True
+(a|.)*x3 on abc	227124	success	True
+((a*)*)* on a	85805	success	True
+((a*)*)* on ab	74517	success	True
+((a*)*)* on abc	47769	success	True
+(.?)*x4 on a	174065	success	True
+(.?)*x4 on ab	174065	success	True
+(.?)*x4 on abc	174065	success	True
+(a|b|c)* on a	312075	success	True
+(a|b|c)* on ab	313035	success	True
+(a|b|c)* on abc	313295	success	True

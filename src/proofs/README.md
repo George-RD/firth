@@ -57,8 +57,8 @@ Also in the library:
   with `exact h`. `src/interpreter/FirthLogicTest.lean` holds the
   regression cases.
 
-`Programs/Signed.lean` proves `abs`, whose local compiles to `pick` and
-`roll`, under `int64Gamma` with `runs_chain` alone.
+`Programs/Signed.lean` proves `abs`, whose local compiles to `dup` and
+`swap`, under `int64Gamma` with `runs_chain` alone.
 
 `Programs/Division.lean` proves `divmod` with `runs_chain`, and that `gcd`
 leaves `Int.gcd a b` for any `a` and `b` in i64 whose gcd is in i64 (all but

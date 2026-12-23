@@ -1,0 +1,4 @@
+\ A linear value must be used exactly once on every path; the false branch
+\ leaves `f` unused.
+: apply-if (forall ρ; ρ x:Int c:Bool f:[ x:Int -- y:Int ]^linear -- ρ y:Int)
+  locals { x c f } { c [ x f call ] [ x ] if };

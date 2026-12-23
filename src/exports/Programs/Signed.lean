@@ -47,24 +47,18 @@ def body : Program :=
   .cons .dup <|
   .cons (.lit (.int 0)) <|
   .cons (.prim (.cmp .lt)) <|
-  .cons (.pick 1) <|
-  .cons .quote <|
   .cons (.quotation (
     .cons (.lit (.int 0)) <|
     .cons .swap <|
     .cons (.prim (.int .sub)) <|
     .empty)) <|
-  .cons .compose <|
-  .cons (.roll 2) <|
-  .cons .quote <|
   .cons (.quotation (.empty)) <|
-  .cons .compose <|
   .cons .ifThenElse <|
   .empty
 
 /-- The image's `body_digest` for `abs`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "2b30e9cbd24c6890fd219a4a6a728d0eb27493ddf6671ce7666d57d30ed6d75f"
+def bodyDigest : String := "1a97a01e353d9d2207d9460243b3eb50acae86e132d1b09a4c106874a0188e0e"
 
 /-- The erased word type the image records for `abs`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many--ρ,v0:Int^many)"
@@ -79,53 +73,42 @@ def body : Program :=
   .cons (.pick 3) <|
   .cons (.prim (.seq .len .int)) <|
   .cons (.prim (.cmp .lt)) <|
-  .cons (.roll 3) <|
-  .cons .quote <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons .compose <|
-  .cons (.pick 2) <|
-  .cons .quote <|
-  .cons .compose <|
   .cons (.quotation (
     .cons (.pick 2) <|
     .cons (.pick 3) <|
-    .cons (.pick 3) <|
-    .cons (.prim (.seq .at .int)) <|
     .cons (.pick 2) <|
+    .cons (.prim (.seq .at .int)) <|
+    .cons (.pick 3) <|
     .cons (.prim (.cmp .lt)) <|
-    .cons (.roll 4) <|
-    .cons .quote <|
-    .cons (.pick 4) <|
-    .cons .quote <|
-    .cons .compose <|
     .cons (.quotation (
-      .cons .swap <|
-      .cons .swap <|
+      .cons (.roll 2) <|
+      .cons .drop <|
+      .cons (.roll 2) <|
+      .cons (.pick 2) <|
       .cons (.prim (.seq .at .int)) <|
       .empty)) <|
-    .cons .compose <|
-    .cons (.roll 3) <|
-    .cons .quote <|
-    .cons (.quotation (.empty)) <|
-    .cons .compose <|
+    .cons (.quotation (
+      .cons (.roll 3) <|
+      .cons .drop <|
+      .cons (.roll 2) <|
+      .empty)) <|
     .cons .ifThenElse <|
     .cons (.roll 2) <|
     .cons (.lit (.int 1)) <|
     .cons (.prim (.int .add)) <|
     .cons (.word "minimum-from") <|
     .empty)) <|
-  .cons .compose <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons (.quotation (.empty)) <|
-  .cons .compose <|
+  .cons (.quotation (
+    .cons .drop <|
+    .cons .swap <|
+    .cons .drop <|
+    .empty)) <|
   .cons .ifThenElse <|
   .empty
 
 /-- The image's `body_digest` for `minimum-from`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "6a4156209f48d1568a2aeeec32dff8a56b4ef199586c15986bf20cfde028ea3e"
+def bodyDigest : String := "dfcafe6f18d5d8adc412e8b83195e082fb77ceea2a874cf4acfd1b662a93c732"
 
 /-- The erased word type the image records for `minimum-from`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many,v2:Int^many--ρ,v0:Int^many)"

@@ -32,14 +32,6 @@ def body : Program :=
   .cons (.pick 3) <|
   .cons (.prim (.seq .len .int)) <|
   .cons (.prim (.cmp .lt)) <|
-  .cons (.roll 3) <|
-  .cons .quote <|
-  .cons (.pick 3) <|
-  .cons .quote <|
-  .cons .compose <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons .compose <|
   .cons (.quotation (
     .cons (.pick 2) <|
     .cons (.roll 2) <|
@@ -52,17 +44,17 @@ def body : Program :=
     .cons (.prim (.int .add)) <|
     .cons (.word "sum-from") <|
     .empty)) <|
-  .cons .compose <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons (.quotation (.empty)) <|
-  .cons .compose <|
+  .cons (.quotation (
+    .cons .drop <|
+    .cons .swap <|
+    .cons .drop <|
+    .empty)) <|
   .cons .ifThenElse <|
   .empty
 
 /-- The image's `body_digest` for `sum-from`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "98b6f4cb57fbd82cb8b7aef4025255ca9925a5ad1c3de92ad44bed9ef3acb1a5"
+def bodyDigest : String := "b1e52d9c5ddbe14e447e065460ed920993edc1021dfa58bed74c7c4f1dd94401"
 
 /-- The erased word type the image records for `sum-from`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many,v2:Int^many--ρ,v0:Int^many)"
@@ -94,14 +86,6 @@ def body : Program :=
   .cons (.pick 1) <|
   .cons (.pick 1) <|
   .cons (.prim (.cmp .lt)) <|
-  .cons (.pick 3) <|
-  .cons .quote <|
-  .cons (.roll 3) <|
-  .cons .quote <|
-  .cons .compose <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons .compose <|
   .cons (.quotation (
     .cons (.roll 2) <|
     .cons (.pick 2) <|
@@ -112,17 +96,16 @@ def body : Program :=
     .cons (.roll 2) <|
     .cons (.word "range-from") <|
     .empty)) <|
-  .cons .compose <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons (.quotation (.empty)) <|
-  .cons .compose <|
+  .cons (.quotation (
+    .cons .drop <|
+    .cons .drop <|
+    .empty)) <|
   .cons .ifThenElse <|
   .empty
 
 /-- The image's `body_digest` for `range-from`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "01da421cc356b07b66400ed191be772c75fe9c61b76bc3e6f1233700a2e1c091"
+def bodyDigest : String := "e03e31c2ee274ac9d3a3565600597a81115a4e40acca91509dc8b39eacad29d9"
 
 /-- The erased word type the image records for `range-from`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many,v2:Int^many--ρ,v0:Seq(Int)^many)"
@@ -159,47 +142,36 @@ def body : Program :=
   .cons (.pick 3) <|
   .cons (.prim (.seq .len .bool)) <|
   .cons (.prim (.cmp .lt)) <|
-  .cons (.roll 3) <|
-  .cons .quote <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons .compose <|
-  .cons (.pick 2) <|
-  .cons .quote <|
-  .cons .compose <|
   .cons (.quotation (
     .cons (.pick 2) <|
     .cons (.roll 3) <|
-    .cons (.pick 3) <|
-    .cons (.prim (.seq .at .bool)) <|
     .cons (.pick 2) <|
-    .cons .quote <|
+    .cons (.prim (.seq .at .bool)) <|
     .cons (.quotation (
+      .cons (.roll 2) <|
       .cons (.lit (.int 1)) <|
       .cons (.prim (.int .add)) <|
       .empty)) <|
-    .cons .compose <|
-    .cons (.roll 3) <|
-    .cons .quote <|
-    .cons (.quotation (.empty)) <|
-    .cons .compose <|
+    .cons (.quotation (
+      .cons (.roll 2) <|
+      .empty)) <|
     .cons .ifThenElse <|
     .cons (.roll 2) <|
     .cons (.lit (.int 1)) <|
     .cons (.prim (.int .add)) <|
     .cons (.word "count-from") <|
     .empty)) <|
-  .cons .compose <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons (.quotation (.empty)) <|
-  .cons .compose <|
+  .cons (.quotation (
+    .cons .drop <|
+    .cons .swap <|
+    .cons .drop <|
+    .empty)) <|
   .cons .ifThenElse <|
   .empty
 
 /-- The image's `body_digest` for `count-from`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "8027ccde87823947486ee6f01b4786428eca160184a2201ef6ad74b35614491f"
+def bodyDigest : String := "5fa377f5648fad8c3313be904340c4aff6cdc528f07772493ec287de64048390"
 
 /-- The erased word type the image records for `count-from`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(Bool)^many,v1:Int^many,v2:Int^many--ρ,v0:Int^many)"

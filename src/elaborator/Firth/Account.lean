@@ -356,6 +356,7 @@ private def called (context : Context) (walk : Walk) (operation : String) (input
   { operation, inputs, span
     values := if taken.length == count then taken.map (·.label) else []
     types := taken.map (·.type)
+    valuesStart := (taken.mapM fun (entry : Entry) => entry.origin.map (·.1)).bind (·.min?)
     missing := count - taken.length
     present := if taken.length == count then [] else taken.map (·.label)
     locals := walk.locals

@@ -1,0 +1,378 @@
+go-game	hand case 0	5269	True
+go-game	hand case 1	6174	True
+go-game	hand case 2	10172	True
+go-game	hand case 3	15986	True
+go-game	hand case 4	3913	True
+go-game	hand case 5	4150	True
+go-game	hand case 6	5550	True
+go-game	hand case 7	4385	True
+go-game	hand case 8	14536	True
+go-game	hand case 9	9745	True
+go-game	hand case 10	10400	True
+go-game	hand case 11	9920	True
+go-game	_random_go(100, 7, 60)	26162	True
+go-game	_random_go(101, 7, 60)	32756	True
+go-game	_random_go(102, 7, 60)	33491	True
+go-game	_random_go(103, 7, 60)	26905	True
+go-game	_random_go(104, 7, 60)	29901	True
+go-game	_random_go(105, 7, 60)	27312	True
+go-game	_random_go(106, 7, 60)	14441	True
+go-game	_random_go(107, 7, 60)	28895	True
+go-game	_random_go(108, 7, 60)	26071	True
+go-game	_random_go(109, 7, 60)	29578	True
+go-game	_random_go(110, 7, 60)	23531	True
+go-game	_random_go(111, 7, 60)	29265	True
+go-game	_random_go(112, 7, 60)	27426	True
+go-game	_random_go(113, 7, 60)	28667	True
+go-game	_random_go(114, 7, 60)	28720	True
+go-game	_random_go(115, 7, 60)	31724	True
+go-game	_random_go(116, 7, 60)	26079	True
+go-game	_random_go(117, 7, 60)	22602	True
+go-game	_random_go(118, 7, 60)	32476	True
+go-game	_random_go(119, 7, 60)	31864	True
+go-game	_random_go(120, 7, 60)	28391	True
+go-game	_random_go(121, 7, 60)	33001	True
+go-game	_random_go(122, 7, 60)	19974	True
+go-game	_random_go(123, 7, 60)	30219	True
+go-game	_random_go(124, 7, 60)	28397	True
+go-game	_random_go(125, 7, 60)	26249	True
+go-game	_random_go(126, 7, 60)	27724	True
+go-game	_random_go(127, 7, 60)	28464	True
+go-game	_random_go(128, 7, 60)	21651	True
+go-game	_random_go(129, 7, 60)	23380	True
+go-game	_random_go(100, 6, 60)	23758	True
+go-game	_random_go(101, 6, 60)	27429	True
+go-game	_random_go(102, 6, 60)	28545	True
+go-game	_random_go(103, 6, 60)	24921	True
+go-game	_random_go(104, 6, 60)	24077	True
+josephus	hand case 0	257	True
+josephus	hand case 1	881	True
+josephus	hand case 2	2213	True
+josephus	hand case 3	3131	True
+josephus	hand case 4	1105	True
+josephus	hand case 5	12107	True
+josephus	hand case 6	29709	True
+josephus	hand case 7	9433	True
+josephus	hand case 8	51063	True
+josephus	hand case 9	197	True
+josephus	_random_josephus(100, 3)	4090	True
+josephus	_random_josephus(101, 3)	12933	True
+josephus	_random_josephus(102, 3)	52420	True
+josephus	_random_josephus(103, 3)	16424	True
+josephus	_random_josephus(104, 3)	4065	True
+josephus	_random_josephus(105, 3)	19965	True
+josephus	_random_josephus(106, 3)	39880	True
+josephus	_random_josephus(107, 3)	35412	True
+josephus	_random_josephus(108, 3)	10091	True
+josephus	_random_josephus(109, 3)	24716	True
+josephus	_random_josephus(110, 3)	18436	True
+josephus	_random_josephus(111, 3)	23032	True
+josephus	_random_josephus(112, 3)	48101	True
+josephus	_random_josephus(113, 3)	13650	True
+josephus	_random_josephus(114, 3)	58859	True
+josephus	_random_josephus(115, 3)	44324	True
+josephus	_random_josephus(116, 3)	34552	True
+josephus	_random_josephus(117, 3)	21480	True
+josephus	_random_josephus(118, 3)	56187	True
+josephus	_random_josephus(119, 3)	14499	True
+josephus	1e12 counting by 12 to 10	81553	True
+josephus	near 1e12 counting by 12	89085	True
+perm-rank	hand case 0	905	True
+perm-rank	hand case 1	703	True
+perm-rank	hand case 2	1772	True
+perm-rank	hand case 3	903	True
+perm-rank	hand case 4	1370	True
+perm-rank	hand case 5	1010	True
+perm-rank	hand case 6	873	True
+perm-rank	hand case 7	819	True
+perm-rank	hand case 8	2214	True
+perm-rank	hand case 9	12370	True
+perm-rank	hand case 10	15880	True
+perm-rank	hand case 11	6349	True
+perm-rank	hand case 12	8499	True
+perm-rank	_random_perm_rank(100)	2103	True
+perm-rank	_random_perm_rank(101)	11042	True
+perm-rank	_random_perm_rank(102)	3425	True
+perm-rank	_random_perm_rank(103)	5888	True
+perm-rank	_random_perm_rank(104)	569	True
+perm-rank	_random_perm_rank(105)	11100	True
+perm-rank	_random_perm_rank(106)	6340	True
+perm-rank	_random_perm_rank(107)	851	True
+perm-rank	_random_perm_rank(108)	1326	True
+perm-rank	_random_perm_rank(109)	3284	True
+perm-rank	_random_perm_rank(110)	5620	True
+perm-rank	_random_perm_rank(111)	2866	True
+perm-rank	_random_perm_rank(112)	11090	True
+perm-rank	_random_perm_rank(113)	761	True
+perm-rank	_random_perm_rank(114)	3903	True
+perm-rank	_random_perm_rank(115)	4169	True
+perm-rank	_random_perm_rank(116)	8373	True
+perm-rank	_random_perm_rank(117)	3357	True
+perm-rank	_random_perm_rank(118)	3462	True
+perm-rank	_random_perm_rank(119)	4303	True
+perm-rank	two of each digit, largest first, last k	12370	True
+perm-rank	two of each digit, smallest first, k 1e15	13189	True
+wire-decode	hand case 0	21	True
+wire-decode	hand case 1	838	True
+wire-decode	hand case 2	1489	True
+wire-decode	hand case 3	915	True
+wire-decode	hand case 4	450	True
+wire-decode	hand case 5	269	True
+wire-decode	hand case 6	200	True
+wire-decode	hand case 7	213	True
+wire-decode	hand case 8	342	True
+wire-decode	hand case 9	289	True
+wire-decode	hand case 10	399	True
+wire-decode	hand case 11	87	True
+wire-decode	hand case 12	87	True
+wire-decode	hand case 13	288	True
+wire-decode	hand case 14	109	True
+wire-decode	hand case 15	109	True
+wire-decode	hand case 16	109	True
+wire-decode	hand case 17	213	True
+wire-decode	hand case 18	231	True
+wire-decode	hand case 19	327	True
+wire-decode	_random_wire(100, 200)	3124	True
+wire-decode	_random_wire(101, 200)	9781	True
+wire-decode	_random_wire(102, 200)	2331	True
+wire-decode	_random_wire(103, 200)	6087	True
+wire-decode	_random_wire(104, 200)	1272	True
+wire-decode	_random_wire(105, 200)	872	True
+wire-decode	_random_wire(106, 200)	5040	True
+wire-decode	_random_wire(107, 200)	9744	True
+wire-decode	_random_wire(108, 200)	10607	True
+wire-decode	_random_wire(109, 200)	10217	True
+wire-decode	_random_wire(110, 200)	4535	True
+wire-decode	_random_wire(111, 200)	2191	True
+wire-decode	_random_wire(112, 200)	2161	True
+wire-decode	_random_wire(113, 200)	4310	True
+wire-decode	_random_wire(114, 200)	1634	True
+wire-decode	_random_wire(115, 200)	5472	True
+wire-decode	_random_wire(116, 200)	9704	True
+wire-decode	_random_wire(117, 200)	10603	True
+wire-decode	_random_wire(118, 200)	9769	True
+wire-decode	_random_wire(119, 200)	3461	True
+wire-decode	_random_wire(120, 200)	1053	True
+wire-decode	_random_wire(121, 200)	1722	True
+wire-decode	_random_wire(122, 200)	3560	True
+wire-decode	_random_wire(123, 200)	399	True
+wire-decode	_random_wire(124, 200)	10867	True
+wire-decode	_random_wire(125, 200)	8924	True
+wire-decode	_random_wire(126, 200)	4199	True
+wire-decode	_random_wire(127, 200)	3484	True
+wire-decode	_random_wire(128, 200)	8733	True
+wire-decode	_random_wire(129, 200)	8919	True
+wire-decode	100 two-byte records	17921	True
+wire-decode	22 nine-byte records	10119	True
+tennis	hand case 0	6193	True
+tennis	hand case 1	1369	True
+tennis	hand case 2	1683	True
+tennis	hand case 3	7852	True
+tennis	hand case 4	3708	True
+tennis	hand case 5	14276	True
+tennis	hand case 6	8307	True
+tennis	hand case 7	19205	True
+tennis	hand case 8	6446	True
+tennis	hand case 9	125	True
+tennis	hand case 10	6208	True
+tennis	hand case 11	8588	True
+tennis	hand case 12	13534	True
+tennis	hand case 13	6019	True
+tennis	_random_tennis(100, 400)	10390	True
+tennis	_random_tennis(101, 400)	40362	True
+tennis	_random_tennis(102, 400)	8832	True
+tennis	_random_tennis(103, 400)	18705	True
+tennis	_random_tennis(104, 400)	18885	True
+tennis	_random_tennis(105, 400)	15459	True
+tennis	_random_tennis(106, 400)	13506	True
+tennis	_random_tennis(107, 400)	19391	True
+tennis	_random_tennis(108, 400)	8402	True
+tennis	_random_tennis(109, 400)	22123	True
+tennis	_random_tennis(110, 400)	10797	True
+tennis	_random_tennis(111, 400)	14703	True
+tennis	_random_tennis(112, 400)	34349	True
+tennis	_random_tennis(113, 400)	12566	True
+tennis	_random_tennis(114, 400)	19602	True
+tennis	_random_tennis(115, 400)	15192	True
+tennis	_random_tennis(116, 400)	10890	True
+tennis	_random_tennis(117, 400)	12913	True
+tennis	_random_tennis(118, 400)	21552	True
+tennis	_random_tennis(119, 400)	20844	True
+tennis	_random_tennis(120, 400)	17283	True
+tennis	_random_tennis(121, 400)	8646	True
+tennis	_random_tennis(122, 400)	16077	True
+tennis	_random_tennis(123, 400)	10634	True
+tennis	_random_tennis(124, 400)	11076	True
+tennis	_random_tennis(125, 400)	17171	True
+tennis	_random_tennis(126, 400)	14971	True
+tennis	_random_tennis(127, 400)	12401	True
+tennis	_random_tennis(128, 400)	13045	True
+tennis	_random_tennis(129, 400)	10448	True
+tennis	400 alternating points	37325	True
+huffman	hand case 0	782	True
+huffman	hand case 1	508	True
+huffman	hand case 2	386	True
+huffman	hand case 3	4152	True
+huffman	hand case 4	2920	True
+huffman	hand case 5	2924	True
+huffman	hand case 6	55624	True
+huffman	hand case 7	25493	True
+huffman	hand case 8	1856	True
+huffman	hand case 9	1849	True
+huffman	hand case 10	1768	True
+huffman	hand case 11	62538	True
+huffman	_random_huffman(100, 20, 100)	39179	True
+huffman	_random_huffman(101, 20, 100)	53297	True
+huffman	_random_huffman(102, 20, 100)	59968	True
+huffman	_random_huffman(103, 20, 100)	47024	True
+huffman	_random_huffman(104, 20, 100)	32697	True
+huffman	_random_huffman(105, 20, 100)	48888	True
+huffman	_random_huffman(106, 20, 100)	53113	True
+huffman	_random_huffman(107, 20, 100)	46401	True
+huffman	_random_huffman(108, 20, 100)	42123	True
+huffman	_random_huffman(109, 20, 100)	49018	True
+huffman	_random_huffman(110, 20, 100)	50189	True
+huffman	_random_huffman(111, 20, 100)	48369	True
+huffman	_random_huffman(112, 20, 100)	58323	True
+huffman	_random_huffman(113, 20, 100)	49869	True
+huffman	_random_huffman(114, 20, 100)	58717	True
+huffman	_random_huffman(115, 20, 100)	53487	True
+huffman	_random_huffman(116, 20, 100)	34589	True
+huffman	_random_huffman(117, 20, 100)	53444	True
+huffman	_random_huffman(118, 20, 100)	48124	True
+huffman	_random_huffman(119, 20, 100)	51124	True
+huffman	_random_huffman(120, 20, 100)	42035	True
+huffman	_random_huffman(121, 20, 100)	48748	True
+huffman	_random_huffman(122, 20, 100)	50822	True
+huffman	_random_huffman(123, 20, 100)	43399	True
+huffman	_random_huffman(124, 20, 100)	42684	True
+huffman	_random_huffman(125, 20, 100)	54023	True
+huffman	_random_huffman(126, 20, 100)	56040	True
+huffman	_random_huffman(127, 20, 100)	43800	True
+huffman	_random_huffman(128, 20, 100)	58167	True
+huffman	_random_huffman(129, 20, 100)	48203	True
+huffman	Fibonacci weights, the longest code 100 times	95902	True
+huffman	twenty equal weights, every symbol	60808	True
+avl-tree	hand case 0	63	True
+avl-tree	hand case 1	124	True
+avl-tree	hand case 2	4185	True
+avl-tree	hand case 3	4156	True
+avl-tree	hand case 4	1310	True
+avl-tree	hand case 5	1304	True
+avl-tree	hand case 6	1013	True
+avl-tree	hand case 7	2195	True
+avl-tree	hand case 8	2197	True
+avl-tree	hand case 9	3362	True
+avl-tree	hand case 10	4634	True
+avl-tree	hand case 11	5298	True
+avl-tree	_random_avl(100, 60)	22833	True
+avl-tree	_random_avl(101, 60)	32602	True
+avl-tree	_random_avl(102, 60)	15726	True
+avl-tree	_random_avl(103, 60)	29070	True
+avl-tree	_random_avl(104, 60)	12827	True
+avl-tree	_random_avl(105, 60)	27553	True
+avl-tree	_random_avl(106, 60)	37714	True
+avl-tree	_random_avl(107, 60)	14692	True
+avl-tree	_random_avl(108, 60)	15912	True
+avl-tree	_random_avl(109, 60)	16816	True
+avl-tree	_random_avl(110, 60)	21451	True
+avl-tree	_random_avl(111, 60)	15620	True
+avl-tree	_random_avl(112, 60)	19787	True
+avl-tree	_random_avl(113, 60)	18893	True
+avl-tree	_random_avl(114, 60)	17210	True
+avl-tree	_random_avl(115, 60)	22376	True
+avl-tree	_random_avl(116, 60)	31377	True
+avl-tree	_random_avl(117, 60)	18499	True
+avl-tree	_random_avl(118, 60)	31612	True
+avl-tree	_random_avl(119, 60)	21566	True
+avl-tree	_random_avl(120, 60)	34512	True
+avl-tree	_random_avl(121, 60)	18081	True
+avl-tree	_random_avl(122, 60)	36903	True
+avl-tree	_random_avl(123, 60)	16159	True
+avl-tree	_random_avl(124, 60)	25138	True
+avl-tree	_random_avl(125, 60)	16723	True
+avl-tree	_random_avl(126, 60)	27511	True
+avl-tree	_random_avl(127, 60)	15620	True
+avl-tree	_random_avl(128, 60)	19078	True
+avl-tree	_random_avl(129, 60)	32124	True
+avl-tree	40 ascending inserts, then 20 deletes from the top	58578	True
+avl-tree	30 inserts, then deletes of keys with two children	42911	True
+kalah	hand case 0	547	True
+kalah	hand case 1	711	True
+kalah	hand case 2	2008	True
+kalah	hand case 3	1863	True
+kalah	hand case 4	1175	True
+kalah	hand case 5	4926	True
+kalah	hand case 6	547	True
+kalah	hand case 7	16382	True
+kalah	_random_kalah(100, 80, 6, 6)	30771	True
+kalah	_random_kalah(101, 80, 6, 6)	25970	True
+kalah	_random_kalah(102, 80, 6, 6)	25539	True
+kalah	_random_kalah(103, 80, 6, 6)	30638	True
+kalah	_random_kalah(104, 80, 6, 6)	26809	True
+kalah	_random_kalah(105, 80, 6, 6)	28222	True
+kalah	_random_kalah(106, 80, 6, 6)	29646	True
+kalah	_random_kalah(107, 80, 6, 6)	24925	True
+kalah	_random_kalah(108, 80, 6, 6)	29975	True
+kalah	_random_kalah(109, 80, 6, 6)	33549	True
+kalah	_random_kalah(110, 80, 6, 6)	32938	True
+kalah	_random_kalah(111, 80, 6, 6)	29418	True
+kalah	_random_kalah(112, 80, 6, 6)	28094	True
+kalah	_random_kalah(113, 80, 6, 6)	32678	True
+kalah	_random_kalah(114, 80, 6, 6)	27798	True
+kalah	_random_kalah(115, 80, 6, 6)	22176	True
+kalah	_random_kalah(116, 80, 6, 6)	29850	True
+kalah	_random_kalah(117, 80, 6, 6)	33262	True
+kalah	_random_kalah(118, 80, 6, 6)	33259	True
+kalah	_random_kalah(119, 80, 6, 6)	26245	True
+kalah	_random_kalah(120, 80, 6, 6)	30740	True
+kalah	_random_kalah(121, 80, 6, 6)	32115	True
+kalah	_random_kalah(122, 80, 6, 6)	30776	True
+kalah	_random_kalah(123, 80, 6, 6)	26068	True
+kalah	_random_kalah(124, 80, 6, 6)	31388	True
+kalah	_random_kalah(125, 80, 6, 6)	29275	True
+kalah	_random_kalah(126, 80, 6, 6)	24978	True
+kalah	_random_kalah(127, 80, 6, 6)	24930	True
+kalah	_random_kalah(128, 80, 6, 6)	31627	True
+kalah	_random_kalah(129, 80, 6, 6)	29321	True
+build-sched	hand case 0	1078	True
+build-sched	hand case 1	1986	True
+build-sched	hand case 2	1344	True
+build-sched	hand case 3	3955	True
+build-sched	hand case 4	2788	True
+build-sched	hand case 5	2538	True
+build-sched	hand case 6	3387	True
+build-sched	hand case 7	4620	True
+build-sched	hand case 8	34795	True
+build-sched	_random_sched(100, 16, 30)	15779	True
+build-sched	_random_sched(101, 16, 30)	42007	True
+build-sched	_random_sched(102, 16, 30)	13553	True
+build-sched	_random_sched(103, 16, 30)	39450	True
+build-sched	_random_sched(104, 16, 30)	42233	True
+build-sched	_random_sched(105, 16, 30)	20239	True
+build-sched	_random_sched(106, 16, 30)	25548	True
+build-sched	_random_sched(107, 16, 30)	28142	True
+build-sched	_random_sched(108, 16, 30)	42539	True
+build-sched	_random_sched(109, 16, 30)	11051	True
+build-sched	_random_sched(110, 16, 30)	40679	True
+build-sched	_random_sched(111, 16, 30)	13507	True
+build-sched	_random_sched(112, 16, 30)	38183	True
+build-sched	_random_sched(113, 16, 30)	41970	True
+build-sched	_random_sched(114, 16, 30)	20345	True
+build-sched	_random_sched(115, 16, 30)	28779	True
+build-sched	_random_sched(116, 16, 30)	40543	True
+build-sched	_random_sched(117, 16, 30)	41161	True
+build-sched	_random_sched(118, 16, 30)	38708	True
+build-sched	_random_sched(119, 16, 30)	38475	True
+build-sched	_random_sched(120, 16, 30)	34943	True
+build-sched	_random_sched(121, 16, 30)	42577	True
+build-sched	_random_sched(122, 16, 30)	41099	True
+build-sched	_random_sched(123, 16, 30)	40717	True
+build-sched	_random_sched(124, 16, 30)	29004	True
+build-sched	_random_sched(125, 16, 30)	18330	True
+build-sched	_random_sched(126, 16, 30)	41674	True
+build-sched	_random_sched(127, 16, 30)	22442	True
+build-sched	_random_sched(128, 16, 30)	17233	True
+build-sched	_random_sched(129, 16, 30)	19428	True
+build-sched	sixteen tasks, no edges, one worker	34333	True
+build-sched	a chain of thirty edges on four workers	43347	True
