@@ -1,0 +1,41 @@
+\ What is wrong with the input, where, and which of several problems counts.
+import "std:decimal.firth";
+export Code Source Problem problem.first problem.message;
+
+variant Code { invalid-input invalid-range duplicate-id }
+
+\ The two inputs. Each numbers its lines from 1.
+variant Source { stock orders }
+
+record Problem { code:Code source:Source line:Int what:Text }
+
+vocab problem {
+  \ Of two problems, the one to report: by code, then the stock before the
+  \ orders, then by line.
+  : first
+    (forall ρ; ρ a:Problem b:Problem -- ρ p:Problem)
+    locals { a b }
+    { a rank b rank prim =
+      [ b Problem.line a Problem.line prim < ] [ b rank a rank prim < ] if
+      [ b ] [ a ] if };
+
+  : rank
+    (forall ρ; ρ p:Problem -- ρ rank:Int)
+    locals { p }
+    { p Problem.code Code match { invalid-input [ 0 ] invalid-range [ 2 ] duplicate-id [ 4 ] }
+      p Problem.source Source match { stock [ 0 ] orders [ 1 ] } prim + };
+
+  \ `CODE: WHERE line N: WHAT`
+  : message
+    (forall ρ; ρ p:Problem -- ρ message:Text)
+    locals { p }
+    { p Problem.code Code match {
+        invalid-input [ "invalid-input: " ]
+        invalid-range [ "invalid-range: " ]
+        duplicate-id [ "duplicate-id: " ]
+      }
+      p Problem.source Source match { stock [ "stock line " ] orders [ "orders line " ] }
+      prim text.concat
+      p Problem.line decimal.show prim text.concat ": " prim text.concat
+      p Problem.what prim text.concat };
+}
