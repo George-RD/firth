@@ -17,9 +17,9 @@ The first prints
     remaining bolt 0
 
 The second runs 103 cases on the four executors of `firth test` in about half a
-minute. CI adds `--trace`, which also compares what each of the first 4,096 steps
-costs, on all executors but the production one, and takes minutes. The cases were
-written from `SPEC.md` before the program was.
+minute. CI adds `--trace`, which also compares the reference interpreter with the
+VM's conformance executor on what each of the first 4,096 steps costs, and takes
+minutes. The cases were written from `SPEC.md` before the program was.
 
 | File | Lines | What it holds |
 | --- | --- | --- |
