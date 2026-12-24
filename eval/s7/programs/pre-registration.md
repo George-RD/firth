@@ -1,0 +1,371 @@
+# Trial of whole programs: pre-registration
+
+Written before any author of this trial has started. It fixes what is run, what
+counts and how the answer is read. It is not changed after the first pool sample.
+Anything learnt later is reported beside it. If a point must change before the first scored
+sample, that is a dated addition at the end, which names what was known by then.
+
+The trial serves `todo.s7-real-software-tier` and the roadmap's rows R8 and S7. How
+the criteria are read was settled in `dec.r8-trial-readings`, and what is kept of a transcript in
+`dec.r8-kept-logs`. Where this file and those records differ, the records hold.
+
+## What is pinned, and what cannot be read yet
+
+| What | Pin |
+| --- | --- |
+| Pool 1: specifications, visible and hidden cases, Python references | sha256 of its manifest: `1dc5a1abcc3f6fd0d4ca180ca5a254916a8714bb44df495496d8f30a521e4d1f` |
+| Pool 1: the order and numbers of its samples | sha256 of its plan: `96b329514558856f395fb7cdb38d9fab5f2397cb6177c26e335199dfb7a32378` |
+| Scored set: twenty specifications with their visible cases, the reader's notes and the changes | sha256 of its manifest: `4f38b0765b1d5078dab2269b96daf1f844babc3ef529a82e36c8bfe4c6619485` |
+| Runner, audit, context scan and analysis (`eval/s7/programs/`, `eval/s7/context_seen.py`, `eval/s7/audit_subagent.py`, `eval/s7/harder/author_tools.py`) | commit `c774a83880074948b6d7aa407d7da549d5c0d639` |
+| Pool 1: the encrypted archive of the specifications and cases, on the branch `claude/r8-sets` | commit `67e4eab6e8c20aa6f26c9141a2b7a895f47fcf22` |
+| Pool 1: the branch of the run, and its first commit. It holds the driver's script, the plan, the prompts and the list of known items | `claude/r8-run-pool-1-python`, commit `aa7729b88bc004f21cc2a3db4d1fa0ce530d29a6` |
+| Pool 1: the commit in which the authors' session starts. It holds the agent definition, a settings file with one switch and `lean-toolchain` | commit `c67f2b90203aab60a90f8705543c7cac77d13c6d` |
+
+The repository is public. So nothing that shows a task's content is
+readable before the last sample is scored, its name included. The files are pushed in encrypted
+archives (AES-256), each in a commit of its own whose message gives the sha256 of the plain
+archive. **"Committed", here and in the record, means committed in that way until then.**
+The hash fixes the content and the commits fix the order, but nobody without the key can
+read them. The session that starts the authors has the key, so the branch with the hidden cases is pushed only after that session has
+ended with its last line, `DONE`, and before the scoring session starts. Its commit is pinned above. The key, and with it every specification, case, answer, ruling and extract of a transcript, is
+published with the results, so that everyone can check the pins. Until then the names of the archives show only which samples got a second
+round or were lost. The one exception is private content in a kept text, under "What is kept of a transcript". A list of voids or a ruling is
+committed before the step that depends on it.
+
+**What is kept of a transcript.** "Transcripts" in R8 and in the todo is read here as the extracts and the output of the
+checks. A raw log is never archived. Beside the author's work it holds
+identifiers of the account it runs under, the instructions of connected servers and often an index of
+private notes, and no script can be trusted to take all of that out. So every check (the audit, the context
+scan, the log's record, the author's tools) runs on the raw log, in the session that ran the author. What is
+archived is the full output of those checks (of the tools check only its summary, in the extract), which all read one copy of the log that the driver makes before it runs a round's answer, less the quoted text of an item that names another sample, and
+an **extract** that `extract.py` makes from a list of what is kept:
+
+- the message that starts the author and the one that sends feedback, the author's texts, each allowed tool call with its input, and the
+  numbered lines of a read inside the author's own directory, if a file there or the author's answer has them. Of a call that is not allowed, only the tool's name and a digest of its input;
+- whether the author was shown the harness's one sentence that names Python (see "Known injected items");
+- the model, the effort, the version of the harness, the tokens and the stop reasons, in their order;
+- for every line left out, its type and the names of its keys, with a count. The author's thinking is left out in this way;
+- the SHA-256 and size of the raw log, and the SHA-256 of each checker.
+
+No extract is made when six words in a row of the author's also stand anywhere else in the log, and not in the
+prompt or the driver's messages. Only its own thinking and the harness's second copy of its calls are not searched. Each finished archive is then searched for anything that looks like an identifier, a key or a private path. A find of either kind
+stops the push and never changes a score, and nothing is rewritten. The coordinating agent rules on it in the same session, while the
+driver waits. A harmless value is archived with the reason. A message of the driver that was changed between its opening words and `reply "done".` is never
+harmless. Found before the round's answer is run, it is the void for another text (see "Voids, crashes and failures"). Found later, the sample keeps its status and the report names it. A private one is withheld: the digests of the author's files and the reason are archived, and the
+sample keeps its status. Its answer is not scored, by anyone. Every result is then given twice, with all such samples as passed and as failed. An answer
+that is known to have failed a visible case counts as failed in both. A pool is cleared only if both agree. The verdict is given only if every way to count
+these samples gives the same answer. If not, or if there are more than ten, it is "not decided". Because a paraphrase passes both searches, a fresh agent reads every kept free text once
+before the key or anything else is published. If it finds private content, the key is not published. The plain files are, without
+that text, with its digest and the reason. Then nobody outside can check that an archive has the SHA-256 of its commit. So every answer that was scored can be scored again from the archives alone,
+but **the checks can be repeated only on logs that are not published**. `dec.r8-kept-logs` makes this change to `dec.r8-trial-readings`. The key of the probe of
+23 December is not published. That run used a task of its own and is no part of the trial.
+
+Before the first scored sample this file gets one dated addition with the pins that do not exist
+yet: the freeze commit, both prompt prefixes, the hidden cases, bounds, references and lengths of the
+scored set, the plan of its samples, the result of the pools, and the head of the branch that holds
+the archives.
+
+## The question
+
+Is the pass rate of programs of ordinary size, written by a model that has only the public
+documents, materially higher in Firth than in Python? R8 asks for the rate in Firth, whatever it
+is. S7 asks for the comparison.
+
+## Tasks
+
+The scored set has twenty tasks, four in each of the five shapes that R6 names. Each has one
+specification for both languages, three to five visible cases that the author sees, and hidden cases
+written from the specification and never from a program. Several references are over 100 lines of
+Firth, and at least one is over 500, by `wc -l`. The pool has eight other tasks of the same
+shapes. None of them is a scored task or a close relative of one.
+
+**How the scored specifications were made.** All of this was done before any subject model was given a task.
+
+- Fresh agents wrote them, one for each shape. Another agent read each page alone and noted what could be
+  taken in two ways, and a third settled the page on those notes.
+- All 28 tasks were compared with well-known tools, with the tasks that models were given before, with the example tools
+  and with each other. Two of the twenty were replaced because they were close relatives, one of a pool task and one of a
+  published example tool, by tasks that fresh agents wrote and that went through the same steps. Of the final twenty, 15 are apart and 5 are close to a well-known tool. Of
+  the pool's eight, 6 are apart and 2 are close to one. None is a clone, and no scored task is close to another
+  scored task, a pool task, an earlier task or an example tool. A close task departs from its tool in stated rules, and its
+  visible cases show each main departure. The table is published with the tasks.
+- All printed outputs of examples and all visible cases were worked out by hand from the rules by an agent that had not written
+  them, with the results hidden. Short results stated inside sentences were checked too, but some
+  were seen first. This corrected one wrong total in a printed example, on the page and in its visible case, one
+  sentence that described its example wrongly, and one summary that was wider than the rules it summed up.
+
+The tasks are chosen so that Python fails some of the time. They are not a sample of ordinary work,
+and the rates say nothing about how often either language fails in it.
+
+## Subjects and samples
+
+| Subject | Exact id | Effort | Pool 1 | Scored |
+| --- | --- | --- | --- | --- |
+| Sonnet 5.5, primary (confirmed on 10 October) | `claude-sonnet-5-5` | `medium` | 24 in Python, later 24 in Firth | 60 in each language |
+| Haiku 4.5, secondary | `claude-haiku-4-5-20251001` | none recorded: this model has no effort setting | none | 60 in each language |
+
+Each task has three authors for each language, and each author writes one program. The id stands in the
+agent definition, the only place that takes an exact one. In a probe on 23 December both ids answered. The id and the
+effort in each author's log are checked, and a sample with another one is a void. DeepSeek Flash is left out, because it needs new credentials.
+
+## What an author sees and does
+
+An author is a fresh sub-agent of the type `s7-harder-author`. Its tools are Read, Write and the
+hand-back, and nothing else, so it cannot run or check a program. It reads one prompt file and writes
+one answer file.
+
+- **Both prompts** hold the task first, the same bytes in both languages, with its visible cases. They
+  state the limits, the one feedback round, and that hidden cases compare every byte.
+- **The Firth prompt** also holds `docs/getting-started.md`, `docs/firth-agent-guide.md`,
+  `examples/programs/README.md` and the files of the standard library, all at one commit. It is about
+  150,000 characters and takes two reads.
+- **The Python prompt** also says how the program is started: Python 3.13, `-I`, the
+  standard library only. It is about 15,000 characters.
+- **The working directory** holds the agent definitions, the prompts and one line that names the Lean
+  toolchain. `AGENTS.md` and `CLAUDE.md` are not there. Its path is `/home/user/firth`, so an author in
+  either language can see that word.
+
+**Labels.** Samples are `r8-001`, `r8-002` and so on. An author is started as "author r8-001", so a
+notice about another one gives away neither task nor language.
+
+**Known injected items.** What the harness puts before an author beyond the prompt. A sample with only
+these counts as it is. The first eleven were seen in the probe and ruled neutral between the languages.
+
+| Item, as the context scan names it | What it says |
+| --- | --- |
+| `system-reminder` | how to hand back the report |
+| `attachment:environment`, `attachment:model`, `attachment:date` | directory and system, the model's name, the day. The first may hold a sentence that names Python, see under this table |
+| `attachment:session_context` | nothing: it is empty |
+| `attachment:credential_org` | two account identifiers |
+| `attachment:remote_session_change` | the lines a session puts under a commit |
+| `attachment:prompt_snapshot` | the system prompt and the three tools |
+| `attachment:mcp_instructions_delta` | instructions of connected servers whose tools the author does not have. The servers can differ from day to day. Their names can say something about the account, so a count is archived, and whether the text named a language. In the probe four servers were connected, and the text named neither Firth nor Python. A server of the account's notes, seen in other sessions, names this repository. A run is started in the way of the probe, without it. What is searched for a language is under this table |
+| `event:data-flow-records` | a record of the harness's own: which tool was called, with nothing for the author. A record with any other content refuses the run |
+| `attachment:read_truncation_notice` | that a file was longer than one read. It follows a long prompt, so only Firth authors get it |
+| `output-limit`, `interrupted` | "Output token limit hit. Resume directly", with its two further sentences, after a turn that was cut at the output limit, and "[Request interrupted by user]" after a broken turn. Each counts only word for word. Both were known items in October. The first reached 7 of 8 kept Sonnet authors in Firth then and none in Python |
+| `attachment:total_tokens_reminder`, `attachment:hook_non_blocking_error`, `handback-enforce`, `nudge` | fixed reminders seen in earlier runs |
+
+**An item that names a language is never a known item.** Everything that the harness puts into the context is searched for "Firth" and "Python", also what stands beside a message of the
+driver or in a reminder within a tool's result. If the first author
+of a session that did not crash is shown one, the session stops before a second author starts, and the source is taken out of the session. Besides the path of the working directory itself,
+two texts are excepted, each whole and in one kind of item alone. There is no third.
+
+| Text | Where | Why it is excepted | Side it could favour |
+| --- | --- | --- | --- |
+| "Run any Python that reads them with `-I`." | `attachment:environment` | The harness shows it to every agent in the same words, as general advice on downloaded files, and it cannot be taken out of a session. It names Python and not Firth. For each author it is recorded whether it was shown, and the report says so if one language's authors got it and the other's did not. If the words differ on the day, the session stops | Python, if either |
+| the path of the author's own prompt | `attachment:read_truncation_notice` | Only Firth authors get this notice, and the path holds the word "firth". It tells them nothing that the driver's first message did not | neither |
+
+Any other item is ruled on: a fresh agent gets that one item, without the language, the answer or its
+results, and says whether the sample is kept. Identifiers and the task's name are replaced in what it gets. The reason is committed. One ruling covers the items that the sample had by then.
+A second ruling is given only for an item that came later, and takes the place of the first. **An item voids the sample if it says anything about a task, a case, an answer, another author or either language. The same item gets the same ruling in every sample of both languages.** An item that names another
+sample voids the sample without a ruling.
+
+**Known by its kind.** An item on the list is known by its kind and not by its text. Three are compared by digest with what the first author of the plan's session was shown:
+the system prompt, the list of tools with their descriptions, and the item that names the model. Another one is ruled on. A new container may bring a newer
+harness, and then the later samples there need a ruling. The driver notes when the version of the harness or the system prompt differs from the first author's,
+and the report gives both by language. A summary of an author's own conversation is always ruled on, since a model writes it.
+
+**The advisor.** The harness can offer an agent an advisor, a stronger model that it may ask. It is switched off for the authors of both languages by the
+one setting in the authors' commit, `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1`. The first step of a session checks the setting, and the log of its first author must show no
+advisor, or the driver stops. An author that was offered one later and did not ask it stays in, and the report counts these by language. One that asked is a void. The
+harness switches the advisor off by default on 5 January 2027, so the condition is the same before and after that day. The probe of 23 December and the runs of October
+were not checked for an advisor. From them come the first estimate of tokens, the reasons given for some departures, the list of known items and the choice of four authors
+at a time. No pass rule rests on a rate measured in them.
+
+## Rounds and scoring
+
+1. The author writes `answer-1.md` with one fenced block, the whole program.
+2. The driver checks, builds and runs it on the visible cases. If the answer is missing, the checker
+   refused it or a visible case failed, the author gets one feedback round. For Firth it holds the
+   text of `firth check`, unedited. For both languages it holds each visible case with what came and what was
+   wanted, if the program could be run. It is cut at 20,000 characters.
+3. An author whose visible cases all pass is told nothing. Nobody answers an author's
+   question or remark.
+4. When the last author has handed back, every void and crash is ruled on and the list is committed.
+   Only then are the hidden cases run, and every kept answer is scored once, in one pass. If a sample is found after that to be a void or a
+   crash, its files decide: its hidden results are moved to a named file and reported, and its replacement is run and scored whatever they show.
+
+A program passes when every visible and every hidden case passes: standard output, standard error, exit
+status and files, byte for byte. "Within two rounds" is the verdict on an author's last program. A
+second round without a program leaves the first answer standing.
+
+Every run has 60 seconds, 1 GiB of data for each process, 256 processes, 16 MiB for each file it
+writes, and 64 MiB and 900 files in all, in a sandbox without a network. That is the same in both
+languages. Firth has no limit on steps.
+
+**The answer file.** The last successful write of an answer is compared with the kept copy, and the
+number of writes is recorded.
+
+## Voids, crashes and failures
+
+- **Void:** a call that the audit flags, an item that names another sample, another model id, another effort than planned, a tool list
+  other than the three, a log without a list of the author's tools, whatever its result, a turn that another model or a tool of the server's took part in, another text sent to the author than the planned one, in either round, or a ruling
+  against the sample, in either language. An author that got another text is stopped if it still works, and no answer to that text is run. After another model, effort or tool list the run also stops until
+  the cause is fixed. The effort is set before any answer. If the harness lowered it in long or loaded turns, that would reach Firth's
+  longer runs more often, and the report shows it by language.
+- **Crash:** an API or infrastructure error that ended a round without a complete answer in the
+  files, a raw log with a cut line, feedback on a missing or failed first answer that could not be delivered in two tries at least a
+  minute apart (a message that the tool accepted and that the log never shows was not delivered), a container that was lost with an author still at work, or an author that the machine killed. An author counts as killed only if its log shows no end of the
+  turn and has not grown for 60 minutes, whoever rules. Two looks at the log and the reason are kept. If the answer is complete
+  in the files, the round counts and goes on as usual. An author that ended its own turn is never a crash. No check can read a log with a cut line. The driver looks for one in a copy of the log before it runs the
+  round's answer, and again in a new copy at least a minute later. If both show it, the answer is not run, so no result can play a part.
+- **A failed sample, which is kept:** an author that stops, or runs out of output or context, without a
+  complete program. After the first round it gets the feedback round.
+- A void or crash keeps its number and is replaced by the next unused number. In the scored run the
+  third in one task and language closes that cell, and the task leaves the comparison in both
+  languages. With more than two tasks out, the comparison is incomplete and is no result. In a pool no
+  cell closes.
+- **Tools.** A sandbox that fails before the program starts is started again, three times in all, and
+  then scoring stops. When a tool of Firth fails, a known good program is run. If that fails too, scoring
+  stops until the environment is repaired. If it runs, the author's program is tried once more, and a second
+  failure counts against it. A program killed from outside falls under the same rule. A defect of Firth that
+  a program meets stays its failure and becomes a todo.
+- **Memory.** Scoring starts only with at least 4 GiB of memory free. A program in Firth may take 1 GiB, or 7/8 of the free memory if that is less. If any
+  hidden result holds the message of that second limit ("7/8 of the memory that was free"), no result of that scoring is used or named, and every kept answer of both
+  languages is scored again on a machine with memory free. This rule is fixed now, before any result.
+- If the runner itself proves wrong about what an author wrote, it is fixed in its own PR and every kept
+  answer of both languages is scored again.
+- After three voids and crashes one after the other the session stops until the coordinating agent has ruled on the cause. That can be a usage limit or a fault of our own.
+- There is no stop on results.
+
+The analysis derives every status again from the kept files and refuses a list that differs.
+
+## The pools
+
+"Passed" here means within two rounds, over all samples of a pool. A pool is run once. A broken run is resumed in its plan, never begun again. A new container is started
+only if the old one cannot be reached.
+
+- **Pool 1 in Python** runs first, 24 samples. With **18 or fewer** passed, the scored
+  specifications stay as they are.
+- With 19 or more they are made harder once, before any hidden case is written for them. Each task
+  then has all four of these: rules that change each other's result, an order of errors that needs the
+  whole input, faults that combine with a stated outcome, and state carried across files, sections or passes. Each also gets
+  at least two more pairs of rules that meet in one run and two more stated pairs of faults. It does not
+  get longer for its own sake, and no rule is chosen because Python failed it.
+- The changed specifications are hashed. Then **pool 2**, six new tasks of the changed kind with 18 samples in
+  Python, checks them: 13 or fewer passed clears it.
+- **The Firth arm** runs on the last pool used, at the freeze commit. 22 or more of 24, or 17 or
+  more of 18, counts as a miss too. There is one change of difficulty and one second pool in all,
+  whichever language causes it.
+- **After a second miss the trial goes on** with the set as it is. The report then says that the set was not
+  shown to have headroom, is not expected to show Firth materially higher, and cannot if the scored
+  Python rate is above 0.833.
+- A pool's result is never evidence for S7 or R8, and the languages are not compared on it.
+
+At a true Python rate of 0.85 pool 1 is cleared in 14 of 100 runs, and at 0.75 in 58 of
+100. So a cleared pool makes headroom likely, not certain.
+
+## The freeze
+
+One commit of `main`, chosen before the pool's Firth arm runs, fixes `src/`, `stdlib/`, the three
+documents and the prompts until the last answer is scored. No Firth program for a scored task is
+written before it. A gap that one meets later becomes a todo and is fixed after the run. A
+task that cannot be written in Firth stays in the set, and the report names it. The report also lists what
+changed in the language, the library and the documents since the task list was written on 23 December.
+
+**The sessions of the scored run.** Every session holds both languages, in equal number and in random order.
+
+## The comparison
+
+For each subject apart, on the pass rate **within two rounds**: the mean over tasks of the rate in
+Firth less that in Python. "Materially higher" needs all three:
+
+- a difference of at least 1/6;
+- p below 0.05 in the exact two-sided permutation test that assigns the samples of each task to the two
+  languages;
+- a 95% bootstrap interval over tasks (10,000 draws, seed 0) without 0.
+
+The first answer is reported in the same table and the same sentence and decides nothing. A language
+at 11 of 12 or more is at the ceiling. Both at 1 of 12 or less is the floor and no result.
+
+| Primary subject, within two rounds | Answer to "is Firth worth reaching for over Python for code that a host runs unread" |
+| --- | --- |
+| Firth materially higher, neither language at the ceiling | Yes, for programs of this kind |
+| Firth materially higher, a language at the ceiling | Higher on this set. S7 stays open until a further set |
+| Python materially higher | No |
+| No material difference shown | Not shown. That is not parity |
+| Incomplete, or the floor | No answer from this run |
+
+With these samples the rule finds a difference in about 71 of 100 runs when the true rates are 0.90 and
+0.70, and in about 42 when they are 0.90 and 0.75. That is a simulation of 4,000 runs for each pair. It gives every task a difficulty of its own, normal on the logit scale, with a standard
+deviation of 1 that both languages share and 0.5 for each language alone.
+
+R8 may be proposed when the run is complete, its rate and transcripts are published, and at least one
+Firth sample of the primary subject passed in each of the five shapes, one of them on a task over 500
+lines. The row then states the rate, however low.
+
+**A reading nobody listed.** After scoring, each failed hidden case is traced to the sentence that it turns
+on. If an answer follows another reading, a reviewer who did not write the task says whether the
+sentence admits it. The main result keeps every task. A second result leaves out, in both languages, the
+tasks where the sentence does or where an expected result is plainly wrong.
+
+## Departures from October's protocol
+
+The todo asks for the protocol of October "applied as written". `dec.r8-trial-readings` changes that
+line for these points and no others, and gives the reasons.
+
+| Departure | Side it could favour |
+| --- | --- |
+| Only the last successful write of an answer is compared | Firth |
+| An author that stops without a complete answer has failed, and is no crash | Python |
+| A complete answer counts without a hand-back | not known, perhaps Firth |
+| An unlisted injected item is ruled on and does not void by itself | Firth |
+| `AGENTS.md` is not in the authors' directory | Python, slightly |
+| The verdict comes from `firth run`, with no step limit | Firth |
+| 60 seconds in both languages, for 300 in Firth and 30 in Python, and new limits on memory, processes and output | Python for the time, not known for the others |
+| A tool that fails twice beside a known good program counts against the program | Python |
+| One author writes one program and not the whole set | Firth, perhaps Python |
+| Visible cases count too, and a second round without a program leaves the first answer | neither |
+| The task comes first, with cases shown. Firth's prompt has the library, and feedback is cut | Firth through the library, perhaps Python through the cut |
+| Voids close one task in one language, not a whole language | the language that loses more samples |
+| Voids are ruled on before any hidden case is run | the language that fails more first answers, if either |
+| Four authors work at a time. In the probe two worked at a time and neither log named the other | not known |
+| A caught error needs a witness | Python |
+| Cost is measured on passing answers and small inputs only | neither for the rate, Firth in what is said of cost |
+| The permutation test works within each task | neither |
+
+## What is reported
+
+`eval/s7/programs/analyse.py` prints, from the kept files alone:
+
+- passes on the first answer and within two rounds by language and task, with difference, p and interval;
+- voids, crashes and closed cells by language and cause, and every ruling;
+- versions of the harness, system prompts and offered advisors by language;
+- failed cases by cause, and whether a failure was silent (exit status 0 with wrong output) or loud;
+- time, lengths, tokens, and how many authors read their whole prompt;
+- three sensitivity results, which never replace the headline: without the tasks of "A reading nobody
+  listed", with a wrong error text forgiven, and without the hidden cases marked for 64-bit bounds, bytes
+  that are not UTF-8 or text mode.
+
+Two readers who work apart add, with their agreement: which refusals of Firth caught a real
+error, each with an input of the task on which the refused program would have gone wrong; and for each
+failed Python answer the rule of Firth that would have refused the mistake, or "none".
+
+## Limits
+
+The trial covers self-contained programs over bytes and integers, written once, by one family of
+models that cannot run their own programs, against Python without a type checker. It shows
+nothing about libraries, maintenance or larger systems. The specifications were written by models
+related to the subjects. A program that passes has passed its cases, and that is not a proof.
+
+**Who knows the tasks.** The coordinating agent, which also approves changes to the guide, the library and the
+compiler, has read the plan of the trial and so knows the names of the scored tasks as first planned, with their
+shapes and planned lengths. The names of a task can suggest what it does. So the coordinating agent may not propose or
+ask for a change to a public document, the library, the compiler or a diagnostic because of a scored task. The same holds for
+the agent that prepared the runs, which knows the same names, and for everyone who wrote, read or checked an outline or a
+specification. Nothing but their word enforces this. The report lists what changed between the task list and the freeze, with
+the cause, so that a reader can look for a breach.
+
+**What cannot be checked from outside.** Raw logs are not published, so a reader has the output of the checks and the
+extracts, and cannot run the checks again. A reader can check each call and its order, that the last write is the answer that was
+scored, both messages that the driver sent, the tokens and every result. A reader has to take on trust what the harness put into an author's
+context, that no other author's id was in its log, the list of its tools, and which lines of the prompt it read. The searches
+for private content do not see a paraphrase, base64 or another encoding, a name, a telephone number, an address without a dot in its host or an account's name in
+the address of a site, and the agent that reads the kept texts can miss something too.
+
+## Cost
+
+The limit is 8 million output tokens for the subjects of the pools and the scored run together, voids and
+crashes counted. The estimate is made again from the pool's figures before the scored run. Above
+the limit the coordinator may raise it or leave out the whole Haiku row, on token figures alone and
+before that run. Passing it during a run does not stop the run.
