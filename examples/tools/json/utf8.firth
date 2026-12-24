@@ -60,12 +60,12 @@ vocab utf8 {
 
   \ `code` shifted right by a power of two, with the mark of a first byte.
   : lead
-    (forall ρ; ρ bytes:Seq Int code:Int unit:Int mark:Int -- ρ bytes:Seq Int)
-    locals { code unit mark } { code unit prim div mark prim + prim seq.push };
+    (forall ρ; ρ bytes:Seq Int code:Int place:Int mark:Int -- ρ bytes:Seq Int)
+    locals { code place mark } { code place prim div mark prim + prim seq.push };
 
-  \ The six bits of `code` from the one worth `unit` up.
+  \ The six bits of `code` from the one worth `place` up.
   : later
-    (forall ρ; ρ bytes:Seq Int code:Int unit:Int -- ρ bytes:Seq Int)
-    locals { code unit }
-    { code unit prim div 64 prim mod 128 prim + prim seq.push };
+    (forall ρ; ρ bytes:Seq Int code:Int place:Int -- ρ bytes:Seq Int)
+    locals { code place }
+    { code place prim div 64 prim mod 128 prim + prim seq.push };
 }

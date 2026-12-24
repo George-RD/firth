@@ -161,7 +161,7 @@ jobs:
           .lake/build/bin/firth test --trace examples/programs/data-planted.cases.json > /tmp/data-planted.log || status=$?
           cat /tmp/data-planted.log
           test "$status" -eq 66
-          grep -qx "6 cases: 0 passed, 6 failed, 0 disagreed, 0 tool failures" /tmp/data-planted.log
+          grep -qx "8 cases: 0 passed, 8 failed, 0 disagreed, 0 tool failures" /tmp/data-planted.log
       - name: Run every example on both VM executors against each other and the expected results
         run: python3 tools/loop/check_vm_executor_agreement.py --no-build 2>&1 | tee /tmp/language-vm-executors.log
       - name: Time the production executor on its benchmarks, wc and calc (a report, no threshold)
@@ -189,6 +189,7 @@ jobs:
       - name: Check that the comparison reports a planted bug
         run: |
           python3 src/diffharness/check_locals_erasure.py --branches --planted-bug swapped-join --seed 0 --cases 30
+          python3 src/diffharness/check_locals_erasure.py --planted-bug unequal-units --seed 0 --cases 100
           for helper in once later; do
             python3 src/diffharness/check_locals_erasure.py --callbacks --planted-bug "$helper" --seed 0 --cases 30
           done

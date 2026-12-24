@@ -12,6 +12,7 @@ use firth_vm::{
     default_registry, execute_production_program, program_type,
 };
 
+use crate::memory_limit::{self, Limit};
 use crate::{EXIT_OUTPUT_CLOSED, EXIT_TOOL_FAILURE};
 
 const USAGE: &str = "usage: firth-vm exec <image-path> [--entry <word>] [--fuel <n>] \
@@ -199,14 +200,16 @@ pub fn exec(args: &[OsString]) -> u8 {
             return EXIT_HOST_ERROR;
         }
     };
-    let report = execute_production_program(
-        &image,
-        entry,
-        &default_registry(),
-        request.limits,
-        &mut host,
-    );
-    let (status, mut message) = outcome(&report, program);
+    // The memory is the limit of a run. Only where it cannot be do the counts of
+    // frames and values stay that `ProductionLimits` has by default.
+    let memory = memory_limit::limit();
+    let mut limits = request.limits;
+    if memory.is_some() {
+        limits.max_frames = usize::MAX;
+        limits.max_stack = usize::MAX;
+    }
+    let report = execute_production_program(&image, entry, &default_registry(), limits, &mut host);
+    let (status, mut message) = outcome(&report, program, memory);
     if status == EXIT_HOST_ERROR
         && let Some(message) = &mut message
     {
@@ -235,7 +238,11 @@ pub fn exec(args: &[OsString]) -> u8 {
 }
 
 /// The exit status of a run, and what to say about it on standard error.
-fn outcome(report: &ProductionReport, program: ProgramType) -> (u8, Option<String>) {
+fn outcome(
+    report: &ProductionReport,
+    program: ProgramType,
+    memory: Option<Limit>,
+) -> (u8, Option<String>) {
     match &report.status {
         ProductionStatus::Complete => match (program, report.stack.as_slice()) {
             (ProgramType::Plain, [Value::World]) => (0, None),
@@ -262,6 +269,16 @@ fn outcome(report: &ProductionReport, program: ProgramType) -> (u8, Option<Strin
         },
         ProductionStatus::Limit(limit) => (EXIT_TRAPPED, Some(String::from(limit.canonical()))),
         ProductionStatus::Trap { error, location } => {
+            let place = location.as_ref().map_or_else(String::new, |location| {
+                format!(" at {}@{}", location.word, location.pc)
+            });
+            if matches!(
+                error,
+                VmError::AllocationFailure | VmError::HostError(HostError::Allocation)
+            ) {
+                let why = memory_limit::explained(memory);
+                return (EXIT_TRAPPED, Some(format!("memory-limit{place}: {why}")));
+            }
             let status = match error {
                 VmError::HostError(HostError::OutputClosed) => return (EXIT_OUTPUT_CLOSED, None),
                 VmError::HostError(_) => EXIT_HOST_ERROR,
@@ -272,9 +289,7 @@ fn outcome(report: &ProductionReport, program: ProgramType) -> (u8, Option<Strin
                 message.push('/');
                 message.push_str(error.stable_subcode());
             }
-            if let Some(location) = location {
-                message.push_str(&format!(" at {}@{}", location.word, location.pc));
-            }
+            message.push_str(&place);
             (status, Some(message))
         }
     }

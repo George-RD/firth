@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "loop"))
 import mvp_agent_gate as gate
 
-VERSION = "firth-portable-diff-v4"
+VERSION = "firth-portable-diff-v5"
 SCHEMA = "firth-differential-failure-v1"
 MIN_INT = -(2**63)
 MAX_INT = 2**63 - 1
@@ -31,7 +31,7 @@ MAX_ARTIFACT = 64 * 1024 * 1024
 OPS = ("add", "double", "call", "qualified", "local", "quote-call",
        "quoted-value", "compose", "dip", "if", "nested", "swap",
        "sub", "rsub", "mul", "div", "rdiv", "mod", "rmod", "less", "equal", "and",
-       "at-most", "greater", "at-least")
+       "at-most", "greater", "at-least", "unit")
 # Fragments whose branch depends on comparing the value with the literal `a`.
 COMPARISONS = ("less", "equal", "and", "at-most", "greater", "at-least")
 # Operands are mostly small signed values; the rest sit at the portable edges,
@@ -95,6 +95,7 @@ class Step:
             "if": f"{str(self.flag).lower()} [ {a} prim + ] [ {b} prim + ] if",
             "nested": f"[ [ {a} prim + ] call ] call",
             "swap": f"{a} swap prim +",
+            "unit": f"unit locals {{ u }} {{ u unit prim = [ {a} prim + ] [ {b} prim - ] if }}",
             "sub": f"{a} prim -",
             "rsub": f"{a} swap prim -",
             "mul": f"{a} prim *",
@@ -120,7 +121,7 @@ class Case:
     steps: tuple[Step, ...]
     value: int
     flag: bool
-    prefix: tuple[int | bool, ...] = ()
+    prefix: tuple[int | bool | None, ...] = ()
     unused: bool = True
     fuel: int = 4096
 
@@ -156,7 +157,7 @@ class Case:
         return "\n".join(text) + "\n"
 
     @property
-    def stack(self) -> list[int | bool]:
+    def stack(self) -> list[int | bool | None]:
         return [*self.prefix, self.value, self.flag]
 
     @property
@@ -166,7 +167,7 @@ class Case:
     @property
     def complexity(self) -> tuple[int, int, int, int]:
         return (int(self.unused), len(self.steps), len(self.prefix),
-                abs(self.value) + int(self.flag) + sum(abs(int(x)) for x in self.prefix)
+                abs(self.value) + int(self.flag) + sum(abs(int(x or 0)) for x in self.prefix)
                 + sum(abs(s.a) + abs(s.b) + int(s.flag) for s in self.steps))
 
     def reductions(self) -> Iterator[Case]:
@@ -212,7 +213,7 @@ def generate(seed: int, index: int, size: int = 6, fuel: int = 4096) -> Case:
     case = Case(seed, index, tuple(Step(op, operand(), operand(),
                                       bool(rng.getrandbits(1))) for op in ops),
                 operand(), bool(index % 2),
-                tuple(rng.choice((False, True, rng.randrange(101))) for _ in range(rng.randrange(3))),
+                tuple(rng.choice((False, True, None, rng.randrange(101))) for _ in range(rng.randrange(3))),
                 fuel=fuel)
     case = dataclasses.replace(case, steps=at_equal_values(case.steps, case.value, rng))
     case.validate()
@@ -273,7 +274,7 @@ def apply_step(step: Step, n: int) -> int:
     def p(name: str, left: int, right: int) -> int:
         return primitive(name, left, right)
     a, b, op = step.a, step.b, step.op
-    if op in ("add", "call", "qualified", "local", "quote-call", "quoted-value", "nested"):
+    if op in ("add", "call", "qualified", "local", "quote-call", "quoted-value", "nested", "unit"):
         return p("+", n, a)
     if op == "double":
         return p("+", n, n)
@@ -304,7 +305,7 @@ def apply_step(step: Step, n: int) -> int:
     raise HarnessError(f"no expected meaning for {op}")
 
 
-def expected(case: Case) -> tuple[str, list[int | bool]]:
+def expected(case: Case) -> tuple[str, list[int | bool | None]]:
     """The final status and stack the case must produce on both hosts.
 
     `main` first consumes the external flag with an `if` whose branches leave
@@ -320,9 +321,10 @@ def expected(case: Case) -> tuple[str, list[int | bool]]:
     return "success", [*case.prefix, n]
 
 
-def encode(values: list[int | bool]) -> list[dict[str, Any]]:
-    return [{"kind": "literal", "literal": {"type": "bool" if type(v) is bool else "int", "value": v}}
-            for v in values]
+def encode(values: list[int | bool | None]) -> list[dict[str, Any]]:
+    """The portable form of each value; `None` is `unit`, which has no `value`."""
+    return [{"kind": "literal", "literal": {"type": "unit"} if v is None else
+             {"type": "bool" if type(v) is bool else "int", "value": v}} for v in values]
 
 
 @dataclasses.dataclass

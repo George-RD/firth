@@ -383,12 +383,16 @@ private def runs (counter : IO.Ref Nat) : IO Unit := do
   -- With no steps allowed the stack before the first step is the starting one.
   let _ ← expectRun counter "run with a step limit of 0" ["run", "examples/programs/sum-to.firth",
     "--entry", "sum-to", "--stack", "[100]", "--fuel", "0"] 70 (stdout := some "")
-    (stderr := some "examples/programs/sum-to.firth: `sum-to` reached the step limit of 0 steps; --fuel raises it, up to 1000000\n  stack before the step that would pass it, bottom to top: [100]\n")
-  -- The default step limit: `spin` never ends and leaves its stack as it
-  -- was, so with no --fuel it stops at 100000 steps holding [5].
-  let _ ← expectRun counter "run a word that never ends, with the default step limit" ["run",
-    "src/agent/cli-fixtures/limits.firth", "--entry", "spin", "--stack", "[5]"] 70 (stdout := some "")
-    (stderr := some "src/agent/cli-fixtures/limits.firth: `spin` reached the step limit of 100000 steps; --fuel raises it, up to 1000000\n  stack before the step that would pass it, bottom to top: [5]\n")
+    (stderr := some "examples/programs/sum-to.firth: `sum-to` reached the limit of 0 steps that --fuel gave\n  stack before the step that would pass it, bottom to top: [100]\n")
+  -- `spin` never ends and leaves its stack as it was. A limit past the
+  -- 1,000,000 steps of the conformance executor is kept.
+  let _ ← expectRun counter "run a word that never ends, with a step limit" ["run",
+    "src/agent/cli-fixtures/limits.firth", "--entry", "spin", "--stack", "[5]", "--fuel", "3000000"] 70 (stdout := some "")
+    (stderr := some "src/agent/cli-fixtures/limits.firth: `spin` reached the limit of 3000000 steps that --fuel gave\n  stack before the step that would pass it, bottom to top: [5]\n")
+  -- With no --fuel nothing limits the steps: `down` takes 9 for each round and 7
+  -- at the end (`executors.firth`), so 3,000,004 here.
+  let _ ← expectRun counter "run 3000004 steps with no --fuel" ["run",
+    "src/agent/cli-fixtures/executors.firth", "--entry", "down", "--stack", "[333333]"] 0 (stdout := some "[]\n")
   -- Non-tail recursion 300 frames deep, past the conformance executor's 256:
   -- tri 300 = 300 * 301 / 2 = 45150.
   let _ ← expectRun counter "run non-tail recursion 300 frames deep" ["run",
@@ -426,10 +430,10 @@ private def runs (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "run stack not JSON" ["run", "examples/mvp/double.firth",
     "--entry", "main", "--stack", "[21"] 64 (stdout := some "")
   let _ ← expectRun counter "run fuel above the limit" ["run", "examples/mvp/double.firth",
-    "--entry", "main", "--stack", "[21]", "--fuel", "1000001"] 64 (stdout := some "")
+    "--entry", "main", "--stack", "[21]", "--fuel", "9007199254740993"] 64 (stdout := some "")
   let _ ← expectRun counter "run fuel with an underscore" ["run", "examples/mvp/double.firth",
     "--entry", "main", "--stack", "[21]", "--fuel", "1_000"] 64 (stdout := some "")
-    (stderr := some "firth: --fuel: expected an integer from 0 to 1000000\nRun `firth help` for usage.\n")
+    (stderr := some "firth: --fuel: expected an integer from 0 to 9007199254740992\nRun `firth help` for usage.\n")
   for bad in ["", "+5"] do
     let _ ← expectRun counter s!"run fuel {bad.quote}" ["run", "examples/mvp/double.firth",
       "--entry", "main", "--stack", "[21]", "--fuel", bad] 64 (stdout := some "")
@@ -441,7 +445,7 @@ private def runs (counter : IO.Ref Nat) : IO Unit := do
     "--entry", "main"] 69 (stdout := some "")
     (stderr := some "firth: examples/mvp/no-such-file.firth: no such file\n")
   let _ ← expectRun counter "run the largest fuel" ["run", "examples/mvp/double.firth",
-    "--entry", "main", "--stack", "[21]", "--fuel", "1000000"] 0 (stdout := some "[42]\n")
+    "--entry", "main", "--stack", "[21]", "--fuel", "9007199254740992"] 0 (stdout := some "[42]\n")
   let _ ← expectRun counter "run an exponent-form --stack" ["run", "examples/mvp/double.firth",
     "--entry", "main", "--stack", "[2.1e1]"] 64 (stdout := some "")
     (stderr := some "firth: --stack: a number has a fraction or an exponent; only integers are accepted\nRun `firth help` for usage.\n")
@@ -1316,10 +1320,8 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
     "--vm", "firth-vm-bare-test"] }
   expectThat counter "a bare --vm name runs the file in the current directory"
     (bare.exitCode == 0 && bare.stdout == "[42]\n") s!"status {bare.exitCode}\nstderr {bare.stderr}"
-  expectThat counter "the VM time limit is the 60 seconds help gives"
-    (Pipeline.vmTimeoutMs == 60000 && (helpText.splitOn "is killed after 60 seconds").length == 2)
   expectThat counter "the VM answer limit is the 64 MiB help gives"
-    (Pipeline.vmOutputLimit == 64 * 1024 * 1024 && (helpText.splitOn "answer or error output\n        passes 64 MiB").length == 2)
+    (Pipeline.vmOutputLimit == 64 * 1024 * 1024 && (helpText.splitOn "or 64 MiB where the\n        system does not say").length == 2)
 
 /-- Closed output streams. -/
 private def closedStreams (counter : IO.Ref Nat) : IO Unit := do
@@ -3006,6 +3008,9 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
   IO.FS.writeBinFile (dir / "held") ⟨Array.replicate 100000 1⟩
   write "src/agent/cli-fixtures/executors.firth" "{\"name\": \"fault\", \"entry\": \"held-text-fault\", \"world\": {\"stdin\": {\"file\": \"held\"}}, \"expect_trap\": \"primitive-fault\"}"
   test "test a fault over texts that are held" 0 ["ok    fault: every executor trapped with primitive-fault"]
+  -- A case without a name is shown with its world as the file gives it.
+  write "src/agent/cli-fixtures/executors.firth" "{\"entry\": \"held-text-fault\", \"world\": {\"stdin\": {\"file\": \"held\"}}, \"expect_trap\": \"primitive-fault\"}"
+  test "test a case without a name whose input is a file" 0 ["held-text-fault {\"stdin\":{\"file\":\"held\"}}: every executor trapped"]
   -- What a case can name, and what it cannot.
   let named (path : String) := "{\"name\": \"n\", \"world\": {\"stdin\": " ++ path ++ "}, \"expect_world\": {}}"
   let _ ← (IO.FS.createDirAll (dir / "directory"))
@@ -3038,19 +3043,19 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
     for memory in [6000000, 9000000] do
       let ran ← (Pipeline.runVm (← findVm none) request "unit" (memory := some memory)).toBaseIO
       expectThat counter s!"a VM with {memory} bytes of memory says that it has too little" (match ran with
-        | .error error => (toString error).startsWith s!"firth-vm ran out of memory: {memory / 1048576} MiB was free when it started"
+        | .error error => (toString error).startsWith s!"firth-vm ran out of memory: {memory / 1048576} MiB was free or allowed when it started"
         | .ok _ => false) (match ran with | .error error => toString error | .ok _ => "it ran")
     -- With 1 MiB the VM is not even loaded.
     let ran ← (Pipeline.runVm (← findVm none) request "unit" (memory := some 1048576)).toBaseIO
     expectThat counter "a VM that cannot start names its memory limit" (match ran with
-      | .error error => ((toString error).splitOn "its memory was limited to 1 MiB, what was free when it started").length == 2
+      | .error error => ((toString error).splitOn "its memory was limited to 1 MiB, what was free or allowed when it started").length == 2
       | .ok _ => false) (match ran with | .error error => toString error | .ok _ => "it ran")
   let killed := dir / "killed-vm.sh"
   IO.FS.writeFile killed "#!/bin/sh\nkill -SEGV $$\n"
   IO.setAccessRights killed { user := { read := true, write := true, execution := true } }
   let ran ← (Pipeline.runVm killed.toString request "unit" (memory := some 900000000)).toBaseIO
   expectThat counter "a VM killed by a signal names its memory limit" (match ran with
-    | .error error => toString error == "firth-vm: exit 139: ; its memory was limited to 858 MiB, what was free when it started"
+    | .error error => toString error == "firth-vm: exit 139: ; its memory was limited to 858 MiB, what was free or allowed when it started"
     | .ok _ => false) (match ran with | .error error => toString error | .ok _ => "it ran")
   -- A VM that answers with a fault for lack of memory, in place of the division by
   -- zero that the case expects: no verdict, whichever of the two subcodes it gives.
@@ -3062,16 +3067,116 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
     write "examples/programs/division.firth" "{\"name\": \"n\", \"entry\": \"divmod\", \"stack\": [7, 0], \"expect_trap\": \"primitive-fault\"}"
     test s!"test on a VM that answers {subcode}" 69 ["ERROR n: tool failure: firth-vm ran out of memory"] ["--vm", vm.toString]
     let ran ← expectRun counter s!"run on a VM that answers {subcode}"
-      ["run", "examples/programs/division.firth", "--root", ".", "--entry", "divmod", "--stack", "[7, 0]", "--vm", vm.toString] 69 (stdout := some "")
-    expectThat counter s!"run on a VM that answers {subcode}: the reason" (ran.stderr.startsWith "firth: firth-vm ran out of memory") ran.stderr
+      ["run", "examples/programs/division.firth", "--root", ".", "--entry", "divmod", "--stack", "[7, 0]", "--vm", vm.toString]
+      (if subcode == "allocation" then 69 else 70) (stdout := some "")
+    expectThat counter s!"run on a VM that answers {subcode}: the reason" (ran.stderr.startsWith
+      (if subcode == "allocation" then "firth: firth-vm ran out of memory"
+        else "examples/programs/division.firth: `divmod` reached its memory limit at divmod@2: ")) ran.stderr
+  -- An ordinary run has the memory as its limit, of frames too: 1,100,000 levels are
+  -- more than 2^20 frames. An endless recursion ends at the limit of the memory, on a stack, as a program and as a built file, with what it wrote before.
+  let _ ← expectRun counter "run 1100000 levels" ["run", "src/agent/cli-fixtures/executors.firth", "--entry", "deep",
+    "--stack", "[1100000]"] 0 (stdout := some "[1100000]\n")
+  let built := dir / "endless"
+  let _ ← expectRun counter "build an endless recursion" ["build", "src/agent/cli-fixtures/endless.firth", "-o", built.toString] 0
+  -- A VM with 300,000 KiB, 292 MiB. `firth` itself needs about 4.5 GiB of address space.
+  let small := dir / "small-vm.sh"
+  IO.FS.writeFile small s!"#!/bin/sh\nulimit -v 300000\nexec {shq (← findVm none)} \"$@\"\n"
+  IO.setAccessRights small { user := { read := true, write := true, execution := true } }
+  let endless := "src/agent/cli-fixtures/endless.firth"
+  if (← Pipeline.availableMemory).isSome then
+    -- `levels` calls itself at pc 2. For a VM that the user names, `firth` cannot
+    -- say how much a word on a stack could have; the VM of a program says it itself.
+    let cause := "a recursion that never ends is a usual cause, or a value that only grows"
+    let allowed := s!"{cause}; it may have 292 MiB, the limit that was set with `ulimit -v`; a higher one, or none, gives it more\n"
+    for (name, args, stdout, stderr) in [
+        ("on a stack", ["run", endless, "--entry", "levels", "--stack", "[0]"], "",
+          s!"{endless}: `levels` reached its memory limit at levels@2: {cause}\n"),
+        ("in a program", ["run", endless], "before\n", s!"firth: memory-limit at levels@2: {allowed}"),
+        ("in a built program", ["run", built.toString], "before\n", s!"firth: memory-limit at levels@2: {allowed}")] do
+      let _ ← expectRun counter s!"an endless recursion {name}" (args ++ ["--vm", small.toString]) 70
+        (stdout := some stdout) (stderr := some stderr)
+    -- `firth` holds an answer in what it has left of its own limits, most of which the
+    -- stacks of its threads take: 32 texts of 2 MiB are refused, and 31, which are just
+    -- under 64 MiB.
+    -- An answer of many small values takes the most memory for its size. What fits is
+    -- given by its size and its start.
+    let two := "[[\"abcdefghabcdefgh\",\"abcdefghabcdefgh\"]]\n"
+    for (limit, entry, stack, fits) in [("-v 6000000", "held", "[18, 32]", none), ("-v 6000000", "held", "[18, 31]", none),
+        ("-v 5200000", "held", "[18, 20]", none), ("-d 5200000", "held", "[18, 31]", none),
+        ("-v 6000000", "held", "[1, 2]", some (two.utf8ByteSize, two)),
+        ("-v 5600000", "held", "[20, 1]", none), ("-v 5800000", "zeros", "[6600000]", none), ("-v 6000000", "nested", "[8000000]", none),
+        ("-v 6000000", "zeros", "[4100000]", some (8200004, "[[0,0,")),
+        ("-v 6000000", "nested", "[2000000]", some (8000004, "[[[0],[0],"))] do
+      let file := if entry == "held" then "copies" else "zeros"
+      let ran ← IO.Process.output
+        { cmd := "/bin/sh"
+          cwd := some root
+          args := #["-c", s!"ulimit {limit}; exec .lake/build/bin/firth run src/agent/cli-fixtures/{file}.firth --entry {entry} --stack '{stack}'"] }
+      expectThat counter s!"an answer of `{entry}` on {stack} with `ulimit {limit}`" (if let some (size, start) := fits then
+          ran.exitCode == 0 && ran.stdout.utf8ByteSize == size && ran.stdout.startsWith start
+        else ran.exitCode == 69 && ran.stdout.isEmpty && (ran.stderr.splitOn "larger than").length == 2)
+        s!"{ran.exitCode} {ran.stdout.take 100} {ran.stderr.take 500}"
+    -- A word on a stack gets the limit too: the VM's own, as the VM finds it.
+    let given := dir / "given"
+    let telling := dir / "telling-vm.sh"
+    IO.FS.writeFile telling s!"#!/bin/sh\nulimit -v >{shq given.toString}\nexec {shq (← findVm none)} \"$@\"\n"
+    IO.setAccessRights telling { user := { read := true, write := true, execution := true } }
+    -- 7/8 and not all of what is free just before or after: 15/16 lies between, and
+    -- other programs may take or give memory meanwhile, so it is tried three times.
+    let mut kept := false
+    let mut seen := ""
+    for _ in [0, 1, 2] do
+      unless kept do
+        let before := (← Pipeline.availableMemory).getD 0
+        let _ ← expectRun counter "a word on a stack whose VM tells its limit" ["run",
+          "src/agent/cli-fixtures/executors.firth", "--entry", "deep", "--stack", "[1]", "--vm", telling.toString] 0
+          (stdout := some "[1]\n")
+        let free := max before ((← Pipeline.availableMemory).getD 0)
+        let limit := (← IO.FS.readFile given).trimAscii.toString
+        kept := (limit.toNat?.map fun limit => limit > 0 && limit * 1024 ≤ free * 15 / 16) == some true
+        seen := s!"{limit} KiB of {free} bytes"
+    expectThat counter "the VM of a word on a stack may take 7/8 of the free memory" kept seen
+  for (free, space, data, bytes, told) in [(some 800, none, none, some 700, "7/8 of the memory that was free"),
+      (some 800, some 701, some 702, some 700, "7/8 of the memory that was free"), (some 800, some 699, none, some 699, "`ulimit -v`"),
+      (some 800, some 699, some 698, some 698, "`ulimit -d`"), (none, some 5, some 6, some 5, "`ulimit -v`"), (none, none, none, none, "")] do
+    let memory := Pipeline.runMemory free space data
+    expectThat counter s!"the memory of a run with {free.getD 0} bytes free and limits of {space.getD 0} and {data.getD 0}"
+      (memory.map (·.1) == bytes && memory.all fun (_, text) => (text.splitOn told).length > 1)
+  expectThat counter "the message of the memory limit gives the limit, unless the user names the VM"
+    (let limit := Pipeline.runMemory (some 1073741824) (some 314572800) none
+     let cause := "a recursion that never ends is a usual cause, or a value that only grows"
+     Pipeline.memoryLimitText false limit == cause ++ "; it may have 300 MiB, the limit that was set with `ulimit -v`; a higher one, or none, gives it more" &&
+     Pipeline.memoryLimitText true limit == cause && Pipeline.memoryLimitText false none == cause)
+  -- The same two trees as in the tests of `src/runtime/vm/src/memory_limit.rs`, which say
+  -- how the numbers come about.
+  for (tree, free) in [("nested", some 161000000), ("container", some 150000000), ("none", none)] do
+    let found ← Pipeline.freeMemory ((← checkoutRoot) / "src/runtime/vm/fixtures/memory" / tree)
+    expectThat counter s!"available memory: the least that the machine and its groups leave, {tree}" (found == free) s!"{found}"
+  let limits := "Limit                     Soft Limit           Hard Limit           Units     \n" ++
+    "Max data size             unlimited            unlimited            bytes     \n" ++
+    "Max address space         1536000000           unlimited            bytes     \n"
+  expectThat counter "the limits of a process are read as the kernel writes them"
+    (Pipeline.ownLimit "Max address space" limits == some 1536000000 && Pipeline.ownLimit "Max data size" limits == none)
+  expectThat counter "what a process has already is read as the kernel writes it"
+    (Pipeline.statusBytes "VmSize" "Name:\tfirth\nVmPeak:\t     900 kB\nVmSize:\t     800 kB\n" == 819200 &&
+     Pipeline.statusBytes "VmData" "Name:\tfirth\n" == 0)
   let ran ← (Pipeline.runVm (← findVm none) request "unit").toBaseIO
   expectThat counter "the VM reads a request of 2.2 MB when it has the memory" (ran matches .ok _)
   expectThat counter "available memory: the line of /proc/meminfo, in KiB"
     (Pipeline.meminfoAvailable "MemTotal:  9 kB\nMemAvailable:    2048 kB\n" == some 2097152 &&
      Pipeline.meminfoAvailable "MemTotal:  9 kB\n" == none)
+  -- The same texts as in the tests of `src/runtime/vm/src/memory_limit.rs`.
+  let first (max used stat : String) := Pipeline.groupAvailable max used stat Pipeline.groupV1.cached
+  let second (max used stat : String) := Pipeline.groupAvailable max used stat Pipeline.groupV2.cached
   expectThat counter "available memory: what a control group has left, its cached files counted as free"
-    (Pipeline.groupAvailable "1000\n" "900\n" "active_file 50\ninactive_file 300\n" == some 400 &&
-     Pipeline.groupAvailable "max\n" "900\n" "" == none && Pipeline.groupAvailable "1000\n" "1200\n" "" == some 0)
+    (second "1000\n" "700\n" "anon 600\nfile 160\nshmem 30\ninactive_file 100\nactive_file 50\nslab_reclaimable 7\nslab 9\n" == some 457 &&
+     second "2147483648" "2126512128" "active_file 1610612736\ninactive_file 0\n" == some 1631584256 &&
+     first "1000\n" "700\n" "inactive_file 1\nactive_file 2\ntotal_inactive_file 100\ntotal_active_file 200\ntotal_shmem 30\n" == some 600 &&
+     second "max\n" "900\n" "" == none && second "1000\n" "1200\n" "" == some 0)
+  expectThat counter "available memory: the control groups of a process, in both versions"
+    (Pipeline.groupPaths "0::/user.slice/a:b\n" == ("", "/user.slice/a:b") &&
+     Pipeline.groupPaths "5:cpu,cpuacct:/x\n4:memory:/box/run\n1:name=systemd:/y\n0::/\n" == ("/box/run", "/") &&
+     Pipeline.groupPaths "3:hugetlb,memory:/z\n" == ("/z", ""))
 
 def main (args : List String) : IO UInt32 := do
   if let ["reference-run", kind] := args then return ← referenceRun (kind == "quotation")

@@ -169,7 +169,7 @@ firth run examples/mvp/choose-increment.firth --entry main --stack '[41, false]'
 
 These runs print `[42]` and `[41]`. JSON stack values are written
 bottom to top. Booleans must be JSON `true` and `false`, not strings: a JSON
-string is a `Text`. `run` checks the supplied values against the selected word's declared input
+string is a `Text`. `null` is `unit`, the one value of `Unit`. `run` checks the supplied values against the selected word's declared input
 types before executing.
 
 A word can take a quotation. Its stack effect says what the quotation takes
@@ -301,8 +301,12 @@ count) and at 1,000,000 steps. A case that they stopped at such a limit is
 decided by the first two; its `ok` line ends with `(reference and production
 executor agree; conformance executor and target semantics stopped at their
 limit of 256 frames)`, and the summary counts such cases. `--trace` also
-compares the stack and the charge at each step, except on the production
-executor; a case that passed a limit then fails. `firth test` prints one line
+compares the charge and the stack at each step, between the reference
+interpreter and the conformance executor only: the production executor and the
+target semantics keep no trace. If any of those stacks holds a quotation, only
+the charges are compared, and the case's line says
+`unsupported-quotation-values`. A case that passed a limit fails with
+`--trace`. `firth test` prints one line
 per case and a summary, and reports three kinds of failure apart:
 
 - `FAIL`: the executors agree, but not with the case (a wrong stack, fault or
@@ -463,9 +467,9 @@ as success.
 | 65 | the checker or the compiler refused the program |
 | 66 | `test`: a case failed, including an invalid case (an unknown entry or a stack of the wrong type for it) and fuel that ran out |
 | 67 | `test`: the executors disagreed on a case |
-| 69 | tool failure: a file or case file could not be read, a program imports from a standard library that is not there, the VM is missing or failed (its message is shown after `firth-vm:`), did not answer `run` within 60 seconds or gave it an answer or error output over 64 MiB, the memory of the machine did not suffice for the VM or for a case, no temporary directory could be made, an executor's answer was malformed, a run the comparison cannot judge, or an internal error |
-| 70 | `run`: the program trapped, reached a limit (the `--fuel` step limit, or the VM's frame or stack budget) or returned a status outside 0 to 63 |
-| 74 | `run`: a host error: standard input, output or error, or memory, failed under a program |
+| 69 | tool failure: a file or case file could not be read, a program imports from a standard library that is not there, the VM is missing or failed (its message is shown after `firth-vm:`), the memory of the machine did not suffice for the VM, its answer or a case, no temporary directory could be made, an executor's answer was malformed, a run the comparison cannot judge, or an internal error |
+| 70 | `run`: the program trapped, reached a limit (the memory it may take, the `--fuel` step limit, or, on macOS, the VM's frame or stack budget) or returned a status outside 0 to 63 |
+| 74 | `run`: a host error: standard input, output or error failed under a program |
 | 141 | a write to standard output failed because it was closed, for example when the output is piped into `head`; a command that writes nothing there, such as a `run` that traps, keeps its own status |
 
 For `test`, when several apply, the highest of 69, 67 and 66 is returned. A
@@ -492,8 +496,8 @@ errors to files in a fresh directory under `$TMPDIR` (else `$TMP`, `$TEMP`
 or `/tmp`), so a process it leaves behind cannot hold up `firth` by keeping
 a pipe open. So `run` and `test` need `/bin/sh`, `mktemp` and a writable
 temporary directory. That group, with every process the VM started that stays in
-it, is killed when the VM exits, under `run` 60 seconds after it started, or once its
-answer or error output passes a limit, and `firth` goes on once the group is
+it, is killed when the VM exits, or once its
+answer or error output is larger than the memory of the machine allows, and `firth` goes on once the group is
 killed and its leader reaped. If `firth` itself is interrupted while the VM
 runs, the group is killed and the directory removed (interrupted just
 before or after, the directory may be left behind). An output file that is
@@ -505,15 +509,38 @@ swaps in after that check is beyond what `firth` guards against.
 does not grow with the number of steps; it still holds the final stack,
 which can be large (summing a 2,000-element sequence, 34,013 steps, gives an
 answer of 552 bytes). `--fuel` is its step limit: an integer (digits only)
-from 0 to 1,000,000, default 100,000, so a run on a stack is bounded in steps. A program has no
-step limit unless `--fuel` gives one ("Programs with input and output"). The
-production executor also stops a run at 2^20 frames or 2^22 stack values.
-A run that reaches any of these limits exits 70, naming the limit and
-showing the stack before the step that would have passed it. A run on a stack may
-use the memory that is free when it starts, where the system says how much (on
-Linux: what `/proc/meminfo` and the control groups of version 2 leave); one that
-needs more is a tool failure (69), as is an answer over 64 MiB. A program has
-neither limit. `test` uses it too, with the three other executors ("Saved
+from 0 to 2^53. Without it `run` has no step limit, and it has no time limit, for
+a program and for a word on a stack alike. An endless loop that needs no more and
+more memory runs until you interrupt it: Ctrl-C ends `firth` and its VM. What the
+program wrote and the VM had not yet handed over, up to 64 KiB, is then lost. A run
+that `--fuel` stops writes it out, so give `--fuel` to a run that nobody watches.
+
+The other limit of a run is memory: 7/8 of what is free when it starts (on
+Linux: what `/proc/meminfo` and the control groups leave, with the files that the
+kernel caches counted as free), or what `ulimit -v` or `ulimit -d` allows if that is
+less. So an endless recursion ends with status 70 and a message about its memory
+limit, before the machine runs out, and not at a fixed number of calls. This holds
+for one run at a time: several at once can together need more than there is, so give
+each `--fuel` or a limit of its own.
+At the memory limit what a program wrote before stays written, and a file that it
+wrote is whole.
+`(ulimit -v 6000000; firth run ...)` gives a run six million KiB. The limit is on
+address space. A run can end at it with only about half of that in use, since a stack
+or a sequence that grows is copied to a larger place first. `firth` itself, though
+not the VM, takes about 4.5 GiB of address space that it does not use, and `ulimit -d`
+counts it too, so for less than that limit the memory of the process with a control group
+(`systemd-run --scope -p MemoryMax=1G firth run ...`), or give `--vm` a script that
+sets `ulimit -v` and starts the VM (the message for a word on a stack then does not
+say how much the run could have). Where the system does
+not say how much memory is free (macOS), a run stops at 2^20 frames or 2^22 stack
+values instead, and the memory is not limited.
+
+A run that reaches a limit exits 70 and names it. On a stack, `firth` shows the
+stack before the step that would have passed the limit, unless the limit was
+memory; an answer larger than 1/320 of the memory that `firth` itself can still take
+(what is free, or what is left of its own `ulimit` if that is less; 64 MiB where the
+system does not say) is a tool failure (69), and so is a final stack that needs more
+memory to print than the run had. `test` uses it too, with the three other executors ("Saved
 regression tests"). Each case's `fuel` (0 to 1,000,000,000, default 100,000) is
 its step budget; the conformance executor and the target semantics get at most
 1,000,000 of it. `test` sets no limit of frames or stack values on the production
@@ -522,8 +549,8 @@ of 64 MiB and 12 bytes for each byte of the files the case names, which holds ev
 world that such a case can expect, or more where much memory is free. A fault is
 compared with the stack it left, so a program that holds many copies of a large text
 when it faults can pass that limit, which is a tool failure. Memory is what
-`/proc/meminfo` gives as available, without swap, and what control groups of version 2
-leave; other limits, and macOS, are not seen, and there the system may kill `firth`.
+`/proc/meminfo` gives as available, without swap, and what control groups, `ulimit -v`
+and `ulimit -d` leave; macOS is not seen, and there the system may kill `firth`.
 The reference interpreter runs in
 `firth` itself and holds about 24 bytes for each byte of a text, so a program that
 builds texts larger than its input can still use up the memory during its run,
@@ -535,7 +562,7 @@ steps times the size of the stack: for the same 2,000-element sum it is
 failure (69). In both, the VM refuses a body over
 4096 instructions and more than 4096 words, and a starting stack holds at
 most 4096 values: `firth` refuses a longer `--stack` (64), and a case file
-with a longer case `stack` is malformed (64). In `test --trace`, each host records
+with a longer case `stack` is malformed (64). In `test --trace`, each of the two executors that keep a trace records
 only the first 4096 trace events; later steps still run and are charged, the
 final stack and kernel cost are compared in full, and the trace comparison is
 then reported as `agreed-prefix` rather than `agreed`. Recursive
@@ -544,8 +571,7 @@ and is never accepted as a successful run. A call in last position (a word
 call, `call` or `if` as the final instruction of a word or quotation body) is a
 tail call: it reuses the current frame, so loops written as tail recursion run
 until fuel rather than hitting a depth limit. Other recursion, one frame per
-level, runs up to 2^20 frames deep under `run` and as deep as the fuel and the
-memory allow under `test`: `tri` in
+level, runs as deep as the memory allows, and under `test` the fuel: `tri` in
 `src/agent/cli-fixtures/limits.firth` gives `[45150]` on `[300]`. Quotations that own linear
 captures keep their own frame. See `examples/programs/` for loops, factorial,
 Fibonacci and an allocator that run on both hosts. The VM and
@@ -588,6 +614,7 @@ execution-trace equivalence.
 | Records and variants | `record R { f:T }`, `variant V { c:T d }`, with type parameters (`Option T`) and recursion; `R.pack`, `R.unpack`, `R.f`, `R.set-f`, `R.update-f` (with a quotation from the old value to the new), `V.c`, `V.is-c`, and `V match { c { x } [ ... ] d [ ... ] }` with an arm for every case. Exported with `export R;`. `firth run` and `firth test` read and print a value by field and case name (`{"f": 1}`, `{"c": {"value": 1}}`); `tools/loop/firth_run.py` refuses one. A field holds data, not a quotation or the `World` | `results.firth`, `orders.firth`, `sheet.firth`, `expression.firth`, `trees.firth` and `data-quotations.firth` cases, and those of `data.cases.json` by `firth test`, with `updates.firth` for `R.update-f`; `refused/update-type.firth`, `refused/update-clash.firth`, `refused/match-missing-case.firth`, `refused/unknown-field.firth`; `FirthDataTest.lean` |
 | Words over any type | Type variables in the `forall`, `(forall ρ T U; ...)`, chosen at each call from the values given; one compiled word for each choice a program uses. A type variable stands for a type of data or for `World` | `generic.firth` cases, whose `map`, `fold` and `filter` come from `generic-seqs.firth`; the ten `refused/generic-*.firth`; `FirthGenericTest.lean` |
 | Quotations as external inputs/results | Explicitly rejected; returned bodies and captures do not yet have a shared comparison format | `test_portable_observations.py` (`test_quotation_results_are_explicitly_unsupported`); a quotation-shaped input in `test_firth_run.py` |
+| Unit | `Unit` has one value, written `unit`: `Result Unit Text` for a success with nothing to return, `Map Text Unit` for a set. `null` in JSON. No word, local, stack item, vocabulary, field or case of a variant may be called `unit` | `unit.firth` cases, and those of `data.cases.json` by `firth test`; `refused/unit-as-name.firth`, `refused/unit-match.firth` and `refused/unit-plus.firth` |
 | Text and characters | `Text`, a sequence of bytes, written `"héllo"` (its UTF-8 bytes, six here; escapes `\\ \" \n \r \t`). `prim text.at` reads a byte, 0 to 255; `text.at` out of range, `text.slice` unless `0 <= start <= end <= length`, and `text.from-bytes` on an element outside 0 to 255 trap with `primitive-fault` on both hosts. `'a'` is the `Int` of its code point (97); only an ASCII character is one byte. Each text primitive costs one step, whatever the length | `text.firth` cases (each primitive, each fault, `count-spaces`, `reverse`), `text-literal.firth`, `char-literal.firth`, `refused/text-plus.firth`; `tests_text.rs`; the text section of `FirthLogicTest.lean` and the text examples in `TargetSemanticsExamples.lean` |
 | Input and output | Standard input, output and error, arguments and whole files, through the linear `World` and the `prim io.*` primitives (see "Programs with input and output"). No network, directories, clock or appending to a file | `examples/io/*.cases.json`; `refused/drop-world.firth`, `refused/dup-world.firth`; `firthCliTest`; `FirthWorldTest.lean`; `tests_host_real.rs` and `tests/exec.rs` for real files and streams |
 | Source refinement annotations `{...}` | Rejected with `firth.refinement.unsupported-source` until source predicates and bodies are translated and checked, even when the annotation happens to be true | `check_trust_boundaries.py` (`firth.refinement.unsupported-source`); `FirthPipelineTest.lean` (code, span and word of the refusal) |
@@ -624,8 +651,9 @@ Nothing in the toolchain checks a refinement today. See the
 `firth run` checks the source, compiles the checked representation and runs
 it on the VM. `firth test` also runs every case on the Lean target semantics
 and the Lean reference interpreter, and compares terminal status, final stack
-and kernel-comparable cost. `firth test --trace` compares the two
-traces event by event too, up to 4096 events, after projecting both onto kernel-charged steps: the
+and kernel-comparable cost. `firth test --trace` compares the
+traces of the VM's conformance executor and the reference interpreter event by
+event too, up to 4096 events, after projecting both onto kernel-charged steps: the
 projected lengths and per-step charges must match, and when no intermediate
 stack holds a quotation every stack must be equal (`trace_comparison:
 agreed`). A program whose intermediate stacks hold quotations is labelled

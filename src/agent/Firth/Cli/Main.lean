@@ -137,20 +137,27 @@ run     Checks and compiles the program and runs <word> on the Rust VM. What
         the Lean executors; use `firth test` to compare them. The stack is
         printed on stdout; a refusal, a trap and every error go to stderr.
         A malformed answer from the VM is a tool failure.
-        The VM, with every process it started that stays in its process
-        group, is killed after 60 seconds, or once its answer or error output
-        passes 64 MiB; firth goes on once the group is killed and reaped. It
+        The run has no time limit, and no step limit unless --fuel gives one,
+        so interrupt a word that never ends. The VM, with every process it
+        started that stays in its process group, is killed when it is done, when
+        firth is interrupted, or once its answer or error output is larger than
+        1/320 of the memory that firth itself can still take, or 64 MiB where the
+        system does not say. It
         makes a temporary directory under $TMPDIR (else $TMP, $TEMP, /tmp)
         per run. run uses the VM's production executor, which keeps no trace,
-        so its answer does not grow with the number of steps. Its limits: --fuel is a step
-        limit from 0 to 1000000 (default 100000), so a run is bounded in steps;
-        the VM stops a run at 2^20 frames or 2^22 stack values; a run that
-        reaches a limit exits 70 with the stack before the step that would
-        pass it. The VM refuses a body over 4096
+        so its answer does not grow with the number of steps. Its limits:
+        --fuel, and memory. A run may take 7/8 of the memory that is free when
+        it starts, or what `ulimit -v` or `ulimit -d` allows if that is less
+        (`firth` itself needs 4.5 GiB of either). One that needs more, such as
+        an endless recursion, exits 70 and says so. This is so for one run at a time: several at once
+        can use up the machine. So where nobody watches, give --fuel: a run that
+        it stops writes out what the program wrote, and an interrupt loses up to
+        64 KiB of it. Where the
+        system does not say how much is free (macOS), a run stops at 2^20
+        frames or 2^22 stack values instead. At --fuel and at those two the
+        stack before the step that would pass the limit is shown. The VM refuses a body over 4096
         instructions and more than 4096 words; --stack holds at most 4096
-        values (more is refused with 64). For such a word the VM may have
-        the memory that is free when it starts, where the system says how
-        much (Linux), and a run that needs more is a tool failure.
+        values (more is refused with 64).
 
 test    Runs every case in a case file (format firth.cases.v1; see
         docs/getting-started.md). The case file names its source files. Each
@@ -175,8 +182,10 @@ test    Runs every case in a case file (format firth.cases.v1; see
         a case ends by its `fuel` or when the memory of the machine is used
         up. A case whose files need more memory than is free is a tool failure
         (69) and does not run.
-        --trace also compares the stacks and charges at each of the first
-        4096 steps, on all but the production executor. A case that passed a
+        --trace also compares the charge and the stack at each of the first
+        4096 steps, between the reference interpreter and the conformance
+        executor only; the stacks not where one of them holds a quotation
+        (`unsupported-quotation-values`). A case that passed a
         limit above then fails (66), and one whose answer, with the stack and
         frames at each step, is larger than 64 MiB is a tool failure (69).
 
@@ -204,15 +213,16 @@ Exit status:
   69  tool failure: a file or case file could not be read, or a built
       program written, there is no
       standard library for a program that imports from it, the VM is missing,
-      cannot run programs (an older build), failed, ran past 60 seconds under run, gave an answer or error output
+      cannot run programs (an older build), failed, gave an answer or error output
       over its limit, the memory did not suffice for the VM, its answer or
       a case, no temporary directory could be made, an executor's answer was
       malformed, a run the comparison cannot judge, or an internal
       error
-  70  run: the program trapped, reached a limit (the --fuel step limit,
-      or the VM's frame or stack budget) or returned a status outside 0 to 63
-  74  run: a host error: standard input, output or error, or memory, failed
-      under a program
+  70  run: the program trapped, reached a limit (the --fuel step limit, its
+      memory, or, on macOS, the VM's frames or stack values) or returned a
+      status outside 0 to 63
+  74  run: a host error: standard input, output or error failed under a
+      program
   141 a write to standard output failed because it was closed (for example,
       piped into `head`). A command that writes nothing there, such as a run
       that traps, keeps its own status. Writing to a closed standard error is
@@ -304,13 +314,14 @@ def tool (action : IO α) : CliM α := do
   | .ok value => pure value
   | .error error => stop exitToolFailure (toString error)
 
+/-- The step limit `--fuel` gives, or `unlimited`. -/
 def parseFuel (text : Option String) : CliM Nat :=
   match text with
-  | none => pure defaultFuel
+  | none => pure unlimited
   | some text => match (if !text.isEmpty && text.toList.all Char.isDigit then text.toNat? else none) with
-    | some n => if n ≤ maxFuel then pure n else
-        stop exitUsage s!"--fuel: expected an integer from 0 to {maxFuel}"
-    | none => stop exitUsage s!"--fuel: expected an integer from 0 to {maxFuel}"
+    | some n => if n ≤ unlimited then pure n else
+        stop exitUsage s!"--fuel: expected an integer from 0 to {unlimited}"
+    | none => stop exitUsage s!"--fuel: expected an integer from 0 to {unlimited}"
 
 /-! ## Finding the VM -/
 
@@ -587,6 +598,28 @@ private def runImage (options : Options) (file : String) : CliM UInt32 := do
   | some status => return status
   | none => stop exitRefused s!"{file} was not run: firth-vm ({vm}) refused it"
 
+/-- What `firth test` allows of memory for each byte of an answer. Reading one long text
+was measured to take up to 59. An answer of many small values can take more, and so can a
+long text under a `ulimit` (`memoryPerRunAnswerByte`, `todo.firth-command`). -/
+def memoryPerAnswerByte : Nat := 60
+
+/-- The same for `firth run`. Reading an answer was measured to take up to 103 bytes
+for each byte of it (a `Seq (Seq Int)` of `[0]`). Under `ulimit -v` or `-d` the allocator
+also reserves space that it does not use: one long text still ended `firth` at 1/290 of
+what was left, and no answer tried did at 1/320. -/
+def memoryPerRunAnswerByte : Nat := 320
+
+/-- The most bytes an executor may answer with under `firth test`. `named` is the size of
+the files that the case names, once for each time it names them. A run that leaves the world the
+case expects leaves no more than `named` in it, beside what the case file holds itself.
+JSON takes at most 6 bytes for each, and the reference shows the world twice. So no
+such run is stopped here once `loadFiles` has let its case through. Where a budget
+ends a run of the two limited executors, they show no stack. The stack at a fault
+is compared, so it does count, and can be larger: it, and what else a run leaves,
+may take what `memory` can hold. -/
+def largestAnswer (named : Nat) (memory : Option Nat) : Nat :=
+  max (vmOutputLimit + 12 * named) ((memory.map (· / memoryPerAnswerByte)).getD 0)
+
 /-- `firth run`. -/
 def run (options : Options) : CliM UInt32 := do
   let file ← match options.positional with
@@ -634,7 +667,15 @@ def run (options : Options) : CliM UInt32 := do
   let vm ← tool (findVm options.vm)
   -- The production executor: no trace, so the answer's size does not grow with
   -- the number of steps. `--fuel` is its step limit.
-  let observation ← tool (runVm vm (vmProductionRequest compiled stack fuel "run") "run")
+  -- Its memory is its other limit. Only where the system does not say how much there
+  -- is do the VM's own limits of frames and stack values stay.
+  let limit ← tool availableRunMemory
+  let memory := limit.map (·.1)
+  let request := vmProductionRequest compiled stack fuel "run" (depth := memory.map fun _ => unlimited)
+  -- `firth` reads the answer, so what it has left itself bounds that.
+  let left ← tool remainingMemory
+  let observation ← tool (runVm vm request "run"
+    (outputLimit := (left.map (· / memoryPerRunAnswerByte)).getD vmOutputLimit) (memory := memory) (memoryEnds := true))
   tool (expectProduction observation)
   let decls ← tool (IO.ofExcept (declaredTypes elaboration))
   let finalStack := (member observation "stack").getD (.arr #[])
@@ -650,6 +691,14 @@ def run (options : Options) : CliM UInt32 := do
       say (plainStack finalStack)
       return exitOk
   | status =>
+      if member observation "trap_subcode" == some (.str "allocation-failure") then
+        let place := match (member observation "location").bind (fun at' => do
+            pure (← (← member at' "word") |> asStr?, ← (← member at' "pc") |> asInt?)) with
+          | some (word, pc) => s!" at {shownWord elaboration word}@{pc}"
+          | none => ""
+        let named := options.vm.isSome || (← IO.getEnv "FIRTH_VM").isSome
+        warn s!"{loaded.display loaded.main.path}: `{entry}` reached its memory limit{place}: {memoryLimitText named limit}"
+        return exitTrapped
       -- `expectProduction` has checked the fault name or the limit; each
       -- value is checked as a portable value, a quotation apart, which is
       -- shown as a marker.
@@ -665,7 +714,7 @@ def run (options : Options) : CliM UInt32 := do
       if status == some (.str "limit") then
         let limit := ((member observation "limit").bind asStr?).getD "?"
         let what := match limit with
-          | "step-limit" => s!"reached the step limit of {fuel} steps; --fuel raises it, up to {maxFuel}"
+          | "step-limit" => s!"reached the limit of {fuel} steps that --fuel gave"
           | "frame-limit" => "reached the VM's frame budget (frame-limit)"
           | _ => "reached the VM's value-stack budget (stack-limit)"
         warn s!"{loaded.display loaded.main.path}: `{entry}` {what}\n  stack before the step that would pass it, bottom to top: {plainStack finalStack}"
@@ -799,20 +848,6 @@ in a file that is UTF-8, and in another, whose bytes the executors exchange as
 numbers. -/
 def memoryPerByte (utf8 : Bool) : Nat := if utf8 then 130 else 200
 
-/-- The same for each byte of an answer. -/
-def memoryPerAnswerByte : Nat := 60
-
-/-- The most bytes an executor may answer with. `named` is the size of the files that
-the case names, once for each time it names them. A run that leaves the world the
-case expects leaves no more than `named` in it, beside what the case file holds itself.
-JSON takes at most 6 bytes for each, and the reference shows the world twice. So no
-such run is stopped here once `loadFiles` has let its case through. Where a budget
-ends a run of the two limited executors, they show no stack. The stack at a fault
-is compared, so it does count, and can be larger: it, and what else a run leaves,
-may take what `memory` can hold. -/
-def largestAnswer (named : Nat) (memory : Option Nat) : Nat :=
-  max (vmOutputLimit + 12 * named) ((memory.map (· / memoryPerAnswerByte)).getD 0)
-
 /-- Reads the files a case names, unless `memory` may not suffice to judge a case
 with files of that size: the need is an estimate from the costliest contents
 measured. A file too large for that is not read. Gives the size of the files too,
@@ -842,12 +877,13 @@ def loadFiles (case : Cases.Case) (memory : Option Nat) : IO (Except String (Cas
       need := need + bytes.size * memoryPerByte (bytes.validateUTF8)
     if let some memory := memory then
       if memory < need then
-        return .error s!"the case names files of {size} bytes or more, and judging it may take up to {mebibytes need} of memory, where this machine has {mebibytes memory} free; nothing was run"
+        return .error s!"the case names files of {size} bytes or more, and judging it may take up to {mebibytes need} of memory, where {mebibytes memory} is free or allowed; nothing was run"
   let case ← case.withFiles fun path => pure ((read.lookup path).getD .empty)
   pure (.ok (case, size))
 
 /-- Runs the four executors on one case that compiled, and judges it. With
-`trace`, three of them are compared step by step too. `word` is the
+`trace`, the reference interpreter and the conformance executor are compared
+step by step too. `word` is the
 dictionary's name for the case's entry. -/
 def runExecutors (vm : String) (trace : Bool) (compiled elaboration : Json) (word : String) (case : Cases.Case) : IO Outcome := do
   let invalid : Option String := match case.world, takesWorld elaboration word with
@@ -862,7 +898,7 @@ def runExecutors (vm : String) (trace : Bool) (compiled elaboration : Json) (wor
     match startingValues elaboration word case.stack with
     | .ok stack => pure stack
     | .error error => return .failed s!"invalid case: {shown elaboration error}"
-  let memory ← availableMemory
+  let memory ← remainingMemory
   let (case, named) ← match ← loadFiles case memory with
     | .ok loaded => pure loaded
     | .error error => return .toolFailure error

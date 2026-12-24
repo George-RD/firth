@@ -44,7 +44,7 @@ import harness as h  # noqa: E402
 gate = h.gate
 import check_vm_executor_agreement as executors  # noqa: E402  (tools/loop, on the gate's path)
 
-VERSION = "firth-world-diff-v1"
+VERSION = "firth-world-diff-v2"
 FUEL = 100_000
 MAX_STEPS = 40
 MAX_DEPTH = 3
@@ -170,7 +170,7 @@ class World:
 
 # Steps with nothing inside. `a` and `b` are integers and `s` a text.
 DATA = ("add", "sub", "mul", "div", "mod", "len", "at", "slice", "prefix", "suffix",
-        "eq", "lt", "digit", "byte", "bytes")
+        "eq", "lt", "digit", "byte", "bytes", "unit")
 IO = ("read-line", "read-all", "out", "err", "out-text", "arg-count", "arg", "arg-n",
       "read-file", "read-named", "write-file", "write-named")
 # Forms with steps inside: `body`, and `other` for a second quotation.
@@ -280,6 +280,7 @@ class Source:
             "lt": f"t {s} prim text.lt [ n 1 prim + ] [ n ] if t",
             "digit": 'n t "0123456789" n 10 prim mod dup 1 prim + prim text.slice prim text.concat',
             "byte": "n t prim seq-int.empty n prim seq-int.push prim text.from-bytes prim text.concat",
+            "unit": "unit { unit } 0 prim seq.at prim = [ n 1 prim + ] [ n ] if t",
             "bytes": "n t prim text.to-bytes prim text.from-bytes",
             "read-line": "prim io.read-line locals { line ok } { ok [ n 1 prim + ] [ n ] if line }",
             "read-all": "prim io.read-all locals { rest } { n t rest prim text.concat }",
@@ -386,6 +387,8 @@ class Meaning:
         elif op in ("eq", "lt"):
             # Python compares bytes as 0 to 255, a proper prefix first.
             self.count(self.t == s if op == "eq" else self.t < s)
+        elif op == "unit":
+            self.count(True)  # `Unit` has one value
         elif op == "digit":
             self.t += b"%d" % (self.n % 10)
         elif op == "byte":

@@ -1,0 +1,4 @@
+\ `unit` is the value of `Unit`, so it names nothing else: call it `price`.
+: price-of
+  (forall ρ; ρ unit:Int count:Int -- ρ total:Int)
+  locals { unit count } { unit count prim * };

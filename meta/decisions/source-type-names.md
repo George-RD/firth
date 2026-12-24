@@ -162,3 +162,8 @@ planted short list of `runSourceTypeTests` now leaves out `World`. The text
 above describes the language as it was on 11 October 2026. Quotation types,
 which `dec.quotation-parameter-rows` added, are built from the types on the
 list.
+
+Amended on 24 December 2026 by `dec.unit-in-source`: source now writes the
+value of `Unit`, `unit`, so the reason above for leaving the type out no longer
+holds and `Unit` is on the list. The planted list with `Unit` became one
+without it.

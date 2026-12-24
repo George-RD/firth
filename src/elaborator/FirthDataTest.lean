@@ -145,7 +145,9 @@ private def refusals : List Refusal :=
     ⟨"variant Vt { a b\nuse g as h;" ++ f, "firth.syntax.type-not-closed", "Vt {", ["`}`"]⟩,
     ⟨"variant Vt { a b\nimport \"x.firth\";" ++ f, "firth.syntax.type-not-closed", "Vt {", ["`}`"]⟩,
     ⟨"variant Tok { import token }" ++ f, "firth.type.reserved-field-name", "import", ["`import`"]⟩,
-    ⟨"variant Res T E { ok:T bad:E } record Pt { r:Res Unit Text }" ++ f, "firth.type.unknown-type", "Unit", ["without a payload", "`Unit`"]⟩,
+    ⟨"variant Res T E { ok:T bad:E } record Pt { r:Res Void Text }" ++ f, "firth.type.unknown-type", "Void", ["Its name here is `Unit`"]⟩,
+    ⟨"record Pt { u:Unit Int }" ++ f, "firth.syntax.type-without-field", "Int", ["a field starts with its name"]⟩,
+    ⟨"variant Vt { unit none }" ++ f, "firth.type.reserved-field-name", "unit", ["it is a word of the language", "`unit-case`"]⟩,
     ⟨"record Pt { b:Int^many }" ++ f, "firth.type.composite-usage", "^many", ["`b`", "Leave it out"]⟩,
     ⟨"record Pt { b:Seq Int^many }" ++ f, "firth.type.composite-usage", "^many", ["`b`", "Leave it out"]⟩,
     -- An operation without its type.
@@ -359,6 +361,7 @@ private def refusals : List Refusal :=
     ⟨option ++ ": mapo (forall ρ T U; ρ o:Option T f:[ x:T -- y:U ]^linear -- ρ r:Option U) swap Option match { some [ swap call Option.some ] none [ swap Option.some ] } ;",
       "firth.type.stack-underflow", "swap", ["needs 2 values", "`f` is a `^linear`"]⟩,
     -- A match on something else than a variant, or without braces.
+    ⟨": g (forall ρ; ρ u:Unit -- ρ n:Int) Unit match { unit [ 1 ] } ;", "firth.syntax.literal-arm", "unit", ["`unit` is a literal", "nothing to choose between: `drop` it"]⟩,
     ⟨": g (forall ρ; ρ o:Bool -- ρ n:Int) Bool match { true [ 1 ] false [ 2 ] } ;", "firth.syntax.literal-arm", "true", ["`true` is a literal", "`condition [ when-true ] [ when-false ] if`"]⟩,
     ⟨g "Option match { 0 [ 1 ] none [ 2 ] }", "firth.syntax.literal-arm", "0", ["`prim =`"]⟩,
     ⟨g "Option match { \"some\" [ ] none [ 0 ] }", "firth.syntax.literal-arm", "\"some\"", ["the name of a case"]⟩,

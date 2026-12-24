@@ -114,8 +114,7 @@ which is about 0.5 s of it. Measured on 23 December 2026 with `firth` and
 4 cores of a 2.3 GHz Xeon that other work kept at a load of 8 to 10. The time on
 the clock was up to 1.6 times the CPU time.
 
-`firth run` does not report steps, and its step limit is too low to find them
-for these inputs. `firth test` gives the kernel cost of smaller runs of the same
+`firth run` does not report steps. `firth test` gives the kernel cost of smaller runs of the same
 pattern: 1,284,910 for 300 orders, 2,588,311 for 600 and 5,219,229 for 1,200.
 The run of 6,000 orders under `partial` costs 26,646,541, about 4,440 an order or
 230 a byte; `firth test` took six minutes for it.
