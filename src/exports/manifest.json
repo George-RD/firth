@@ -6,11 +6,15 @@
   {"source": "examples/programs/fib.firth", "module": "Programs.Fib"},
   {"source": "examples/programs/generic-seqs.firth", "module": "Programs.GenericSeqs", "instances": ["map[Int,Bool]", "filter[Int]", "apply[Int,Int,^many]", "apply[World,World,^linear]"]},
   {"source": "examples/programs/locals.firth", "module": "Programs.Locals"},
+  {"source": "examples/programs/orders.firth", "module": "Programs.Orders"},
   {"source": "examples/programs/quotations.firth", "module": "Programs.Quotations"},
   {"source": "examples/programs/sequences.firth", "module": "Programs.Sequences"},
   {"source": "examples/programs/signed.firth", "module": "Programs.Signed"},
   {"source": "examples/programs/sum-to.firth", "module": "Programs.SumTo"},
   {"source": "examples/inventory/allocator.firth", "module": "Inventory.Allocator"},
   {"source": "examples/inventory/policy-change/all-or-nothing.firth", "module": "Inventory.AllOrNothing"},
-  {"source": "stdlib/core.firth", "module": "Stdlib.Core"}
+  {"source": "examples/tools/inventory/batch.firth", "module": "Tools.InventoryBatch"},
+  {"source": "stdlib/core.firth", "module": "Stdlib.Core"},
+  {"source": "src/prooftests/pairs.firth", "module": "Fixtures.Pairs", "instances": ["first[Int]", "first[Text]"]},
+  {"source": "src/prooftests/pairs-client.firth", "module": "Fixtures.PairsClient"}
 ]

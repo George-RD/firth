@@ -197,10 +197,13 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   reports a disagreement; `firth run` refuses it (69). The Python MVP gate
   still judges a truncated trace by 4096 events alone, so it labels a run of
   exactly 4096 steps as a prefix where `firth test` compares it in full.
-- Open: the VM has no memory limit (`target-spec.md`), so a run that builds
-  ever larger values ends with the system's out-of-memory kill rather than a
-  status. `firth` could cap the VM's address space in `vmScript` (`ulimit
-  -v`) so that such a run ends with 69; not done yet.
+- Met on Linux: a run that builds ever larger values ends at its memory limit with 70,
+  or with 69 under `firth test` (`dec.run-memory-limit`). Open elsewhere
+  (`todo.run-memory-limit-elsewhere`).
+- Open: a program that `--fuel` stops says only `firth: step-limit`, without the
+  number, the option or the place, where a word on a stack says the first two.
+- Open: an interrupted run loses the output that the VM still holds, up to 64 KiB.
+  `firth-vm exec` could hand it over on SIGINT and SIGTERM.
 - Open: `firth test --trace` needs memory that grows with trace events times
   (residual program plus stack size), quadratic in a body's length up to the
   4096-event cap, because each reference trace event carries the residual

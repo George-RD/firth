@@ -1,0 +1,10 @@
+\ `n` copies of one text of 8 * 2^k bytes: a small stack for the VM, and an
+\ answer of n * 8 * 2^k bytes.
+: grow (forall ρ; ρ t:Text n:Int^many -- ρ r:Text)
+  dup 0 prim = [ drop ] [ 1 prim - swap dup prim text.concat swap grow ] if ;
+
+: copies (forall ρ; ρ s:Seq Text t:Text n:Int^many -- ρ r:Seq Text)
+  dup 0 prim = [ drop drop ] [ 1 prim - [ dup [ prim seq.push ] dip ] dip copies ] if ;
+
+: held (forall ρ; ρ k:Int^many n:Int^many -- ρ r:Seq Text)
+  [ "abcdefgh" swap grow prim seq.empty swap ] dip copies ;

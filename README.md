@@ -1,247 +1,167 @@
 # Firth
 
-Firth is an experimental concatenative language in the Forth tradition.
-Programs are sequences of small words with declared stack effects. Lean checks
-source types and ownership; a compiler lowers checked programs to a small Rust
-VM. The reference interpreter defines the expected behaviour.
+Firth is a small, experimental programming language in the Forth tradition: a program is
+a list of short words, each of which takes values from a stack and leaves values on it.
+It is made for code that AI models write. Such code should be checked by a machine, not
+only read by a person. So every word says what it takes and leaves, the checker holds it
+to that, and a word can also carry a machine-checked proof of what it does and what it
+costs. Models do not yet write Firth as well as they write Python
+([State of it](#state-of-it)).
 
-## Write and run a program
+## A first program
 
-Start with [Getting started](docs/getting-started.md) for installation,
-syntax, input values, errors and the current execution limits. From the
-repository root, with the pinned Lean and Rust toolchains installed:
-
-```sh
-python3 tools/loop/firth_run.py check examples/mvp/choose-increment.firth
-python3 tools/loop/firth_run.py run examples/mvp/choose-increment.firth \
-  --entry main --stack '[41, true]'
-```
-
-The result has `"status": "success"` and `"stack": [42]`. The runner builds the
-adapters, checks the source, compiles it, and requires matching VM and reference
-results. Select the entry by its source name; its position in the file does not
-choose which word runs.
-
-## What Firth can do today
-
-A Firth program is a set of words. Each word declares its stack effect, and
-the checker holds it to that. This one sums 1 to n with a tail-recursive
-loop (`examples/programs/sum-to.firth`):
+This one ([`word-count.firth`](examples/io/word-count.firth)) counts the words of its
+input. Once Firth is [installed](#install-and-run), run it from the root of the
+repository as shown below.
 
 ```firth
-: sum-to
-  (forall ρ; ρ n:Int^many -- ρ r:Int^many)
-  0 swap sum-acc;
+import "std:decimal.firth";
+import "std:map.firth";
+import "std:sequence.firth";
+import "std:text.firth";
 
-: sum-acc
-  (forall ρ; ρ acc:Int^many n:Int^many -- ρ r:Int^many)
-  dup 0 prim =
-  [ drop ]
-  [ dup 1 prim - [ prim + ] dip sum-acc ] if;
+: main
+  (w:World^linear -- w:World^linear)
+  prim io.read-all text.lower text.words
+  Map.empty [ 0 [ 1 prim + ] map.update ] seq.fold
+  map.entries [ line-for prim io.write-out ] seq.each;
+
+: line-for
+  (forall ρ; ρ e:Entry Text Int -- ρ line:Text)
+  locals { e }
+  { e Entry.key ": " prim text.concat e Entry.value decimal.show prim text.concat
+    "\n" prim text.concat };
 ```
 
-Run it with `--entry sum-to --stack '[100]'` and you get `[5050]` from both
-the VM and the reference interpreter. It's also proved correct in Lean for
-every `n` of at least 0 whose sum fits in an i64 (`src/proofs/records.json`).
+```console
+$ echo "the cat saw the dog and the dog saw the cat" | firth run examples/io/word-count.firth
+and: 1
+cat: 2
+dog: 2
+saw: 2
+the: 4
+```
 
-What works, and where to check it:
+`:` starts a word, `;` ends it, and its code runs from left to right. `prim` marks a
+built-in operation. The part in parentheses is the stack effect: what the word takes,
+`--`, what it leaves; `w`, `e` and `line` are only labels. `forall ρ;` and `ρ` say that
+`line-for` leaves whatever is lower on the stack alone. In `main`:
 
-- **Values.** Signed 64-bit `Int`, `Bool`, and sequences `Seq Int` and
-  `Seq Bool`. The primitives are `prim +`, `-`, `*`, `div` and `mod`
-  (Euclidean; a zero divisor traps), the comparisons `<`, `<=`, `>`, `>=`
-  and `=`, and `and`, `or` and `not`. Sequences have `empty`, `len`, `at`,
-  `push` and `set`. The support table is in
-  [Getting started](docs/getting-started.md#supported-execution-profile).
-- **Structure.** Words, qualified vocabulary names, quotations, `call`,
-  `dip`, `if`, and recursion. Tail calls run in constant frames. Named
-  `locals` compile to the kernel's `pick` and `roll`, and a `locals` block
-  that opens a word must bind its inputs in stack-effect order.
-  A word can take or return a quotation, declared in its stack effect
-  (`f:[ x:Int -- y:Int ]`), so `each`, `fold` and `map-int` are ordinary
-  words (`examples/programs/callbacks.firth`). A word can bind type variables
-  (`forall ρ T;`) and be used at every type its body allows
-  (`examples/programs/generic-seqs.firth`).
-- **Data.** `record` and `variant` declarations, with type parameters and
-  recursion, `match` with an arm for every case, and sequences of any type of
-  data (`examples/programs/expression.firth`, `examples/programs/orders.firth`).
-- **Diagnostics.** The checker reports the first error in each word it
-  checks, not just the first in the program, and names the word. Where it
-  can, a hint states an edit the checker has applied and rechecked. A
-  syntax error still stops the file there, and a word that calls one with
-  an invalid signature is reported as unchecked
-  (`docs/firth-agent-guide.md`, the diagnostics section).
-- **Real programs.** 13 example programs, including sort, sieve, gcd,
-  Fibonacci and factorial, run 141 cases on both hosts against expected
-  results: 130 values and 11 expected traps. 5 more programs must be
-  refused by the checker (`python3 examples/programs/check_programs.py`).
-  The inventory allocator (`examples/inventory/`) passes all 53 cases of
-  its fixed contract. 30 run on both hosts, and 23 are invalid inputs its
-  host must reject (`python3 examples/inventory/run_cases.py`).
-- **Proofs about programs.** 6 contracts are proved in Lean over the
-  reference interpreter. They cover 15 distinct word bodies (16 exported
-  words, because the same `abs` is in two files). One of them is the whole
-  allocator: conservation, no over-allocation, the fulfilment policy, i64
-  range and a cost bound. That meets goal S5 in the
-  [roadmap](docs/roadmap.md). The host's ID encoding and the way it attaches
-  results to IDs are proved too and run from Lean. The compiler's lowering is
-  proved against a Lean model of the VM's target semantics, and the
-  allocator's contract is carried to that model; the Rust VM is tested
-  against it, not proved, and the host's JSON handling (the Python checks
-  and transport, and the Lean executable's JSON glue) is tested, not proved.
+1. The `World`, which input and output need, is on the stack at the start.
+   `prim io.read-all` puts the input on top of it as one text, and `text.words` makes
+   that a sequence of words.
+2. `seq.fold` starts from an empty map and runs the code in the outer brackets for each
+   word. `map.update` adds 1 to that word's count, which starts from `0`.
+3. `map.entries` gives the pairs of word and count in order, and `seq.each` runs
+   `line-for prim io.write-out` for each. `line-for` names its entry `e`, and
+   `e Entry.key` is the word in it. Each write takes a line and the `World` below it,
+   and puts the `World` back.
 
-## How well models write it
+For a first change, write `"done\n" prim io.write-out` between `seq.each` and `;`: the
+output then ends with the line `done`. Names such as `seq.fold` come from the standard
+library, which is written in Firth ([`stdlib/`](stdlib/)). The agent guide
+[lists all its words](docs/firth-agent-guide.md#2-lexical-rules-and-source-files) with
+their stack effects. In a stack effect `Int` and `Int^many` mean the same.
 
-The S7 eval ([eval/s7/README.md](eval/s7/README.md)) gives a model the docs
-and 20 fixed tasks, then scores its answers against hidden tests. Sub-agent
-authors also see `AGENTS.md`. The same tasks in Python are the baseline,
-and both models scored 20 of 20 there in run 4.
+## What is unusual about it
 
-Claude Sonnet 5 writes Firth about as reliably as Python: 19 of 20 on its
-first answers in run 4, and 20 of 20 after feedback. It's much slower,
-though. In run 4 its first answer took about 6 minutes, against 11 seconds
-in Python.
+- **The effect of every word is checked.** A word that leaves one value too many, or a
+  `Bool` where it promised an `Int`, is refused before it runs. The report gives the
+  place, the reason and often a hint
+  ([an example](docs/getting-started.md#first-program)).
+- **Input and output show in the type.** `main` takes the `World` and gives it back.
+  Only a word that has the `World` can read or write, and being `^linear` it can be
+  neither copied nor dropped: the checker refuses
+  [`dup-world.firth`](examples/programs/refused/dup-world.firth) and
+  [`drop-world.firth`](examples/programs/refused/drop-world.firth).
+- **A reference interpreter says what a program means.** It is written in Lean, a
+  programming language and proof assistant. `firth test` runs each case on it and on the
+  Rust VM, and compares the results with each other and with the one you wrote
+  ([how](docs/getting-started.md#saved-regression-tests)).
+- **A word can carry a proof.** [`sum-to`](examples/programs/sum-to.firth) adds the
+  numbers from 1 to `n`. [`SumTo.lean`](src/proofs/Programs/SumTo.lean) proves that for
+  every `n` from 0 whose sum fits in a signed 64-bit integer the result is that sum, at
+  a kernel cost of at most `13n + 10` (a count of operations, not a time).
+  [`records.json`](src/proofs/records.json) ties each proof to the exact code it is
+  about. The proofs are optional, few so far, and about the reference interpreter; the
+  Rust VM is tested, not proved
+  ([what that leaves open](docs/status.md#verification-and-its-limits)).
 
-Claude Haiku 4.5 is the harder test, and it still mostly fails. Runs 5 to
-13 were Haiku only, and each sample gets two rounds of checker feedback:
+## Install and run
 
-| Haiku 4.5 runs | Samples | Tasks passed per sample, after feedback |
-| --- | --- | --- |
-| Runs 4 to 8 | 1 to 4 a run | 0 to 8 of 20 |
-| Run 9 | 4 | 3, 12, 17 and 0 of 20 |
-| Run 10 (control) | 10 per arm | 0 to 13 of 20 |
-| Run 11 | 20 per arm | 0 to 17 of 20 |
-
-Run 9 looked like a jump, but run 10 re-ran its build and run 8's side by
-side and the gain didn't reproduce. That fits sample-to-sample variance
-better than an effect of the multi-error feedback. Run 11 told arm B to use
-`locals` instead of stack shuffling. Authors did as asked (shuffle words
-fell from 37% of first answers to 6%), but tasks passed were 154 against 177
-across 20 samples an arm, which isn't significant. Runs 12 and 13 let
-authors run the checker themselves. Both stopped early without a result.
-Most authors given the checker made calls the protocol doesn't allow, such
-as extra pipes after the check command or reads of its saved output, and
-each of those voids the sample.
-
-So Firth has two gaps to close for models: Haiku can't yet write it
-reliably, and even Sonnet is slow. Each run's full results are in the
-eval README.
-
-## Known gaps
-
-- Records and variants hold data only, not a quotation or the `World`. A proof
-  record cannot cover a word that names a declared type, and
-  `tools/loop/firth_run.py` does not read or print values of one; the `firth`
-  command does (`todo.first-class-data`, `todo.data-declarations-and-match`).
-- Programs of several files work through `import` and `export`
-  (`dec.multi-file-imports`), and the standard library is
-  imported by name (`import "std:decimal.firth";`), not loaded automatically.
-- Input and output use standard streams, arguments and whole files; there is no
-  network. Source refinement annotations are rejected rather than checked.
-- Non-tail recursion goes as deep as the memory allows, under `firth test` within
-  a case's `fuel`. Where the system does not say how much memory is free (macOS),
-  `firth run` stops at 2^20 frames (`todo.run-memory-limit-elsewhere`).
-- No package manager or language server. The standard library is small:
-  `docs/firth-agent-guide.md` section 2 lists all of it.
-- Goals S2 (sustained differential fuzzing), S3 (live patching), S4 (a
-  self-hosted standard library), S6 (a third-party VM) and S7 (measured
-  machine authorship against a mainstream-language baseline) are open.
-  See the [roadmap](docs/roadmap.md).
-
-## Documentation
-
-Start with the [roadmap to a useful language](docs/roadmap.md) for acceptance
-milestones and the tracked correctness/application work still open.
-
-- [Getting started](docs/getting-started.md): the executable user and agent workflow.
-- [Agent language guide](docs/firth-agent-guide.md): the language guide an
-  authoring agent is given, with Getting started, in the S7 authoring eval. It
-  describes the checker's diagnostics. Its design surface is wider than the
-  executable profile documented above.
-- [Example programs](examples/programs/README.md): checked programs run on both
-  hosts against expected results (factorial, sort, sieve, gcd and more).
-- [S7 authoring eval](eval/s7/README.md): the fixed task set, protocol and
-  recorded results of measuring how well models write Firth.
-- [Kernel specification](files/firth-kernel-spec-draft.md) and
-  [VM target specification](src/runtime/vm/target-spec.md): language and target semantics.
-- [Roadmap](docs/roadmap.md): milestones and the honest status of each PRD goal.
-
-## Verification and its limits
-
-Lean mechanises the core kernel metatheory, including determinism,
-preservation and progress. The program proofs above run over the reference
-interpreter, and `src/proofs/records.json` binds each one to the digests of
-the word bodies it covers. The compiler's lowering is proved to simulate the
-reference interpreter on the target semantics, a Lean model of the VM's
-contract (`compileWords_correct` in
-`src/compiler/Firth/LoweringSimulation.lean`), and a proof record can name a
-target theorem that carries its contract to the compiled image
-(`src/compiler/Firth/ContractTarget.lean`), for the kernel cost only and
-except where the target exceeds its 256-frame call-depth bound. For a
-well-typed program, a run that holds the `World` is covered too, unless it
-quotes the `World` (`todo.compiler-linear-captures`): in source, a `World`
-named as a local and used inside a quotation run by `call` or `dip`, or an
-explicit `quote`, inside an `if` branch as anywhere else. The Rust VM is
-not proved: it is tested against the target semantics and the reference
-interpreter, and `specs/tcb-boundary.toml` lists the parts that stay trusted.
-
-The portable runner compares successful terminal outcomes, final stacks and
-kernel-comparable cost. It validates finite trace bounds but does **not** claim
-full trace equivalence. It refuses a run over a `World`; `firth test` compares
-those, byte for byte. VM administration is reported separately
-from kernel cost. Fuel exhaustion and integer overflow are failures, not
-successful comparisons.
-
-CI builds Lean, runs its suites, the proof escape-hatch audit and the
-proof-pin checks, and checks the Rust VM. It then executes the authored corpus,
-the documented multiword examples, the example programs against their expected
-results, the inventory allocator's fixed acceptance corpus and cost bound, and
-a seeded differential campaign. Python regressions exercise request wiring and
-provenance tampering. The examples are implementation fixtures, not evidence of
-independent agent authorship; that is what the S7 eval measures. Passing the
-finite corpus is not a universal compiler proof.
-
-## Build and test
-
-Pins: Lean `leanprover/lean4:v4.30.0`, Rust `1.93.0`, Python `3.11` or newer.
+Firth is built from source. You need Git, a C toolchain,
+[elan](https://github.com/leanprover/elan#installation) for Lean and
+[rustup](https://rustup.rs/) for Rust. The pinned versions of both are fetched the first
+time. Python is needed only for the repository's own checks. `lake build` without
+`firth` builds the proofs and tests as well.
 
 ```sh
-lake build
-lake test
-(cd src/runtime/vm && cargo fmt --check && \
-  cargo clippy --locked --all-targets -- -D warnings && cargo test --locked)
-python3 tools/loop/mvp_agent_gate.py
-python3 tools/loop/check_language_examples.py
-python3 examples/programs/check_programs.py
+git clone https://github.com/George-RD/firth.git
+cd firth
+lake build firth
+(cd src/runtime/vm && cargo build --release --locked)
+export PATH="$PWD/.lake/build/bin:$PATH"
 ```
 
-For changes to Lean definitions, also run the proof-pin checks in
-[AGENTS.md](AGENTS.md). Do not rewrite expected results or proof pins to conceal
-a failing gate.
+The two builds took 1 minute 45 seconds together in
+[CI on 23 December 2026](https://github.com/George-RD/firth/actions/runs/51431766764)
+(Ubuntu 24.04, Lean already installed). The pinned Lean takes 2.6 GB on disk and the
+pinned Rust 0.7 GB, measured on one Linux machine. Then, for example:
 
-## Repository layout
+```console
+$ firth run examples/programs/sum-to.firth --entry sum-to --stack '[100]'
+[5050]
+$ firth test examples/io/word-count.cases.json | tail -n 1
+4 cases: 4 passed, 0 failed, 0 disagreed, 0 tool failures
+```
 
-| Path | Purpose |
+`firth check` checks without running. `firth build examples/io/word-count.firth` writes
+`word-count.image` beside the source, and `firth run` runs that file alone.
+
+## Example programs
+
+| Program | What it does |
 | --- | --- |
-| `src/elaborator/` | Lean source parser, checking and erasure |
-| `src/compiler/` | Checked-kernel to target compiler |
-| `src/interpreter/` | Reference execution and kernel metatheory |
-| `src/runtime/vm/` | Rust VM, image lifecycle and target contract |
-| `src/agent/` | Structured diagnostic and elaboration adapters |
-| `src/exports/`, `src/proofs/` | Kernel programs exported to Lean, and Lean proofs about them |
-| `src/diffharness/` | Differential compiler-versus-reference testing |
-| `examples/mvp/` | Authored corpus and executable regression examples |
-| `examples/programs/` | Example programs with expected results |
-| `examples/inventory/` | The inventory allocator (the first real consumer) |
-| `stdlib/` | Standard library written in Firth (small so far) |
-| `eval/s7/` | The S7 authoring eval |
-| `docs/` | Getting started, the agent guide and the roadmap |
-| `tools/loop/firth_run.py` | Source checking and execution command |
-| `spec/`, `specs/`, `files/` | Specifications and design material |
-| `cairn.blueprint`, `meta/` | Architecture and development provenance |
-| `archive/loop/` | Frozen autonomous-loop machinery, kept for reference |
-| `archive/smt/` | Frozen SMT refinement-discharge stack, never reachable from source |
+| [`examples/io/`](examples/io/) | short programs with input and output: `wc`, `copy`, `cat-list` and others |
+| [`examples/tools/calc/`](examples/tools/calc/) | a calculator with variables; it reports each error by line and column |
+| [`examples/tools/json/`](examples/tools/json/) | checks a JSON document, prints it compactly or indented, or prints one value from it |
+| [`examples/tools/csv/`](examples/tools/csv/) | groups the rows of a CSV table and prints count, sum, minimum and maximum |
+| [`examples/tools/inventory/`](examples/tools/inventory/) | allocates stock to orders and says why an order got less (tested, not proved) |
+| [`examples/inventory/`](examples/inventory/) | the earlier allocator, whose result and cost bound are proved |
+| [`examples/programs/`](examples/programs/README.md) | one small program for each feature, and in `refused/` programs the checker must refuse |
 
-## Licence
+## Where to go next
 
-See [LICENSE](LICENSE) and the licensing posture in the
-[product requirements](files/firth-prd.md).
+- [Getting started](docs/getting-started.md): syntax, tests, input and output, errors,
+  limits.
+- [Agent language guide](docs/firth-agent-guide.md): the whole language and library,
+  written for a model.
+- [Status](docs/status.md): what works, what is proved, the measurements, the known
+  gaps.
+
+## State of it
+
+**What works.** Everything shown above, and programs of several files, records, variants
+with `match`, generic words, a small standard library and input and output through
+standard streams, arguments and whole files.
+
+**What does not yet.** There is no network access, package manager, language server or
+release to install. A condition on a value in a stack effect is refused, not checked.
+Only Linux is tested. The [roadmap](docs/roadmap.md) has the status of each goal; most
+are still open.
+
+**Whether models write it well.** Not yet as well as Python. In the scored
+[trial of 11 October 2026](eval/s7/harder/runs/2026-10-11-scored/results.md) eight
+authors for each language, all Sonnet 5.5, wrote the same six programs. At the first
+attempt 35 of 48 were right in Firth and 46 in Python; after one round of feedback, 44
+and 48. DeepSeek v4.1 Flash got none of 48 right in Firth in either round; in Python it
+got 43, then 48. Too few of Haiku 5.5's runs counted for a result (0 of 12, and 30 of
+30). The goal is a materially higher pass rate in Firth than in Python, and no model has
+shown one. Records, input and output, and most of the standard library came after that
+trial, and no scored trial has measured them yet.
+
+## Contributing
+
+[AGENTS.md](AGENTS.md) has the rules for a change, the [roadmap](docs/roadmap.md) the
+goals and the order of work, and [Repository](docs/repository.md) the layout and the
+commands that check it. The licence is in [LICENSE](LICENSE).

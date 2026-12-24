@@ -744,72 +744,130 @@ def meminfoAvailable (text : String) : Option Nat := do
   let digits := (line.drop "MemAvailable:".length).trimAscii.toString.takeWhile Char.isDigit
   (· * 1024) <$> digits.toString.toNat?
 
-/-- The bytes a control group (version 2) still allows, from the texts of its
-`memory.max`, `memory.current` and `memory.stat`. The kernel takes back the
-files it caches, so they count as free. `none` for a group without a limit. -/
-def groupAvailable (max current stat : String) : Option Nat := do
+/-- A version of control groups: where it is mounted, the files of a group that hold
+its limit and its use, and the lines of its `memory.stat` that count what the kernel
+takes back when it needs memory. In version 1 a group's use holds that of the groups
+in it, and so do the `total_` lines. The same table is in
+`src/runtime/vm/src/memory_limit.rs`. -/
+structure GroupVersion where
+  root : System.FilePath
+  max : String
+  used : String
+  cached : List String
+
+def groupV1 : GroupVersion :=
+  { root := "/sys/fs/cgroup/memory", max := "memory.limit_in_bytes", used := "memory.usage_in_bytes",
+    cached := ["total_inactive_file", "total_active_file"] }
+
+def groupV2 : GroupVersion :=
+  { root := "/sys/fs/cgroup", max := "memory.max", used := "memory.current",
+    cached := ["inactive_file", "active_file", "slab_reclaimable"] }
+
+/-- The paths of a process's group in version 1, for memory, and in version 2, from
+the text of its `/proc/self/cgroup`. -/
+def groupPaths (groups : String) : String × String :=
+  let find (wanted : String → String → Bool) : String :=
+    ((groups.splitOn "\n").findSome? fun line =>
+      match line.splitOn ":" with
+      | id :: controllers :: path => if wanted id controllers then some (":".intercalate path) else none
+      | _ => none).getD ""
+  (find fun _ controllers => (controllers.splitOn ",").contains "memory",
+   find fun id controllers => id == "0" && controllers.isEmpty)
+
+/-- The bytes a control group still allows, from the texts of its limit, its use and
+its `memory.stat`, whose lines `cached` count as free. `none` for a group without a
+limit. -/
+def groupAvailable (max used stat : String) (cached : List String) : Option Nat := do
   let max ← max.trimAscii.toString.toNat?
-  let current ← current.trimAscii.toString.toNat?
-  let cached := ((stat.splitOn "\n").findSome? fun line =>
+  let used ← used.trimAscii.toString.toNat?
+  let free := ((stat.splitOn "\n").filterMap fun line =>
     match line.splitOn " " with
-    | ["inactive_file", bytes] => bytes.toNat?
-    | _ => none).getD 0
-  pure (max - (current - cached))
+    | [name, bytes] => if cached.contains name then bytes.toNat? else none
+    | _ => none).sum
+  pure (max - (used - free))
 
-/-- The limit of a process's address space in bytes, from its `/proc/self/limits`:
-what `ulimit -v` set, if anything did. -/
-def addressSpaceLimit (limits : String) : Option Nat := do
-  let line ← (limits.splitOn "\n").find? (·.startsWith "Max address space")
-  (← ((line.drop "Max address space".length).toString.splitOn " ").find? (!·.isEmpty)).toNat?
+/-- A soft limit of a process in bytes, by its name in the text of its
+`/proc/self/limits`: `none` where it has none. -/
+def ownLimit (name limits : String) : Option Nat := do
+  let line ← (limits.splitOn "\n").find? (·.startsWith name)
+  (← ((line.drop name.length).toString.splitOn " ").find? (!·.isEmpty)).toNat?
 
-private def ownLimit : IO (Option Nat) := do
-  try pure (addressSpaceLimit (← IO.FS.readFile "/proc/self/limits")) catch _ => pure none
+/-- The bytes that the line `name` of a `/proc/self/status` counts. -/
+def statusBytes (name status : String) : Nat :=
+  ((status.splitOn "\n").findSome? fun line =>
+    if !line.startsWith s!"{name}:" then none else
+    ((line.drop (name.length + 1)).trimAscii.toString.takeWhile Char.isDigit).toString.toNat?.map (· * 1024)).getD 0
+
+private def readText (path : System.FilePath) : IO (Option String) := do
+  try pure (some (← IO.FS.readFile path)) catch _ => pure none
+
+private def least : List (Option Nat) → Option Nat
+  | [] => none
+  | none :: rest => least rest
+  | some bytes :: rest => some ((least rest).elim bytes (min bytes))
+
+/-- The limits of address space (`ulimit -v`) and of data (`ulimit -d`) that this
+process has, and that it gives to one it starts. -/
+private def ownLimits : IO (Option Nat × Option Nat) := do
+  let limits := (← readText "/proc/self/limits").getD ""
+  pure (ownLimit "Max address space" limits, ownLimit "Max data size" limits)
 
 /-- The memory that is free: the least of what the machine and
-each control group (version 2) around this process have left. `none` where the
-system does not say, as on macOS. -/
+each control group around this process have left. In a container the path of a group
+may not exist under the mount; the container's own group is then at the mount
+itself. `none` where the system does not say, as on macOS. -/
 private def freeMemory : IO (Option Nat) := do
-  let read (path : System.FilePath) : IO (Option String) := do
-    try pure (some (← IO.FS.readFile path)) catch _ => pure none
-  let mut left := (← read "/proc/meminfo").bind meminfoAvailable
-  let group := (((← read "/proc/self/cgroup").getD "").splitOn "\n").find? (·.startsWith "0::/")
-  let mut parts := ((group.getD "").drop "0::/".length).toString.splitOn "/"
-  repeat
-    let dir := parts.foldl (init := System.FilePath.mk "/sys/fs/cgroup") fun dir part =>
-      if part.isEmpty then dir else dir / part
-    if let some max ← read (dir / "memory.max") then
-      let allowed := groupAvailable max ((← read (dir / "memory.current")).getD "0")
-        ((← read (dir / "memory.stat")).getD "")
-      left := match left, allowed with
-        | some a, some b => some (min a b)
-        | a, b => a <|> b
-    if parts.isEmpty then break
-    parts := parts.dropLast
-  pure left
+  let mut left := [(← readText "/proc/meminfo").bind meminfoAvailable]
+  let (first, second) := groupPaths ((← readText "/proc/self/cgroup").getD "")
+  for (version, path) in [(groupV1, first), (groupV2, second)] do
+    let mut parts := path.splitOn "/"
+    repeat
+      let dir := parts.foldl (init := version.root) fun dir part => if part.isEmpty then dir else dir / part
+      if let some max ← readText (dir / version.max) then
+        left := groupAvailable max ((← readText (dir / version.used)).getD "0")
+          ((← readText (dir / "memory.stat")).getD "") version.cached :: left
+      if parts.isEmpty then break
+      parts := parts.dropLast
+  pure (least left)
 
-/-- The memory a process started now can have: what is free, or the limit of this
+/-- The memory a process started now can have: what is free, or a limit of this
 process where that is lower. `none` where the system does not say, as on macOS. -/
 def availableMemory : IO (Option Nat) := do
-  match ← freeMemory, ← ownLimit with
-  | some free, some own => pure (some (min free own))
-  | free, own => pure (free <|> own)
+  let (space, data) ← ownLimits
+  pure (least [← freeMemory, space, data])
+
+/-- The memory this process itself can still take: what is free, or what its limits
+leave of what it has already. The stacks of Lean's threads alone take 4.5 GiB of its
+address space. -/
+def remainingMemory : IO (Option Nat) := do
+  let (space, data) ← ownLimits
+  let status := (← readText "/proc/self/status").getD ""
+  pure (least [← freeMemory, space.map (· - statusBytes "VmSize" status), data.map (· - statusBytes "VmData" status)])
+
+/-- What a run that needed more memory than it could have is told, after the place.
+`explained` in `src/runtime/vm/src/memory_limit.rs` says the same for a program. -/
+def memoryLimitText (limit : Option String) : String :=
+  "a recursion that never ends is a usual cause, or a value that only grows" ++ (limit.map ("; " ++ ·)).getD ""
 
 /-- The memory of a run without a case's `fuel`: what is free less an eighth, which
-is for others while it lasts, or the limit of this process where that is lower. Says
-too what a run that needs more is told. `firth-vm exec` does the same for a program
+is for others while it lasts, or the limit of address `space` or of `data` that this
+process has, where that is lower. Says too what the limit is and how to change it.
+`firth-vm exec` does the same for a program
 (`src/runtime/vm/src/memory_limit.rs`). -/
-def runMemory (free own : Option Nat) : Option (Nat × String) :=
+def runMemory (free space data : Option Nat) : Option (Nat × String) :=
   let mib (bytes : Nat) := s!"it may have {bytes / (1024 * 1024)} MiB"
-  let free := free.map fun free => (free - free / 8)
-  let ofFree (bytes : Nat) := (bytes, s!"{mib bytes}, 7/8 of the memory that was free when it started; with more free it gets more, and `ulimit -v <KiB>` in the shell sets a lower limit")
-  let ofOwn (bytes : Nat) := (bytes, s!"{mib bytes}, the limit that was set with `ulimit -v`; a higher one, or none, gives it more")
-  match free, own with
-  | some free, some own => some (if free < own then ofFree free else ofOwn own)
-  | some free, none => some (ofFree free)
-  | none, own => own.map ofOwn
+  let set (how : String) (bytes : Nat) :=
+    (bytes, s!"{mib bytes}, the limit that was set with `{how}`; a higher one, or none, gives it more")
+  let ofFree (bytes : Nat) := (bytes, s!"{mib bytes}, 7/8 of the memory that was free when it started; with more free it gets more, and `ulimit -v <KiB>` sets a lower limit, of which `firth` itself needs 4.5 GiB")
+  let limits := [space.map (set "ulimit -v"), data.map (set "ulimit -d"), free.map fun free => ofFree (free - free / 8)]
+  limits.foldl (init := none) fun lowest limit =>
+    match lowest, limit with
+    | some a, some b => some (if b.1 < a.1 then b else a)
+    | a, b => a <|> b
 
 def availableRunMemory : IO (Option (Nat × String)) := do
-  pure (runMemory (← freeMemory) (← ownLimit))
+  let (space, data) ← ownLimits
+  pure (runMemory (← freeMemory) space data)
 
 def mebibytes (bytes : Nat) : String := s!"{bytes / (1024 * 1024)} MiB"
 

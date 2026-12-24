@@ -27,6 +27,12 @@ docs solves small tasks in Firth and in Python, and hidden tests score both.
   or the build times out, scoring stops with `ToolchainError` rather than
   failing the answer and showing the build error to the author as feedback
   (`test_mvp.py`).
+- `programs/` is for whole programs that read input and arguments and leave
+  output, files and an exit status (`todo.s7-real-software-tier`):
+  `programs.py` builds prompts and feedback, runs answers in the sandbox in both
+  languages and scores them, `audit.py` audits an author, `analyse.py` prints a
+  run's tables and its stated answer, and `test_programs.py` checks all three
+  with planted programs, logs and results. It holds no task.
 - `harness.py repair` builds a second-round prompt showing each failing
   answer's result on the visible example only. Hidden tests are never shown.
 - `classify.py` labels why each failed task failed. Tasks that need a

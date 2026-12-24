@@ -13,8 +13,14 @@ map, each word with a comment and hand-written cases, and `core.firth` with
 four stack shuffles, an example and two proved words.
 
 Still open below: abs and clamp on integers, and, or and not as words (`prim =`
-compares two `Bool`), the proofs, and the programs that use the library: `calc`
-does.
+compares two `Bool`), the proofs, and the programs that use the library:
+`calc`, `json`, `csv`, `inventory` and `count`, the tools in `examples/tools`, do.
+
+`bytes.space?`, and with it `text.words` and `text.trim`, takes four bytes for
+white space. Counting words needs the vertical tab (11) and the form feed (12) as
+well, so `space?` in `examples/tools/count/counts.firth` is a test of its own.
+Either the library's takes all six, as C's `isspace` does, or its comment says
+which it leaves out and why.
 
 ## Acceptance criteria
 

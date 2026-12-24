@@ -1,0 +1,83 @@
+\ Counts lines, words, characters and bytes:  firth run count.firth -- notes.txt
+\ SPEC.md beside this file says what it does.
+\
+\ The files beside it: "arguments.firth" reads the arguments, "counts.firth"
+\ counts what is in a text, with "utf8.firth" for the characters, and
+\ "table.firth" lays out what was counted.
+import "std:option.firth";
+import "std:sequence.firth";
+import "arguments.firth";
+import "counts.firth";
+import "table.firth";
+
+\ What has come of the files so far: a row for each that could be read, and the
+\ exit status.
+record Outcome { rows:Seq Row status:Int }
+
+: main
+  (w:World^linear -- w:World^linear status:Int)
+  prim seq.empty 0 arguments-from arguments.parse
+  Request match {
+    help [ arguments.help prim io.write-out 0 ]
+    unknown-option { argument }
+      [ "count: unknown option " argument complain
+        arguments.usage prim io.write-err 2 ]
+    count { job } [ job run ]
+  };
+
+\ Adds the arguments from number `i` on to `arguments`.
+: arguments-from
+  (forall ρ; ρ w:World^linear arguments:Seq Text i:Int
+    -- ρ w:World^linear arguments:Seq Text)
+  locals { arguments i }
+  { i prim io.arg locals { argument given }
+    { given
+      [ arguments argument prim seq.push i 1 prim + arguments-from ]
+      [ arguments ] if } };
+
+: run
+  (forall ρ; ρ w:World^linear job:Job -- ρ w:World^linear status:Int)
+  Job.unpack locals { chosen files }
+  { files prim seq.len 0 prim =
+    [ chosen count-input ] [ chosen files count-files ] if };
+
+: count-input
+  (forall ρ; ρ w:World^linear chosen:Seq Count -- ρ w:World^linear status:Int)
+  locals { chosen }
+  { prim io.read-all chosen counts.of Option.none Row.pack locals { row }
+    { prim seq.empty row prim seq.push chosen table.show prim io.write-out 0 } };
+
+: count-files
+  (forall ρ; ρ w:World^linear chosen:Seq Count files:Seq Text
+    -- ρ w:World^linear status:Int)
+  locals { chosen files }
+  { files prim seq.empty 0 Outcome.pack [ chosen count-file ] seq.fold
+    Outcome.unpack locals { rows status }
+    { files prim seq.len 1 prim >
+      [ rows rows chosen table.total prim seq.push ] [ rows ] if
+      chosen table.show prim io.write-out status } };
+
+: count-file
+  (forall ρ; ρ w:World^linear outcome:Outcome name:Text chosen:Seq Count
+    -- ρ w:World^linear outcome:Outcome)
+  locals { outcome name chosen }
+  { name read Option match {
+      some { text }
+        [ text chosen counts.of name Option.some Row.pack locals { row }
+          { outcome [ row prim seq.push ] Outcome.update-rows } ]
+      none
+        [ "count: cannot read " name complain outcome 1 Outcome.set-status ]
+    } };
+
+\ What the file holds, if it can be read. The file `-` is standard input, which
+\ is empty when it is read again.
+: read
+  (forall ρ; ρ w:World^linear name:Text -- ρ w:World^linear contents:Option Text)
+  locals { name }
+  { name "-" prim text.eq
+    [ prim io.read-all Option.some ]
+    [ name prim io.read-file [ Option.some ] [ drop Option.none ] if ] if };
+
+: complain
+  (forall ρ; ρ w:World^linear problem:Text what:Text -- ρ w:World^linear)
+  prim text.concat "\n" prim text.concat prim io.write-err;

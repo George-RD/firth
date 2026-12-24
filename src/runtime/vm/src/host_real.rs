@@ -261,10 +261,20 @@ impl<I: std::io::Read, O: std::io::Write, E: std::io::Write> Host for RealHost<I
     }
 }
 
+/// The longest file name, in bytes, that Linux takes; macOS takes fewer.
+#[cfg(unix)]
+const MAX_FILE_NAME: usize = 4095;
+
 /// The path a file name stands for: its bytes on Unix, and elsewhere its
-/// UTF-8 text. `None` for a name no file can have.
+/// UTF-8 text. `None` for a name no file can have. One that is too long is
+/// refused here, since the standard library copies a name before the system sees
+/// it, and that copy ends the process where there is no memory for it.
 fn file_path(name: &[u8]) -> Option<&std::path::Path> {
     if !valid_file_name(name) {
+        return None;
+    }
+    #[cfg(unix)]
+    if name.len() > MAX_FILE_NAME {
         return None;
     }
     #[cfg(unix)]

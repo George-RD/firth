@@ -185,14 +185,17 @@ fn seq_set(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     context.push_slot(ProdSlot::Seq(items))
 }
 
-/// Whether two data values of one type are equal.
+/// Whether two data values of one type are equal. The operands stay where they
+/// are until they are compared, which can fail for want of memory
+/// (`PrimGuard::Untaken`).
 fn data_eq(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     if context.value_items()? {
         return Ok(());
     }
-    let right = context.pop_slot()?;
-    let left = context.pop_slot()?;
-    context.push_bool(left.data_eq(&right)?)
+    let equal = context.compare_operands()?;
+    context.pop_slot()?;
+    context.pop_slot()?;
+    context.push_bool(equal)
 }
 
 /// `node.make[N,c]`: the value of case `c` of `N` with its operands as the

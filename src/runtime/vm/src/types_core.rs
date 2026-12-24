@@ -784,6 +784,18 @@ impl PrimitiveContext<'_> {
         }
     }
 
+    /// Whether the two operands of `eq` are equal, on the production executor;
+    /// `value_items` compares the conformance executor's.
+    fn compare_operands(&self) -> Result<bool, VmError> {
+        match &self.stack {
+            ContextStack::Production { stack, floor, .. } => match &stack[*floor..] {
+                [left, right] => left.data_eq(right),
+                _ => Err(VmError::StackFault),
+            },
+            ContextStack::Conformance(_) => Err(VmError::StackFault),
+        }
+    }
+
     /// Pushes a data value.
     fn push_slot(&mut self, slot: ProdSlot) -> Result<(), VmError> {
         match &mut self.stack {

@@ -56,7 +56,7 @@ jobs:
           fi
 
   proofs:
-    # Its own job: replaying the proof records takes about 16 minutes, which
+    # Its own job: checking the proofs and the records takes long enough that it
     # pushed the language job to its limit.
     name: Proof escape hatches and proof pins
     runs-on: ubuntu-24.04
@@ -206,6 +206,8 @@ jobs:
       - name: Check that an S7 author cannot read the hidden tests
         # Last, because it runs as root; the environment keeps lake on PATH.
         run: sudo env "PATH=$PATH" "HOME=$HOME" python3 eval/s7/test_isolation.py 2>&1 | tee /tmp/language-s7-isolation.log
+      - name: Check the runner, audit and analysis of whole S7 programs with planted programs
+        run: sudo env "PATH=$PATH" "HOME=$HOME" python3 eval/s7/programs/test_programs.py 2>&1 | tee /tmp/language-s7-programs.log
       - name: Retain execution diagnostics
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -262,9 +264,10 @@ jobs:
           if-no-files-found: ignore
 
   tools:
-    # Its own job: the cases of calc, compared step by step on the four
-    # executors of `firth test`, would lengthen the language job by a minute. The
-    # name still says three, since a required check may go by it.
+    # Its own job: the cases of the tools take minutes, which would lengthen the
+    # language job. `firth test` compares four executors, and `--trace` adds a
+    # comparison of the reference interpreter with the VM's conformance executor
+    # step by step. The name still says three, since a required check may go by it.
     name: Example tools on the three executors
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -288,11 +291,72 @@ jobs:
         run: .lake/build/bin/firth test --trace examples/tools/calc/calc.cases.json
       - name: Run the cases of calc that pass a limit of two of the executors
         run: .lake/build/bin/firth test examples/tools/calc/deep.cases.json
+      - name: Run the cases of json
+        run: .lake/build/bin/firth test --trace examples/tools/json/json.cases.json
+      - name: Run the case of json at the end of the low surrogates
+        run: .lake/build/bin/firth test --trace examples/tools/json/surrogate.cases.json
+      - name: Run the cases of csv
+        run: |
+          for cases in csv empty-last-field; do
+            .lake/build/bin/firth test --trace "examples/tools/csv/$cases.cases.json"
+          done
+      - name: Run the case of csv that passes a limit of two of the executors
+        run: .lake/build/bin/firth test examples/tools/csv/long-field.cases.json
+      - name: Run the cases of inventory
+        run: |
+          for cases in batch inventory problem; do
+            .lake/build/bin/firth test --trace "examples/tools/inventory/$cases.cases.json"
+          done
+      - name: Run the cases of count
+        run: |
+          for cases in count arguments; do
+            .lake/build/bin/firth test --trace "examples/tools/count/$cases.cases.json"
+          done
+      # The inputs and outputs of examples/tools/count/SPEC.md, "Sizes".
+      - name: Run count on files of megabytes and on many files
+        run: |
+          count() { "$GITHUB_WORKSPACE/.lake/build/bin/firth" run "$GITHUB_WORKSPACE/examples/tools/count/count.firth" -- "$@"; }
+          cd "$(mktemp -d)"
+          awk 'BEGIN { for (i = 1; i <= 200000; i++) print i " naïve café" }' > many.txt
+          head -c 5000000 /dev/zero | tr '\0' 'a' > long.txt
+          head -c 5000000 /dev/zero | tr '\0' '\n' > empty.txt
+          for i in $(seq 1000); do echo "x $i" > "f$i"; echo "f$i"; done > names
+          count -lwmcL many.txt > got
+          count -lwmcL < many.txt >> got
+          count -lwmcL long.txt empty.txt >> got
+          count $(cat names) >> got
+          {
+            echo '200000 600000 3488895 3888895 17 many.txt'
+            echo '200000 600000 3488895 3888895 17'
+            echo '      1 1  5000000  5000000 5000000 long.txt'
+            echo '5000000 0  5000000  5000000       0 empty.txt'
+            echo '5000001 1 10000000 10000000 5000000 total'
+            awk 'BEGIN { for (i = 1; i <= 1000; i++)
+              printf "%4d %4d %4d f%d\n", 1, 2, 3 + length(i), i
+              print "1000 2000 5893 total" }'
+          } > expected
+          diff expected got
       - name: Check that a planted wrong expected value fails
         run: |
+          for tool in calc json csv; do
+            status=0
+            .lake/build/bin/firth test --trace "examples/tools/$tool/planted.cases.json" || status=$?
+            test "$status" -eq 66
+          done
+      - name: Check that planted wrong expected values of count fail
+        run: |
           status=0
-          .lake/build/bin/firth test --trace examples/tools/calc/planted.cases.json || status=$?
+          .lake/build/bin/firth test --trace examples/tools/count/planted.cases.json > planted.txt || status=$?
+          cat planted.txt
           test "$status" -eq 66
+          ! grep '^ok' planted.txt
+      - name: Check that planted wrong expected values of inventory fail
+        run: |
+          status=0
+          .lake/build/bin/firth test --trace examples/tools/inventory/planted.cases.json > planted.txt || status=$?
+          cat planted.txt
+          test "$status" -eq 66
+          ! grep '^ok' planted.txt
 
   # The autonomous loop is frozen (archive/loop/README.md). Cairn's
   # architecture and governance gates now run only on manual dispatch, so

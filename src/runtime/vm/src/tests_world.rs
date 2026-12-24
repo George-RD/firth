@@ -223,8 +223,10 @@ fn run_on_both<H: Host + Clone>(code: &[Instruction], host: &H) -> [(ProductionR
     let mut reference = host.clone();
     let conformance = execute_world(&image, "main", 1000, &registry, &mut reference);
     let mut own = host.clone();
-    let production =
-        execute_production_world(&image, "main", &registry, limits_for_fuel(1000), &mut own);
+    // Unlike `execute_production_world`, this gives the stack of a run that memory ended.
+    let production = ProductionProgram::load(&image, &registry)
+        .expect("a sound program")
+        .run_world("main", limits_for_fuel(1000), &mut own);
     assert_eq!(
         compare_production(&conformance, &production, false),
         Ok(Agreement::Agree)

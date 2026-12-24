@@ -67,15 +67,10 @@ adds `src/runtime/vm/src/production.rs`):
   have defaults, so a run that sets no limits is still bounded by them; that
   is a default of an option, not a constant of the language. Open, and each
   of these ends the process instead of stopping with a status:
-  - There is no memory limit. Sequence bytes and composed quotations are
-    outside the stack budget and bounded only by the allocator, and their
-    growth aborts the process (or has it killed). Repros, measured on the
-    development container through `execute_production`: `main: pushi:1
-    quote word:lp; lp: dup compose word:lp` with a 200-step limit (killed at
-    about 11 GB resident; the review saw SIGABRT under a `ulimit -v`), and
-    `dup` of a 100,000-element sequence in a loop (`main: prim:seq.empty[Int]
-    pushi:100000 word:fill word:d; d: dup word:d`) under the default limits
-    (killed at about 13 GB).
+  - Met on Linux (`dec.run-memory-limit`): a run that needs more memory than it may
+    have ends with a status. Open on other systems
+    (`todo.run-memory-limit-elsewhere`), for a build without `std` and for the
+    conformance executor, whose growth still aborts the process.
   - Deeply nested values overflow the native stack. `main: pushi:1 word:q;
     q: quote word:q` with a step limit of 30,000 or 40,000 aborts with
     "thread 'main' has overflowed its stack" on the 8 MiB main thread
@@ -177,8 +172,8 @@ adds `src/runtime/vm/src/production.rs`):
   stack of a run that stopped. Open: `vm-run` and `execute_production` do write
   it out as `Value`s, and that can still exhaust memory (shared values become
   separate copies) or the native stack (`export` and the drop of a nested
-  `Value` recurse). Also open: there is no memory limit, and `dup compose` in a
-  loop still aborts the process.
+  `Value` recurse). A limit of memory, which was open here too, is met on Linux
+  (`dec.run-memory-limit`).
 - The corpus is 208 cases and the planted defects it rejects 18. The generator
   makes texts and sequences, copies them and writes to one of the copies, and
   so also rejects `UnguardedText`; the three per-site defects and
@@ -199,7 +194,7 @@ adds `src/runtime/vm/src/production.rs`):
   `u64::MAX` that fails to allocate give a total of 3, where the conformance
   executor gives `u64::MAX - 4`. The executor before this branch lost it in the
   same way. No primitive of the default registry costs more than one.
-- The corpus is 353 cases and the planted defects it rejects 23. It runs
+- The corpus is 354 cases and the planted defects it rejects 23. It runs
   with the fast paths and without them. The seeded generator counts how often
   each fast path runs and how each one that is left ends, and fails if one never
   does. A sweep stops every short case of the corpus after each of its

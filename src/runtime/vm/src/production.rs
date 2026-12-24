@@ -308,7 +308,7 @@ impl Drop for DynQuote {
             if let ProdSlot::Dyn(quote) = slot
                 && let Some(mut quote) = Rc::into_inner(quote)
             {
-                queue_dropped(&mut pending, &mut quote.captures);
+                queue_dropped(&mut pending, &mut quote.captures, nested);
             }
         }
     }
@@ -372,6 +372,9 @@ struct ProdQuote {
     linear: bool,
     captured: Option<Rc<DynQuote>>,
     value: alloc::sync::Arc<Quotation>,
+    /// For one that owns a linear capture, the first such literal with the same
+    /// code, by its index in `quotes`: the same origin when it is pushed.
+    origin: Option<u32>,
 }
 
 /// The compiled code of a program. A run clones it (instructions are plain
@@ -391,6 +394,8 @@ struct ProdCode {
     /// Where each is in `prims`, by its spelling. An image has room for tens
     /// of thousands of keys. It is copied only for one that is new to a run.
     prim_index: Rc<alloc::collections::BTreeMap<String, u32>>,
+    /// `ProdQuote::origin`, by the digest of the code.
+    origins: Rc<alloc::collections::BTreeMap<[u8; DIGEST_BYTES], u32>>,
     /// `ProductionMutant::ShallowLiteral`.
     #[cfg(test)]
     shallow: bool,
@@ -442,6 +447,9 @@ enum PrimGuard {
     KeepInputs,
     /// The default handler cannot fail once its inputs are validated.
     Infallible,
+    /// The default `eq`: fails only for want of memory, before it takes its
+    /// inputs.
+    Untaken,
     /// The default `seq.at`, `seq.set` or `text.at`: fails only
     /// on an index outside the sequence or text (first input), which is
     /// checked before the call.
@@ -466,7 +474,7 @@ impl PrimGuard {
     /// can fail, when that input is shared.
     fn writes(self) -> bool {
         match self {
-            Self::KeepInputs | Self::Infallible => false,
+            Self::KeepInputs | Self::Infallible | Self::Untaken => false,
             Self::Index { writes } | Self::Case { writes, .. } => writes,
             Self::Reserve | Self::Range | Self::Append => true,
         }
@@ -556,8 +564,8 @@ pub fn execute_production_world(
 }
 
 /// `execute_production_world` for a caller that reads the stack of a run
-/// that completes and of no other: a run that traps or reaches a limit
-/// reports an empty one. Values on a stack share their bytes and the report's
+/// that completes as a program does, with the `World` and at most an `Int`
+/// above it. Any other run reports an empty one. Values on a stack share their bytes and the report's
 /// do not, so the stack such a run stops with can need far more memory
 /// written out than the run did.
 pub fn execute_production_program(
@@ -805,11 +813,18 @@ impl ProductionProgram {
             ReportStack::UnlessOutOfMemory => !matches!(
                 status,
                 ProductionStatus::Trap {
-                    error: VmError::AllocationFailure,
+                    error: VmError::AllocationFailure | VmError::HostError(HostError::Allocation),
                     ..
                 }
             ),
-            ReportStack::IfComplete => status == ProductionStatus::Complete,
+            // Any other stack is not a program's, and may be too large to write out.
+            ReportStack::IfComplete => {
+                status == ProductionStatus::Complete
+                    && matches!(
+                        stack.as_slice(),
+                        [ProdSlot::World] | [ProdSlot::World, ProdSlot::Int(_)]
+                    )
+            }
         };
         if !reported {
             stack = Vec::new();
@@ -922,8 +937,9 @@ fn prim_guard(definition: &PrimitiveDefinition, is_default: bool) -> PrimGuard {
             writes: *op == SeqOp::Set,
         },
         PrimKey::Seq(SeqOp::Push, _) => PrimGuard::Reserve,
-        // `text.len` cannot fail; `eq[T]` and `text.lt` only compare.
-        PrimKey::Text(TextOp::Len | TextOp::Lt) | PrimKey::Eq(_) => PrimGuard::Infallible,
+        PrimKey::Text(TextOp::Len | TextOp::Lt) => PrimGuard::Infallible,
+        // What it keeps while it compares grows with the values.
+        PrimKey::Eq(_) => PrimGuard::Untaken,
         PrimKey::Text(TextOp::At) => PrimGuard::Index { writes: false },
         PrimKey::Text(TextOp::Slice) | PrimKey::Seq(SeqOp::Slice, _) => PrimGuard::Range,
         PrimKey::Text(TextOp::Concat) | PrimKey::Seq(SeqOp::Concat, _) => PrimGuard::Append,
@@ -951,6 +967,7 @@ impl ProdCode {
             unknown: Vec::new(),
             prims: Vec::new(),
             prim_index: Rc::default(),
+            origins: Rc::default(),
             #[cfg(test)]
             shallow: false,
             #[cfg(test)]
@@ -1114,13 +1131,19 @@ impl ProdCode {
                 linear,
             })
         });
+        let id = self.quotes.len() as u32;
+        let origin = linear.then(|| {
+            let code = sha256(&canonical_code(&quotation.code));
+            *Rc::make_mut(&mut self.origins).entry(code).or_insert(id)
+        });
         self.quotes.push(ProdQuote {
             range,
             linear,
             captured,
             value: alloc::sync::Arc::new(quotation),
+            origin,
         });
-        (self.quotes.len() - 1) as u32
+        id
     }
 
     /// The production slot for a value.
@@ -1289,7 +1312,7 @@ struct ProdMachine<'p, 'h> {
     /// Where each linear quotation literal was pushed, as the conformance
     /// executor's `linear_quotes`: a literal that owns a linear capture can
     /// be pushed once per origin.
-    linear_origins: Vec<(u32, usize, Vec<u8>)>,
+    linear_origins: Vec<(u32, usize, u32)>,
     /// The inputs a primitive keeps for undo; reused.
     undo: Vec<ProdSlot>,
     /// See `ProductionReport::copied_bytes`.

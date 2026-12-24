@@ -146,8 +146,12 @@ run     Checks and compiles the program and runs <word> on the Rust VM. What
         per run. run uses the VM's production executor, which keeps no trace,
         so its answer does not grow with the number of steps. Its limits:
         --fuel, and memory. A run may take 7/8 of the memory that is free when
-        it starts, or what `ulimit -v` allows if that is less. One that needs
-        more, such as an endless recursion, exits 70 and says so. Where the
+        it starts, or what `ulimit -v` allows if that is less (`firth` itself
+        needs 4.5 GiB of it). One that needs more, such as an endless recursion,
+        exits 70 and says so. This is so for one run at a time: several at once
+        can use up the machine. So where nobody watches, give --fuel: a run that
+        it stops writes out what the program wrote, and an interrupt loses up to
+        64 KiB of it. Where the
         system does not say how much is free (macOS), a run stops at 2^20
         frames or 2^22 stack values instead. At --fuel and at those two the
         stack before the step that would pass the limit is shown. The VM refuses a body over 4096
@@ -208,9 +212,9 @@ Exit status:
   69  tool failure: a file or case file could not be read, or a built
       program written, there is no
       standard library for a program that imports from it, the VM is missing,
-       cannot run programs (an older build), failed, gave an answer or error output
-       over its limit, the memory did not suffice for the VM, its answer or
-       a case, no temporary directory could be made, an executor's answer was
+      cannot run programs (an older build), failed, gave an answer or error output
+      over its limit, the memory did not suffice for the VM, its answer or
+      a case, no temporary directory could be made, an executor's answer was
       malformed, a run the comparison cannot judge, or an internal
       error
   70  run: the program trapped, reached a limit (the --fuel step limit, or
@@ -660,7 +664,7 @@ def run (options : Options) : CliM UInt32 := do
   let memory := limit.map (·.1)
   let request := vmProductionRequest compiled stack fuel "run" (depth := memory.map fun _ => unlimited)
   let observation ← tool (runVm vm request "run"
-    (outputLimit := largestAnswer 0 memory) (memory := memory) (memoryEnds := true))
+    (outputLimit := largestAnswer 0 (← tool remainingMemory)) (memory := memory) (memoryEnds := true))
   tool (expectProduction observation)
   let decls ← tool (IO.ofExcept (declaredTypes elaboration))
   let finalStack := (member observation "stack").getD (.arr #[])
@@ -677,7 +681,13 @@ def run (options : Options) : CliM UInt32 := do
       return exitOk
   | status =>
       if member observation "trap_subcode" == some (.str "allocation-failure") then
-        warn s!"{loaded.display loaded.main.path}: `{entry}` reached its memory limit: {(limit.map (·.2)).getD "the VM had no more"}"
+        let place := match (member observation "location").bind (fun at' => do
+            pure (← (← member at' "word") |> asStr?, ← (← member at' "pc") |> asInt?)) with
+          | some (word, pc) => s!" at {shownWord elaboration word}@{pc}"
+          | none => ""
+        -- A VM that the user names can be a script that sets another limit.
+        let named := options.vm.isSome || (← IO.getEnv "FIRTH_VM").isSome
+        warn s!"{loaded.display loaded.main.path}: `{entry}` reached its memory limit{place}: {memoryLimitText (if named then none else limit.map (·.2))}"
         return exitTrapped
       -- `expectProduction` has checked the fault name or the limit; each
       -- value is checked as a portable value, a quotation apart, which is
@@ -878,7 +888,7 @@ def runExecutors (vm : String) (trace : Bool) (compiled elaboration : Json) (wor
     match startingValues elaboration word case.stack with
     | .ok stack => pure stack
     | .error error => return .failed s!"invalid case: {shown elaboration error}"
-  let memory ← availableMemory
+  let memory ← remainingMemory
   let (case, named) ← match ← loadFiles case memory with
     | .ok loaded => pure loaded
     | .error error => return .toolFailure error

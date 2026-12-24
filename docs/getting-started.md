@@ -511,13 +511,19 @@ which can be large (summing a 2,000-element sequence, 34,013 steps, gives an
 answer of 552 bytes). `--fuel` is its step limit: an integer (digits only)
 from 0 to 2^53. Without it `run` has no step limit, and it has no time limit, for
 a program and for a word on a stack alike. An endless loop that needs no more and
-more memory runs until you interrupt it: Ctrl-C ends `firth` and its VM.
+more memory runs until you interrupt it: Ctrl-C ends `firth` and its VM. What the
+program wrote and the VM had not yet handed over, up to 64 KiB, is then lost. A run
+that `--fuel` stops writes it out, so give `--fuel` to a run that nobody watches.
 
 The other limit of a run is memory: 7/8 of what is free when it starts (on
-Linux: what `/proc/meminfo` and the control groups of version 2 leave), or what
-`ulimit -v` allows if that is less. So an endless recursion ends with the message
-`memory-limit`, before the machine runs out, and not at a fixed number of calls.
-What a program wrote before stays written, and a file that it wrote is whole.
+Linux: what `/proc/meminfo` and the control groups leave, with the files that the
+kernel caches counted as free), or what `ulimit -v` or `ulimit -d` allows if that is
+less. So an endless recursion ends with status 70 and a message about its memory
+limit, before the machine runs out, and not at a fixed number of calls. This holds
+for one run at a time: several at once can together need more than there is, so give
+each `--fuel` or a limit of its own.
+At the memory limit what a program wrote before stays written, and a file that it
+wrote is whole.
 `(ulimit -v 6000000; firth run ...)` gives a run six million KiB. The limit is on
 address space, which is a little more than the memory used. `firth` itself, though
 not the VM, takes about 4.5 GiB of address space that it does not use, so for less
@@ -530,7 +536,8 @@ values instead, and the memory is not limited.
 A run that reaches a limit exits 70 and names it. On a stack, `firth` shows the
 stack before the step that would have passed the limit, unless the limit was
 memory; an answer larger than 1/60 of the free memory, and than 64 MiB, is a
-tool failure (69). `test` uses it too, with the three other executors ("Saved
+tool failure (69), and so is a final stack that needs more memory to print than the
+run had. `test` uses it too, with the three other executors ("Saved
 regression tests"). Each case's `fuel` (0 to 1,000,000,000, default 100,000) is
 its step budget; the conformance executor and the target semantics get at most
 1,000,000 of it. `test` sets no limit of frames or stack values on the production
@@ -539,8 +546,8 @@ of 64 MiB and 12 bytes for each byte of the files the case names, which holds ev
 world that such a case can expect, or more where much memory is free. A fault is
 compared with the stack it left, so a program that holds many copies of a large text
 when it faults can pass that limit, which is a tool failure. Memory is what
-`/proc/meminfo` gives as available, without swap, and what control groups of version 2
-leave; other limits, and macOS, are not seen, and there the system may kill `firth`.
+`/proc/meminfo` gives as available, without swap, and what control groups, `ulimit -v`
+and `ulimit -d` leave; macOS is not seen, and there the system may kill `firth`.
 The reference interpreter runs in
 `firth` itself and holds about 24 bytes for each byte of a text, so a program that
 builds texts larger than its input can still use up the memory during its run,

@@ -6,8 +6,10 @@
 pub enum Source {
     /// The memory that was free.
     Free,
-    /// The address-space limit the process had already (`ulimit -v`).
-    Set,
+    /// The limit of address space the process had already (`ulimit -v`).
+    Space,
+    /// The limit of data the process had already (`ulimit -d`).
+    Data,
 }
 
 /// The limit of a run, in bytes.
@@ -17,39 +19,45 @@ pub struct Limit {
     pub source: Source,
 }
 
-impl Limit {
-    /// What a program that needed more is told.
-    pub fn explained(self) -> String {
-        let mebibytes = self.bytes >> 20;
-        match self.source {
-            Source::Free => format!(
-                "it may have {mebibytes} MiB, 7/8 of the memory that was free when it started; \
-                 with more free it gets more, and `ulimit -v <KiB>` in the shell sets a lower limit"
-            ),
-            Source::Set => format!(
-                "it may have {mebibytes} MiB, the limit that was set with `ulimit -v`; a higher \
-                 one, or none, gives it more"
-            ),
-        }
+/// What a program that needed more memory than it could have is told, with the
+/// `limit` where it is known. `memoryLimitText` in
+/// `src/agent/Firth/Cli/Pipeline.lean` says the same for a word on a stack.
+pub fn explained(limit: Option<Limit>) -> String {
+    let mut text =
+        String::from("a recursion that never ends is a usual cause, or a value that only grows");
+    if let Some(Limit { bytes, source }) = limit {
+        text.push_str(&format!("; it may have {} MiB, ", bytes >> 20));
+        let set = match source {
+            Source::Free => {
+                text.push_str(
+                    "7/8 of the memory that was free when it started; with more free it gets \
+                     more, and `ulimit -v <KiB>` sets a lower limit, of which `firth` itself \
+                     needs 4.5 GiB",
+                );
+                return text;
+            }
+            Source::Space => "ulimit -v",
+            Source::Data => "ulimit -d",
+        };
+        text.push_str(&format!(
+            "the limit that was set with `{set}`; a higher one, or none, gives it more"
+        ));
     }
+    text
 }
 
-/// The lower of the part of the `free` memory that a program may take and the
-/// limit already `set`.
+/// The lowest of the part of the `free` memory that a program may take and the
+/// limits of address `space` and of `data` that are set already.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn lower(free: Option<u64>, set: Option<u64>) -> Option<Limit> {
-    let free = free.map(|free| Limit {
-        bytes: free - free / 8,
-        source: Source::Free,
-    });
-    let set = set.map(|bytes| Limit {
-        bytes,
-        source: Source::Set,
-    });
-    match (free, set) {
-        (Some(free), Some(set)) if free.bytes < set.bytes => Some(free),
-        (free, set) => set.or(free),
-    }
+fn lowest(free: Option<u64>, space: Option<u64>, data: Option<u64>) -> Option<Limit> {
+    [
+        (space, Source::Space),
+        (data, Source::Data),
+        (free.map(|free| free - free / 8), Source::Free),
+    ]
+    .into_iter()
+    .filter_map(|(bytes, source)| bytes.map(|bytes| Limit { bytes, source }))
+    .min_by_key(|limit| limit.bytes)
 }
 
 /// Limits this process, or says that this system does not tell how much
@@ -58,7 +66,11 @@ fn lower(free: Option<u64>, set: Option<u64>) -> Option<Limit> {
 pub fn limit() -> Option<Limit> {
     use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
     let had = getrlimit(Resource::As);
-    let limit = lower(linux::free(), had.current)?;
+    let limit = lowest(
+        linux::free(),
+        had.current,
+        getrlimit(Resource::Data).current,
+    )?;
     if limit.source == Source::Free {
         let new = Rlimit {
             current: Some(limit.bytes),
@@ -75,7 +87,7 @@ pub fn limit() -> Option<Limit> {
 }
 
 /// `firth` works out the same number for `firth run` on a stack
-/// (`availableMemory` in `src/agent/Firth/Cli/Pipeline.lean`).
+/// (`availableRunMemory` in `src/agent/Firth/Cli/Pipeline.lean`).
 #[cfg(target_os = "linux")]
 mod linux {
     use std::path::Path;
@@ -89,49 +101,95 @@ mod linux {
         kibibytes.checked_mul(1024)
     }
 
-    /// What a control group leaves, from its `memory.max`, `memory.current` and
-    /// `memory.stat`. The kernel takes back the files it caches, so they count
-    /// as free. `None` for a group without a limit.
-    fn group(max: &str, current: &str, stat: &str) -> Option<u64> {
-        let max: u64 = max.trim().parse().ok()?;
-        let current: u64 = current.trim().parse().ok()?;
-        let cached = stat
-            .lines()
-            .find_map(|line| line.strip_prefix("inactive_file "))
-            .and_then(|bytes| bytes.trim().parse().ok())
-            .unwrap_or(0);
-        Some(max.saturating_sub(current.saturating_sub(cached)))
+    /// A version of control groups: where it is mounted, the files of a group
+    /// that hold its limit and its use, and the lines of its `memory.stat` that
+    /// count what the kernel takes back when it needs memory. In version 1 a
+    /// group's use holds that of the groups in it, and so do the `total_` lines.
+    struct Version {
+        root: &'static str,
+        max: &'static str,
+        used: &'static str,
+        cached: &'static [&'static str],
     }
 
-    /// The least of what the machine and each control group (version 2) around
-    /// this process have left.
+    const VERSIONS: [Version; 2] = [
+        Version {
+            root: "/sys/fs/cgroup/memory",
+            max: "memory.limit_in_bytes",
+            used: "memory.usage_in_bytes",
+            cached: &["total_inactive_file", "total_active_file"],
+        },
+        Version {
+            root: "/sys/fs/cgroup",
+            max: "memory.max",
+            used: "memory.current",
+            cached: &["inactive_file", "active_file", "slab_reclaimable"],
+        },
+    ];
+
+    /// The path of this process's group in each of `VERSIONS`, from its
+    /// `/proc/self/cgroup`.
+    fn paths(groups: &str) -> [&str; 2] {
+        let find = |wanted: fn(&str, &str) -> bool| {
+            groups
+                .lines()
+                .find_map(|line| {
+                    let (id, line) = line.split_once(':')?;
+                    let (controllers, path) = line.split_once(':')?;
+                    wanted(id, controllers).then_some(path.trim_start_matches('/'))
+                })
+                .unwrap_or("")
+        };
+        [
+            find(|_, controllers| controllers.split(',').any(|name| name == "memory")),
+            find(|id, controllers| id == "0" && controllers.is_empty()),
+        ]
+    }
+
+    /// What a group leaves, from the texts of its three files. `None` for a
+    /// group without a limit.
+    fn group(max: &str, used: &str, stat: &str, cached: &[&str]) -> Option<u64> {
+        let max: u64 = max.trim().parse().ok()?;
+        let used: u64 = used.trim().parse().ok()?;
+        let cached: u64 = stat
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .filter(|(name, _)| cached.contains(name))
+            .filter_map(|(_, bytes)| bytes.trim().parse::<u64>().ok())
+            .sum();
+        Some(max.saturating_sub(used.saturating_sub(cached)))
+    }
+
+    /// The least of what the machine and each control group around this process
+    /// have left. In a container the path of a group may not exist under the
+    /// mount; the container's own group is then at the mount itself.
     pub fn free() -> Option<u64> {
         let read = |path: &Path| std::fs::read_to_string(path).ok();
         let machine = read(Path::new("/proc/meminfo")).and_then(|text| meminfo(&text));
         let groups = read(Path::new("/proc/self/cgroup")).unwrap_or_default();
-        let own = groups
-            .lines()
-            .find_map(|line| line.strip_prefix("0::/"))
-            .unwrap_or("");
-        let root = Path::new("/sys/fs/cgroup");
-        let left = root
-            .join(own)
-            .ancestors()
-            .take_while(|path| path.starts_with(root))
-            .filter_map(|path| {
-                let max = read(&path.join("memory.max"))?;
-                let current =
-                    read(&path.join("memory.current")).unwrap_or_else(|| String::from("0"));
-                let stat = read(&path.join("memory.stat")).unwrap_or_default();
-                group(&max, &current, &stat)
-            })
-            .min();
+        let left = VERSIONS
+            .iter()
+            .zip(paths(&groups))
+            .filter_map(|(version, own)| {
+                let root = Path::new(version.root);
+                root.join(own)
+                    .ancestors()
+                    .take_while(|path| path.starts_with(root))
+                    .filter_map(|path| {
+                        let max = read(&path.join(version.max))?;
+                        let used =
+                            read(&path.join(version.used)).unwrap_or_else(|| String::from("0"));
+                        let stat = read(&path.join("memory.stat")).unwrap_or_default();
+                        group(&max, &used, &stat, version.cached)
+                    })
+                    .min()
+            });
         machine.into_iter().chain(left).min()
     }
 
     #[cfg(test)]
     mod tests {
-        use super::{group, meminfo};
+        use super::{VERSIONS, group, meminfo, paths};
 
         #[test]
         fn free_memory_is_read_as_the_kernel_writes_it() {
@@ -139,27 +197,63 @@ mod linux {
                 "MemTotal:       16473220 kB\nMemFree:         1 kB\nMemAvailable:   15390720 kB\n";
             assert_eq!(meminfo(text), Some(15_760_097_280));
             assert_eq!(meminfo("MemTotal: 5 kB\n"), None);
+        }
+
+        #[test]
+        fn what_the_kernel_caches_in_a_group_counts_as_free() {
+            let [first, second] = &VERSIONS;
+            // Shared memory and what programs hold are not given back.
+            let stat = "anon 600\nfile 160\nshmem 30\ninactive_file 100\nactive_file 50\n\
+                        slab_reclaimable 7\nslab 9\n";
+            assert_eq!(group("1000\n", "700\n", stat, second.cached), Some(457));
+            // Nearly full of files that were read more than once.
+            let stat = "active_file 1610612736\ninactive_file 0\n";
             assert_eq!(
-                group("1000\n", "700\n", "anon 600\ninactive_file 100\n"),
-                Some(400)
+                group("2147483648", "2126512128", stat, second.cached),
+                Some(1_631_584_256)
             );
-            assert_eq!(group("1000\n", "1200\n", ""), Some(0));
-            assert_eq!(group("max\n", "700\n", ""), None);
+            // The `total_` lines of version 1 count the groups inside, as its use does.
+            let stat = "inactive_file 1\nactive_file 2\ntotal_inactive_file 100\n\
+                        total_active_file 200\ntotal_shmem 30\n";
+            assert_eq!(group("1000\n", "700\n", stat, first.cached), Some(600));
+            assert_eq!(group("1000\n", "1200\n", "", second.cached), Some(0));
+            assert_eq!(group("max\n", "700\n", "", second.cached), None);
+        }
+
+        #[test]
+        fn the_groups_of_a_process_are_found_in_both_versions() {
+            assert_eq!(paths("0::/user.slice/a:b\n"), ["", "user.slice/a:b"]);
+            assert_eq!(
+                paths("5:cpu,cpuacct:/x\n4:memory:/box/run\n1:name=systemd:/y\n0::/\n"),
+                ["box/run", ""]
+            );
+            assert_eq!(paths("3:hugetlb,memory:/z\n"), ["z", ""]);
+            assert_eq!(paths(""), ["", ""]);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Limit, Source, lower};
+    use super::{Limit, Source, lowest};
 
     #[test]
     fn a_lower_limit_that_is_set_is_kept() {
         let limit = |bytes, source| Some(Limit { bytes, source });
-        assert_eq!(lower(Some(800), None), limit(700, Source::Free));
-        assert_eq!(lower(Some(800), Some(701)), limit(700, Source::Free));
-        assert_eq!(lower(Some(800), Some(699)), limit(699, Source::Set));
-        assert_eq!(lower(None, Some(5)), limit(5, Source::Set));
-        assert_eq!(lower(None, None), None);
+        assert_eq!(lowest(Some(800), None, None), limit(700, Source::Free));
+        assert_eq!(
+            lowest(Some(800), Some(701), Some(702)),
+            limit(700, Source::Free)
+        );
+        assert_eq!(
+            lowest(Some(800), Some(699), None),
+            limit(699, Source::Space)
+        );
+        assert_eq!(
+            lowest(Some(800), Some(699), Some(698)),
+            limit(698, Source::Data)
+        );
+        assert_eq!(lowest(None, Some(5), Some(6)), limit(5, Source::Space));
+        assert_eq!(lowest(None, None, None), None);
     }
 }

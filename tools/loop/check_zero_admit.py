@@ -117,6 +117,17 @@ KERNEL_PLANTS = {
     "UnauditedImport": (f"import {PLANT_PREFIX}.Clean\ntheorem u : 2 + 2 = 4 := t\n",
                         f"{PLANT_PREFIX}.Clean is imported, and is neither audited nor in Lean's toolchain"),
 }
+# Lean lets two modules store one theorem of one type and keeps one of the two proofs.
+# With all four imported, X and Y rest on each other and neither shows its `sorry`.
+# Each module is refused by itself; the last must be too, with the others audited.
+SHARED_PLANTS = {
+    "SharedY1": "theorem Shared.Y : False := sorry\n",
+    "SharedX1": "theorem Shared.X : False := sorry\n",
+    "SharedX2": f"import {PLANT_PREFIX}.SharedY1\ntheorem Shared.X : False := Shared.Y\n",
+    "SharedY2": f"import {PLANT_PREFIX}.SharedX1\ntheorem Shared.Y : False := Shared.X\n",
+    "SharedLast": "".join(f"import {PLANT_PREFIX}.Shared{name}\n" for name in ("Y1", "X1", "X2", "Y2"))
+                  + "theorem t : 1 = 2 := Shared.X.elim\n",
+}
 CLEAN_PLANT = "theorem t : 2 + 2 = 4 := by decide\ndef n : Nat := 4\n"
 
 
@@ -156,7 +167,12 @@ def fail(message: str, detail: str = "") -> None:
 def audit(modules: list[str], lean_path: str,
           audited: list[str] = []) -> subprocess.CompletedProcess:
     """Audit `modules`; `audited` are the modules other runs audit."""
-    return run([str(AUDIT), *modules, "--audited", *audited], env={**os.environ, "LEAN_PATH": lean_path})
+    result = run([str(AUDIT), *modules, "--audited", *audited], env={**os.environ, "LEAN_PATH": lean_path})
+    if result.returncode < 0:
+        # It printed nothing, and says nothing about the modules.
+        fail(f"the audit of {', '.join(modules)} was killed by signal {-result.returncode}, perhaps for "
+             "lack of memory: PYTHON_CPU_COUNT=2 runs two at a time (Python 3.13)")
+    return result
 
 
 def compile_into(scratch: Path, module: str, source: str, origin: str) -> None:
@@ -206,6 +222,13 @@ def environment() -> None:
                     line.startswith("refused: ") and refusal in line for line in output.splitlines()):
                 fail(f"the planted {name} was not refused with: {refusal}", output)
 
+        shared = [f"{PLANT_PREFIX}.{name}" for name in SHARED_PLANTS]
+        for module, source in zip(shared, SHARED_PLANTS.values()):
+            compile_into(scratch, module, source, f"the planted {module}")
+        result = audit(shared[-1:], scratch_path, shared)
+        if result.returncode != 1 or "refused: t rests on [sorryAx]" not in result.stderr:
+            fail("a sorry hidden by shared theorems was not refused", result.stdout + result.stderr)
+
         # Build every Lake module, so no stale artefact is audited: `lake build`
         # brings each named module up to date, including those the default
         # targets leave out. A file Lake does not know is run with
@@ -238,7 +261,7 @@ def environment() -> None:
                            for result in results)
         print(f"audit of axioms passed: {declarations} declarations in {len(modules)} modules "
               "are accepted by the kernel and rest only on propext, Classical.choice and Quot.sound")
-        print(f"axiom audit refused all {len(PLANTS) + len(KERNEL_PLANTS)} planted modules and passed the clean one")
+        print(f"axiom audit refused all {len(PLANTS) + len(KERNEL_PLANTS) + 1} planted modules and passed the clean one")
 
 
 def main(argv: list[str]) -> int:

@@ -354,12 +354,14 @@ impl Data for Value {
         match self {
             Self::Node(node) => {
                 if let Some(mut node) = Arc::into_inner(node) {
-                    queue_dropped(pending, &mut node.fields);
+                    queue_dropped(pending, &mut node.fields, |field| {
+                        !field.inside().is_empty()
+                    });
                 }
             }
             Self::Seq(SeqValue::Items { items, .. }) => {
                 if let Some(mut items) = Arc::into_inner(items) {
-                    queue_dropped(pending, &mut items);
+                    queue_dropped(pending, &mut items, |item| !item.inside().is_empty());
                 }
             }
             _ => {}
@@ -456,12 +458,14 @@ impl Data for ProdSlot {
         match self {
             Self::Node(node) => {
                 if let Some(mut node) = Rc::into_inner(node) {
-                    queue_dropped(pending, &mut node.fields);
+                    queue_dropped(pending, &mut node.fields, |field| {
+                        !field.inside().is_empty()
+                    });
                 }
             }
             Self::Seq(items) => {
                 if let Some(ProdSeq::Items { mut items, .. }) = Rc::into_inner(items) {
-                    queue_dropped(pending, &mut items);
+                    queue_dropped(pending, &mut items, |item| !item.inside().is_empty());
                 }
             }
             _ => {}

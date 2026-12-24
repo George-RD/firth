@@ -276,9 +276,8 @@ fn outcome(
                 error,
                 VmError::AllocationFailure | VmError::HostError(HostError::Allocation)
             ) {
-                let limit =
-                    memory.map_or_else(String::new, |limit| format!(": {}", limit.explained()));
-                return (EXIT_TRAPPED, Some(format!("memory-limit{place}{limit}")));
+                let why = memory_limit::explained(memory);
+                return (EXIT_TRAPPED, Some(format!("memory-limit{place}: {why}")));
             }
             let status = match error {
                 VmError::HostError(HostError::OutputClosed) => return (EXIT_OUTPUT_CLOSED, None),
