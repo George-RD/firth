@@ -80,17 +80,24 @@ What works, and where to check it:
   tool in `examples/tools/inventory/`, which takes the order IDs as text. They are
   about `batch.firth` compiled by itself. That each line the tool prints is right is
   tested, not proved (`todo.inventory-tool-proof`). The other four tools are tested
-  only.
+  only. Two contracts are about `map.get` and `map.put` of the standard library, for a
+  map from `Text` to `Int`: a key that was put has its value and any other key what it
+  had. The sort is tested, not proved (`todo.standard-library`).
 
 ## Verification and its limits
 
 Lean mechanises the core kernel metatheory, including determinism, preservation
 and progress. Preservation and progress are proved for well-typed configurations
-as the specification states them (`spec_preservation` and `spec_progress` in
+under a well-typed dictionary, as the specification states them
+(`spec_preservation` and `spec_progress` in
 `src/interpreter/Firth/SpecTyping.lean`); a primitive declared partial may stop a
-run. The [roadmap](roadmap.md) still has goal S1 as reopened: its row describes an
-earlier, narrower judgement, and is to be updated in its own PR
-(`todo.kernel-typing-row-instantiation`). No theorem connects the checker to the
+run. The specification's typing and reduction rules, restated in
+`src/interpreter/Firth/SpecRules.lean`, are proved equal to the mechanised ones,
+and, under a well-typed dictionary, no run of the reference `Γ` from a well-typed
+configuration duplicates a linear value or consumes one twice
+(`standardGamma_run_linear`).
+Goal S1 in the [roadmap](roadmap.md) is met on this evidence, and its row lists
+the gaps that remain. No theorem connects the checker to the
 kernel's judgement: that a word it accepts is well typed is tested, not proved
 (`todo.kernel-checked-elaboration`). The program proofs above run over the reference
 interpreter, and `src/proofs/records.json` binds each one to the digests of
@@ -103,8 +110,8 @@ contract (`compileWords_correct` in
 target theorem that carries its contract to the compiled image
 (`src/compiler/Firth/ContractTarget.lean`), for the kernel cost only and
 except where the target exceeds its 256-frame call-depth bound. The contracts
-of `allocate-batch`, the earlier allocator's word, and of `batch.allocate` are
-carried to that model this way. For a
+of `allocate-batch`, the earlier allocator's word, of `batch.allocate`, and of
+`map.get` and `map.put` are carried to that model this way. For a
 well-typed program, a run that holds the `World` is covered too, unless it
 quotes the `World` (`todo.compiler-linear-captures`): in source, a `World`
 named as a local and used inside a quotation run by `call` or `dip`, or an

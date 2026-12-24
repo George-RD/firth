@@ -24,6 +24,9 @@ well, so `space?` in `examples/tools/count/counts.firth` is a test of its own.
 Either the library's takes all six, as C's `isspace` does, or its comment says
 which it leaves out and why.
 
+`map.get` and `map.put` are proved and recorded (`src/proofs/Stdlib/Map.lean`): the
+map's lookup after insert, from the criterion about proofs. The sort is not.
+
 ## Acceptance criteria
 
 - Written in Firth over the primitives of `Γ`, with nothing done in host

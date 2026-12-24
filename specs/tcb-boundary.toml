@@ -45,7 +45,8 @@ condition = "The VM is the trusted execution boundary. Its target contract, deco
 # exported word's lowered code. The parts below carry that to a run of the
 # Rust VM. Each is trusted: tested, not proved. The claim for such a record is
 # that the VM is tested against the proved target semantics, not that the VM
-# is proved.
+# is proved. The last two parts, the toolchains that build these programs, are
+# trusted as they come: nothing here tests Rust's or Lean's compiler on its own.
 [[trusted_components.parts]]
 id = "json-emitter"
 paths = ["src/compiler/Firth/Compile.lean"]
@@ -85,6 +86,16 @@ role = "The operating system as the host of a program that does I/O (firth-vm ex
 id = "image-match"
 paths = ["src/compiler/Firth/ProofRecords.lean", "examples/inventory/run_cases.py", "tools/loop/mvp_agent_gate.py"]
 role = "firthProofRecords lowers each exported word and records its target name and body_digest and the types its program declares (an evaluated program, not a proof); mvp_agent_gate.rebuild builds the list of names and body digests of the image it hands the VM, with its types; run_cases.check_image requires that image to publish exactly those words and carry those types."
+
+[[trusted_components.parts]]
+id = "rust-toolchain"
+paths = ["rust-toolchain.toml", "src/runtime/vm/Cargo.toml"]
+role = "Rust's compiler and standard library build firth-vm. rust-toolchain.toml pins channel 1.93.0, which rustup installs and uses in this checkout; rust-version in Cargo.toml is a lower bound only. Trusted: that rustc, with the LLVM in it, and cargo build a program that does what the VM's source says, and the standard library, whose code the VM runs. So are the linker and the C library of the machine, which no file here pins. The VM's own tests and the comparisons with the reference and the target semantics run what this toolchain built, so they show a fault of it only where one of them reaches it. The crates the VM uses are in the part rust-vm-real-host."
+
+[[trusted_components.parts]]
+id = "lean-compiler"
+paths = ["lean-toolchain", "lakefile.toml"]
+role = "Lean's compiler builds the programs that run before the VM or beside it: firth, with its checker, its compiler, the reference interpreter and the call of firth-vm; firthCompile and firthTargetRun; and firthProofRecords and firthAxiomAudit, which make and check the records. lean-toolchain pins leanprover/lean4:v4.30.0. Trusted: that each program does what its Lean definitions say. A theorem about the compiler (compileWords_correct) is about the definition; none is about the program built from it. The C compiler and linker that come with the toolchain, Lean's runtime and the libraries linked with it are trusted too. The Lean kernel, which checks the proofs, is the component lean-kernel."
 
 [[components]]
 id = "firth.language.kernel"

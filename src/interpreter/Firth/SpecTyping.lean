@@ -56,9 +56,11 @@ What "matches the specification" means here: value typing and the program
 judgement are the mechanised `ValueTyping` and `ProgramTyping`, whose rules
 are §4's rules (with the errata of `dec.real-software-direction` §3,
 `dec.kernel-row-instantiation`, `dec.kernel-quotation-usage` and
-`dec.kernel-world-values`); this module does not restate the program rules. What it states anew is only what the mechanised
-definitions do not say literally: the value and stack typing of §4, the
-well-typed configuration of §5 and §6, and the captured values `C(p)` of §3.
+`dec.kernel-world-values`). `Firth/SpecRules.lean` restates those rules and the
+reduction rules of §5 from the text, and proves them equal to the mechanised
+ones. What this module states anew is only what the mechanised definitions do
+not say literally: the value and stack typing of §4, the well-typed
+configuration of §5 and §6, and the captured values `C(p)` of §3.
 -/
 
 /-! ## Stack typing and well-typed configurations -/

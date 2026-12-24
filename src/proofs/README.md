@@ -76,10 +76,14 @@ types, `eq` among them, and for `bool.and`, `or` and `not`, and `data_chain`, wh
 `RunsWithin` bound for a program that branches: it splits at each `if`, and each
 path compares its own total with the limits. `SeqLogic.lean` has the rule for a
 `fold` over a sequence, for every element type and every callback with a bound.
+`MapLogic.lean` has the rules for the search tree of `stdlib/map.firth`, for every
+type of key and value and every order of the keys, and `MapModel.lean` what is true
+of that tree.
 
 `Tools/Batch.lean` proves `batch.allocate`, the allocation word of
-`examples/tools/inventory/batch.firth`, with both. `Tools/BatchSpec.lean` says from
-that directory's `SPEC.md` what a batch comes to, without the program. The first
+`examples/tools/inventory/batch.firth`, with `DataLogic.lean` and `SeqLogic.lean`.
+`Tools/BatchSpec.lean` says from that directory's `SPEC.md` what a batch comes to,
+without the program. The first
 contract is about IDs of any bytes. The second, in `Tools/BatchHost.lean`, is about ID
 strings: the answer is the one that `hostSpec` in `Inventory/Host.lean` states for
 the first allocator, without its precondition on the IDs. `Tools/BatchTarget.lean`
@@ -87,6 +91,12 @@ carries both to the target semantics, unless a run goes past 256 call frames, an
 `Tools/BatchCheck.lean` runs the word on known values and finds the proved cost bound
 met exactly at six sizes. That each `order` line which `inventory.firth` prints has its
 own ID with its own quantity and reason is not proved (`todo.inventory-tool-proof`).
+
+`Stdlib/Map.lean` proves `map.get` and `map.put` for maps from texts. Looking up a key
+that was put gives its value, and any other key what it gave before. The cost grows
+with the logarithm of the number of entries, because the tree stays balanced, which is
+proved too. The records are for `Int` values. For another instance the rules need two
+lookups, and a record needs a contract of its own.
 
 `Programs/SumTo.lean` is the worked example: under `int64Gamma`, for every
 `n ≥ 0` whose sum is in i64 range, `sum-to` returns `1 + ... + n` at a cost of
@@ -264,9 +274,9 @@ The record then lists that image: each word, its target name and its body
 digest, which the audit recomputes by lowering the exported program. A refused
 target theorem refuses the whole contract. For the records of `allocate-batch`
 in `Inventory.Allocator`, `examples/inventory/run_cases.py` checks that the image the
-VM runs is that one, with the record's types. For `batch.allocate` nothing does yet.
-The VM itself is tested against the target semantics, not proved
-(`specs/tcb-boundary.toml`).
+VM runs is that one, with the record's types. For `batch.allocate`, `map.get` and
+`map.put` nothing does yet. The VM itself is tested against the target semantics, not
+proved (`specs/tcb-boundary.toml`).
 
 The fixtures cover it too: `sumToTarget` is accepted with its expected image,
 and `targetOrTrue`, `targetFalseHypothesis`, `targetOtherWord` and
