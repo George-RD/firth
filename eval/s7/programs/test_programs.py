@@ -584,7 +584,7 @@ def analysis(tmp: Path) -> None:
         here.mkdir(parents=True, exist_ok=True)
         (here / "log.json").write_text(json.dumps({
             "rounds": [{"ending": "handed back", "complete": True}] * rounds, "crash": crash, "prompt_lines": lines,
-            "other_agents": [], "output_tokens": tokens, "injected": {}}))
+            "other_agents": [], "output_tokens": tokens, "advice_shown": lines != [9, 10], "injected": {}}))
         (here / "context-seen.json").write_text(json.dumps({"injected": [
             {"kind": "attachment:date", "chars": 5}, {"kind": "other", "chars": 183}], "cross_sample": []}))
         (here / "transcript.json").write_text(json.dumps({
@@ -646,7 +646,8 @@ def analysis(tmp: Path) -> None:
                  "Tasks expected: 2.", f"Plan {programs.digest(tmp / 'plan.tsv')}, known items {programs.digest(known)}",
                  "| s1 | 2 of 2 | 2 of 2 |", "| s2 | 0 of 2 | 1 of 2 |",
                  "loud 1, only the error text 1; failed cases:", "failed samples by worst case: silent 1; failed cases: silent 1",
-                 "median and range: 4 (4 to 4)", "3 of 4 with a log", "Output tokens: 807, from the logs of 10 of 10 samples", "| stack effects | 1 | firth.type.stack-mismatch 1 |",
+                 "median and range: 4 (4 to 4)", "3 of 4 with a log", "names Python: 3 of 4 with a log", "names Python: 4 of 4 with a log",
+                 "Python was shown to some of the authors and not to all.", "Output tokens: 807, from the logs of 10 of 10 samples", "| stack effects | 1 | firth.type.stack-mismatch 1 |",
                  "| checked types | 1 |", "| linear ownership | 1 |", "| other refusal | 1 |", "Refused answers: first 1, second 0"):
         check(what in text, f"the report has {what!r}", text if failures == [] else "")
     refuses("a cell with too few samples is refused", lambda: run(3))
@@ -798,6 +799,23 @@ def analysis(tmp: Path) -> None:
     (kept / "r8-005/results-1.json").write_text(json.dumps({**changed_, "passed": True}))
     refused_for("a container lost after a first answer that passed", "lost.json needs", run)
     (kept / "r8-005/results-1.json").write_text(json.dumps(changed_))
+    gone.unlink()
+    # The same sample with a line in its log that is cut. No check can read that log.
+    cut, torn = kept / "r8-005/cut-log.json", {"line": 7, "raw": {"sha256": "0" * 64, "bytes": 9}}
+    cut.write_text(json.dumps(torn))
+    (kept / "r8-005/log.json").rename(kept / "aside.json")
+    check("a cut line in its log 1" in run().split("firth:\n")[1].split("python:\n")[0], "a log with a cut line is a crash")
+    for what, name, data in (("a first answer that passed", "results-1.json", {**changed_, "passed": True}),
+                             ("results of a second round", "results-2.json", {"passed": False, "refused": False})):
+        (kept / "r8-005" / name).write_text(json.dumps(data))
+        refused_for(f"a cut log beside {what}", "cut-log.json needs", run)
+        (kept / "r8-005" / name).unlink()
+        (kept / "r8-005/results-1.json").write_text(json.dumps(changed_))
+    cut.write_text(json.dumps({**torn, "line": None}))
+    refused_for("a cut log without its line", "cut-log.json needs", run)
+    cut.unlink()
+    (kept / "aside.json").rename(kept / "r8-005/log.json")
+    gone.write_text(json.dumps(said_))
     here, with_five = kept / "r8-012", (tmp / "plan.tsv").read_text()
     here.mkdir()
     (here / "lost.json").write_text(json.dumps(said_))
@@ -945,7 +963,7 @@ def analysis(tmp: Path) -> None:
 def sample_files(here: Path, rounds: int, flagged=()) -> None:
     """What the audit, the context scan and the log reader keep, for `score`."""
     for name, data in (("log", {"rounds": [{"ending": "handed back", "complete": True}] * rounds, "crash": None,
-                                "other_agents": [], "injected": {}}),
+                                "other_agents": [], "advice_shown": False, "injected": {}}),
                        ("context-seen", {"injected": [], "cross_sample": []}),
                        ("transcript", {"models": ["m"], "flagged": list(flagged)})):
         (here / f"{name}.json").write_text(json.dumps(data))
@@ -954,119 +972,228 @@ def sample_files(here: Path, rounds: int, flagged=()) -> None:
 def extracted(tmp: Path) -> None:
     """What is kept of a log full of private things, and what the last look refuses."""
     org, session, agent = "1b4e28ba-2fa1-11d2-883f-0016d3cca427", "session_01AbCdEfGhIjKlMnOpQrStUv", "a1111222233334444"
-    mail, secret = "first.last+x@some-company.co.uk", "the user is moving house"
+    mail, secret = "first.last+x@some-company.co.uk", "the user is moving house in the spring"
     own, prompts = tmp / "samples/r8-001", tmp / "prompts"
     own.mkdir(parents=True)
     prompts.mkdir()
-    (prompts / "r8-001.md").write_text("Write to sales@firm-of-the-task.eu.\n")
+    prompt = prompts / "r8-001.md"
+    prompt.write_text("Write to sales@firm-of-the-task.eu. These six words stand in the prompt.\n")
 
     def cli(*args) -> tuple[int, str]:
         p = subprocess.run([sys.executable, "-B", HERE / "extract.py", *map(str, args)], capture_output=True, text=True)
         return p.returncode, p.stdout + p.stderr
     start = f'{programs.OURS[0]} Use two tools: write to {own}/answer-1.md. Then stop and reply "done".'
     more = 'Feedback round 1 of 1: read repair-1.md. Then reply "done".'
+    frame = "The coordinator sent a message while you were working:\n", "\n\nAddress this before completing your current task."
     answer = "### task: t\n```python\nprint('sales@firm-of-the-task.eu')\n```\n"
     turn = {"version": "2.1", "effort": "medium", "sessionId": org, "uuid": org, "requestId": "req_011CiKTF37Gi4UYHw6bxSy3t"}
+    raw, sent = tmp / "agent-x.jsonl", tmp / "sent.json"
+    sent.write_text(json.dumps([start, more]))
+    (tmp / "agent-x.meta.json").write_text(json.dumps({"agentType": "s7-harder-author", "model": "m"}))
+
+    def make(log, *options) -> tuple[int, str]:
+        raw.write_text(log if isinstance(log, str) else "".join(
+            json.dumps({"cwd": "/w", **e} if isinstance(e, dict) and e.get("type") != "data-flow-records" else e) + "\n" for e in log))
+        return cli("make", raw, "--dir", own, "--cwd", "/w", "--prompt", prompt, "--sent", sent, *options)
     log = [said("user", f"<system-reminder>{secret}</system-reminder>"),
-           said("user", f"{secret}\n{start}\n{secret}", sessionId=org),
-           {"type": "attachment", "attachment": {"type": "memory", secret.split()[1]: secret, "organizationUuid": org}},
+           said("user", start, sessionId=org),
+           {"type": "attachment", "attachment": {"type": "memory", secret: secret, "organizationUuid": org}},
            {"type": "data-flow-records", "v": 1, "sessionId": org, "agentId": agent, "records": []},
+           {"type": "attachment", "attachment": {"type": "deferred_tools_delta", "addedNames": ["mcp__Jo_Doe_Clinic__send"]}},
            {"type": "attachment", "attachment": {"type": "prompt_snapshot", "systemPrompt": secret, "tools": [
                {"name": n, "description": secret} for n in ("Read", "Write", "SubagentHandback")]}},
            said("assistant", [{"type": "thinking", "thinking": secret, "signature": secret}, {"type": "text", "text": "I read it."},
-                              {"type": "tool_use", "id": "p", "name": "Read", "input": {"file_path": str(prompts / "r8-001.md")}}], **turn),
+                              {"type": "tool_use", "id": "p", "name": "Read", "input": {"file_path": str(prompt), "limit": secret}}], **turn),
            said("user", [{"type": "tool_result", "tool_use_id": "p", "content": f"1\t{secret}"}], toolUseResult={"x": secret}),
-           use("Write", "w", file_path=f"{own}/answer-1.md", content=answer),
+           use("Write", "w", file_path=f"{own}/answer-1.md", content=answer, **{secret: secret}),
            said("user", [{"type": "tool_result", "tool_use_id": "w", "content": f"File created successfully at: {own}/answer-1.md\n{secret}"}]),
-           said("user", f"{programs.OURS[1][:-15]}{more}\n\n{secret}"),
+           said("user", frame[0] + more + frame[1]),
            use("Read", "r", file_path=f"{own}/repair-1.md"),
            said("user", [{"type": "tool_result", "tool_use_id": "r", "content": [
-               {"type": "text", "text": f"     1\tline one\n     2\tline two\n<system-reminder>\n{secret}\n</system-reminder>"}]}]),
+               {"type": "text", "text": f"     1\tline one\n     2\tline two\n<system-reminder>\n     3\t{secret}\n</system-reminder>\n<system-reminder>\n     4\t{secret}"}]}]),
            use("Read", "o", file_path=f"{own}/../r8-002/answer-1.md"),
            said("user", [{"type": "tool_result", "tool_use_id": "o", "content": f"1\t{secret}"}]),
+           use("Bash", "b", command=f"echo {secret}"), use("mcp__Jo_Doe_Clinic__send", "c", text=secret),
            said("user", ["bare", {"type": "image", "source": secret}]),
            {**said("assistant", [{"type": "text", "text": f"API Error {secret} {session}"}]), "isApiErrorMessage": True, "error": "rate_limit"},
+           {**said("assistant", [{"type": "text", "text": "x"}]), "isApiErrorMessage": True, "error": {"message": secret}},
+           {**said("assistant", [{"type": "text", "text": "x"}]), "isApiErrorMessage": True, "error": f"Error for {secret}"},
+           {**said("assistant", [], version=secret, effort={"x": secret}), "timestamp": secret},
+           {"type": f"note: {secret}"}, {"type": "user", "message": secret, "attachment": secret},
            use("SubagentHandback", "h", message="done")]
-    log[5]["message"]["usage"] = {"output_tokens": 7, "service": secret, "cache": {"place": secret}}
-    raw = tmp / "agent-x.jsonl"
-    raw.write_text("".join(json.dumps({"cwd": "/w", **e} if e["type"] != "data-flow-records" else e) + "\n" for e in log))
-    (tmp / "agent-x.meta.json").write_text(json.dumps({"agentType": "s7-harder-author", "model": "m"}))
-    code, text = cli("make", raw, "--dir", own, "--cwd", "/w")
+    log[6]["message"]["usage"] = {"output_tokens": 7, "service": secret, "cache": {"place": secret}, secret: 1}
+    log[21]["message"].update(model={"a": secret}, stop_reason=secret)
+    code, text = make(log)
     check(code == 0, "an extract is made of a raw log", text)
     got, kept = json.loads(text), [k for line in json.loads(text)["lines"] for k in line["kept"]]
-    leaks = [v for v in (secret, org, session, agent, "req_", "signature\":") if v in text]
-    check(not leaks, "nothing of the lines that are left out is in it", leaks)
-    check([k["message"] for k in kept if "message" in k] == [start, more], "both messages of the driver are, without what stands around them", kept)
-    check([(k["tool"], k["input"].get("content")) for k in kept if "tool" in k] == [
-        ("Read", None), ("Write", answer), ("Read", None), ("Read", None), ("SubagentHandback", None)], "every call with its input", kept)
-    check([k for k in kept if "result of" in k] == [
-        {"result of": 2, "error": False, "content": f"File created successfully at: {own}/answer-1.md", "lines left out": 1},
-        {"result of": 3, "error": False, "content": "     1\tline one\n     2\tline two", "lines left out": 3}],
-        "and the results inside the author's own directory alone, without a reminder", kept)
-    check({"text": "I read it."} in kept and {"API error": "rate_limit"} in kept, "its texts, and of an API error the kind")
-    check(any("model" in k and k["tokens"] == {"output_tokens": 7} and k["harness"] == "2.1" and k["effort"] == "medium" for k in kept), "the model, the tokens, the harness and the effort", kept[:3])
+    leaks = [v for v in ("moving house", org, session, agent, "req_", "signature\":", "Clinic", "r8-002") if v in text]
+    check(not leaks, "nothing of the lines that are left out is in it, and no value of the harness's that is no word", leaks)
+    check([k["message"] for k in kept if "message" in k] == [start, more], "both messages of the driver are, without the harness's frame", kept)
+    check([(k["tool"], k["input"].get("content"), k["other inputs"]) for k in kept if "input" in k] == [
+        ("Read", None, 0), ("Write", answer, 1), ("Read", None, 0), ("SubagentHandback", None, 0)], "every allowed call with its input", kept)
+    sha = lambda x: hashlib.sha256(json.dumps(x, sort_keys=True).encode()).hexdigest()
+    check([(k["call"], k["tool"], k["not allowed, input"]["sha256"]) for k in kept if "not allowed, input" in k] == [
+        (4, "Read", sha({"file_path": f"{own}/../r8-002/answer-1.md"})), (5, "Bash", sha({"command": f"echo {secret}"})),
+        (6, "(a connector's tool)", sha({"text": secret}))], "and of any other call the tool and a digest", kept)
+    check([k for k in kept if "result of" in k] == [{"result of": 3, "error": False, "content": "     1\tline one\n     2\tline two"}],
+          "the results inside the author's own directory alone, without a numbered line of a reminder", kept)
+    check({"text": "I read it."} in kept and [k["API error"] for k in kept if "API error" in k] == ["rate_limit", "(not a word)", "(not a word)"],
+          "its texts, and of an API error a word")
+    check(any("model" in k and k["tokens"] == {"output_tokens": 7, "(not a word)": 1} and k["harness"] == "2.1" and k["effort"] == "medium" for k in kept),
+          "the model, the tokens, the harness and the effort", kept[:3])
     left = got["left out"]
-    check(left.get("attachment memory: organizationUuid, type, user") == 1 and left.get("user, block tool_result: content, tool_use_id, type") == 2
-          and left.get("user, block: str") == 1, "every line left out is counted by its type and its keys", left)
+    check(left.get("attachment memory: (not a word), organizationUuid, type") == 1 and left.get("user, block tool_result: content, tool_use_id, type") == 3
+          and left.get("user, block: str") == 1 and left.get("(not a word): cwd, type") == 1, "every line left out is counted by its type and its keys", left)
     check(got["raw"] == {"sha256": hashlib.sha256(raw.read_bytes()).hexdigest(), "bytes": raw.stat().st_size}, "with the digest of the raw log")
-    check(got["tools"]["tools"] == ["Read", "SubagentHandback", "Write"] and not got["tools"]["refused"], "and the record of its tools", got["tools"])
+    check(got["tools"]["tools"] == ["Read", "SubagentHandback", "Write"] and got["tools"]["other tools"] == 0 and got["tools"]["refused"] > 0,
+          "and the record of its tools, with a count of what was refused", got["tools"])
+    # The driver's messages must be those that were sent.
+    base = [said("user", start), use("SubagentHandback", "h", message="done"), said("user", frame[0] + more + frame[1])]
+    check(make(base)[0] == 0, "a short log passes", make(base))
+    for what, evs in (("with words before the close", [said("user", start.replace("Then", f"Notes: {secret}. Then")), *base[1:]]),
+                      ("with words after it", [said("user", f"{start}\n{secret}"), *base[1:]]),
+                      ("with words after the frame", [*base[:2], said("user", frame[0] + more + frame[1] + secret)]),
+                      ("without the second", base[:2]), ("twice", [base[0], *base])):
+        code, text = make(evs)
+        check(code == 1 and "driver" in text and "moving" not in text, f"a message of the driver {what} is refused", text)
+    # Words of the harness in the author's mouth.
+    note = {"type": "attachment", "attachment": {"type": "memory"}, "rendered": [{"content": f"Note: {secret}."}]}
+    wrote = lambda t: [*base, note, said("assistant", [{"type": "text", "text": t}])]
+    for what, evs in (("a text", wrote(f"I know that {secret}.")), ("a hand-back", [*base, note, use("SubagentHandback", "i", message=secret)]),
+                      ("an answer", [*base, note, use("Write", "i", file_path=f"{own}/answer-1.md", content=f"# {secret.upper()}")])):
+        code, text = make(evs)
+        check(code == 1 and "also stand" in text and "moving" not in text, f"{what} that repeats a note is refused, without the words", text)
+    check("user is moving house in the" in make(wrote(secret), "--show")[1], "and `--show` gives them")
+    ruled = tmp / "ruled.tsv"
+    ruled.write_text(f"{secret}\tplanted\n")
+    check(make(wrote(secret), "--ruled", ruled)[0] == 0, "words that were ruled on pass")
+    code, text = make(wrote(secret), "--no-text")
+    check(code == 0 and "moving" not in text and hashlib.sha256(secret.encode()).hexdigest() in text, "and a withheld text is a digest", text)
+    check(make(wrote("the user is moving house today"))[0] == 0, "five words in a row are no repetition")
+    six = "these six words stand in the prompt"
+    check(make([*base, {"type": "attachment", "attachment": {"type": "x", "t": six}}, said("assistant", [{"type": "text", "text": six}])])[0] == 0,
+          "nor are words of the prompt")
+    # The harness's sentence that names Python.
+    advice = {"type": "attachment", "attachment": {"type": "environment"}, "rendered": [{"content": "x. Run any Python that reads them with `-I`. y"}]}
+    said_so = [json.loads(make(evs)[1])["harness's advice that names Python was shown"] for evs in (base, [*base, advice])]
+    check(said_so == [False, True], "the extract says whether the author was shown the harness's sentence that names Python", said_so)
+    # A line that is cut.
+    code, text = make('{"type": "user"\n')
+    check(code != 0, "no extract is made of a log with a cut line")
+    code, text = cli("cut", raw)
+    check(code == 0 and json.loads(text) == {"line": 1, "raw": {"sha256": hashlib.sha256(raw.read_bytes()).hexdigest(), "bytes": 16}},
+          "`cut` names the line and gives the digest of the log", text)
+    make(base)
+    check(cli("cut", raw)[0] == 1, "and refuses a log that can be read")
     # The last look.
+    code, text = make(log)
     out = tmp / "out"
     out.mkdir()
     (out / "extract.json").write_text(text)
     look = lambda *more: cli("check", out, "--prompts", prompts, *more)
     check(look() == (0, ""), "the last look passes it, its digests and an address of the prompt", look())
     bare = org.replace("-", "")
+    key = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
     forms = {"plain": org, "upper case": org.upper(), "after a letter": "agent" + org, "with a hex digit more": org + "a", "without hyphens": bare,
              "in a longer run": bare + "0" * 31, "after %2F": "https%3A%2F%2Fx.y%2F" + bare, "with hyphens as %2D": org.replace("-", "%2D"),
              "in nested JSON": json.dumps({"t": "x\n" + org}), "nested with \\u002d": org.replace("-", "\\u002d"),
              "a session": session, "a session after a letter": "n" + session.upper(), "a session with %5F": session.replace("_", "%5F"),
              "an agent": agent, "an agent after a letter": "n" + agent, "an agent and a digit": agent + "7", "an agent in upper case": agent.upper(),
-             "escaped three times": org.replace("-", "%25252D"), "a request": turn["requestId"],
+             "escaped three times": org.replace("-", "%25252D"), "escaped six times": org.replace("-", "%25252525252D"), "a request": turn["requestId"],
+             "with spaces": org.replace("-", " "), "with \\x2d": org.replace("-", "\\x2d"), "with U+2010": org.replace("-", "\u2010"),
+             "a session with a character of no width": session[:14] + "\u200b" + session[14:],
              "an address": mail, "an address with %40": mail.replace("@", "%40"), "an address in nested JSON": json.dumps(json.dumps(mail)).replace("@", "\\u0040"),
-             "a part of an address of the prompt": "ales@firm-of-the-task.eu", "more than an address of the prompt": "x.sales@firm-of-the-task.eu"}
+             "an address with &#64;": mail.replace("@", "&#64;"), "an address with a wide @": mail.replace("@", "\uff20"), "an address in quotes": '"jo doe"@firm.com',
+             "a part of an address of the prompt": "ales@firm-of-the-task.eu", "more than an address of the prompt": "x.sales@firm-of-the-task.eu",
+             "a key of a model": f"sk-ant-api03-{key}", "a key of a code host": f"ghp_{key}", "a home": "/home/jodoe/notes/house.md", "a longer home": "/home/user2/x",
+             "the harness's own files": "/root/.claude/projects/x/m.md", "a session's directory": "/tmp/claude-0/s/999619846000/x",
+             **{f"an id of a {k}": f"{k}_01AbCdEfGhIjKlMnOpQrStUv" for k in ("chan", "trig", "file")}}
     for what, value in forms.items():
-        for name, content in (("a.json", json.dumps({"x": value})), ("a.json", json.dumps({value: 1})), ("a.json", f'{{"x": {json.dumps(value)}, "x": 1}}'),
-                              ("a.md", f"at {value}.\n")):
+        at = {"value.json": json.dumps({"x": value}), "key.json": json.dumps({value: 1}),
+              "twice.json": f'{{"x": {json.dumps(value)}, "x": 1}}', "a.md": f"at {value}.\n"}
+        for name, content in at.items():
             (out / name).write_text(content)
-            code, said_ = look()
-            check(code == 1 and f"{name}: " in said_ and "cannot be read" not in said_, f"{what} is refused in {content[:12]!r}", said_)
+        code, said_ = look()
+        check(code == 1 and all(f"{name}: " in said_ for name in at) and "refused: " not in said_ and value not in said_,
+              f"{what} is refused in every place, and not printed", said_)
+        for name in at:
             (out / name).unlink()
-    for value in ("a@example.com", "x@y", "@decorator.name", "0123456789abcdef", hashlib.sha256(b"x").hexdigest(), "user_account_of_the_buyer"):
+    for value in ("a@example.com", "x@y", "@decorator.name", "0123456789abcdef", hashlib.sha256(b"x").hexdigest(), "user_account_of_the_buyer",
+                  "/home/user/firth/samples/r8-001/answer-1.md", "/home/user", "&amp;lt;b&amp;gt; 100%25", "task-risk-asked-for-a-long-time"):
         (out / "a.json").write_text(json.dumps({"x": value}))
         check(look()[0] == 0, f"{value!r} passes", look())
     (out / "a.json").unlink()
     (out / f"{agent}.txt").write_text("")
     check(look()[0] == 1, "an id in the name of a file is refused")
     (out / f"{agent}.txt").unlink()
-    for name, content in (("a.json", b'{"x": '), ("a.md", b"\xff"), ("a.tar.gz", b"x"), ("a.jsonl", b"{}\n"), ("noname", b"")):
+    for name, content in (("a.json", b'{"x": '), ("a.md", b"\xff"), ("a.tar.gz", b"x"), ("a.jsonl", b"{}\n"), ("noname", b""),
+                          ("a.json", b'{"cross_sample": [{"excerpt": "x"}]}')):
         (out / name).write_bytes(content)
-        check(look()[0] == 1 and "cannot be read" in look()[1], f"and so is {name} with {content!r}, which it cannot read", look())
+        check(look()[0] == 1 and f"{name}: refused: " in look()[1], f"and so is {name} with {content!r}", look())
         (out / name).unlink()
-    (out / "a.md").symlink_to(prompts / "r8-001.md")
+    (out / "a.md").symlink_to(prompt)
     check(look()[0] == 1, "and a link")
     (out / "a.md").unlink()
     check(cli("check", tmp / "absent")[0] == 1, "and a directory that is not there")
     # An author's own text that looks like an address: a person rules on that value, with a reason.
     (out / "a.md").write_text("c = a@b.T\n")
-    ruled = tmp / "ruled.tsv"
     ruled.write_text("a@b.T\ta product of matrices\n")
-    check(look()[1] == "a.md: address a@b.T\n" and look("--ruled", ruled) == (0, ""), "a value that was ruled on passes", look())
+    check(look("--show")[1] == "a.md: address a@b.T\n" and look("--ruled", ruled) == (0, ""), "a value that was ruled on passes", look())
     ruled.write_text("a@b.T\n")
     check(look("--ruled", ruled)[0] == 1, "and not without a reason")
     (out / "a.md").write_text("a" * 1_000_000 + "@" + "b" * 1_000_000 + "@" * 50_000)
     began = time.monotonic()
     look()
     check(time.monotonic() - began < 20, "a long line takes no quadratic time", time.monotonic() - began)
-    named = {"type": "attachment", "attachment": {"type": "mcp_instructions_delta", "addedNames": ["m", org], "addedBlocks": ["the Firth notes"]}}
-    got = programs.read_log([json.dumps(named)], str(prompts / "r8-001.md"), "r8-001", "t", {})
-    check(got["injected"] == {"a server that names a language": 1} and got["servers"] == ["(an id)", "m"],
-          "a server's text that names a language needs a ruling, and an id is no name", got)
+    # The audit's record of a call that is not allowed.
+    (own / "answer-1.md").write_text(answer)
+    (own / "solutions-1.json").write_text(json.dumps(harness.extract(answer)))
+    make([e for i, e in enumerate(log) if i != 21 and isinstance(e.get("message"), dict)])
+    p = subprocess.run([sys.executable, "-B", HERE / "audit.py", raw, "--prompt", prompt, "--dir", own, "--rounds", "1", "--lang", "python"],
+                       capture_output=True, text=True)
+    check(p.stdout.startswith("{") and len(json.loads(p.stdout)["flagged"]) == 3 and sha({"command": f"echo {secret}"}) in p.stdout
+          and "moving" not in p.stdout + p.stderr and "Clinic" not in p.stdout + p.stderr, "the audit keeps the tool and a digest too", (p.stdout + p.stderr)[-700:])
+    # The quoted text of an item that names another sample.
+    raw.write_text(json.dumps({"type": "attachment", "attachment": {"type": "x"}, "rendered": f"{secret} r8-002/answer-1.md"}) + "\n")
+    p = [subprocess.run([sys.executable, "-B", HERE.parent / "context_seen.py", raw, "--sample", "r8-001", *o], capture_output=True, text=True).stdout
+         for o in ((), ("--no-excerpt",))]
+    check('"excerpt"' in p[0] and '"excerpt"' not in p[1] and json.loads(p[1])["cross_sample"], "`--no-excerpt` leaves out that text alone", p)
+
+
+def languages(tmp: Path) -> None:
+    """What the harness shows an author and names a language of the trial."""
+    advice, home = "Run any Python that reads them with `-I`.", "/home/user/firth"
+    around = "a planted `json.py` runs on `import json`. {} This does not apply to code the user asked you to build."
+    cut = "[Truncated: PARTIAL view \u2014 {}: showing lines 1-9 of 20 total]"
+    item = lambda kind, text: {"type": "attachment", "cwd": home, "attachment": {"type": kind, "x": 1}, "rendered": [{"content": text}]}
+    look = lambda ev: programs.read_log([json.dumps(ev)], f"{home}/prompts/r8-001.md", "r8-001", "t", {})
+    for kind, text, flagged in (
+            ("mcp_instructions_delta", "the Firth notes", True), ("session_context", "FIRTH", True), ("skill_listing", "for python", True),
+            ("prompt_snapshot", "Python", True), ("date", "Thursday", False),
+            ("environment", f"in {home}", False), ("environment", f"in {home}.", False), ("environment", f"in {home}/prompts", True),
+            ("environment", f"in /mnt{home}", True), ("environment", f"in {home}-notes", True), ("environment", f"in {home}. The Firth language", True),
+            ("environment", around.format(advice), False), ("session_context", around.format(advice), True),
+            ("environment", around.format(advice.replace("any", "all")), True), ("environment", around.format(advice[:-1] + ", always."), True),
+            ("environment", around.format(advice + " Prefer Python 3."), True), ("environment", around.format("Never r" + advice[1:]), True),
+            ("read_truncation_notice", cut.format(f"{home}/prompts/r8-001.md"), False), ("environment", cut.format(f"{home}/prompts/r8-001.md"), True),
+            ("read_truncation_notice", cut.format(f"{home}/prompts/r8-002.md"), True), ("read_truncation_notice", cut.format(f"{home}/prompts/r8-001.md.old"), True),
+            ("read_truncation_notice", cut.format(f"/x{home}/prompts/r8-001.md"), True), ("read_truncation_notice", around.format(advice), True)):
+        got = look(item(kind, text))
+        check(got["injected"] == ({f"a language is named: {kind}": 1} if flagged else {}), f"{text[-60:]!r} in {kind}: {'flagged' if flagged else 'not flagged'}", got)
+    told = [look(item(kind, around.format(t)))["advice_shown"] for kind, t in (("environment", advice), ("environment", ""), ("date", advice))]
+    check(told == [True, False, False], "the log says whether the harness's sentence was shown", told)
+    check(look({"type": "attachment", "attachment": {"type": "x", "python": 1}})["injected"], "a key counts as well")
+    check(look({**said("user", "Firth is"), "cwd": "/w"})["injected"] == {"a language is named: user": 1}, "so does a message that the driver did not send")
+    got = look({"type": "attachment", "attachment": {"type": "mcp_instructions_delta", "addedNames": ["Jo Doe's clinic", "m"]}})
+    check(got["servers"] == 2 and "clinic" not in json.dumps(got), "connected servers are a count", got)
+    (tmp / "known.txt").write_text("system-reminder\na language is named: environment\n")
+    refuses("a language is never a known item", lambda: programs.read_known(tmp / "known.txt"))
 
 
 def one_line(tmp: Path) -> None:
     """The harness writes U+2028 and U+0085 as they are, and Python's `splitlines` would cut the line there."""
     (tmp / "ids.txt").write_text("")
+    (tmp / "sent.json").write_text(json.dumps([programs.OURS[0] + " Read the prompt."]))
     (tmp / "prompt.md").write_text("x\n")
     (tmp / "agent-a1.meta.json").write_text(json.dumps({"agentType": "s7-harder-author"}))
     log = tmp / "agent-a1.jsonl"
@@ -1080,7 +1207,7 @@ def one_line(tmp: Path) -> None:
                        ("programs/audit.py", [log, "--prompt", tmp / "prompt.md", "--dir", tmp, "--rounds", "1", "--lang", "python"]),
                        ("context_seen.py", [log, "--sample", "r8-001"]),
                        ("harder/author_tools.py", ["--logs", tmp, "--probe", "a1", "--cwd", "/w"]),
-                       ("programs/extract.py", ["make", log, "--dir", tmp, "--cwd", "/w"])):
+                       ("programs/extract.py", ["make", log, "--dir", tmp, "--cwd", "/w", "--prompt", tmp / "prompt.md", "--sent", tmp / "sent.json"])):
         p = subprocess.run([sys.executable, "-B", HERE.parent / name, *map(str, args)], capture_output=True, text=True)
         check("Traceback" not in p.stderr, f"{name} reads a log with a raw line separator in a line", p.stderr[-300:])
 

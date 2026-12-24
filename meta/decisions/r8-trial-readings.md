@@ -12,6 +12,8 @@ Accepted on 23 December 2026 by the coordinating session
 review, under the delegation in `dec.real-software-direction`. When it was written
 no subject model had been given a task of this trial.
 
+What "transcripts" means here, and one more cause of a crash, are in `dec.r8-kept-logs`.
+
 ## Context
 
 `todo.s7-real-software-tier` says how the author trial for R8 is to be run. Some

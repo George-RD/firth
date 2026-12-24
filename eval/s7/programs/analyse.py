@@ -333,6 +333,9 @@ def report(plan: list[dict], kept: Path, hashes: dict, per_cell: int, pool: bool
         say.append(f"| {name} | " + " | ".join(f"{sum(here[lang])} of {len(here[lang])}" for lang in langs) + " |")
     lost = {lang: [r["cause"] for r in plan if r["lang"] == lang and r["status"] != "kept"] for lang in langs}
     say.append("")
+    told = {lang: [s["log"]["advice_shown"] for s in samples if s["lang"] == lang and s["log"]] for lang in langs}
+    if len({x for lang in langs for x in told[lang]}) > 1:
+        say.append("The harness's sentence that names Python was shown to some of the authors and not to all.")
     if len(langs) == 2 and abs(len(lost["firth"]) - len(lost["python"])) >= 2:
         say.append("The voids and crashes of the two languages differ by 2 or more.")
     for lang in langs:
@@ -355,7 +358,8 @@ def report(plan: list[dict], kept: Path, hashes: dict, per_cell: int, pool: bool
                 f"{tally(kind(c) for _, cs in failed for c in cs)}",
                 f"- minutes to the first answer, median and range: {spread([minutes(s) for s in mine])}",
                 f"- characters of the first program: {spread([len(x) for s in mine if (x := s['sources'][0]) is not None])}",
-                f"- read the prompt to all its lines: {sum(a == b > 0 for a, b in lines)} of {len(lines)} with a log"]
+                f"- read the prompt to all its lines: {sum(a == b > 0 for a, b in lines)} of {len(lines)} with a log",
+                f"- shown the harness's sentence that names Python: {told[lang].count(True)} of {len(told[lang])} with a log"]
     for r in plan:
         here = kept / r["sample"]
         if ruling := read(here / "ruling.json"):

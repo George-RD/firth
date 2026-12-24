@@ -206,12 +206,12 @@ def scan(events: list[dict], sample: str | None, label: str | None = None,
     mine: set[str] = set()
     items, cross = [], []
 
-    def record(line_no, ev, k, body):
+    def record(line_no, ev, k, body, whole=""):
         item = {"line": line_no, "at": ev.get("timestamp"), "kind": k, "chars": len(body)}
         named = mentions(body, arm)
         if named:
             item["other_arm_worktree_named"] = named
-        found = crossing(body, sample, label, arm)
+        found = crossing(whole or body, sample, label, arm)
         if found:
             item.update(cross_sample=True, excerpt=body[:600], **found)
             cross.append(item)
@@ -244,7 +244,8 @@ def scan(events: list[dict], sample: str | None, label: str | None = None,
             # A line of the harness's own is scanned whole: what it holds has no fixed place.
             body = json.dumps(ev.get("attachment") or ev.get("content") or ev)
         if body:
-            record(line_no, ev, kind(ev, body), body)
+            # Other fields of an attachment's line, such as `rendered`, can hold what the author was shown.
+            record(line_no, ev, kind(ev, body), body, json.dumps(ev) if ev.get("type") == "attachment" else "")
     return {"note": "Everything put into this author's context that it did not fetch itself: "
                     "the eval session's own instructions and the author's own tool results are "
                     "left out, except for reminders the harness added inside a result, and "
@@ -455,6 +456,9 @@ def self_test() -> None:
     # Its text is scanned wherever it stands in the line.
     planted = base + log({"type": "data-flow-records", "records": [{"text": "wrote haiku-firth-8/answer-1.md"}]})
     assert len(scan(planted, "haiku-firth-3")["cross_sample"]) == 1
+    # And so are the other fields of an attachment's line.
+    planted = base + log({"type": "attachment", "attachment": {"type": "x"}, "rendered": [{"content": "wrote haiku-firth-8/answer-1.md"}]})
+    assert len(scan(planted, "haiku-firth-3")["cross_sample"]) == 1
     # The author's own instructions and results stay out of the list.
     assert scan(base + base, "haiku-firth-3")["injected"] == []
     print("self-test ok")
@@ -488,6 +492,8 @@ def main() -> int:
     out = scan(events, a.sample, a.label, a.arm)
     for item in out["injected"] if a.no_excerpt else ():
         item.pop("excerpt", None)
+        if not re.fullmatch(r"[\w:.-]{1,60}( [0-9]+)?", item["kind"], re.A):
+            item["kind"] = "(not a word)"
     print(json.dumps(out, indent=1, ensure_ascii=False))
     for item in out["cross_sample"]:
         print(f"CROSS-SAMPLE line {item['line']} {item['kind']} {item['at']}", file=sys.stderr)

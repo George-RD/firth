@@ -158,7 +158,8 @@ def main() -> int:
                            ("words", {"records": [{**called, "tool_use_id": "what another author wrote"}]}),
                            ("touched", {"records": [{**touched, "touched": {"kind": "a note, in full"}}]}),
                            ("below", {"records": [{**touched, "touched": {"text": "x"}}]}),
-                           ("record", {"records": ["x"]}), ("records", {"records": "x"}), ("session", {"sessionId": "two words"})):
+                           ("record", {"records": ["x"]}), ("records", {"records": "x"}), ("session", {"sessionId": "two words"}),
+                           ("agent", {"agentId": "two words"}), ("version", {"v": "x"}), ("event", {"records": [{**touched, "event_id": "two words"}]})):
             write_log(logs, f"flow-{name}", extra={**flow, **more})
 
         def probe(agent, code, needle):
@@ -182,7 +183,8 @@ def main() -> int:
         probe("flow", 0, "ok: every author had exactly")
         probe("flow-snapshot", 0, "ok: every author had exactly")
         for agent in ("flow-more", "flow-less", "flow-other", "flow-false", "flow-text", "flow-tool", "flow-key", "flow-nameless",
-                      "flow-words", "flow-touched", "flow-below", "flow-record", "flow-records", "flow-session"):
+                      "flow-words", "flow-touched", "flow-below", "flow-record", "flow-records", "flow-session",
+                      "flow-agent", "flow-version", "flow-event"):
             probe(agent, 1, "line 2: no working directory")
 
         # A run directory holds only the logs of the sub-agents that ran.

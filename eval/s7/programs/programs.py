@@ -484,6 +484,42 @@ def api_error(ev: dict, text: str) -> bool:
     return not re.search(r"output token|prompt is too long|context (window|limit)", text, re.I)
 
 
+NAMED = "a language is named: "
+# One sentence of the harness's advice on downloaded files. It shows it to every agent, it cannot be taken out of a
+# session, and it names Python (`dec.r8-kept-logs`). Only this sentence, whole, and only in the `environment` item.
+ADVICE = re.compile(r"(?<=[.] )Run any Python that reads them with `-I`[.](?=\s|\Z)")
+
+
+def shown_advice(ev: dict) -> bool:
+    """Whether a line of the log is the `environment` item with ADVICE in it."""
+    item = ev.get("attachment")
+    return (isinstance(item, dict) and item.get("type") == "environment"
+            and any(ADVICE.search(t) for t in strings([item, ev.get("rendered")])))
+
+
+def strings(x) -> list[str]:
+    """Every string and number in a JSON value, the names of its keys included."""
+    if isinstance(x, dict):
+        return [t for k, v in x.items() for t in (str(k), *strings(v))]
+    return [t for v in x for t in strings(v)] if isinstance(x, (list, tuple)) else [str(x)]
+
+
+def names_a_language(ev: dict, prompt: str) -> bool:
+    """Whether a line of the harness's names Firth or Python. Three texts are no such name, each whole and nothing
+    near it (`dec.r8-kept-logs`): the path of the working directory, ADVICE in the `environment` item, and in
+    `read_truncation_notice` the path of the author's own prompt, which the driver's first message gave it."""
+    kind = item.get("type") if isinstance(item := ev.get("attachment"), dict) else None
+    paths = [p for p in (ev.get("cwd"), prompt if kind == "read_truncation_notice" else None) if p]
+    for text in strings({k: v for k, v in ev.items() if k not in ("cwd", "gitBranch")}):
+        if kind == "environment":
+            text = ADVICE.sub("", text)
+        for path in paths:
+            text = re.sub(rf"(?<![\w./-]){re.escape(path)}(?![\w/-]|\.\w)", "", text)
+        if re.search("firth|python", text, re.I):
+            return True
+    return False
+
+
 def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[str, str]) -> dict:
     """What `context_seen.py` and the audit do not say about an author's raw log.
 
@@ -496,13 +532,14 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
     many. `other_agents`: the samples whose agent id is in the log. `injected`: how
     many log lines hold each kind of notice. `output_tokens`: what the author's turns
     used; the log repeats a turn's figure in each of its lines, so a turn counts once.
-    `servers`: the connected servers whose instructions the harness put in. They differ from
-    day to day, so the kind is a known item and the names are kept, but a text that names a
-    language of the trial is counted in `injected`, where no list of known items has it."""
+    `servers`: how many connected servers' instructions the harness put in; they differ from
+    day to day, and their names are the account's. What the harness put before the author and
+    names a language of the trial is counted in `injected` with its kind, which no list of known
+    items may have. `advice_shown`: whether the author was shown ADVICE."""
     rounds: list[dict] = []
     reads, shown, total = set(), set(), 0
     injected = dict.fromkeys(INJECTED, 0)
-    others, servers = set(), set()
+    others, servers = set(), 0
     tokens: dict[str, int] = {}
     events = [json.loads(line) for line in lines]
     failed = errored(events)
@@ -531,9 +568,13 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
             continue
         item = ev.get("attachment") or {}
         if item.get("type") == "mcp_instructions_delta":
-            servers |= {re.sub(r"[0-9a-f-]{32,}", "(an id)", str(n), flags=re.I) for n in item.get("addedNames") or []}
-            if re.search("firth|python", json.dumps(item), re.I):
-                injected["a server that names a language"] = 1
+            servers += len(item.get("addedNames") or [])
+        # The driver's messages and the results of the author's calls are not the harness's.
+        ours = not item and (text.startswith(OURS) or any(b.get("type") == "tool_result" for b in blocks))
+        if not ours and names_a_language(ev, prompt):
+            named = item.get("type") if item else ev.get("type")
+            named = named if re.fullmatch(r"[\w-]{1,40}", str(named)) else "other"
+            injected[NAMED + named] = 1 + injected.get(NAMED + named, 0)
         if text.startswith(OURS):
             rounds.append({"ending": "stopped", "complete": False})
         for b in blocks:
@@ -552,7 +593,7 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
     shown = {n for n in shown if n <= total}
     crash = next((n for n, r in enumerate(rounds, 1) if r["ending"] == "API error" and not r["complete"]), None)
     return {"rounds": rounds, "crash": crash, "prompt_lines": [len(shown), total], "other_agents": sorted(others),
-            "output_tokens": sum(tokens.values()), "servers": sorted(servers),
+            "output_tokens": sum(tokens.values()), "servers": servers, "advice_shown": any(map(shown_advice, events)),
             "injected": {k: n for k, n in injected.items() if n}}
 
 
@@ -628,6 +669,19 @@ def lost(here: Path, log: dict | None) -> int | None:
                      "or those of a failed first answer and nothing of a second round")
 
 
+def log_is_cut(here: Path) -> bool:
+    """Whether the sample's raw log has a line that is not JSON, by `cut-log.json` (`extract.py cut`). No check can read such
+    a log, so the sample is a crash in either round. That is found before the round's answer is run, and a file
+    beside the results of that round is refused, so that no result can bring it about."""
+    if not (here / "cut-log.json").is_file():
+        return False
+    said, first = read(here / "cut-log.json"), read(here / "results-1.json")
+    if not (type(said.get("line")) is int and said.get("raw", {}).get("sha256")) or (
+            first and first["passed"]) or (here / "results-2.json").exists():
+        raise SystemExit(f"{here}: cut-log.json needs the line and the log's digest, and no result of the round that it ended")
+    return True
+
+
 def derived(r: dict, here: Path, known: set[str]) -> tuple[str, str]:
     """The status of a sample and its cause, from the audit, the context scan and the
     log, from `undelivered-2.json` when feedback did not reach the author, and from
@@ -636,6 +690,8 @@ def derived(r: dict, here: Path, known: set[str]) -> tuple[str, str]:
     gone = lost(here, log)
     if gone == 1:
         return "crash", "container lost in round 1"
+    if log_is_cut(here):
+        return "crash", "a cut line in its log"
     if not (transcript and seen and log):
         raise SystemExit(f"{here}: no transcript.json, context-seen.json or log.json")
     if not log["rounds"]:
@@ -696,7 +752,10 @@ def closed_cells(plan: list[dict], samples: int, pool: bool) -> set[tuple[str, s
 
 
 def read_known(path: Path) -> set[str]:
-    return {line.strip() for line in path.read_text().splitlines() if line.strip()}
+    known = {line.strip() for line in path.read_text().splitlines() if line.strip()}
+    if named := sorted(k for k in known if k.startswith(NAMED)):
+        raise SystemExit(f"{path}: an item that names a language is never a known one: {', '.join(named)}")
+    return known
 
 
 def settled(rows: list[dict], kept: Path, known: set[str]) -> None:

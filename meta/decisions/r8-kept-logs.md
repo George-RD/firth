@@ -2,21 +2,24 @@
 id: dec.r8-kept-logs
 nodes: [firth.toolchain.agent]
 status: proposed
-related: [dec.r8-trial-readings, dec.real-software-direction]
+related: [dec.r8-trial-readings, dec.real-software-direction, dec.agent-development-rules]
 date: 2026-12-24
 ---
 # What the R8 author trial keeps of an author's raw log
 
-Proposed on 24 December 2026. It amends `dec.r8-trial-readings` on one point,
-before any subject model has been given a task of the trial. It changes no
-criterion, no rule on voids and no rule of comparison.
+Proposed on 24 December 2026, before any subject model has been given a task of the trial.
+**It changes how a criterion is read** (rule 2). R8 and the MVP authoring row in
+`docs/roadmap.md`, and `todo.s7-real-software-tier`, ask for "transcripts" or "retained
+transcripts". For this trial that means the extracts and the output of the checks that
+are described here, and not the raw logs. It also amends point 6 of
+`dec.r8-trial-readings`: it adds one cause of a crash (point 6 below) and
+two texts that are no notice (point 7), and limits "a raw log that survives is read again" to
+its session (point 5).
 
 ## Context
 
-`dec.r8-trial-readings` says that the transcripts are committed, and that a raw log that
-survives a lost container is read again and decides (point 6, "API errors"). The archives
-of the trial are pushed to a public repository and become readable when the key is
-published. A raw log holds more than the author's work: ids of the account, the
+The archives of the trial are pushed to a public repository and become readable when the
+key is published. A raw log holds more than the author's work: ids of the account, the
 instructions of connected servers, and in many sessions an index of the
 maintainer's private notes. A script that replaced the ids missed several
 forms of them in review, and no pattern finds a private sentence.
@@ -27,24 +30,64 @@ forms of them in review, and no pattern finds a private sentence.
    record and the check of the author's tools run on the raw log, in the session
    that ran the author, before anything leaves it.
 2. **An extract is archived in its place**, made by `eval/s7/programs/extract.py`
-   from a list of what is kept: the driver's messages, the author's texts and
-   calls with their inputs, results inside the author's own directory, model, tokens and
-   stop reasons; for every line left out its type, the names of its keys and a count; and
-   the SHA-256 and size of the raw log and the SHA-256 of each checker. The full output of the
-   checks lies beside it, less the quoted text of an item that names another sample.
-3. **A second look refuses and never rewrites.** What looks like an identifier in a
-   finished archive stops the push. A value that is an author's own text is
-   ruled on by hand, and the ruling is archived with its reason.
-4. **"A raw log that survives is read again" holds inside its session.** Once the
+   from a list of what is kept:
+   - the driver's messages, only if they are exactly what the driver sent;
+   - the author's texts, its hand-back and each allowed call with its input, and the numbered lines of a read
+     inside its own directory;
+   - of a call that is not allowed, the tool's name and a digest of the input. The audit's output keeps no more;
+   - model, effort, version, tokens and stop reasons, each only if it has the form of a word;
+   - of every other line its type and the names of its keys, with a count. **The author's thinking is one
+     of these and is left out.** Of connected servers there is a count and whether a text named a language, and no name;
+   - the SHA-256 and size of the raw log, and the SHA-256 of each checker.
+
+   The full output of the checks lies beside it, less the quoted text of an item that names another sample.
+3. **Private words.** What an author wrote is evidence and stays, so three things look for private words in it:
+   - no extract is made when six words in a row of the author's also stand in something else that the harness put into its
+     context, and not in the prompt;
+   - what looks like an identifier, a key or a private path in a finished archive stops the push. Nothing is rewritten;
+   - before the key or anything else is published, a fresh agent reads every kept free text once for private content. If it
+     finds some, **the key is not published**. The plain files are, without that text, with its digest and the reason.
+4. **A refusal costs the push and never the score.** The driver waits, and the coordinating session rules in
+   the same session. If the value is harmless, it is archived with the reason and the push goes on. If it is private, the
+   text is withheld, its digest and the reason are archived, and the sample's status and score stand.
+5. **"A raw log that survives is read again" holds inside its session.** Once the
    container is gone, the archived output of the checks and the extract decide.
-   "Transcripts" in R8 and in the todo means the extracts with the output of the checks.
+6. **A log with a cut line.** No check can read a log in which a line is not whole JSON. The driver looks for one when a round
+   is over and **before it runs that round's answer**, so that no result can play a part. If a second look at least a minute
+   later finds it too, the sample is a crash of that round and is replaced, in both languages alike.
+   `cut-log.json` keeps the line's number and the log's digest, and the analysis refuses it beside a result of that round.
+   A longer log has more lines to cut, so this could reach Firth more often. The report gives it by language, as it does any crash.
+7. **A language that is named to an author.** Every item that the harness puts into the context is searched for "Firth"
+   and "Python". A find is never a known item. If it is in a session's first author, the session stops, and the
+   source is taken out of the session. Besides the path of the working directory itself, two texts are excepted, each whole and
+   in one kind of item alone:
+   - **"Run any Python that reads them with `-I`."** in the `environment` item. The harness shows it to every agent in the
+     same words, as advice on downloaded files, and it cannot be taken out of a session. It names Python and
+     not Firth, so if it favours a side, that is Python. The log's record and the extract say for each author whether it was
+     shown, and the report gives this by language. If the harness's words differ on the day, the session stops.
+   - **The path of the author's own prompt** in `read_truncation_notice`, since the authors' directory is `/home/user/firth`. Only Firth
+     authors get this notice, as only their prompt is longer than one read. It tells them nothing that the driver's first message did not.
+
+   There is no third exception. If one seems needed, the set-up changes instead or this record does.
+
+## What a reader can check, and what must be taken on trust
+
+| Can be checked in the archives | On trust |
+| --- | --- |
+| each call and its order | what the harness put into the context, beyond kinds, lengths and counts |
+| that the last write is the answer that was scored | that no other author's id was in the log |
+| the text of both messages that the driver sent | the list of the author's tools |
+| tokens, and every result | which lines of the prompt were read |
 
 ## Consequences
 
-- Every answer can be scored again from the archives alone. The statuses can be derived
+- Every answer can be scored again from the archives alone, except one that was withheld. The statuses can be derived
   again from the checks' output. The checks cannot be repeated by a reader, because
-  the logs are not published. The report says so as a limit.
+  the logs are not published. The report says so as a limit, with the table above.
 - The digest shows which log a check read only to somebody who has that log.
+- The searches have limits. A paraphrase of a private note, or fewer than six of its words, passes the first. Base64 passes the
+  second, as does a name. Text under more than four layers of escapes is refused, since it is not read
+  to its end. The fresh agent's reading is what is left for these, and it can miss something too.
 
 ## Alternatives rejected
 
@@ -52,3 +95,7 @@ forms of them in review, and no pattern finds a private sentence.
   would publish whatever the patterns miss, and nothing published can be taken back.
 - **Keep the raw logs in private.** The containers are not kept, and a promise about logs that
   nobody can see adds nothing to the digest.
+- **Leave out what the author wrote as well.** It would protect more, and leave a reader nothing to judge an author's
+  work by.
+- **Put the prompts outside `/home/user/firth`.** It would need no exception for the notice. It would change the set-up that the probe
+  tried, and a read outside the working directory may need a permission.
