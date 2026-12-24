@@ -13,6 +13,7 @@ from pathlib import Path
 VMS, IMAGES, PROBE = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]).resolve()
 HERE = Path(__file__).parent
 GIB = 1 << 30
+OFF = "MallocLargeCache=0"  # macOS 26 then gives freed memory back at once
 
 
 def run(vm, image, limit=None, deadline=90, long=24_000, **more):
@@ -61,46 +62,50 @@ def reported(status, out, err):
     return status == 70 and out == b"abc" and "firth: memory-limit at " in err
 
 
-def accuracy(vm):
-    print(f"\n## {vm}: footprint as a share of the limit")
+def accuracy(vm, **more):
+    print(f"\n## {vm} {more}: footprint as a share of the limit")
     print(f"{'':18}{'limit':>9}{'reported':>10}{'footprint':>10}{'resident':>9}{'seconds':>8}{'reads':>8}")
     own = [HERE / f"{name}.image" for name in ("frag", "pin", "spare")]
     for image in [*sorted(IMAGES.glob("*.image")), *own]:
         if image.stem == "deep":
             continue
         for limit in (GIB, GIB // 4):
-            status, out, err, took = run(VMS / vm, image, limit)
+            status, out, err, took = run(VMS / vm, image, limit, **more)
             footprint = peak(err)
             resident = found(r"(\d+)\s+maximum resident set size", err)
             good = reported(status, out, err) or (image.stem == "frag" and status == 70)
             print(f"{image.stem:18}{limit >> 20:5} MiB{'yes' if good else 'NO ' + str(status):>10}{footprint / limit:10.3f}"
                   f"{resident / limit:9.3f}{took:8.1f}{reads(err):8}", flush=True)
             if not good:
-                print(out[:80], err[-700:])
+                print(out[:80], err[:300])
 
 
-def refill(vm):
-    print(f"\n## {vm}: frees half of its memory and takes it again, six times")
+def refill(vm, **more):
+    print(f"\n## {vm} {more}: frees half of its memory and takes it again; ten lists of texts of other sizes")
     for name in ("refill-short", "refill-long", "sizes"):
         image = HERE / f"{name}.image"
-        status, _, err, _ = run(VMS / vm, image, 64 * GIB)
+        status, _, err, _ = run(VMS / vm, image, 64 * GIB, **more)
         need = peak(err)
-        ends = []
-        for percent in (101, 105, 110, 115, 120, 125, 133, 150, 175, 200):
-            ends.append(f"{percent} %: {run(VMS / vm, image, need * percent // 100)[0]}")
-        helped = []
-        for percent in (101, 105, 110, 115, 120, 133):
-            start = time.monotonic()
-            status_then, _, said, _ = run(VMS / vm, image, need * percent // 100, PROTO_RELIEF="1")
-            helped.append(f"{percent} %: {status_then} ({reliefs(said)} times, {time.monotonic() - start:.1f} s)")
-        print(f"  with memory given back first: {', '.join(helped)}")
+        ends = [f"{percent} %: {run(VMS / vm, image, need * percent // 100, **more)[0]}"
+                for percent in (101, 105, 110, 115, 120, 125, 133, 150)]
         print(f"{name}: status {status}, needs {need >> 20} MiB. Status with a limit of a share of that: {', '.join(ends)}", flush=True)
 
 
+def start(vm):
+    print("\n## the start of a program that writes a line, fastest and median of 200, ms")
+    for name, before in (("alone", []), ("through /usr/bin/env, which is one more exec", ["/usr/bin/env", OFF])):
+        took = []
+        for _ in range(200):
+            began = time.monotonic()
+            subprocess.run([*before, VMS / vm, "exec", HERE / "hello.image"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            took.append((time.monotonic() - began) * 1000)
+        took.sort()
+        print(f"{name}: {took[0]:.2f} {took[100]:.2f}", flush=True)
+
+
 def traces(vm):
-    for name, limit, more in (("extended", GIB // 4, {}), ("frag", GIB // 4, {}), ("one-text", GIB // 4, {}),
-                              ("extended", GIB // 4, {"PROTO_RELIEF": "1"}), ("pin", GIB // 4, {"PROTO_RELIEF": "1"}),
-                              ("sizes", GIB // 4, {}), ("sizes", GIB // 4, {"PROTO_RELIEF": "1"})):
+    off = dict([OFF.split("=")])
+    for name, limit, more in (("extended", GIB // 4, off), ("frag", GIB // 4, off), ("sizes", GIB // 4, off)):
         image = next(p for p in (IMAGES / f"{name}.image", HERE / f"{name}.image") if p.exists())
         status, _, err, _ = run(VMS / vm, image, limit, PROTO_TRACE="1", **more)
         lines = [line for line in err.splitlines() if line.startswith(("trace", "proto"))]
@@ -166,15 +171,15 @@ def deep(vm):
     print(f"## as the VM is today: status {status}, {err.splitlines()[0] if err else ''}", flush=True)
 
 
-def speed(vms):
-    print("\n## the fastest of 15 runs, CPU seconds")
+def speed(vms, **more):
+    print(f"\n## {more}: the fastest of 15 runs, CPU seconds")
     best = {}
     for _ in range(15):
         for image in ("loop", "churn", "quot"):
             for vm in vms:
                 before = resource.getrusage(resource.RUSAGE_CHILDREN).ru_utime
                 subprocess.run([VMS / vm, "exec", HERE / f"{image}.image"], check=True, stderr=subprocess.DEVNULL,
-                               env={**os.environ, "PROTO_LIMIT": str(2 * GIB)})
+                               env={**os.environ, "PROTO_LIMIT": str(2 * GIB), **more})
                 took = resource.getrusage(resource.RUSAGE_CHILDREN).ru_utime - before
                 best[image, vm] = min(best.get((image, vm), 99), took)
     for image in ("loop", "churn", "quot"):
@@ -182,11 +187,12 @@ def speed(vms):
     sys.stdout.flush()
 
 
-deep("check")
-small("check")
-accuracy("check")
-refill("check")
-speed(["base", "check"])
+off = dict([OFF.split("=")])
+for more in ({}, off):
+    print(f"\n## the probe's blocks, {more}", flush=True)
+    subprocess.run([PROBE], env={"ONLY_FALLS": "1", **more}, check=True)
+    accuracy("check", **more)
+    refill("check", **more)
+    speed(["base", "check"], **more)
+start("base")
 traces("check")
-full("check")
-endless("base")

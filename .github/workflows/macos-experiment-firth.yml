@@ -1,0 +1,63 @@
+# An experiment on a branch, not for main: what works on macOS and what fails.
+name: macOS experiment, firth
+
+on:
+  push:
+    branches: [claude/macos-job]
+    paths: ['experiment/macos/firth/**', '.github/workflows/macos-experiment-firth.yml']
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: macos-experiment-firth
+  cancel-in-progress: true
+
+jobs:
+  firth:
+    name: The firth command (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install pinned Lean toolchain
+        uses: leanprover/lean-action@50fcf42d2e460296f1a34b402e990d1b24f8b596
+        with:
+          auto-config: 'false'
+          build: 'false'
+          test: 'false'
+          lint: 'false'
+          use-mathlib-cache: 'false'
+          use-github-cache: 'false'
+      - name: Build
+        run: |
+          (cd src/runtime/vm && cargo build --release --locked)
+          time lake build firth firthCliTest
+          du -sh .lake; df -h .
+      - name: firthCliTest
+        timeout-minutes: 20
+        run: |
+          python3 experiment/macos/firth/clitest.py
+          lake build firthCliTest
+          export PATH="$PWD/experiment/macos/firth/bin:$PATH"
+          experiment/macos/firth/watch.sh
+      - name: Cases of the tools
+        timeout-minutes: 15
+        run: |
+          for cases in examples/tools/*/*.cases.json; do
+            case $cases in *planted*) continue;; esac
+            SECONDS=0
+            trace=--trace; case $cases in */deep.cases.json|*/long-field.cases.json) trace=;; esac
+            .lake/build/bin/firth test $trace "$cases" > out.txt 2>&1 || { echo "FAILED $cases"; grep -v '^ok' out.txt | cut -c1-600 | head -20; }
+            echo "$cases: $(tail -1 out.txt | cut -c1-200) (${SECONDS} s)"
+          done

@@ -4,6 +4,7 @@ name: macOS experiment
 on:
   push:
     branches: [claude/macos-job]
+    paths: ['experiment/macos/*', 'experiment/macos/footprint/**', '.github/workflows/macos-experiment.yml']
 
 permissions:
   contents: read
@@ -54,61 +55,3 @@ jobs:
           ls -l "$vms" "$RUNNER_TEMP/images"
       - name: Experiment
         run: python3 experiment/macos/run.py "$RUNNER_TEMP/vms" "$RUNNER_TEMP/images" "$RUNNER_TEMP/probe"
-
-  firth:
-    name: The firth command (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15]
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - name: Install pinned Lean toolchain
-        uses: leanprover/lean-action@50fcf42d2e460296f1a34b402e990d1b24f8b596
-        with:
-          auto-config: 'false'
-          build: 'false'
-          test: 'false'
-          lint: 'false'
-          use-mathlib-cache: 'false'
-          use-github-cache: 'false'
-      - name: Build
-        run: |
-          (cd src/runtime/vm && cargo build --release --locked)
-          time lake build firth firthCliTest
-          du -sh .lake; df -h .
-      - name: Example cases
-        continue-on-error: true
-        timeout-minutes: 12
-        run: |
-          status=0
-          for cases in examples/programs/cases.json examples/programs/data.cases.json stdlib/*.cases.json examples/library/*.cases.json; do
-            SECONDS=0
-            .lake/build/bin/firth test --trace "$cases" > out.txt 2>&1 || { status=1; echo "FAILED $cases"; grep -v '^ok' out.txt | cut -c1-600 | head -40; }
-            echo "$cases: $(tail -1 out.txt | cut -c1-200) (${SECONDS} s)"
-          done
-          exit $status
-      - name: Runs
-        continue-on-error: true
-        timeout-minutes: 5
-        run: |
-          set -x
-          f=.lake/build/bin/firth
-          $f run examples/programs/factorial.firth --entry fact-acc --stack '[5]' || true
-          printf 'a b\nc\n' | $f run examples/io/wc.firth || true
-          $f build examples/io/wc.firth -o "$RUNNER_TEMP/wc.image" && printf 'a b\nc\n' | $f run "$RUNNER_TEMP/wc.image" || true
-      - name: firthCliTest
-        continue-on-error: true
-        timeout-minutes: 20
-        run: |
-          python3 experiment/macos/clitest.py
-          lake build firthCliTest
-          status=0
-          .lake/build/bin/firthCliTest > cli.txt 2>&1 || status=$?
-          grep -v '^ok' cli.txt | cut -c1-900 | head -400
-          grep -c '^ok' cli.txt
-          exit $status

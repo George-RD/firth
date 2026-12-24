@@ -101,6 +101,35 @@ static void falls(size_t block) {
   _exit(0);
 }
 
+// Whether the kernel takes freed blocks back when others need the memory.
+static void under_pressure(size_t block) {
+  fflush(stdout);
+  int ready[2]; if (pipe(ready)) return;
+  pid_t child = fork();
+  if (!child) {
+    alarm(60);
+    size_t count = ((size_t)1536 << 20) / block;
+    char **blocks = malloc(count * sizeof *blocks);
+    for (size_t i = 0; i < count; i++) { blocks[i] = malloc(block); memset(blocks[i], 1, block); }
+    double full = footprint();
+    for (size_t i = 0; i < count; i++) free(blocks[i]);
+    printf("  1536 MiB in blocks of %zu: %.0f MiB, freed %.0f, then each second:", block, full, footprint());
+    fflush(stdout);
+    write(ready[1], "x", 1);
+    for (int i = 0; i < 10; i++) { sleep(1); printf(" %.0f", footprint()); fflush(stdout); }
+    puts(""); fflush(stdout); _exit(0);
+  }
+  char byte; read(ready[0], &byte, 1);
+  uint64_t size = available(0) + ((uint64_t)700 << 20);
+  char *taken = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+  uint64_t word = 88172645463325252ull;
+  for (uint64_t at = 0; at + 8 <= size; at += 8) { word ^= word << 13; word ^= word >> 7; word ^= word << 17; *(uint64_t *)(taken + at) = word; }
+  double left = available(0) / MIB;
+  int status; waitpid(child, &status, 0);
+  printf("    while another program took %.0f MiB of random bytes, after which %.0f MiB were available\n", size / MIB, left);
+  munmap(taken, size);
+}
+
 static void number(const char *name) {
   uint64_t value = 0;
   size_t size = sizeof value;
@@ -149,6 +178,11 @@ static void after_limit(const char *name, size_t block, int touch) {
 
 int main(void) {
   if (getenv("ONLY_AVAILABLE")) { printf("%llu\n", available(0)); return 0; }
+  if (getenv("ONLY_FALLS")) {
+    size_t sizes[] = {48, 600, 5000, 40000, 1 << 20, 64 << 20};
+    for (unsigned i = 0; i < sizeof sizes / sizeof *sizes; i++) falls(sizes[i]);
+    return 0;
+  }
   task_vm_info_data_t info = own();
   printf("own: virtual size %.0f MiB, footprint %.1f MiB, resident %.1f MiB\n",
          info.virtual_size / MIB, info.phys_footprint / MIB, info.resident_size / MIB);
@@ -185,6 +219,8 @@ int main(void) {
   puts("512 MiB in blocks, MiB of footprint before and after they are freed:");
   size_t held_sizes[] = {48, 600, 5000, 40000, 1 << 20, 64 << 20};
   for (unsigned i = 0; i < sizeof held_sizes / sizeof *held_sizes; i++) falls(held_sizes[i]);
+  puts("freed memory under pressure:");
+  under_pressure(48); under_pressure(40000); under_pressure(1 << 20); under_pressure(64 << 20);
   puts("a block that doubles by realloc, filled each time:");
   size_t size = 1 << 20; char *block = malloc(size); memset(block, 1, size);
   while (size < (size_t)1 << 30) {

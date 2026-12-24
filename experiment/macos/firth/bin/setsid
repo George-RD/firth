@@ -1,0 +1,4 @@
+#!/usr/bin/perl
+# setsid <command>...: macOS has none.
+use POSIX; if (POSIX::setsid() < 0) { my $child = fork(); exit 0 if $child; POSIX::setsid(); }
+exec @ARGV or exit 127;
