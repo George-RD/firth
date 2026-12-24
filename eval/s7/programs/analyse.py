@@ -353,6 +353,7 @@ def report(plan: list[dict], kept: Path, hashes: dict, per_cell: int, pool: bool
                 f"- programs run again after a tool failure or a kill: {len(again)}"
                 + "".join(f"; {sample} {name}: {why}" for sample, name, why in again),
                 f"- voids and crashes: {tally(lost[lang])}",
+                f"- advisor on offer and not asked: {tally(m for s in samples if s['lang'] == lang and s['log'] for m in s['log']['advisor'])}",
                 f"- causes, failed cases of the last answer: {tally(c['cause'] for _, cs in failed for c in cs)}",
                 f"- failed samples by worst case: {tally(sort)}; failed cases: "
                 f"{tally(kind(c) for _, cs in failed for c in cs)}",

@@ -12,7 +12,7 @@ Proposed on 24 December 2026, before any subject model has been given a task of 
 retained", which point 2 of `dec.r8-trial-readings` reads as kept on record with the transcripts.
 `todo.s7-real-software-tier` asks for transcripts too. For this trial a transcript means the extracts and the output of the checks that
 are described here, and not the raw logs. It also amends point 6 of
-`dec.r8-trial-readings`: it adds two causes of a crash (points 6 and 8 below), two of a void (point 9) and
+`dec.r8-trial-readings`: it adds two causes of a crash (points 6 and 8 below), three of a void (point 9) and
 two texts that are no notice (point 7), and limits "a raw log that survives is read again" to
 its session (point 5).
 
@@ -51,8 +51,13 @@ forms of them in review, and no pattern finds a private sentence.
      finds some, **the key is not published**. The plain files are, without that text, with its digest and the reason. Then
      nobody outside can check that an archive has the SHA-256 that its commit names.
 4. **A refusal costs the push and never the score.** The driver waits, and the coordinating session rules in
-   the same session. If the value is harmless, it is archived with the reason and the push goes on. If it is private, the
-   text is withheld, its digest and the reason are archived, and the sample's status and score stand.
+   the same session. If the value is harmless, it is archived with the reason and the push goes on. A message of the driver
+   that was changed between its opening words and `reply "done".` is found only here, and is never harmless. If the value is
+   private, the text is withheld, and its digest and the reason are archived. The answer is still scored: the authors' session
+   then does the whole scoring step from its own files, after its DONE and after the set is pushed, with the same script and
+   hidden cases, run once. Nobody outside can check that score again. If that session is gone, the sample is reported as not
+   scored, and the result is given twice, with it as a pass and as a fail. This is worked out by hand from the two cases, since
+   the analysis stops on a kept sample without hidden results. If the two differ on the verdict, the verdict is "not decided".
 5. **"A raw log that survives is read again" holds inside its session.** Once the
    container is gone, the archived output of the checks and the extract decide.
 6. **A log with a cut line.** No check can read a log in which a line is not whole JSON. When a round is over, the driver copies the
@@ -60,7 +65,8 @@ forms of them in review, and no pattern finds a private sentence.
    a second look, at a new copy at least a minute later, finds the same line, the answer is not run, and the sample is a crash of that
    round and is replaced, in both languages alike. `cut-log.json` keeps the round, counted from the driver's messages in the log,
    and both looks with their times, the line's number and the log's digest. The analysis refuses it beside any sign that the round's
-   answer was run or its log was read: in the first round any result, in the second any but a failed first one.
+   answer was run or its log was read: in the first round any file but the answer, in the second any result of that round, any
+   record of both rounds, or a first answer that did not fail.
    A longer log has more lines to cut, so this could reach Firth more often. The report gives it by language, as it does any crash.
 7. **A language that is named to an author.** Everything that the harness puts into the context is searched for "Firth"
    and "Python", also what stands beside or behind a message of the driver, or in a reminder within a tool's result. Only the
@@ -75,13 +81,24 @@ forms of them in review, and no pattern finds a private sentence.
      authors get this notice, as only their prompt is longer than one read. It tells them nothing that the driver's first message did not.
 
    There is no third exception. If one seems needed, the set-up changes instead or this record does.
-8. **An author that was killed.** If the machine or the harness ends an author and its log shows no end of the turn, the driver waits
-   60 minutes and stops, and the coordinating session rules. A complete answer in the files counts and the round goes on as usual. Without one
-   the sample is a crash of that round, recorded in `lost.json` with the reason. An author that ended its own turn is never such a case.
+8. **An author that was killed.** If the machine or the harness ends an author, its log stops in an open turn: the last line is a
+   call, a call's result or a message of the driver, with no hand-back. The driver looks twice, at least 60 minutes apart. If the log has not changed and
+   the answer in the files is complete, the round goes on as usual. If the answer is not complete, the sample is a crash of that
+   round. `killed.json` keeps the round, both looks with the log's digest, and the reason that the coordinating session gave. The
+   analysis refuses it unless the log's record shows the open turn and no complete answer. An author that ended its own turn is
+   never such a case. `lost.json` is for a lost container alone.
 9. **Another tool list or another effort than planned is a void**, like another model, in either language. `programs.py` derives it
    from the log's record. The effort stands in the agent definition before any answer does, so it should not follow from
    a result. If the harness lowered it in long or loaded turns, that would reach Firth's authors more often. The report gives voids by
    cause and language.
+   - A turn that another model or a tool of the server's took part in is a void too, in either language. It is found by a list of
+     what a turn of the author's own can hold, and anything else counts. The harness can offer an author an advisor, a stronger
+     model. The author decides whether to ask, and may do so more often on a hard task, so this void can follow from how hard the
+     work was. The report gives it by language and says so. An advisor on offer that was not asked is no void, and the report
+     counts it by language.
+   - The system prompt, the list of tools with their descriptions, and the item that names the model must be those that the
+     session's first author was shown, by their digests. Another one is an item to rule on. So is a compaction, always: a model
+     writes it, and the log does not say which. A log without a list of tools is refused.
 
 ## What a reader can check, and what must be taken on trust
 
@@ -99,9 +116,17 @@ forms of them in review, and no pattern finds a private sentence.
   the logs are not published. The report says so as a limit, with the table above.
 - The digest shows which log a check read only to somebody who has that log.
 - The searches have limits. A paraphrase of a private note, or fewer than six of its words, passes the first. The
-  second does not see base64, a name, a telephone number, an address without a dot in its host (`jo@localmail`), or an
+  second does not see base64 or another encoding, a name, a telephone number, an address without a dot in its host (`jo@localmail`), or an
   account's name in the address of a site (`github.com/<name>/...`). Text under more than four layers of escapes is refused, since it is not read
   to its end. The fresh agent's reading is what is left for these, and it can miss something too.
+- A top-level field's name and a time in the harness's lines are kept if they have the form of a word, even if that word is a name.
+- An item on the known list is known by its kind, not by its text, except for the three that point 9 compares. These are compared with
+  the session's first author, so what that author itself was shown is known by its kind alone.
+- What stands in the results of an author's own calls is not compared with the prompt or with the harness's usual sentences. A text without a
+  reminder's tag beside the rows of a read, or behind the sentence that a `Write` gives back, is not found, and neither is a picture or a document there.
+- A cut log or a killed author in the second round reaches only a sample whose first answer failed, and replaces it.
+  `dec.r8-trial-readings` named two such causes; these are two more. That favours the language that fails more first answers, if either.
+  The report gives crashes by round and language.
 
 ## Alternatives rejected
 

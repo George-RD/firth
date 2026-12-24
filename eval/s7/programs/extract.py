@@ -11,10 +11,10 @@ servers and an index of private notes. Every check runs on the raw log, in the s
 
 - the messages that the driver sent, which FILE holds as a JSON list. A message in the log that is not exactly one of
   them is refused;
-- the author's texts and its hand-back; each allowed call with its input, and of any other call the name of a tool that is
-  no connector's, and the SHA-256 of its input; of a Read inside DIR, the author's own directory, the numbered lines that a
+- the author's texts and its hand-back; each allowed call with its input, and of any other call the name of a tool of
+  the harness's own, and the SHA-256 of its input; of a Read inside DIR, the author's own directory, the numbered lines that a
   file there or the author's own answer has;
-- model, effort, version of the harness, tokens and stop reasons, in their order. These are the harness's, so each is kept only
+- model, the advisor that the harness had on offer, effort, version of the harness, tokens and stop reasons, in their order. These are the harness's, so each is kept only
   if it has the form of a word;
 - whether the harness showed the author its one sentence that names Python (`programs.ADVICE`);
 - of every other line its type and the names of its keys, with a count. The author's thinking is one of these;
@@ -43,7 +43,6 @@ import json
 import posixpath
 import re
 import sys
-import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote
@@ -53,11 +52,13 @@ sys.path[:0] = [str(S7), str(S7 / "harder"), str(S7 / "programs")]
 import audit_subagent  # noqa: E402
 import author_tools  # noqa: E402
 from context_seen import OURS, TAIL  # noqa: E402
-from programs import shown_advice, strings  # noqa: E402
+from programs import model_name, plain, shown_advice, strings  # noqa: E402
 
 CHECKERS = ("audit_subagent.py", "context_seen.py", "harness.py", "isolate.py", "harder/author_tools.py",
             "programs/audit.py", "programs/programs.py", "programs/extract.py")
 FRAME = ("The coordinator sent a message while you were working:\n", TAIL)
+TOOLS = ("Agent", "Bash", "Edit", "Glob", "Grep", "Monitor", "NotebookEdit", "Read", "SendMessage", "Skill", "StructuredOutput",
+         "SubagentHandback", "Task", "TaskStop", "ToolSearch", "WebFetch", "WebSearch", "Write")
 INPUTS = {"Read": ("file_path", "offset", "limit"), "Write": ("file_path", "content"), "SubagentHandback": ("message",)}
 RUN = 6  # words in a row
 
@@ -73,8 +74,8 @@ def word(x):
 
 
 def tool(name) -> str:
-    """The name of a tool. That of a connector's names the connector."""
-    return "(a connector's tool)" if str(name).startswith("mcp__") else word(name)
+    """The name of a tool of the harness's own. Any other can name a connector."""
+    return name if name in TOOLS else "(another tool)"
 
 
 def words(x) -> list[str]:
@@ -156,7 +157,7 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
                 if kind != "assistant" or b.get("type") not in ("thinking", "redacted_thinking"):
                     theirs.append(b)
         if kind == "assistant":
-            kept = [{"model": word(msg.get("model")), "effort": word(ev.get("effort")), "stop": word(msg.get("stop_reason")),
+            kept = [{"model": model_name(msg.get("model")), "advisor": model_name(ev.get("advisorModel")), "effort": word(ev.get("effort")), "stop": word(msg.get("stop_reason")),
                      "tokens": numbers(msg.get("usage")), "harness": word(ev.get("version"))}, *kept]
         if kept:
             lines.append({"line": n, "at": word(ev.get("timestamp")), "kept": kept})
@@ -175,7 +176,7 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
     tools, wrong = author_tools.check_log(log.parent, log.stem.removeprefix("agent-"), cwd)
     return {"note": "Made from a raw log that is not published. The checks beside this file ran on that log, and can be repeated on it alone.",
             "raw": {"sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)},
-            "tools": {"type": word(tools["type"]), "model": word(tools["model"]), "only directory is the one given": tools["cwd"] == [cwd],
+            "tools": {"type": word(tools["type"]), "model": model_name(tools["model"]), "only directory is the one given": tools["cwd"] == [cwd],
                       "tools": sorted(set(tools["tools"]) & set(author_tools.ALLOWED)),
                       "other tools": len(set(tools["tools"]) - set(author_tools.ALLOWED)), "refused": len(wrong)},
             "checkers": {name: hashlib.sha256((S7 / name).read_bytes()).hexdigest() for name in CHECKERS},
@@ -214,13 +215,6 @@ SHA256 = re.compile(r"(?<![0-9A-Za-z])[0-9a-f]{64}(?![0-9A-Za-z])")
 NOBODY = re.compile(r"(?:.*\.)?(?:example(?:\.(?:com|org|net))?|test|invalid|localhost)", re.I)  # RFC 2606
 ESCAPES = {"n": "\n", "r": "\r", "t": "\t", "b": " ", "f": " ", "/": "/", '"': '"', "\\": "\\"}
 LAYERS = 4
-
-
-def plain(text: str) -> str:
-    """TEXT in one form: full-width signs as ASCII, every dash as a hyphen, nothing that has no width."""
-    if text.isascii():
-        return text
-    return "".join("-" if (kind := unicodedata.category(c)) == "Pd" else "" if kind == "Cf" else c for c in unicodedata.normalize("NFKC", text))
 
 
 def unescape(text: str) -> str:

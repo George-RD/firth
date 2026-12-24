@@ -33,7 +33,7 @@ def audit(*args, **more) -> tuple[dict, list[str]]:
             shown = f"{call['tool']}: {json.dumps(call['input'])[:200]}"
             call["tool"], call["input"] = extract.tool(call["tool"]), extract.digest(call["input"])
             bad[bad.index(shown)] = f"{call['tool']}: an input with the SHA-256 {call['input']['sha256']}"
-    log["models"] = [m if m == "<synthetic>" else extract.word(m) for m in log["models"]]
+    log["models"] = [programs.model_name(m) for m in log["models"]]
     log.update({k: extract.word(log[k]) for k in ("started", "finished")})
     return log, bad
 

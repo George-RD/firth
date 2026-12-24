@@ -451,6 +451,9 @@ def use(name: str, i: str, **inp) -> dict:
     return said("assistant", [{"type": "tool_use", "id": i, "name": name, "input": inp}])
 
 
+SHOWN = {"system prompt": ["a"], "list of tools": ["b"], "model item": ["c"]}
+
+
 def logs(tmp: Path) -> None:
     prompt = tmp / "prompt.md"
     prompt.write_text("a\nb\nc\n")
@@ -510,6 +513,50 @@ def logs(tmp: Path) -> None:
             ("one added later", [{"type": "attachment", "attachment": {"type": "deferred_tools_delta", "addedNames": ["Grep"]}}], True),
             ("none added later", [{"type": "attachment", "attachment": {"type": "deferred_tools_delta", "addedNames": []}}], False)):
         check(look(start, *evs, hand)["other_tools"] == want, f"a log with {what}: {'another' if want else 'the'} tool list")
+    for key in ("surfacedNames", "loadedNames", "readdedNames"):
+        check(look(start, {"type": "attachment", "attachment": {"type": "deferred_tools_delta", key: ["Grep"]}}, hand)["other_tools"],
+              f"a tool in {key} is another tool list")
+    # Whatever a turn of the author's own cannot hold is another source, the advisor among them.
+    turn = lambda *blocks, usage=None, line=None, **msg: {**said("assistant", list(blocks)), **(line or {}), "message": {
+        "role": "assistant", "model": "claude-m-1", "content": list(blocks), "usage": usage or {}, **msg}}
+    words, own = {"type": "text", "text": "x"}, {"type": "message", "model": "claude-m-1"}
+    for what, ev, want in (
+            ("a text, a thought and a call", turn(words, {"type": "thinking"}, {"type": "redacted_thinking"}, {
+                "type": "tool_use", "name": "Read", "caller": {"type": "direct"}}, usage={"iterations": [own], "server_tool_use": {"web_search_requests": 0}},
+                line={"requestedModel": "claude-m-1"}, container=None, context_management=None), False),
+            ("an advisor on offer", turn(words, line={"advisorModel": "claude-n-2"}), False),
+            ("a call of the advisor", turn({"type": "server_tool_use", "name": "advisor", "input": {}}), True),
+            ("the advisor's answer", turn({"type": "advisor_tool_result", "content": {"type": "advisor_redacted_result"}}), True),
+            ("a block that is no object", turn("x"), True),
+            ("a call that a program made", turn({"type": "tool_use", "name": "Read", "caller": {"type": "code_execution"}}), True),
+            ("two iterations", turn(words, usage={"iterations": [own, own]}), True),
+            ("an iteration of the advisor's", turn(words, usage={"iterations": [{**own, "type": "advisor_message"}]}), True),
+            ("an iteration of another model", turn(words, usage={"iterations": [{**own, "model": "claude-n-2"}]}), True),
+            ("a search on the server", turn(words, usage={"server_tool_use": {"web_search_requests": 1}}), True),
+            ("a container", turn(words, container={"id": "c"}), True),
+            ("an edit of the context", turn(words, context_management={"applied_edits": []}), True),
+            ("another model asked for", turn(words, line={"requestedModel": "claude-n-2"}), True),
+            ("the harness's own error line", turn(words, model="<synthetic>", line={"requestedModel": "claude-m-1"}), False)):
+        got = look(start, ev, hand)
+        check(got["other_source"] == want, f"a turn with {what}: {'another source' if want else 'the author alone'}", got)
+    got = [look(start, turn(words, line={"advisorModel": m}), hand)["advisor"] for m in (None, "claude-n-2", "Jo's model")]
+    check(got == [[], ["claude-n-2"], ["(no model's name)"]], "an advisor on offer is named, if it is a model's name", got)
+    # A turn is open until the author ends it.
+    ended = lambda reason: turn(words, stop_reason=reason)
+    for what, evs, want in (
+            ("a call without its result", [start, turn(words, stop_reason="tool_use")], True), ("a result with nothing after it", [start, *read], True),
+            ("a message of the driver with nothing after it", [start, ended("end_turn"), again], True), ("the first message", [start], True), ("a line without a reason", [start, ended(None)], True),
+            ("an end of the turn", [start, ended("end_turn")], False), ("a turn that ran out", [start, ended("max_tokens")], False),
+            ("an API error", [start, *read, api], False), ("a hand-back", [start, hand], False),
+            ("a hand-back and its result", [start, {**hand, "message": {**hand["message"], "stop_reason": "tool_use"}},
+                                              said("user", [{"type": "tool_result", "tool_use_id": "h", "content": "ok"}])], False)):
+        check(look(*evs)["open"] == want, f"a log that stops at {what}: {'open' if want else 'ended'}")
+    shows = lambda prompt_, model: look(start, {"type": "attachment", "attachment": {"type": "prompt_snapshot", "systemPrompt": prompt_, "tools": [
+        {"name": n} for n in three]}}, {"type": "attachment", "attachment": {"type": "model", "text": model}}, hand)["shown"]
+    one_, two_, three_ = shows("a", "m"), shows("b", "m"), shows("a", "n")
+    check([k for k in one_ if one_[k] != two_[k]] == ["system prompt"] and [k for k in one_ if one_[k] != three_[k]] == ["model item"]
+          and one_["list of tools"] == [hashlib.sha256(b'[{"name": "Read"}, {"name": "Write"}, {"name": "SubagentHandback"}]').hexdigest()],
+          "the digests of what the harness showed", one_)
     efforts = look(start, {**hand, "effort": "medium"}, {**hand, "effort": "two words"}, hand, {
         **api, "message": {**api["message"], "model": "<synthetic>"}, "effort": "x"})["efforts"]
     check(efforts == ["(not a word)", None, "medium"], "the efforts of a log, without the harness's own error lines", efforts)
@@ -635,7 +682,7 @@ def analysis(tmp: Path) -> None:
         here.mkdir(parents=True, exist_ok=True)
         (here / "log.json").write_text(json.dumps({
             "rounds": [{"ending": "handed back", "complete": True}] * rounds, "crash": crash, "prompt_lines": lines,
-            "other_agents": [], "output_tokens": tokens, "advice_shown": lines != [9, 10], "efforts": [None], "other_tools": False, "injected": {}}))
+            "other_agents": [], "output_tokens": tokens, "advice_shown": lines != [9, 10], "efforts": [None], "other_tools": False, "other_source": False, "open": False, "advisor": [], "shown": SHOWN, "injected": {}}))
         (here / "context-seen.json").write_text(json.dumps({"injected": [
             {"kind": "attachment:date", "chars": 5}, {"kind": "other", "chars": 183}], "cross_sample": []}))
         (here / "transcript.json").write_text(json.dumps({
@@ -719,6 +766,16 @@ def analysis(tmp: Path) -> None:
     changed("r8-001/hidden-1.json", lambda d: d["hashes"].update(cases={}) or "a score on other cases than the task's")
     changed("r8-001/log.json", lambda d: d.update(crash=1) or "a kept sample whose log ends in a crash")
     changed("r8-001/log.json", lambda d: d.update(other_agents=["r8-002"]) or "a kept sample with another author's id")
+    changed("r8-001/log.json", lambda d: d["shown"].update({"list of tools": []}) or "a log without the list of the author's tools")
+    changed("r8-001/log.json", lambda d: d.update(other_source=True) or "a kept sample in which another model took part")
+    for key in SHOWN:
+        for name in ("r8-001", "r8-002"):  # the first author of a session is what the others are compared with
+            first_ = next(l.split("\t")[4] for l in plan if name in l)
+            what_, path_ = f"another {key} than the session's first author", kept / name / "log.json"
+            text_ = path_.read_text()
+            path_.write_text(json.dumps({**json.loads(text_), "shown": {**SHOWN, key: ["z"]}}))
+            refused_for(f"{name} in {first_} with another {key}", what_, run)
+            path_.write_text(text_)
     changed("r8-001/context-seen.json", lambda d: d.update(cross_sample=[{}]) or "a kept sample that names another")
     changed("r8-001/transcript.json", lambda d: d.update(flagged=["x"]) or "a kept sample with a flagged call")
     changed("r8-001/transcript.json", lambda d: d.update(models=["m", "n"]) or "a kept sample of another model")
@@ -761,6 +818,12 @@ def analysis(tmp: Path) -> None:
     check("Ruling: r8-001, attachment:news: kept. a notice of the harness about itself" in text_, "the report has the ruling", text_)
     scan.write_text(text)
     (kept / "r8-001/ruling.json").unlink()
+    offered = kept / "r8-001/log.json"
+    text = offered.read_text()
+    offered.write_text(json.dumps({**json.loads(text), "advisor": ["claude-n-2"]}))
+    check([l for l in run().splitlines() if l.startswith("- advisor")] == [
+        "- advisor on offer and not asked: claude-n-2 1", "- advisor on offer and not asked: none"], "the report counts an advisor on offer, by language")
+    offered.write_text(text)
     # The result of a void that was scored is moved aside, and the report names it.
     late = kept / "r8-009/late-hidden-1.json"
     late.write_text(json.dumps({"passed": True}))
@@ -856,24 +919,31 @@ def analysis(tmp: Path) -> None:
     cut, torn = here / "cut-log.json", {"round": 2, "looks": [look_("01:00"), look_("02:00")]}
     cut.write_text(json.dumps(torn))
     one_round, results = (here / "log.json").read_text(), (here / "results-1.json").read_text()
-    said_cut = lambda: check("a cut line in its log 1" in run().split("firth:\n")[1].split("python:\n")[0], "a log with a cut line is a crash")
+    said_cut = lambda: check(f"a cut line in its log in round {json.loads(cut.read_text())['round']} 1" in run().split("firth:\n")[1].split("python:\n")[0], "a log with a cut line is a crash")
     said_cut()
     beside = (("a first answer that passed", "results-1.json", json.dumps({**changed_, "passed": True})), ("no first answer", "results-1.json", None),
               ("results of a second round", "results-2.json", '{"passed": false}'), ("a hidden result", "hidden-1.json", '{"passed": false}'),
-              ("a record of both rounds", "log.json", json.dumps({**json.loads(one_round), "rounds": [{}, {}]})))
-    first_round = (("a first answer that ran and failed", "results-1.json", results), ("a record of its round", "log.json", one_round))
+              ("a record of both rounds", "log.json", json.dumps({**json.loads(one_round), "rounds": [{}, {}]})),
+              ("a transcript of two hand-backs", "transcript.json", json.dumps({**calls, "tool_calls": [*calls["tool_calls"], hand, hand]})),
+              ("a transcript with a second answer", "transcript.json", json.dumps({**calls, "answer_writes": {"answer-1.md": 1, "answer-2.md": 1}})))
+    first_round = (("a first answer that ran and failed", "results-1.json", results), ("a record of its round", "log.json", one_round),
+                   *((name, name, "{}") for name in ("transcript.json", "context-seen.json", "extract.json", "repair-1.md", "answer-2.md")))
+    aside_ = {p.name: p.read_text() for p in here.iterdir() if p.name not in ("cut-log.json", "answer-1.md", "solutions-1.json")}
     for n, others in ((2, beside), (1, first_round)):
         if n == 1:
             cut.write_text(json.dumps({**torn, "round": 1}))
             refused_for("a cut in round 1 beside a failed first answer and clean checks", "cut-log.json needs", run)
-            [(here / name).unlink() for name in ("results-1.json", "log.json")]
+            [(here / name).unlink() for name in aside_]
             said_cut()
         for what, name, data in others:
             before_ = (here / name).read_text() if (here / name).is_file() else None
             (here / name).unlink(missing_ok=True) if data is None else (here / name).write_text(data)
             refused_for(f"a cut log beside {what}", "cut-log.json needs", run)
             (here / name).unlink(missing_ok=True) if before_ is None else (here / name).write_text(before_)
-    [(here / name).write_text(data) for name, data in (("results-1.json", results), ("log.json", one_round))]
+    for what, data in (("a round that is no number", {**torn, "round": True}),):
+        cut.write_text(json.dumps(data))
+        refused_for(f"a cut log with {what}", "cut-log.json needs", run)
+    [(here / name).write_text(data) for name, data in aside_.items()]
     for what, data in (("round 0", {**torn, "round": 0}), ("one look", {**torn, "looks": torn["looks"][:1]}), ("no round", {"looks": torn["looks"]}), ("a list", [torn]),
                        ("looks 59 seconds apart", {**torn, "looks": [look_("01:01"), look_("02:00")]}),
                        ("two lines", {**torn, "looks": [look_("01:00", line=8), look_("02:00")]}),
@@ -883,6 +953,39 @@ def analysis(tmp: Path) -> None:
         cut.write_text(json.dumps(data))
         refused_for(f"a cut log with {what}", "cut-log.json needs", run)
     cut.unlink()
+    # The same sample with an author that the machine ended: two looks an hour apart at the same open turn.
+    dead, at_ = here / "killed.json", lambda time, sha="0" * 64: {"at": f"2026-01-01T{time}Z", "raw": {"sha256": sha, "bytes": 9}}
+    shot = {"round": 2, "reason": "the container was started again", "looks": [at_("01:00:00"), at_("02:00:00")]}
+    of_two = {**json.loads(one_round), "rounds": [{"ending": "handed back", "complete": True}, {"ending": "stopped", "complete": False}], "open": True}
+    whole_ = {**of_two, "rounds": [of_two["rounds"][0], {"ending": "stopped", "complete": True}]}
+    of_one = {**of_two, "rounds": of_two["rounds"][1:]}
+    dead.write_text(json.dumps(shot))
+    (here / "log.json").write_text(json.dumps(of_two))
+    said_dead = lambda n: check(f"author killed in round {n} 1" in run().split("firth:\n")[1].split("python:\n")[0], f"an author killed in round {n} is a crash")
+    said_dead(2)
+    shots = (("a turn that the author ended itself", "log.json", {**of_two, "open": False}), ("a whole answer", "log.json", whole_),
+             ("a log of one round", "log.json", of_one), ("results of that round", "results-2.json", {"passed": False}),
+             ("a hidden result", "hidden-1.json", {"passed": False}), ("a first answer that passed", "results-1.json", {**changed_, "passed": True}),
+             ("looks 59 minutes apart", "killed.json", {**shot, "looks": [at_("01:01:00"), at_("02:00:00")]}),
+             ("two digests", "killed.json", {**shot, "looks": [at_("01:00:00", "1" * 64), at_("02:00:00")]}),
+             ("a digest that is none", "killed.json", {**shot, "looks": [at_("01:00:00", "x"), at_("02:00:00", "x")]}),
+             ("one look", "killed.json", {**shot, "looks": shot["looks"][:1]}), ("no reason", "killed.json", {**shot, "reason": " "}),
+             ("round 0", "killed.json", {**shot, "round": 0}), ("a round that is no number", "killed.json", {**shot, "round": True}))
+    for what, name, data in shots:
+        before_ = (here / name).read_text() if (here / name).is_file() else None
+        (here / name).write_text(json.dumps(data))
+        refused_for(f"a killed author with {what}", "killed.json needs", run)
+        (here / name).unlink() if before_ is None else (here / name).write_text(before_)
+    (here / "log.json").write_text(json.dumps(of_one))
+    dead.write_text(json.dumps({**shot, "round": 1}))
+    refused_for("an author killed in round 1 beside the results of that round", "killed.json needs", run)
+    (here / "results-1.json").unlink()
+    said_dead(1)
+    dead.write_text(json.dumps({**shot, "round": True}))
+    refused_for("an author killed in a round that is no number", "killed.json needs", run)
+    (here / "results-1.json").write_text(results)
+    (here / "log.json").write_text(one_round)
+    dead.unlink()
     gone.write_text(json.dumps(said_))
     here, with_five = kept / "r8-012", (tmp / "plan.tsv").read_text()
     here.mkdir()
@@ -1023,7 +1126,8 @@ def analysis(tmp: Path) -> None:
     log_, before_ = kept / "r8-010/log.json", (kept / "r8-010/log.json").read_text()
     list_ = (tmp / "plan.tsv").read_text()
     (tmp / "plan.tsv").write_text(list_.replace("\ts1\tcrash\t", "\ts1\tvoid\t"))
-    for change, cause in (({"efforts": ["high", None]}, "another effort 1"), ({"other_tools": True}, "another tool list 1")):
+    for change, cause in (({"efforts": ["high", None]}, "another effort 1"), ({"other_tools": True}, "another tool list 1"),
+                          ({"other_source": True}, "another model or a tool of the server's 1")):
         log_.write_text(json.dumps({**json.loads(before_), **change}))
         check(cause in run(out=()), f"{cause[:-2]} is a void")
     log_.write_text(before_)
@@ -1042,7 +1146,7 @@ def analysis(tmp: Path) -> None:
 def sample_files(here: Path, rounds: int, flagged=()) -> None:
     """What the audit, the context scan and the log reader keep, for `score`."""
     for name, data in (("log", {"rounds": [{"ending": "handed back", "complete": True}] * rounds, "crash": None,
-                                "other_agents": [], "advice_shown": False, "efforts": [None], "other_tools": False, "injected": {}}),
+                                "other_agents": [], "advice_shown": False, "efforts": [None], "other_tools": False, "other_source": False, "open": False, "advisor": [], "shown": SHOWN, "injected": {}}),
                        ("context-seen", {"injected": [], "cross_sample": []}),
                        ("transcript", {"models": ["m"], "flagged": list(flagged)})):
         (here / f"{name}.json").write_text(json.dumps(data))
@@ -1102,6 +1206,7 @@ def extracted(tmp: Path) -> None:
            {"type": f"note: {secret}"}, {"type": "user", "message": secret, "attachment": secret},
            use("SubagentHandback", "h", message="done")]
     log[6]["message"]["usage"] = {"output_tokens": 7, "service": secret, "cache": {"place": secret}, secret: 1}
+    log[6]["advisorModel"] = secret
     log[21]["message"].update(model={"a": secret}, stop_reason=secret)
     code, text = make(log)
     check(code == 0, "an extract is made of a raw log", text)
@@ -1114,7 +1219,10 @@ def extracted(tmp: Path) -> None:
     sha = lambda x: hashlib.sha256(json.dumps(x, sort_keys=True).encode()).hexdigest()
     check([(k["call"], k["tool"], k["not allowed, input"]["sha256"]) for k in kept if "not allowed, input" in k] == [
         (4, "Read", sha({"file_path": f"{own}/../r8-002/answer-1.md"})), (5, "Bash", sha({"command": f"echo {secret}"})),
-        (6, "(a connector's tool)", sha({"text": secret}))], "and of any other call the tool and a digest", kept)
+        (6, "(another tool)", sha({"text": secret}))], "and of any other call the tool and a digest", kept)
+    check([extract.tool(n) for n in ("Grep", "JoDoeClinic", "mcp__Jo__x", None)] == ["Grep", *["(another tool)"] * 3], "a tool that is not the harness's own is not named")
+    names = [programs.model_name(m) for m in ("claude-opus-5-6", "<synthetic>", None, "gpt", "claude-Jo Doe", "claude-x\n")]
+    check(names == ["claude-opus-5-6", "<synthetic>", None, *["(no model's name)"] * 3], "a model is named only in the form of one", names)
     check([k for k in kept if "result of" in k] == [{"result of": 3, "error": False, "content": "     1\tline one\n     2\tline two"}],
           "the results inside the author's own directory alone, without a numbered line of a reminder", kept)
     check({"text": "I read it."} in kept and [k["API error"] for k in kept if "API error" in k] == ["rate_limit", "(not a word)", "(not a word)"],
@@ -1127,6 +1235,7 @@ def extracted(tmp: Path) -> None:
     check(got["raw"] == {"sha256": hashlib.sha256(raw.read_bytes()).hexdigest(), "bytes": raw.stat().st_size}, "with the digest of the raw log")
     check(got["tools"]["tools"] == ["Read", "SubagentHandback", "Write"] and got["tools"]["other tools"] == 0 and got["tools"]["refused"] > 0,
           "and the record of its tools, with a count of what was refused", got["tools"])
+    check(got["tools"]["model"] == "(no model's name)", "whose model is named only in the form of one", got["tools"])
     # The driver's messages must be those that were sent.
     base = [said("user", start), use("SubagentHandback", "h", message="done"), said("user", frame[0] + more + frame[1])]
     check(make(base)[0] == 0, "a short log passes", make(base))
@@ -1381,7 +1490,7 @@ def languages(tmp: Path) -> None:
     item = lambda kind, text: {"type": "attachment", "cwd": home, "attachment": {"type": kind, "x": 1}, "rendered": [{"content": text}]}
     look = lambda ev: programs.read_log([json.dumps(ev)], f"{home}/prompts/r8-001.md", "r8-001", "t", {})
     for kind, text, flagged in (
-            ("mcp_instructions_delta", "the Firth notes", True), ("session_context", "FIRTH", True), ("skill_listing", "for python", True),
+            ("mcp_instructions_delta", "the Firth notes", True), ("date", "F\u200birth", True), ("date", "\uff30ython", True), ("date", "Py\u00adthon", True), ("session_context", "FIRTH", True), ("skill_listing", "for python", True),
             ("prompt_snapshot", "Python", True), ("date", "Thursday", False),
             ("environment", f"in {home}", False), ("environment", f"in {home}.", False), ("environment", f"in {home}/prompts", True),
             ("environment", f"in /mnt{home}", True), ("environment", f"in {home}-notes", True), ("environment", f"in {home}. The Firth language", True),
@@ -1393,6 +1502,7 @@ def languages(tmp: Path) -> None:
             ("read_truncation_notice", cut.format(f"/x{home}/prompts/r8-001.md"), True), ("read_truncation_notice", around.format(advice), True)):
         got = look(item(kind, text))
         check(got["injected"] == ({f"a language is named: {kind}": 1} if flagged else {}), f"{text[-60:]!r} in {kind}: {'flagged' if flagged else 'not flagged'}", got)
+    check(look({**item("environment", "in Firth."), "cwd": "Firth"})["injected"], "a working directory that is no path excuses nothing")
     # The driver's words and what a tool gave back are not the harness's. What stands beside them is.
     block, note_ = lambda t: {"type": "text", "text": t}, "<system-reminder>\nFirth notes\n</system-reminder>"
     ours, back = f'{programs.OURS[0]} Read {home}/prompts/r8-001.md. Then stop and reply "done".', lambda t: {"type": "tool_result", "tool_use_id": "r", "content": t}
@@ -1422,6 +1532,8 @@ def languages(tmp: Path) -> None:
     check(got["servers"] == 2 and "clinic" not in json.dumps(got), "connected servers are a count", got)
     (tmp / "known.txt").write_text("system-reminder\na language is named: environment\n")
     refuses("a language is never a known item", lambda: programs.read_known(tmp / "known.txt"))
+    (tmp / "known.txt").write_text("system-reminder\ncompaction\n")
+    refuses("nor is a compaction", lambda: programs.read_known(tmp / "known.txt"))
 
 
 def one_line(tmp: Path) -> None:
@@ -1591,7 +1703,7 @@ def missing_answers(tmp: Path, tool: tuple, cli) -> None:
             ("a written first answer whose kept copy is lost", ("no", "ok"), True, "void")), 1):
         here, log = base / f"r8-{i:03}", tmp / f"missing/{i}.jsonl"
         here.mkdir(parents=True)
-        events = []
+        events = [{"type": "attachment", "attachment": {"type": "prompt_snapshot", "tools": [{"name": n} for n in ("Read", "Write", "SubagentHandback")]}}]
         for n, word in enumerate(answers, 1):
             events.append(said("user", programs.OURS[n - 1] + str(n)))
             file = here / f"answer-{n}.md"
@@ -1613,7 +1725,7 @@ def missing_answers(tmp: Path, tool: tuple, cli) -> None:
         for e in events:
             e["timestamp"] = "2026-01-01T00:00:00Z"
             if e["type"] == "assistant":
-                e["message"]["model"] = "m"
+                e["message"]["model"] = "claude-m-1"
         log.write_text("".join(json.dumps(e) + "\n" for e in events))
         (here / "log.json").write_text(cli("programs.py", "log", log, "--prompt", prompt, "--sample", here.name,
                                            "--task", "say", "--ids", ids))
@@ -1623,7 +1735,7 @@ def missing_answers(tmp: Path, tool: tuple, cli) -> None:
         (here / "transcript.json").write_text(p.stdout)
         check(("answer-1.md: missing" in p.stderr) == lost and p.returncode == lost,
               f"{what}: the audit {'flags it' if lost else 'passes it'}", p.stderr)
-        rows.append(f"{here.name}\tsay\tfirth\tm\ts1\t{status}\t")
+        rows.append(f"{here.name}\tsay\tfirth\tclaude-m-1\ts1\t{status}\t")
     # Solutions kept for a round without an answer that hold a program nobody wrote.
     for n, name in ((1, "r8-001"), (2, "r8-003")):
         solutions = base / name / f"solutions-{n}.json"
@@ -1638,7 +1750,7 @@ def missing_answers(tmp: Path, tool: tuple, cli) -> None:
     check([l.split("\t")[1] for l in cli("programs.py", "statuses", *where).splitlines()] == ["kept", "kept", "kept", "void"],
           "the three without an answer are kept and the lost one is a void")
     cli("programs.py", *tool, "score", *where, "--tasks", task.parent)
-    text = cli("analyse.py", *where, "--manifest", tmp / "missing/MANIFEST.sha256", "--model", "m")
+    text = cli("analyse.py", *where, "--manifest", tmp / "missing/MANIFEST.sha256", "--model", "claude-m-1")
     check("| firth | 0 of 3 | 1 of 3 |" in text and "have no second: 2\n" in text and "crashes: audit 1\n" in text,
           "in the analysis one passes on its second answer and two are failed samples", text)
 

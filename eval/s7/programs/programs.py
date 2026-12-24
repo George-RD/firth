@@ -50,6 +50,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -487,6 +488,34 @@ def api_error(ev: dict, text: str) -> bool:
 
 
 NAMED = "a language is named: "
+BLOCKS = ("text", "thinking", "redacted_thinking", "tool_use")
+
+
+def plain(text: str) -> str:
+    """TEXT in one form: full-width signs as ASCII, every dash as a hyphen, nothing that has no width."""
+    if text.isascii():
+        return text
+    return "".join("-" if (kind := unicodedata.category(c)) == "Pd" else "" if kind == "Cf" else c for c in unicodedata.normalize("NFKC", text))
+
+
+def model_name(x):
+    """The name of a model, if it has the form of one."""
+    return x if x is None or x == "<synthetic>" or re.fullmatch(r"claude-[a-z0-9-]{1,40}", str(x)) else "(no model's name)"
+
+
+def other_source(ev: dict) -> bool:
+    """Whether another model or a tool of the server's took part in a turn of the author's, by a list of what a turn
+    of its own can hold (`dec.r8-kept-logs`). An advisor that is only on offer does not count."""
+    msg = ev["message"]
+    usage, blocks = msg.get("usage") or {}, msg.get("content") or []
+    turns = usage.get("iterations") or []
+    return bool(any(not isinstance(b, dict) or b.get("type") not in BLOCKS or (b.get("caller") or {}).get("type", "direct") != "direct" for b in blocks)
+                or len(turns) > 1 or any(t.get("type") != "message" or t.get("model", msg.get("model")) != msg.get("model") for t in turns)
+                or any((usage.get("server_tool_use") or {}).values())
+                or any(msg.get(k) is not None for k in ("container", "context_management"))
+                or ev.get("requestedModel", msg.get("model")) != msg.get("model"))
+
+
 # One sentence of the harness's advice on downloaded files. It shows it to every agent, it cannot be taken out of a
 # session, and it names Python (`dec.r8-kept-logs`). Only this sentence, whole, and only in the `environment` item.
 ADVICE = re.compile(r"(?<=[.] )Run any Python that reads them with `-I`[.](?=\s|\Z)")
@@ -511,8 +540,8 @@ def names_a_language(ev: dict, prompt: str) -> bool:
     near it (`dec.r8-kept-logs`): the path of the working directory, ADVICE in the `environment` item, and in
     `read_truncation_notice` the path of the author's own prompt, which the driver's first message gave it."""
     kind = item.get("type") if isinstance(item := ev.get("attachment"), dict) else None
-    paths = [p for p in (ev.get("cwd"), prompt if kind == "read_truncation_notice" else None) if p]
-    for text in strings({k: v for k, v in ev.items() if k not in ("cwd", "gitBranch")}):
+    paths = [p for p in (ev.get("cwd"), prompt if kind == "read_truncation_notice" else None) if str(p).startswith("/")]
+    for text in map(plain, strings({k: v for k, v in ev.items() if k not in ("cwd", "gitBranch")})):
         if kind == "environment":
             text = ADVICE.sub("", text)
         for path in paths:
@@ -549,7 +578,7 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
     `rounds`: for each message this evaluation sent the author, how its turn ended
     (`handed back`, `API error`, or `stopped` when the author ended or ran out of
     output or context), and whether the last successful write of the round's answer
-    holds a whole program. `crash`: the first round that an API error ended with no
+    holds a whole program. `open`: whether the log stops in a turn that its author has not ended. `crash`: the first round that an API error ended with no
     whole program, or None; that sample is replaced, and any other ending counts.
     `prompt_lines`: how many different lines of the prompt its reads showed, of how
     many. `other_agents`: the samples whose agent id is in the log. `injected`: how
@@ -560,11 +589,16 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
     names a language of the trial is counted in `injected` with its kind, which no list of known
     items may have. `advice_shown`: whether the author was shown ADVICE.
     `efforts`: those of the author's turns, None where a turn names none. `other_tools`:
-    whether a list of its tools was another than the three, or a tool was added."""
+    whether a list of its tools was another than the three, or a tool was added. `other_source`:
+    whether another model or a tool of the server's took part in a turn. `advisor`: the models that the
+    harness had on offer as an advisor. `shown`: the SHA-256 of each system prompt, list of tools and
+    `model` item, by which the authors of a session are compared."""
     rounds: list[dict] = []
     reads, shown, total = set(), set(), 0
     injected = dict.fromkeys(INJECTED, 0)
     others, servers, efforts, other_tools = set(), 0, set(), False
+    open_, source, advisor, shown_by = False, False, set(), {"system prompt": set(), "list of tools": set(), "model item": set()}
+    sha = lambda x: hashlib.sha256(json.dumps(x, sort_keys=True).encode()).hexdigest()
     tokens: dict[str, int] = {}
     events = [json.loads(line) for line in lines]
     failed = errored(events)
@@ -586,6 +620,9 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
             if msg.get("model") != "<synthetic>":  # what the harness puts on its own error lines
                 effort = ev.get("effort")
                 efforts.add(effort if effort is None or re.fullmatch(r"[\w-]{1,40}", str(effort)) else "(not a word)")
+                source |= other_source(ev)
+                advisor.add(model_name(ev.get("advisorModel")))
+            open_ = not ev.get("isApiErrorMessage") and msg.get("stop_reason") in (None, "tool_use")
             now = rounds[-1] if rounds else {}
             for b in blocks:
                 inp = b.get("input") or {}
@@ -603,10 +640,16 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
             servers += len(item.get("addedNames") or [])
         if item.get("type") == "prompt_snapshot" and "tools" in item:
             other_tools |= sorted(str(t.get("name")) for t in item["tools"]) != sorted(ALLOWED)
+            shown_by["list of tools"].add(sha(item["tools"]))
+        if item.get("type") == "prompt_snapshot" and "systemPrompt" in item:
+            shown_by["system prompt"].add(sha(item["systemPrompt"]))
+        if item.get("type") == "model":
+            shown_by["model item"].add(sha(item))
         if item.get("type") == "deferred_tools_delta":
-            other_tools |= bool(item.get("addedNames") or item.get("readdedNames"))
+            other_tools |= any(item.get(k) for k in ("addedNames", "readdedNames", "surfacedNames", "loadedNames"))
         if text.startswith(OURS):
             rounds.append({"ending": "stopped", "complete": False})
+            open_ = True
         for b in blocks:
             if b.get("type") == "tool_result" and b.get("tool_use_id") in reads:
                 got = b.get("content")
@@ -624,7 +667,9 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
     crash = next((n for n, r in enumerate(rounds, 1) if r["ending"] == "API error" and not r["complete"]), None)
     return {"rounds": rounds, "crash": crash, "prompt_lines": [len(shown), total], "other_agents": sorted(others),
             "output_tokens": sum(tokens.values()), "servers": servers, "advice_shown": any(map(shown_advice, events)),
-            "efforts": sorted(efforts, key=str), "other_tools": other_tools,
+            "efforts": sorted(efforts, key=str), "other_tools": other_tools, "other_source": source,
+            "open": bool(rounds) and open_ and rounds[-1]["ending"] != "handed back",
+            "advisor": sorted(advisor - {None}), "shown": {k: sorted(v) for k, v in shown_by.items()},
             "injected": {k: n for k, n in injected.items() if n}}
 
 
@@ -700,49 +745,91 @@ def lost(here: Path, log: dict | None) -> int | None:
                      "or those of a failed first answer and nothing of a second round")
 
 
-def log_is_cut(here: Path) -> bool:
-    """Whether the sample's raw log has a line that is not JSON, by `cut-log.json` (`extract.py cut`): the round that the
+def two_looks(said: dict, seconds: int) -> tuple[dict, dict]:
+    """The two looks at a raw log in SAID, at least SECONDS apart, each with the log's digest."""
+    one, two = said["looks"]
+    if (datetime.fromisoformat(two["at"]) - datetime.fromisoformat(one["at"])).total_seconds() < seconds or not all(
+            re.fullmatch("[0-9a-f]{64}", look["raw"]["sha256"]) for look in (one, two)):
+        raise ValueError("no two looks")
+    return one, two
+
+
+def log_is_cut(here: Path) -> int | None:
+    """The round in which the sample's raw log has a line that is not JSON, by `cut-log.json` (`extract.py cut`): the round that the
     log had come to, and two looks at least a minute apart that found the same line. No check can read such a log, so the
     sample is a crash. The driver looks before it runs the round's answer, and here any sign that the round was run or its
     log was read is refused, so that no result can bring the crash about."""
     if not (here / "cut-log.json").is_file():
-        return False
+        return None
     said, first, log = read(here / "cut-log.json"), read(here / "results-1.json"), read(here / "log.json")
     try:
-        n, (one, two) = said["round"], said["looks"]
-        apart = datetime.fromisoformat(two["at"]) - datetime.fromisoformat(one["at"])
-        whole = (apart.total_seconds() >= 60 and one["line"] == two["line"] and type(two["line"]) is int and two["line"] > 0
-                 and all(re.fullmatch("[0-9a-f]{64}", look["raw"]["sha256"]) for look in (one, two)))
-        before = n == 1 and first is None or n == 2 and first is not None and first["passed"] is False
-        unread = log is None or len(log["rounds"]) < n
+        n, (one, two) = said["round"], two_looks(said, 60)
+        whole = one["line"] == two["line"] and type(two["line"]) is int and two["line"] > 0
+        before = type(n) is int and (n == 1 and {p.name for p in here.iterdir()} <= {"cut-log.json", "answer-1.md", "solutions-1.json"}
+                                     or n == 2 and first is not None and first["passed"] is False)
+        calls = read(here / "transcript.json") or {"tool_calls": [], "answer_writes": {}}
+        unread = ((log is None or len(log["rounds"]) < n) and "answer-2.md" not in calls["answer_writes"]
+                  and sum(c.get("tool") == "SubagentHandback" for c in calls["tool_calls"]) < 2)
     except (KeyError, TypeError, ValueError, AttributeError):
         whole = before = unread = False
     if not (whole and before and unread) or (here / "results-2.json").exists() or list(here.glob("hidden-*.json")):
         raise SystemExit(f"{here}: cut-log.json needs its round, two looks a minute apart at the same line with the log's digest, "
                          "and nothing that the round's answer or its log gave")
-    return True
+    return n
 
 
-def derived(r: dict, here: Path, known: set[str]) -> tuple[str, str]:
+def killed(here: Path, log: dict) -> int | None:
+    """The round in which the machine or the harness ended the author, by `killed.json`: the round, the reason, and two
+    looks at least an hour apart that found the same log. It counts only if the log stops in an open turn of that round, with no
+    whole answer, and nothing shows that the round was scored. So no author that ended its own turn is dropped with it."""
+    if not (here / "killed.json").is_file():
+        return None
+    said, first = read(here / "killed.json"), read(here / "results-1.json")
+    try:
+        n, (one, two) = said["round"], two_looks(said, 3600)
+        last = log["rounds"][-1]
+        valid = (type(n) is int and n in (1, 2) and len(log["rounds"]) == n and one["raw"] == two["raw"] and said["reason"].strip()
+                 and log["open"] and not last["complete"] and (n == 1 or first is not None and first["passed"] is False))
+    except (KeyError, TypeError, ValueError, AttributeError):
+        valid = False
+    if not valid or (here / f"results-{n}.json").exists() or list(here.glob("hidden-*.json")):
+        raise SystemExit(f"{here}: killed.json needs its round, a reason, two looks an hour apart at the same log, which stops in an "
+                         "open turn of that round without a whole answer, and no result of it")
+    return n
+
+
+def first_shown(rows: list[dict], kept: Path) -> dict:
+    """What the harness showed the first author of each session and model, by its log's record."""
+    out = {}
+    for r in rows:
+        if (log := read(kept / r["sample"] / "log.json")) and log["shown"]["list of tools"]:
+            out.setdefault((r["session"], r["model"]), log["shown"])
+    return out
+
+
+def derived(r: dict, here: Path, known: set[str], first_seen: dict) -> tuple[str, str]:
     """The status of a sample and its cause, from the audit, the context scan and the
-    log, from `undelivered-2.json` when feedback did not reach the author, and from
-    `lost.json` when its container was lost. What these do not settle needs a ruling."""
+    log, from `undelivered-2.json` when feedback did not reach the author, from `lost.json` when its
+    container was lost, and from `killed.json` when the author was killed. What these do not settle needs a
+    ruling. FIRST_SEEN is `first_shown` of the whole plan."""
     transcript, seen, log = (read(here / f"{n}.json") for n in ("transcript", "context-seen", "log"))
     gone = lost(here, log)
     if gone == 1:
         return "crash", "container lost in round 1"
-    if log_is_cut(here):
-        return "crash", "a cut line in its log"
+    if n := log_is_cut(here):
+        return "crash", f"a cut line in its log in round {n}"
     if not (transcript and seen and log):
         raise SystemExit(f"{here}: no transcript.json, context-seen.json or log.json")
     if not log["rounds"]:
         raise SystemExit(f"{here}: its log shows no message of this evaluation, so no round can be read")
-    unsent = undelivered(here, log)
+    unsent, dead = undelivered(here, log), killed(here, log)
     models = set(transcript["models"]) - {"<synthetic>"}  # what the harness puts on its own error lines
     if transcript["flagged"]:
         return "void", "audit"
     if models - {r["model"]}:
         return "void", "another model"
+    if log["other_source"]:
+        return "void", "another model or a tool of the server's"
     if log["other_tools"]:
         return "void", "another tool list"
     if set(log["efforts"]) - {EFFORT.get(r["model"])}:
@@ -751,13 +838,18 @@ def derived(r: dict, here: Path, known: set[str]) -> tuple[str, str]:
         return "void", "another sample in its context"
     if log["crash"]:
         return "crash", f"API error in round {log['crash']}"
+    if dead:
+        return "crash", f"author killed in round {dead}"
     if unsent:
         return "crash", "feedback not delivered in round 2"
     if gone:
         return "crash", "container lost in round 2"
     if not models:
         return "void", "no model in its transcript"
+    if not log["shown"]["list of tools"]:
+        raise SystemExit(f"{here}: no list of the author's tools in its log")
     items = {i["kind"] + (f" {i['chars']}" if i["kind"] == "other" else "") for i in seen["injected"]}
+    items |= {f"another {k} than the session's first author" for k, v in first_seen[r["session"], r["model"]].items() if set(log["shown"][k]) - set(v)}
     new, ruling = (items | set(log["injected"])) - known, read(here / "ruling.json")
     if bool(new) != bool(ruling):
         raise SystemExit(f"{here}: " + (f"an item that is not known and no ruling: {', '.join(sorted(new))}" if new
@@ -800,6 +892,8 @@ def read_known(path: Path) -> set[str]:
     known = {line.strip() for line in path.read_text().splitlines() if line.strip()}
     if named := sorted(k for k in known if k.startswith(NAMED)):
         raise SystemExit(f"{path}: an item that names a language is never a known one: {', '.join(named)}")
+    if "compaction" in known:
+        raise SystemExit(f"{path}: a compaction is written by a model that the log does not name, so it is never a known item")
     return known
 
 
@@ -812,8 +906,9 @@ def settled(rows: list[dict], kept: Path, known: set[str]) -> None:
     if gaps := {f"r8-{n:03}" for n in range(1, len(rows) + 1)} - names:
         raise SystemExit(f"the plan has {len(rows)} samples and does not number them from r8-001 without a gap: "
                          f"no {', '.join(sorted(gaps))}")
+    first_seen = first_shown(rows, kept)
     for r in rows:
-        status, r["cause"] = derived(r, kept / r["sample"], known)
+        status, r["cause"] = derived(r, kept / r["sample"], known, first_seen)
         if status != r["status"]:
             raise SystemExit(f"{kept / r['sample']}: {status} by its files ({r['cause'] or 'nothing against it'}), "
                              f"and {r['status']} in the plan")
@@ -822,10 +917,11 @@ def settled(rows: list[dict], kept: Path, known: set[str]) -> None:
 def statuses(plan: Path, kept: Path, known: Path) -> str:
     """The status and cause of every sample by its files, for the plan. It needs no
     hidden results. A sample that is not settled yet says why."""
-    out = []
-    for r in read_plan(plan, ruled=False):
+    out, rows = [], read_plan(plan, ruled=False)
+    first_seen = first_shown(rows, kept)
+    for r in rows:
         try:
-            status, cause = derived(r, kept / r["sample"], read_known(known))
+            status, cause = derived(r, kept / r["sample"], read_known(known), first_seen)
         except SystemExit as e:
             status, cause = "open", str(e)
         out.append(f"{r['sample']}\t{status}\t{cause}\n")
