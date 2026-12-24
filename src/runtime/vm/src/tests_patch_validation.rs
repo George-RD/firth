@@ -151,7 +151,7 @@ fn oversized_and_deep_patches_fail_before_hashing_or_verification() {
 fn captured_quotation_references_are_validated() {
     let image = dictionary_image();
     let (mut patch, mut verifier) = patch_for(&image, "value", 2);
-    let deepest = Value::Quotation(Quotation {
+    let deepest = Value::quotation(Quotation {
         code: vec![instruction(
             Op::CallWord,
             Some(Operand::Word(String::from("absent"))),
@@ -159,7 +159,7 @@ fn captured_quotation_references_are_validated() {
         captures: Vec::new(),
         consumed: Vec::new(),
     });
-    let hidden = Value::Quotation(Quotation {
+    let hidden = Value::quotation(Quotation {
         code: vec![instruction(Op::PushCapture, Some(Operand::Capture(0)))],
         captures: vec![deepest],
         consumed: vec![false],

@@ -174,7 +174,7 @@ fn ensure_captures_consumed(
 
 fn pop_quotation(machine: &mut Machine) -> Result<Quotation, VmError> {
     match machine.stack.pop().ok_or(VmError::StackFault)? {
-        Slot::Value(Value::Quotation(value)) => Ok(value),
+        Slot::Value(Value::Quotation(value)) => Ok(value.into_quotation()),
         Slot::Value(_) => Err(VmError::TypeFault),
         Slot::WorldMarker => Err(VmError::ResourceFault),
     }

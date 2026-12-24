@@ -109,10 +109,10 @@ fn quotation_bodies_and_captures_are_rendered_in_full() {
 
     // Nested quotations render their own digest inside the outer slots, and
     // a linear capture makes the quotation linear.
-    let nested = Value::Quotation(Quotation {
+    let nested = Value::quotation(Quotation {
         code: vec![],
         captures: vec![
-            Value::Quotation(Quotation {
+            Value::quotation(Quotation {
                 code: vec![literal(Value::Int(1))],
                 captures: vec![],
                 consumed: vec![],

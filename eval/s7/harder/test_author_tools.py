@@ -38,7 +38,8 @@ GOOD = ["Read", "Write", "SubagentHandback"]
 
 
 def write_log(d: Path, agent: str, tools=GOOD, agent_type="s7-harder-author",
-              delta=None, cwds=(CWD,), snapshot=True, nocwd=False) -> None:
+              delta=None, cwds=(CWD,), snapshot=True, nocwd=False,
+              extra=None) -> None:
     (d / f"agent-{agent}.meta.json").write_text(json.dumps(
         {"agentType": agent_type, "model": "sonnet"}))
     lines = [{"type": "user", "cwd": cwds[0]},
@@ -55,6 +56,8 @@ def write_log(d: Path, agent: str, tools=GOOD, agent_type="s7-harder-author",
             "tools": [{"name": t, "description": "", "schema": {}} for t in tools]}})
     if nocwd:
         del lines[-2]["cwd"]
+    if extra:
+        lines.insert(1, extra)
     (d / f"agent-{agent}.jsonl").write_text("".join(json.dumps(l) + "\n" for l in lines))
 
 
@@ -142,6 +145,22 @@ def main() -> int:
         write_log(logs, "elsewhere", cwds=("/home/user/firth-ds",))
         write_log(logs, "emptydelta", delta=[])
         write_log(logs, "nocwd", nocwd=True)
+        flow = {"type": "data-flow-records", "v": 1, "sessionId": "s", "agentId": "a", "records": []}
+        write_log(logs, "flow", extra=flow)
+        write_log(logs, "flow-more", extra={**flow, "content": "x"})
+        write_log(logs, "flow-less", extra={k: v for k, v in flow.items() if k != "records"})
+        write_log(logs, "flow-other", extra={**flow, "type": "attachment"})
+        called = {"tool_name": "Read", "tool_use_id": "toolu_01"}
+        touched = {"event_id": "e-1", "implicit": True, "touched": {"action": "read", "id": None, "kind": "memory"}}
+        write_log(logs, "flow-snapshot", extra={**flow, "snapshot": True, "records": [touched, called]})
+        for name, more in (("false", {"snapshot": False}), ("text", {"snapshot": "x"}), ("tool", {"records": [{**called, "tool_name": "Bash"}]}),
+                           ("key", {"records": [{**called, "text": "x"}]}), ("nameless", {"records": [{"tool_use_id": "t"}]}),
+                           ("words", {"records": [{**called, "tool_use_id": "what another author wrote"}]}),
+                           ("touched", {"records": [{**touched, "touched": {"kind": "a note, in full"}}]}),
+                           ("below", {"records": [{**touched, "touched": {"text": "x"}}]}),
+                           ("record", {"records": ["x"]}), ("records", {"records": "x"}), ("session", {"sessionId": "two words"}),
+                           ("agent", {"agentId": "two words"}), ("version", {"v": "x"}), ("event", {"records": [{**touched, "event_id": "two words"}]})):
+            write_log(logs, f"flow-{name}", extra={**flow, **more})
 
         def probe(agent, code, needle):
             expect(agent, ["--logs", t, "--cwd", CWD, "--probe", agent], code, needle, failures)
@@ -159,6 +178,14 @@ def main() -> int:
         probe("elsewhere", 1, "working directory ['/home/user/firth-ds']")
         probe("absent", 1, "no log for agent absent")
         probe("nocwd", 1, "line 3: no working directory")
+        # The harness's own line has no directory. With another key, without one or
+        # as another type it is refused like any line.
+        probe("flow", 0, "ok: every author had exactly")
+        probe("flow-snapshot", 0, "ok: every author had exactly")
+        for agent in ("flow-more", "flow-less", "flow-other", "flow-false", "flow-text", "flow-tool", "flow-key", "flow-nameless",
+                      "flow-words", "flow-touched", "flow-below", "flow-record", "flow-records", "flow-session",
+                      "flow-agent", "flow-version", "flow-event"):
+            probe(agent, 1, "line 2: no working directory")
 
         # A run directory holds only the logs of the sub-agents that ran.
         rd = logs / "run"
