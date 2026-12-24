@@ -1,4 +1,4 @@
-import Firth.PrimitiveSafety
+import Firth.SpecTyping
 
 namespace Firth.Interpreter
 
@@ -2223,41 +2223,99 @@ theorem annotation_config_erases {input output : Tag} {plain : Config} {annotate
 theorem annotation_config_advances {input output : Tag} {plain : Config} {annotated : AConfig}
     (h : AnnotationConfig input plain annotated output) : input ≤ output := h.2.1
 
-def AnnotatedDictionary (dictionary : Dictionary) (annotated : String → Option AProgram) : Prop :=
-  ∀ name entry frontier,
-    dictionary name = some entry →
-    ∃ body, annotated name = some body ∧
-      ∃ frontier', WordAnnotation entry.body body frontier frontier'
+/-! ### Every value, program and configuration has a tagging
 
-theorem annotated_dictionary_self_recursive_witness :
-    ∃ (dictionary : Dictionary) (annotated : String → Option AProgram),
-      AnnotatedDictionary dictionary annotated := by
-  let body : AProgram := .cons (.word "loop") .empty
-  let entry : WordEntry :=
-    { type := { rowVariables := ["ρ"], input := .row "ρ", output := .row "ρ" },
-      body := .cons (.word "loop") .empty }
-  let dictionary : Dictionary := fun name =>
-    if name = "loop" then some entry else none
-  let annotated : String → Option AProgram := fun name =>
-    if name = "loop" then some body else none
-  refine ⟨dictionary, annotated, ?_⟩
-  intro name entry' frontier hentry
-  by_cases hname : name = "loop"
-  · rw [hname] at hentry ⊢
-    change some entry = some entry' at hentry
-    cases hentry
-    refine ⟨body, ?_, frontier, ?_⟩
-    · change some body = some body
-      rfl
-    · refine ⟨rfl, Nat.le_refl _, ?_, ?_⟩
-      · intro tag htag
-        cases htag
-      · simp [body, taggedLinearTagsProgram, taggedLinearTagsAtom]
-  · have hnone : dictionary name = none := by
-      change (if name = "loop" then some entry else none) = none
-      rw [if_neg hname]
-    rw [hnone] at hentry
-    cases hentry
+Each function takes the first tag it may use and gives the first it did not.
+So a word step can annotate the body it unfolds from its own frontier on, and
+the theorems below need nothing of the dictionary but its typing. -/
+
+mutual
+  def tagValue : Value → Tag → AValue × Tag
+    | .literal c, n => (.literal n c, n)
+    | .world s, n => (.world n s, n + 1)
+    | .quotation b u, n => (.quotation n (tagProgram b (n + 1)).1 u, (tagProgram b (n + 1)).2)
+  def tagAtom : Atom → Tag → AAtom × Tag
+    | .push v, n => (.push (tagValue v n).1, (tagValue v n).2)
+    | .quotation b, n => (.quotation (tagProgram b n).1, (tagProgram b n).2)
+    | .lit c, n => (.lit c, n) | .dup, n => (.dup, n) | .drop, n => (.drop, n)
+    | .swap, n => (.swap, n) | .pick d, n => (.pick d, n) | .roll d, n => (.roll d, n)
+    | .dip, n => (.dip, n) | .call, n => (.call, n) | .compose, n => (.compose, n)
+    | .quote, n => (.quote, n) | .ifThenElse, n => (.ifThenElse, n)
+    | .word w, n => (.word w, n) | .prim p, n => (.prim p, n)
+  def tagProgram : Program → Tag → AProgram × Tag
+    | .empty, n => (.empty, n)
+    | .cons a p, n => (.cons (tagAtom a n).1 (tagProgram p (tagAtom a n).2).1, (tagProgram p (tagAtom a n).2).2)
+end
+
+def tagStack : Stack → Tag → AStack × Tag
+  | [], n => ([], n)
+  | v :: V, n => ((tagValue v n).1 :: (tagStack V (tagValue v n).2).1, (tagStack V (tagValue v n).2).2)
+
+/-- The identities in `tags` are distinct and lie in `[n, m)`. -/
+def FreshTags (tags : List Nat) (n m : Nat) : Prop :=
+  n ≤ m ∧ (∀ t ∈ tags, n ≤ t ∧ t < m) ∧ tags.Nodup
+
+theorem FreshTags.append {a b : List Nat} {n m k : Nat} (h : FreshTags a n m)
+    (g : FreshTags b m k) : FreshTags (a ++ b) n k := by
+  obtain ⟨h₁, h₂, h₃⟩ := h
+  obtain ⟨g₁, g₂, g₃⟩ := g
+  refine ⟨Nat.le_trans h₁ g₁, fun t ht => ?_, List.nodup_append.mpr ⟨h₃, g₃, fun x hx y hy e => ?_⟩⟩
+  · rcases List.mem_append.mp ht with ht | ht
+    · have := h₂ t ht; omega
+    · have := g₂ t ht; omega
+  · subst e; have := h₂ x hx; have := g₂ x hy; omega
+
+theorem FreshTags.nil (n) : FreshTags [] n n := ⟨Nat.le_refl _, by simp, .nil⟩
+theorem FreshTags.one (n) : FreshTags [n] n (n + 1) := ⟨by omega, by simp, by simp⟩
+theorem FreshTags.skip {a : List Nat} {n m : Nat} (h : FreshTags a (n + 1) m) : FreshTags a n m :=
+  ⟨by have := h.1; omega, fun t ht => by have := h.2.1 t ht; omega, h.2.2⟩
+
+mutual
+  theorem tagValue_ok : (v : Value) → (n : Nat) → eraseValue (tagValue v n).1 = v ∧
+      FreshTags (taggedLinearTagsValue (tagValue v n).1) n (tagValue v n).2
+    | .literal _, n => ⟨rfl, .nil n⟩
+    | .world _, n => ⟨rfl, .one n⟩
+    | .quotation b u, n => by
+        obtain ⟨e, f⟩ := tagProgram_ok b (n + 1)
+        refine ⟨by simp [tagValue, eraseValue, e], ?_⟩
+        cases u
+        · simpa [tagValue, taggedLinearTagsValue] using f.skip
+        · simpa [tagValue, taggedLinearTagsValue] using (FreshTags.one n).append f
+  theorem tagAtom_ok : (a : Atom) → (n : Nat) → eraseAtom (tagAtom a n).1 = a ∧
+      FreshTags (taggedLinearTagsAtom (tagAtom a n).1) n (tagAtom a n).2
+    | .push v, n => ⟨by simp [tagAtom, eraseAtom, (tagValue_ok v n).1], (tagValue_ok v n).2⟩
+    | .quotation b, n => ⟨by simp [tagAtom, eraseAtom, (tagProgram_ok b n).1], (tagProgram_ok b n).2⟩
+    | .lit _, n | .dup, n | .drop, n | .swap, n | .pick _, n | .roll _, n | .dip, n | .call, n
+    | .compose, n | .quote, n | .ifThenElse, n | .word _, n | .prim _, n => ⟨rfl, .nil n⟩
+  theorem tagProgram_ok : (p : Program) → (n : Nat) → eraseProgram (tagProgram p n).1 = p ∧
+      FreshTags (taggedLinearTagsProgram (tagProgram p n).1) n (tagProgram p n).2
+    | .empty, n => ⟨rfl, .nil n⟩
+    | .cons a p, n => ⟨by simp [tagProgram, eraseProgram, (tagAtom_ok a n).1, (tagProgram_ok p _).1],
+        (tagAtom_ok a n).2.append (tagProgram_ok p _).2⟩
+end
+
+theorem tagStack_ok : (V : Stack) → (n : Nat) → (tagStack V n).1.map eraseValue = V ∧
+    FreshTags (taggedLinearTagsValueList (tagStack V n).1) n (tagStack V n).2
+  | [], n => ⟨rfl, .nil n⟩
+  | v :: V, n => ⟨by simp [tagStack, (tagValue_ok v n).1, (tagStack_ok V _).1],
+      (tagValue_ok v n).2.append (tagStack_ok V _).2⟩
+
+/-- Every configuration has a tagging. -/
+theorem tagged_start_exists (config : Config) :
+    ∃ annotated : AConfig, eraseAConfig annotated = config ∧ InstrumentedWellFormed annotated := by
+  obtain ⟨e₁, f₁⟩ := tagStack_ok config.stack 0
+  obtain ⟨e₂, f₂⟩ := tagProgram_ok config.program (tagStack config.stack 0).2
+  refine ⟨⟨(tagStack config.stack 0).1, (tagProgram config.program (tagStack config.stack 0).2).1,
+    (tagProgram config.program (tagStack config.stack 0).2).2⟩, by simp [eraseAConfig, e₁, e₂], ?_⟩
+  have f := f₁.append f₂
+  simp only [InstrumentedWellFormed, taggedLinearTags, ← taggedLinearTagsValueList_eq_foldr]
+  exact ⟨f.2.2, fun t ht => (f.2.1 t ht).2⟩
+
+/-- Any program is annotated at any frontier, as `InstrumentedStep.word` asks. -/
+theorem wordAnnotation_exists (plain : Program) (frontier : Tag) :
+    ∃ body frontier', WordAnnotation plain body frontier frontier' :=
+  let ⟨erases, fresh⟩ := tagProgram_ok plain frontier
+  ⟨_, _, erases, fresh⟩
 
 def PrimitiveTagLift (policy : PrimitiveOwnershipPolicy) (gamma : Gamma) (name : Prim) : Prop :=
   ∀ input residue nextTag specification plainInput plainOutput,
@@ -2407,8 +2465,6 @@ theorem annotated_stack_rollAt {stack : AStack} {stackType : StackType}
 
 set_option maxHeartbeats 2000000 in
 theorem backward_adequacy
-    (annotatedDictionary : String → Option AProgram)
-    (hdictionary : AnnotatedDictionary dictionary annotatedDictionary)
     (hprimitive : ∀ name, PrimitiveTagLift policy gamma name)
     {before after : Config} {annotatedBefore : AConfig}
     (hwellformed : InstrumentedWellFormed annotatedBefore)
@@ -2811,8 +2867,8 @@ theorem backward_adequacy
                 rcases hword with ⟨entry, σ, hentry, hinput, houtput⟩
                 simp [eraseAConfig, eraseProgram, eraseAtom, step, hentry] at hstep
                 rcases hstep with ⟨rfl, rfl⟩
-                rcases hdictionary name entry nextTag hentry with
-                  ⟨body, hbody, nextTag', hannotation⟩
+                rcases wordAnnotation_exists entry.body nextTag with
+                  ⟨body, nextTag', hannotation⟩
                 let annotatedAfter : AConfig :=
                   { stack := stack, program := AProgram.append body rest,
                     nextTag := nextTag' }
@@ -2860,8 +2916,6 @@ theorem backward_adequacy
 set_option maxHeartbeats 2000000 in
 theorem trace_backward_adequacy
     (policy : PrimitiveOwnershipPolicy)
-    (annotatedDictionary : String → Option AProgram)
-    (hdictionary : AnnotatedDictionary dictionary annotatedDictionary)
     (hprimitive : ∀ name, PrimitiveTagLift policy gamma name)
     (hdictionaryTyped : DictionaryWellTyped gamma dictionary)
     (hprimitivesPreserve : PrimitivesPreserve gamma dictionary)
@@ -2879,8 +2933,7 @@ theorem trace_backward_adequacy
       exact ⟨[], trivial, rfl, fun _ hmem => False.elim (List.not_mem_nil hmem)⟩
   | cons next rest ih =>
       rcases htrace with ⟨hstep, hrest⟩
-      rcases backward_adequacy annotatedDictionary hdictionary hprimitive
-          hwellformed herases htyped hstep with
+      rcases backward_adequacy hprimitive hwellformed herases htyped hstep with
         ⟨annotatedNext, hinstrumented, hnextErases, hnextWellFormed⟩
       have hnextTyped : TypedConfig gamma dictionary next :=
         preservation gamma dictionary costs hdictionaryTyped hprimitivesPreserve htyped hstep
@@ -3110,8 +3163,6 @@ theorem standardGamma_primitiveTagLift (name : Prim) :
 configuration is the erasure of a tagged run, so the linearity theorems above
 apply to it, primitive and I/O steps included. -/
 theorem standardGamma_trace_backward_adequacy
-    (annotatedDictionary : String → Option AProgram)
-    (hdictionary : AnnotatedDictionary dictionary annotatedDictionary)
     (hdictionaryTyped : DictionaryWellTyped (standardGamma decls) dictionary)
     {start : Config} {configs : List Config} {annotatedStart : AConfig}
     (hwellformed : InstrumentedWellFormed annotatedStart)
@@ -3123,8 +3174,184 @@ theorem standardGamma_trace_backward_adequacy
         annotatedConfigs ∧
       annotatedConfigs.map eraseAConfig = configs ∧
       (∀ config, config ∈ annotatedConfigs → InstrumentedWellFormed config) :=
-  trace_backward_adequacy standardPolicy annotatedDictionary hdictionary
-    standardGamma_primitiveTagLift hdictionaryTyped
+  trace_backward_adequacy standardPolicy standardGamma_primitiveTagLift hdictionaryTyped
     (standardGamma_primitivesWellFormed dictionary).1 hwellformed herases htyped htrace
+
+/-! ### Linearity of the interpreter's runs
+
+The theorems above are about tagged runs. Those here are about a program, its
+dictionary and its run. -/
+
+theorem trace_typed {gamma : Gamma} {dictionary : Dictionary} {costs : CostTable}
+    (dictionaryTyped : DictionaryWellTyped gamma dictionary)
+    (primitives : PrimitivesPreserve gamma dictionary) :
+    ∀ {configs : List Config} {start : Config}, TypedConfig gamma dictionary start →
+      Trace gamma dictionary costs start configs →
+        ∀ config ∈ start :: configs, TypedConfig gamma dictionary config
+  | [], _, typed, _ => by simpa using typed
+  | _ :: _, _, typed, ⟨first, rest⟩ => by
+      have next := preservation gamma dictionary costs dictionaryTyped primitives typed first
+      intro config mem
+      rcases List.mem_cons.mp mem with rfl | mem
+      · exact typed
+      · exact trace_typed dictionaryTyped primitives next rest config mem
+
+/-- A typed stack of values that are all `many` has no linear tag. -/
+theorem many_stack_no_tags {gamma : Gamma} {dictionary : Dictionary} :
+    ∀ {stack : AStack} {stackType : StackType},
+      StackTyping gamma dictionary (stack.map eraseValue) stackType →
+      (∀ value ∈ stack.map eraseValue, quotationUsage value = .many) →
+        taggedLinearTagsValueList stack = []
+  | [], _, _, _ => rfl
+  | value :: tail, _, typing, many => by
+      cases typing with
+      | cons valueTyping tailTyping =>
+        have head := many_annotated_value_has_no_linear_tags valueTyping
+          ((quotationUsage_of_typing valueTyping).symm.trans (many _ (by simp)))
+        have rest := many_stack_no_tags tailTyping fun v mem => many v (by simp [mem])
+        simp [taggedLinearTagsValueList, head, rest]
+
+/-- A typed stack whose one linear value is a `World` has one linear tag. -/
+theorem world_stack_one_tag {gamma : Gamma} {dictionary : Dictionary} :
+    ∀ {above : Stack} {stack : AStack} {stackType : StackType} {state : Firth.World.State}
+      {below : Stack}, StackTyping gamma dictionary (stack.map eraseValue) stackType →
+      stack.map eraseValue = above ++ .world state :: below →
+      (∀ value ∈ above ++ below, quotationUsage value = .many) →
+        ∃ world, taggedLinearTagsValueList stack = [world]
+  | _, [], _, _, _, _, shape, _ => by simp at shape
+  | [], value :: tail, _, _, _, typing, shape, many => by
+      obtain ⟨isWorld, rfl⟩ := List.cons.inj shape
+      cases typing with
+      | cons _ tailTyping =>
+        cases value <;> simp [eraseValue] at isWorld
+        rename_i tag _ _
+        exact ⟨tag, by simp [taggedLinearTagsValueList, taggedLinearTagsValue,
+          many_stack_no_tags tailTyping many]⟩
+  | _ :: above, value :: tail, _, _, _, typing, shape, many => by
+      obtain ⟨rfl, rest⟩ := List.cons.inj shape
+      cases typing with
+      | cons valueTyping tailTyping =>
+        obtain ⟨world, one⟩ := world_stack_one_tag (above := above) tailTyping rest
+          fun v mem => many v (by simp only [List.cons_append, List.mem_cons]; exact .inr mem)
+        have head := many_annotated_value_has_no_linear_tags valueTyping
+          ((quotationUsage_of_typing valueTyping).symm.trans (many _ (by simp)))
+        exact ⟨world, by simp [taggedLinearTagsValueList, head, one]⟩
+
+/-- The last configuration of a run, the start if the run has no step. -/
+def Last (configs : List α) (last : α) : Prop := configs.getLast? = some last
+
+theorem Last.traceLast : ∀ {configs : List AConfig} {first terminal : AConfig},
+    Last (first :: configs) terminal → configs ≠ [] → TraceLast configs terminal
+  | [], _, _, _, steps => absurd rfl steps
+  | [_], _, _, last, _ => by cases last; exact .single
+  | head :: next :: rest, first, _, last, _ =>
+      .cons (Last.traceLast (configs := next :: rest) (first := head) (by simpa [Last] using last) (by simp))
+
+/-- Every linear value a run ever held is live at its end or was consumed. -/
+theorem born_live_or_consumed {policy : PrimitiveOwnershipPolicy} {gamma : Gamma}
+    {dictionary : Dictionary} {costs : CostTable} {start terminal : AConfig} {configs : List AConfig}
+    (wellFormed : InstrumentedWellFormed start)
+    (trace : InstrumentedTrace policy gamma dictionary costs start configs)
+    (last : Last (start :: configs) terminal) :
+    ∀ tag ∈ bornTags start configs,
+      tag ∈ taggedLinearTags terminal ∨ tag ∈ traceConsumed (start :: configs) := by
+  cases configs with
+  | nil => cases last; intro tag born; exact .inl (by simpa [bornTags, traceProduced] using born)
+  | cons => exact born_tag_survives_or_consumed wellFormed trace (last.traceLast (by simp))
+
+/-- A linear value that is live at the end of a run was not consumed in it. -/
+theorem live_not_consumed {policy : PrimitiveOwnershipPolicy} {gamma : Gamma}
+    {dictionary : Dictionary} {costs : CostTable} {start terminal : AConfig} {configs : List AConfig}
+    (wellFormed : InstrumentedWellFormed start)
+    (trace : InstrumentedTrace policy gamma dictionary costs start configs)
+    (last : Last (start :: configs) terminal) {tag : Tag} (live : tag ∈ taggedLinearTags terminal) :
+    tag ∉ traceConsumed (start :: configs) := by
+  cases configs with
+  | nil => simp [traceConsumed]
+  | cons => exact terminal_tag_not_consumed wellFormed trace (last.traceLast (by simp)) live
+
+/-- A body that captures nothing linear is annotated with no linear tag, so
+unfolding its word brings no linear value into a run. The specification's bodies
+are all of this kind (`programUsage_of_captures_nil`): they are programs of §2,
+whose atoms do not include `push`. The Lean `Dictionary` can hold a body such as
+`push (world s)`, and each unfolding of that one is a new linear value. -/
+theorem unfolded_body_no_tags {gamma : Gamma} {dictionary : Dictionary} {plain : Program}
+    {input output : StackType} {body : AProgram} {frontier frontier' : Tag}
+    (typed : ProgramTyping gamma dictionary plain input output)
+    (capturesNoLinear : programUsage plain = .many)
+    (annotation : WordAnnotation plain body frontier frontier') :
+    taggedLinearTagsProgram body = [] := by
+  obtain ⟨rfl, -⟩ := annotation
+  exact many_annotated_program_has_no_linear_tags typed capturesNoLinear
+
+/-- §6 obligations 4 and 5 (`files/firth-kernel-spec-draft.md`) for every run of
+the reference interpreter from a well-typed start, under a well-typed dictionary.
+Nothing is assumed about tags. Such a run is the erasure of a tagged run, in which
+
+* no configuration holds one linear value twice (`InstrumentedWellFormed`), and
+  no linear value is consumed twice;
+* if the run terminates with no linear value on the stack, every linear value
+  it ever held was consumed;
+* if it terminates with one linear value left, a `World` (`world` is its tag),
+  every other one was consumed and that one was not.
+
+That no step discards a linear value silently is in the steps of
+`InstrumentedStep`: `drop` takes a value with no tag. -/
+theorem standardGamma_run_linear {decls : Decls} {dictionary : Dictionary} {costs : CostTable}
+    (dictionaryTyped : DictionaryWellTyped (standardGamma decls) dictionary)
+    {start : Config} {configs : List Config}
+    (typed : SpecTypedConfig (standardGamma decls) dictionary start)
+    (trace : Trace (standardGamma decls) dictionary costs start configs) :
+    ∃ (taggedStart : AConfig) (tagged : List AConfig),
+      eraseAConfig taggedStart = start ∧ tagged.map eraseAConfig = configs ∧
+      InstrumentedTrace standardPolicy (standardGamma decls) dictionary costs taggedStart tagged ∧
+      (∀ config ∈ taggedStart :: tagged, InstrumentedWellFormed config) ∧
+      (traceConsumed (taggedStart :: tagged)).Nodup ∧
+      ∀ terminal, Last (start :: configs) terminal → terminal.program = .empty →
+        ((∀ value ∈ terminal.stack, quotationUsage value = .many) →
+          ∀ tag ∈ bornTags taggedStart tagged, tag ∈ traceConsumed (taggedStart :: tagged)) ∧
+        (∀ above state below, terminal.stack = above ++ .world state :: below →
+          (∀ value ∈ above ++ below, quotationUsage value = .many) →
+          ∃ world taggedTerminal, Last (taggedStart :: tagged) taggedTerminal ∧
+            taggedLinearTags taggedTerminal = [world] ∧
+            (∀ tag ∈ bornTags taggedStart tagged, tag ≠ world →
+              tag ∈ traceConsumed (taggedStart :: tagged)) ∧
+            world ∉ traceConsumed (taggedStart :: tagged)) := by
+  have typed := specTypedConfig_iff.mp typed
+  obtain ⟨taggedStart, startErases, wellFormed⟩ := tagged_start_exists start
+  obtain ⟨tagged, taggedTrace, erases, allWellFormed⟩ :=
+    standardGamma_trace_backward_adequacy dictionaryTyped wellFormed startErases
+      typed trace
+  refine ⟨taggedStart, tagged, startErases, erases, taggedTrace, ?_,
+    finite_trace_at_most_once wellFormed taggedTrace, fun terminal last ended => ?_⟩
+  · intro config mem
+    rcases List.mem_cons.mp mem with rfl | mem
+    · exact wellFormed
+    · exact allWellFormed config mem
+  obtain ⟨taggedTerminal, taggedLast, rfl⟩ : ∃ t, Last (taggedStart :: tagged) t ∧ eraseAConfig t = terminal := by
+    have : ((taggedStart :: tagged).map eraseAConfig).getLast? = some terminal := by
+      rw [List.map_cons, startErases, erases]; exact last
+    rwa [List.getLast?_map, Option.map_eq_some_iff] at this
+  obtain ⟨_, _, stackTyping, _⟩ := trace_typed dictionaryTyped
+    (standardGamma_primitivesWellFormed dictionary).1 typed trace _ (List.mem_of_getLast? last)
+  have programEmpty : taggedTerminal.program = .empty := by
+    rcases taggedTerminal with ⟨_, _ | _, _⟩
+    · rfl
+    · simp [eraseAConfig, eraseProgram] at ended
+  have tags : taggedLinearTags taggedTerminal = taggedLinearTagsValueList taggedTerminal.stack := by
+    simp [taggedLinearTags, programEmpty, taggedLinearTagsProgram, taggedLinearTagsValueList_eq_foldr]
+  have born := born_live_or_consumed wellFormed taggedTrace taggedLast
+  constructor
+  · intro many tag isBorn
+    refine (born tag isBorn).resolve_left ?_
+    rw [tags, many_stack_no_tags stackTyping many]
+    exact List.not_mem_nil
+  · intro above state below shape many
+    obtain ⟨world, worldTag⟩ : ∃ world, taggedLinearTags taggedTerminal = [world] := by
+      rw [tags]
+      exact world_stack_one_tag stackTyping shape many
+    refine ⟨world, taggedTerminal, taggedLast, worldTag, fun tag isBorn other => (born tag isBorn).resolve_left ?_,
+      live_not_consumed wellFormed taggedTrace taggedLast (by simp [worldTag])⟩
+    simpa [worldTag] using other
 
 end Firth.Interpreter
