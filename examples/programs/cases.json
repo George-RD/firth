@@ -359,6 +359,24 @@
     {"source": "refused/match-missing-case.firth", "entry": "width", "stack": [], "expect_error": "firth.type.match-non-exhaustive"},
     {"source": "refused/unknown-field.firth", "entry": "count", "stack": [], "expect_error": "firth.name.unknown-field"},
     {"source": "refused/empty-sequence-type.firth", "entry": "main", "stack": [], "expect_error": "firth.type.undetermined-type-argument"},
-    {"source": "refused/sequence-of-two-types.firth", "entry": "add", "stack": [], "expect_error": "firth.type.primitive-input-mismatch"}
+    {"source": "refused/sequence-of-two-types.firth", "entry": "add", "stack": [], "expect_error": "firth.type.primitive-input-mismatch"},
+    {"source": "unit.firth", "entry": "nothing", "stack": [], "expect": [null]},
+    {"source": "unit.firth", "entry": "finished", "stack": [null], "expect": [null]},
+    {"source": "unit.firth", "entry": "same", "stack": [null, null], "expect": [true]},
+    {"source": "unit.firth", "entry": "same-units", "stack": [[null, null], [null, null]], "expect": [true]},
+    {"source": "unit.firth", "entry": "same-units", "stack": [[null], [null, null]], "expect": [false]},
+    {"source": "unit.firth", "entry": "tally", "stack": [[2, 0, 1]], "expect": [[[null, null], [], [null]]]},
+    {"source": "unit.firth", "entry": "rows", "stack": [], "expect": [[[null], [], [null, null]]]},
+    {"source": "unit.firth", "entry": "held", "stack": [null], "expect": [null, null]},
+    {"source": "unit.firth", "entry": "count-after", "stack": [4], "expect": [5]},
+    {"source": "unit.firth", "entry": "last-unit", "stack": [[null, null]], "expect": [null]},
+    {"source": "unit.firth", "entry": "message", "stack": [5, 3, 2], "expect": ["ok"]},
+    {"source": "unit.firth", "entry": "message", "stack": [5, 3, 3], "expect": ["not enough stock"]},
+    {"source": "unit.firth", "entry": "known?", "stack": [["pen", "ink"], "ink"], "expect": [true]},
+    {"source": "unit.firth", "entry": "known?", "stack": [["pen", "ink"], "nib"], "expect": [false]},
+    {"source": "unit.firth", "entry": "last-unit", "stack": [[]], "expect_trap": "primitive-fault"},
+    {"source": "refused/unit-as-name.firth", "entry": "price-of", "stack": [2, 3], "expect_error": "firth.syntax.invalid-stack-name"},
+    {"source": "refused/unit-match.firth", "entry": "answer", "stack": [null], "expect_error": "firth.syntax.literal-arm"},
+    {"source": "refused/unit-plus.firth", "entry": "unit-plus", "stack": [], "expect_error": "firth.type.primitive-input-mismatch"}
   ]
 }

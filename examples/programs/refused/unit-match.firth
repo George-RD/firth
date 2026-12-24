@@ -1,0 +1,5 @@
+\ A match chooses between the cases of a declared variant. `Unit` has one
+\ value, so there is nothing to choose: `drop 1`.
+: answer
+  (forall ρ; ρ u:Unit -- ρ n:Int)
+  Unit match { unit [ 1 ] };

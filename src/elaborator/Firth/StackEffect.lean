@@ -1403,22 +1403,22 @@ where
     go names.reverse input
 
 /-- The types a source stack effect may declare (`dec.source-type-names`),
-by the names of their constructors: `Int`, `Bool` and `Text`, which literals
-and primitives give, `Seq` of a type of data, and `World`, which the I/O
+by the names of their constructors: `Int`, `Bool`, `Unit` and `Text`, which
+literals give, `Seq` of a type of data, and `World`, which the I/O
 primitives take and give back. For display; `sourceTypeTable`
 is what the checker reads. The agent's `sourceTypes` is the same list,
 and its tests check that this list, the table and the primitives' types agree
 with it. -/
 def sourceTypeNames : List String :=
-  ["Int", "Bool", "Text", "Seq", "World"]
+  ["Int", "Bool", "Unit", "Text", "Seq", "World"]
 
 /-- The type constructors a source stack effect may write, which give
-exactly the types `sourceTypeNames` lists: `Int`, `Bool`, `Text` and
+exactly the types `sourceTypeNames` lists: `Int`, `Bool`, `Unit`, `Text` and
 `World`, which take no arguments, and `Seq`, which takes one, any type of
 data (`dec.generic-sequences`). A type variable there stands for data too
-(`heldAt`). The kernel's `Unit` is not one (`dec.source-type-names`). -/
+(`heldAt`). -/
 def sourceTypeTable : String → Option TypeInfo
-  | "Int" | "Bool" | "Text" | "World" => some { arity := 0 }
+  | "Int" | "Bool" | "Unit" | "Text" | "World" => some { arity := 0 }
   | "Seq" => some {
       arity := 1
       admits := fun

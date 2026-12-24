@@ -179,7 +179,7 @@ private def runTypeTreeTests : IO Unit := do
   expectUnknown ": w ( x:Seq Text -- ) drop ;" none
   expectUnknown ": w ( x:Seq Foo{true} -- ) drop ;" (some ("Foo", .unknownName, 12, 15))
   expectUnknown ": w ( x:Option Int -- ) drop ;" (some ("Option Int", .unknownName, 8, 18))
-  expectUnknown ": w ( x:Unit -- ) drop ;" (some ("Unit", .unknownName, 8, 12))
+  expectUnknown ": w ( x:Unit y:Seq (Seq Unit) -- ) drop ;" none
   expectUnknown ": w ( x:Seq^many -- ) drop ;" (some ("Seq", .bareSeq, 8, 16))
   expectUnknown ": w ( x:Seq Int Bool -- ) drop ;" (some ("Seq Int Bool", .wrongArity 1, 8, 20))
   expectUnknown ": w ( -- y:Seq (Seq World) ) ;" (some ("Seq World", .notAdmitted, 16, 25))
