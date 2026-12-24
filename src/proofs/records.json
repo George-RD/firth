@@ -897,7 +897,7 @@
         {"word": "text.lower", "target_word": "text_x2elower", "body_digest": "3b1479ab9fae894042a702b3831712b9a23c5669ec06a8eb9d81b372dde00a91"},
         {"word": "text.upper", "target_word": "text_x2eupper", "body_digest": "195be2fb304a509ff2dab60541212af4b894242b63cc2d98b47f86a078f5921e"}]}},
   {
-    "evidence": "a0db9233b155fccfb63d56a28207e71bf860888258d72255041178b6549e4246",
+    "evidence": "fa22f9fb5b6a42388231a6552e09bbe79386309ee6032a3085a84c9fe6a7419e",
     "theorem": "Firth.Proofs.Stdlib.Decimal.show_contract",
     "module": "proofs.Stdlib.Decimal",
     "export": "Stdlib.Decimal",
@@ -905,7 +905,7 @@
     "contract": "Firth.Proofs.Stdlib.Decimal.showContract",
     "gamma": "Firth.Exports.Stdlib.Decimal.gamma",
     "costs": "Firth.Interpreter.defaultCosts",
-    "claim": "For every i64 number, decimal.show's body leaves its decimal text: digits that write the number's size, each counting ten times what the next does, with `-` before them when the number is negative, and with no zero that could be left out. It takes at most 12 + 40·d steps at the same kernel cost, for d digits. On the target semantics (`target_theorem`), the compiled image run from the same input with at least that step bound as fuel halts with the same output at a kernel cost within the same bound, unless it exceeds its 256-frame call-depth bound. The Rust VM is tested against the target semantics, not proved against it. That kernel code means what its source says is tested, not proved.",
+    "claim": "For every i64 number, decimal.show's body leaves its decimal text: digits that write the number's size, each counting ten times what the next does, with `-` before them when the number is negative, and with no zero that could be left out. It takes at most 12 + 40·d steps at kernel cost at most 12 + 40·d, for d digits. On the target semantics (`target_theorem`), the compiled image run from the same input with at least that step bound as fuel halts with the same output at a kernel cost within the same bound, unless it exceeds its 256-frame call-depth bound. The Rust VM is tested against the target semantics, not proved against it. That kernel code means what its source says is tested, not proved.",
     "statement": {
       "args": "Int",
       "pre": "fun (n : Int) => Firth.Interpreter.InInt64 n",
@@ -1006,7 +1006,7 @@
         {"word": "decimal.add-digits..std!!decimal", "target_word": "decimal_x2eadd_hdigits_x2e_x2estd_x21_x21decimal", "body_digest": "f68f11f3c5bfabf838eebb154f5fd90c751e04a513d3ae2725bf5a5d3322333e"},
         {"word": "decimal.room?..std!!decimal", "target_word": "decimal_x2eroom_x3f_x2e_x2estd_x21_x21decimal", "body_digest": "c0d60c6a2c036887c058643f67d4fb4edb8382a8ad6d5e6f23ac3511733cf313"}]}},
   {
-    "evidence": "08c710b00a675820ff605cdf968c2dd231c43a39cc7727a844cc0c5142d44705",
+    "evidence": "8fe4be407dbeebec1f67a5f03d8a6c19f3cee93dbdc9c8d1ac6d599a2eff9473",
     "theorem": "Firth.Proofs.Stdlib.Decimal.parse_contract",
     "module": "proofs.Stdlib.Decimal",
     "export": "Stdlib.Decimal",
@@ -1014,7 +1014,7 @@
     "contract": "Firth.Proofs.Stdlib.Decimal.parseContract",
     "gamma": "Firth.Exports.Stdlib.Decimal.gamma",
     "costs": "Firth.Interpreter.defaultCosts",
-    "claim": "For every text of fewer than 2^63 bytes, decimal.parse's body leaves the right answer. A text writes a number when it is one digit or more, zeros in front allowed, with or without one `-` before them. If the text writes a number in i64 range, the answer is that number. If it writes one outside that range, the answer is `too-large`. If it writes none, the answer is `malformed`. It takes at most 300 + 100·n steps at the same kernel cost, for n bytes. On the target semantics (`target_theorem`), the compiled image run from the same input with at least that step bound as fuel halts with the same output at a kernel cost within the same bound, unless it exceeds its 256-frame call-depth bound. The Rust VM is tested against the target semantics, not proved against it. That kernel code means what its source says is tested, not proved.",
+    "claim": "For every text of fewer than 2^63 bytes, decimal.parse's body leaves the right answer. A text writes a number when it is one digit or more, zeros in front allowed, with or without one `-` before them. If the text writes a number in i64 range, the answer is that number. If it writes one outside that range, the answer is `too-large`. If it writes none, the answer is `malformed`. It takes at most 300 + 100·n steps at kernel cost at most 300 + 100·n, for n bytes. On the target semantics (`target_theorem`), the compiled image run from the same input with at least that step bound as fuel halts with the same output at a kernel cost within the same bound, unless it exceeds its 256-frame call-depth bound. The Rust VM is tested against the target semantics, not proved against it. That kernel code means what its source says is tested, not proved.",
     "statement": {
       "args": "Firth.Proofs.Stdlib.Text.Bytes",
       "pre": "fun (t : Firth.Proofs.Stdlib.Text.Bytes) => LT.lt (List.length t) (HPow.hPow 2 63)",

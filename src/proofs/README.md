@@ -113,7 +113,7 @@ is an order, answers for the numbers of the sequence and uses nothing but its tw
 
 `Stdlib/Decimal.lean` proves `decimal.show` and `decimal.parse`. The first leaves the
 digits of any `Int`, with `-` before a negative one and no needless zero. The second
-reads every text that writes a number, and tells a text that writes none from a number
+reads every text that writes an `Int`, and tells a text that writes none from a number
 that no `Int` can hold. `parseOf_showOf` says that it reads back what the first wrote.
 `Stdlib/MapCheck.lean`, `Stdlib/TextCheck.lean`, `Stdlib/DecimalCheck.lean` and
 `Stdlib/SequenceCheck.lean` run the exported words on known values and refuse planted faults.

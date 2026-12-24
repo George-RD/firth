@@ -3,7 +3,8 @@ import proofs.Stdlib.Decimal
 /-!
 Checks beside `Decimal.lean`. The exported words run on known numbers and texts, with the
 expected values written by hand, and the costs are compared with the proved bounds.
-Versions of the words with a planted fault leave what `Shows` and `Answers` refuse.
+Versions of the words with a planted fault leave what `Shows` and `Answers` refuse, or
+leave nothing.
 -/
 
 namespace Firth.Proofs.Stdlib.DecimalCheck
@@ -77,6 +78,42 @@ private def alwaysRoom : Dictionary := fun name =>
 
 #guard (outcome alwaysRoom «decimal.parse».body (text (bytes "9223372036854775809"))).isNone
 #guard (outcome alwaysRoom «decimal.parse».body (text (bytes "12"))).any (some ·.1 == ok 12)
+
+/-- `decimal.digit` that writes 0 for every digit. -/
+private def zeros : Dictionary := fun name =>
+  if name = "decimal.digit..std!!decimal" then
+    (dictionary name).map ({ · with
+      body := .cons .drop <| .cons (.lit (.text [48])) .empty })
+  else dictionary name
+
+#guard (outcome zeros «decimal.show».body (int 7)).any (·.1 == .text [48])
+example : ¬ Shows 7 [48] := by rintro ⟨ds, h, -, h', -⟩; cases h; exact absurd h' (by decide)
+
+/-- `decimal.digits-to-end?` that always says yes. -/
+private def anyDigits : Dictionary := fun name =>
+  if name = "decimal.digits-to-end?..std!!decimal" then
+    (dictionary name).map ({ · with
+      body := .cons .drop <| .cons .drop <| .cons (.lit (.bool true)) .empty })
+  else dictionary name
+
+#guard (outcome anyDigits «decimal.parse».body (text [55, 97])).any (some ·.1 == ok 119)
+example : ¬ Answers [55, 97] (.ok 119) := by
+  rintro ⟨⟨ds, hd, ⟨h, -⟩ | ⟨h, -⟩⟩, -⟩
+  · subst h; exact absurd (hd.2 97 (by simp)).2 (by decide)
+  · cases h
+
+/-- `decimal.room?` that always says there is none. -/
+private def noRoom : Dictionary := fun name =>
+  if name = "decimal.room?..std!!decimal" then
+    (dictionary name).map ({ · with
+      body := .cons .drop <| .cons .drop <| .cons (.lit (.bool false)) .empty })
+  else dictionary name
+
+#guard (outcome noRoom «decimal.parse».body (text (bytes "7"))).any (some ·.1 == tooLarge)
+example : ¬ Answers [55] .tooLarge := by
+  rintro ⟨n, hn, large⟩
+  exact large (writes_unique hn (n := 7) ⟨[55], ⟨by decide, by decide⟩, .inl ⟨rfl, rfl⟩⟩ ▸
+    by decide)
 
 -- A zero too many, a sign left out, and another number.
 example : ¬ Shows 7 [48, 55] := by

@@ -5,9 +5,10 @@ import exports.Stdlib.Decimal
 # `decimal.show` and `decimal.parse` of `stdlib/decimal.firth`
 
 What a decimal text is, and what number it writes, is said here without the program
-(`Digits`, `number`, `parseOf`). `decimal.show` leaves the text of a number that has no
-needless zero, and `decimal.parse` reads every text that writes a number, says which
-texts write none, and refuses a number that no `Int` can hold.
+(`Digits`, `number`, `Shows`, `Writes`, `Answers`); `showOf` and `parseOf` compute the
+answers. `decimal.show` leaves the one text of a number that has no needless zero
+(`shows_unique`), and `decimal.parse` reads every text that writes an `Int`, says which
+texts write no number, and refuses a number that no `Int` can hold.
 -/
 
 namespace Firth.Proofs.Stdlib.Decimal
@@ -84,6 +85,54 @@ def showOf (n : Int) : Bytes := if n < 0 then 45 :: digits n.natAbs else digits 
 
 theorem shows_showOf (n : Int) : Shows n (showOf n) :=
   ⟨digits n.natAbs, rfl, digits_digits _, number_digits _, head_digits _⟩
+
+/-- Digits with no needless zero are the text of the number they write. -/
+theorem digits_number {ds : Bytes} (h : Digits ds) (zero : ds.head? = some 48 → ds = [48]) :
+    ds = digits (number ds) := by
+  suffices ∀ (left : Nat) (ds : Bytes), ds.length = left → Digits ds →
+      (ds.head? = some 48 → ds = [48]) → ds = digits (number ds) from this _ ds rfl h zero
+  intro left
+  induction left with
+  | zero => intro ds hl h _; exact absurd (List.length_eq_zero_iff.mp hl) h.1
+  | succ left ih =>
+    intro ds hl h zero
+    obtain ⟨front, b, rfl⟩ : ∃ front b, ds = front ++ [b] :=
+      ⟨_, _, (List.dropLast_concat_getLast h.1).symm⟩
+    have hb := h.2 b (by simp)
+    rw [UInt8.le_iff_toNat_le, UInt8.le_iff_toNat_le] at hb
+    have hb : 48 ≤ b.toNat ∧ b.toNat ≤ 57 := hb
+    have value : number (front ++ [b]) = 10 * number front + (b.toNat - 48) := by
+      simp [number, List.foldl_append]
+    have last : UInt8.ofNat (48 + (b.toNat - 48)) = b := by
+      rw [show 48 + (b.toNat - 48) = b.toNat by omega, UInt8.ofNat_toNat]
+    by_cases none : front = []
+    · subst none
+      rw [value, digits, show number [] = 0 from rfl, if_pos (by omega),
+        show (10 * 0 + (b.toNat - 48)) % 10 = b.toNat - 48 by omega, last]
+    · have hf : Digits front := ⟨none, fun c hc => h.2 c (by simp [hc])⟩
+      have head : front.head? ≠ some 48 := by
+        intro hh
+        have one : (front ++ [b]).length = 1 := by
+          rw [zero (by simp [List.head?_append, hh])]; rfl
+        have := List.length_pos_iff.mpr none
+        rw [List.length_append, List.length_cons, List.length_nil] at one
+        omega
+      have same := ih front (by simpa using hl) hf fun hh => absurd hh head
+      have positive : number front ≠ 0 := by
+        intro hz
+        rw [hz] at same
+        rw [same] at head
+        exact head (by decide +kernel)
+      rw [value, digits, if_neg (by omega),
+        show (10 * number front + (b.toNat - 48)) / 10 = number front by omega,
+        show (10 * number front + (b.toNat - 48)) % 10 = b.toNat - 48 by omega, last, ← same]
+
+/-- One text only shows a number. -/
+theorem shows_unique {n : Int} {t : Bytes} (h : Shows n t) : t = showOf n := by
+  obtain ⟨ds, rfl, hd, value, least⟩ := h
+  have := digits_number hd least
+  rw [value] at this
+  simp only [showOf, ← this]
 
 /-! ## `decimal.show` -/
 
