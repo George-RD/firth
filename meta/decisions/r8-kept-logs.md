@@ -1,13 +1,16 @@
 ---
 id: dec.r8-kept-logs
 nodes: [firth.toolchain.agent]
-status: proposed
+status: accepted
 related: [dec.r8-trial-readings, dec.real-software-direction, dec.agent-development-rules]
 date: 2026-12-24
 ---
 # What the R8 author trial keeps of an author's raw log
 
-Proposed on 24 December 2026, before any subject model has been given a task of the trial.
+Approved by the coordinating session
+(https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K) under
+`dec.real-software-direction`, 24 December 2026, after the independent review of
+71e6cb6, and before any subject model has been given a task of the trial.
 **It changes how a criterion is read** (rule 2). Row R8 in `docs/roadmap.md` asks for "the pass rate
 retained", which point 2 of `dec.r8-trial-readings` reads as kept on record with the transcripts.
 `todo.s7-real-software-tier` asks for transcripts too. For this trial a transcript means the extracts and the output of the checks that
