@@ -97,6 +97,12 @@ that was put gives its value, and any other key what it gave before. The cost gr
 with the logarithm of the number of entries, because the tree stays balanced, which is
 proved too. The records are for `Int` values; another instance needs two lookups.
 
+`Stdlib/Text.lean` proves `text.lines` and `text.words`: the parts they leave are the
+lines and the words of the text, and the cost grows with its length. White space is
+the four bytes that `bytes.space?` takes. `Stdlib/MapCheck.lean` and
+`Stdlib/TextCheck.lean` run the exported words on known values and refuse planted
+faults.
+
 `Programs/SumTo.lean` is the worked example: under `int64Gamma`, for every
 `n ≥ 0` whose sum is in i64 range, `sum-to` returns `1 + ... + n` at a cost of
 exactly `13·n + 10`, the figure `firth_run.py` reports as `kernel_cost`.
