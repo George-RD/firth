@@ -23,6 +23,12 @@
 : returned (forall ρ; ρ -- ρ a:Int b:Int)
   3 adder locals { q } { 1 q call 2 q call };
 
+\ One that leaves a quotation. What it leaves is named, and so run on one
+\ stack too: 1 + 5 and 2 + 6.
+: left-twice (forall ρ; ρ -- ρ a:Int b:Int)
+  [ adder ] locals { q }
+  { 5 q call locals { p } { 1 p call } 6 q call locals { p } { 2 p call } };
+
 \ In a block inside a quotation. The quotation around it is itself used twice:
 \ 7 - ((x + 2) + 2).
 : nested (forall ρ; ρ x:Int -- ρ y:Int)

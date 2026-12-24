@@ -1,14 +1,15 @@
 ---
 id: dec.quotation-in-locals
 nodes: [firth.language.surface, firth.toolchain.elaborator]
-status: proposed
+status: accepted
 related: [dec.quotation-parameter-rows, dec.if-in-place, dec.type-system-specification, dec.real-software-direction, dec.agent-development-rules]
 date: 2026-12-24
 ---
 # The uses of a quotation held in a local run on one stack
 
-Written by an implementing agent; the design was agreed with the coordinating
-session. Not yet approved.
+Approved by the coordinating session
+(https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K) under
+`dec.real-software-direction`, after independent review.
 
 ## Context
 
@@ -39,29 +40,60 @@ needed: it moves the values in its way off the stack around the call and back
    is **parked**: each of its uses runs on the stack below all that the word (or
    the quotation around the block) took or made, with the values above that
    moved away and back as for an input quotation.
-   Locals are parked one at a time, while that gets the check further. The rule
-   is in `spec/surface/syntax.md` section 5.
+   Which locals to park is searched for, always from the place of the error,
+   so the order in which a block names its locals decides nothing. The rule is
+   in `spec/surface/syntax.md` section 5.
 3. A quotation around a parked local's block pays nothing: it is not itself
    tied to a stack. One that uses a parked local of the word around it is run
    on that local's stack.
-4. A quotation whose uses still need two stacks is refused with the new code
-   `firth.type.quotation-two-stacks`. The report names the local and both uses.
-   It is given only when the check gets past the error with a quotation of its
-   own at each use, so it is not a guess from the shape of the error.
-5. The kernel, `Γ`, section 2.2, the typing rules and `ErasureRel` do not
-   change. The checker types the program that erasure gives, whichever locals
-   were parked.
+4. The new code `firth.type.quotation-two-stacks` names a local and two of its
+   uses. It is given when the check gets past the error with a quotation of its
+   own at every use, and no longer does once those two uses share one, wherever
+   the local is parked. So it is not a guess from the shape of the error. A
+   refusal that no such pair explains keeps the checker's own report: where the
+   quotation takes or leaves a quotation, where erasure does not know its
+   effect, and where the pair is not among the locals and uses nearest the
+   error (four or eight locals, eight uses).
+5. The kernel, `Γ`, section 2.2 and the typing rules do not change. `ErasureRel`
+   has no new constructor, but it holds of more programs than before: a block
+   may now mark any of the names it binds as parked, and the states it relates
+   record the stack a parked quotation runs on. So `erase_sound_under`, whose
+   text is the same, says less: not which locals are parked, nor that they are
+   parked only after a refusal. Nothing accepted rests on that. The checker
+   types the program that erasure gives, whichever locals were parked.
 
 ## Consequences
 
 - No program that was accepted changes its kernel program, result or cost.
+- One expected result changes. `ElaboratorDiagnosticsTest` expected
+  `3 adder locals { q } { 1 q apply 2 q apply }` to be refused with
+  `firth.type.callback-mismatch`. It is one of the programs that
+  `todo.returned-quotation-reuse` asks for, and is accepted. That report keeps
+  a test, with a quotation that never returns.
 - Each value moved takes 4 steps and each result put back 1, as for an input
   quotation (`examples/programs/README.md`). `twice` takes 13 steps.
-- A quotation used and then returned to run on any stack is still refused, now
-  with the true reason. Making a copy of the quotation for each such use would
-  accept it; that is `todo.returned-quotation-reuse`.
-- A word that is refused is erased and checked again, up to about the square of
-  the number of locals that hold quotations.
+- Still refused, each with a way out (`todo.returned-quotation-reuse`): a
+  quotation run in the word and also returned to run on any stack, one returned
+  twice, and one that leaves a quotation which is run each time, as what it
+  leaves is held by no local. Making a copy of the quotation for each use would
+  accept them where it is written in the word.
+- The search does not try every choice of locals, so it can refuse a word that
+  another choice makes acceptable. Of 6,691 random words that the checker first
+  refuses, each checked against every choice of up to nine of its locals, one
+  was: a quotation captured in three places, to be parked in two of them. It
+  keeps the checker's own report.
+- **A refused word takes longer.** After each local that has to be parked the
+  word is erased and checked again, up to about 25 times where nothing helps,
+  and some dozens of times more to find the two uses to report. Each of those
+  takes as long as the word itself, which grows with its uses and with the
+  values it moves. A word with 24 held quotations, each used twice, and one
+  mistake at the end takes 0.1 to 0.9 s against 0.07 s before, and one with 48
+  up to 6 s. An error between two values that are no quotations ends the search
+  at once. A word that calls other refused words is checked again for each of
+  them, but the two uses are looked for only once: with 12 held quotations and
+  6 refused callees, 0.6 s.
+- That bound can cost a better report: in a word with many held quotations the
+  checker's own report may stand where the new code would apply.
 
 ## Alternatives rejected
 

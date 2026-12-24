@@ -1031,7 +1031,7 @@ private def firstDifference (expected actual : List AType) : Option (Nat × ATyp
 open Firth.Elaborator.StackEffect in
 /-- What to do where `short` has to be `long` and the two differ in that
 `short` runs on the caller's stack, because it runs a quotation the word was
-given, and takes fewer values than `long` does: the rest would lie between
+given or was itself run there, and takes fewer values than `long` does: the rest would lie between
 its inputs and that stack. `none` for any other two types. -/
 private def shortQuotationHint (long short : AType) : Option String :=
   match long, short with
@@ -1046,7 +1046,7 @@ private def shortQuotationHint (long short : AType) : Option String :=
             let all := if wanted.length ≤ 3 then ["x", "y", "z"].take wanted.length
               else (List.range wanted.length).map fun index => s!"x{index + 1}"
             let names := " ".intercalate all
-            some s!"That quotation runs on the stack {name}, because it runs a quotation this word was given, and it takes {plural count "value"} fewer than it has to: {if count == 1 then "that value" else "those values"} would lie between its inputs and {name}. Let it name everything it has to take and put it back first, as in `[ locals \{ {names} } \{ {names} … } ]`, where `…` is what it does now."
+            some s!"That quotation runs on the stack {name}, because it runs a quotation this word was given, or was itself run there, and it takes {plural count "value"} fewer than it has to: {if count == 1 then "that value" else "those values"} would lie between its inputs and {name}. Let it name everything it has to take and put it back first, as in `[ locals \{ {names} } \{ {names} … } ]`, where `…` is what it does now."
           else none
       | _ => none
   | _, _ => none
@@ -1663,6 +1663,9 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
           (match diagnostic.expected, diagnostic.actual with
             | some wanted, some found => s!" Expected {renderStack wanted}, found {renderStack found}."
             | _, _ => ""),
+        if !diagnostic.quotationLoop then
+          "No type contains itself, so a value cannot have the type of what holds it, as when a sequence is pushed onto itself. Check which value is given to which input."
+        else
         "The type of a quotation says what lies below the values it takes, so one quotation cannot run on two different stacks, nor on one that holds a copy of itself. Make a quotation for each use, or give it to a word that takes it as an input and may run it as often as it needs, as in `: twice (forall ρ; ρ x:Int q:[ x:Int -- y:Int ] -- ρ y:Int) ...;`.")
   | "firth.name.unknown-word", _, _ =>
       (s!"`{at_}`{inWord} is not a defined word.",

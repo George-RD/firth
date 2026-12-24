@@ -352,12 +352,15 @@ after the `]`:
   `x c [ f ] [ [ ] ] if call`. To run a quotation inside another one, name it:
   `[ x f call ] call`, not `x f [ call ] call`.
 - A quotation held in a local, whether written there or returned by a word, can
-  be run, and given to words, as often as needed: with `q` from
+  be run or given to words more than once: with `q` from
   `[ 1 prim + ] locals { xs ys q }`, `xs q seq.map ys q seq.map` works, and so
   do `1 q call 2 q call` and `1 q call q call`. The cost is that of an input
-  quotation. It can't run in the word and also be returned to run on any
-  stack: `x q call q` is refused with `firth.type.quotation-two-stacks`. Write
-  the quotation again in place of one `q`, or call again the word that made it.
+  quotation. Two things are refused. A quotation can't be returned to run on
+  any stack and also be run in the word (`x q call q`) or returned a second time
+  (`q q`): write it again in place of one `q`, or call again the word that made
+  it. And when `q` leaves a quotation, what it leaves can't be run straight away
+  at each use, as in `1 5 q call call 2 6 q call call`: name each one,
+  `5 q call locals { p } { 1 p call }`.
   A copy made with `dup` outside a local is not moved out of the way: name the
   quotation instead.
 - `^linear` on an input quotation means that the body uses it exactly once on

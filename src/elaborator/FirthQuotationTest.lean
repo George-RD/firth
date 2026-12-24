@@ -180,6 +180,27 @@ private def runRefusalTests : IO Unit := do
         -- gives an `Int`, the second a `Text`.
         (": a (forall ρ; ρ x:Int t:Text -- ρ) [ dup drop drop ] locals { x t q } { x q call t q call } ;",
           ("firth.type.quotation-input-mismatch", none, [])),
+        -- Two of three uses returned, all returned and none run, two locals,
+        -- and two uses in one arm of an `if`.
+        (": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ] g:[ x:Int -- y:Int ]) [ 1 prim + ] locals { x q } { x q call q q } ;",
+          ("firth.type.quotation-two-stacks", some "q", [])),
+        (": a (forall ρ; ρ -- ρ h:[ x:Int -- y:Int ] g:[ x:Int -- y:Int ]) [ 1 prim + ] locals { q } { q q } ;",
+          ("firth.type.quotation-two-stacks", some "q", [])),
+        (": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ] g:[ x:Int -- y:Int ]) [ 1 prim + ] [ 2 prim * ] locals { x q p } { x q call p call q p } ;",
+          ("firth.type.quotation-two-stacks", some "p", [])),
+        (": a (forall ρ; ρ b:Bool -- ρ r:Int h:[ x:Int -- y:Int ]) [ 1 prim + ] locals { b q } { b [ 4 q ] [ 0 q call q ] if } ;",
+          ("firth.type.quotation-two-stacks", some "q", [])),
+        -- One that leaves a quotation which is run each time: what it leaves
+        -- would need two stacks, and no local holds that.
+        (": adder (forall ρ; ρ n:Int -- ρ f:[ x:Int -- y:Int ]) locals { n } { [ n prim + ] } ;\n" ++
+          ": a (forall ρ; ρ -- ρ r:Int s:Int) [ adder ] locals { q } { 1 5 q call call 2 6 q call call } ;",
+          ("firth.type.occurs-check", none, [])),
+        -- A wrong value at the first of two uses, and too few values, are
+        -- reported as with one use.
+        (": a (forall ρ; ρ t:Text -- ρ r:Int s:Int) [ 1 prim + ] locals { t q } { t q call 2 q call } ;",
+          ("firth.type.quotation-input-mismatch", none, [])),
+        (": a (forall ρ; ρ w:World^linear -- ρ w:World^linear) [ prim io.write-out ] locals { w say } { w 5 say call \"b\" say call } ;",
+          ("firth.type.quotation-input-mismatch", none, [])),
         -- One that needs an `Int` below its input, where a `Bool` lies.
         (": a (forall ρ; ρ k:Bool v:Int -- ρ k:Bool v:Int) [ [ 1 prim + ] dip ] locals { k v q } { k v q apply q apply } ;",
           ("firth.type.callback-mismatch", some "f", [])),
@@ -514,6 +535,32 @@ private def runReuseTests : IO Unit := do
     let source := s!"{prelude}: f (forall ρ; {effect}) {body} ;"
     expectEq (← runWord source stack).1 expected s!"result of {body}"
 
+/-- Words that only one choice, or few, of the locals to run on one stack makes
+acceptable. The order in which the block names them decides nothing. -/
+private def runParkingChoiceTests : IO Unit := do
+  let words := prelude ++
+    ": adder (forall ρ; ρ n:Int -- ρ f:[ x:Int -- y:Int ]) locals { n } { [ n prim + ] } ;\n" ++
+    ": rowi (forall ρ; ρ f:[ ρ i:Int x:Int -- ρ i:Int y:Int ] -- ρ) drop ;\n" ++
+    ": row2 (forall ρ; ρ h:Int f:[ ρ h:Int x:Int -- ρ h:Int y:Int ] -- ρ h:Int) drop ;\n"
+  let empty : Value := .quotation .empty .many
+  let run (locals_ : List (String × String)) (body : String) : IO Unit := do
+    let source := s!"{words}: f (forall ρ; ρ x:Int -- ρ r:Int s:[ ρ a:Int -- ρ b:Int ]) " ++
+      s!"{" ".intercalate (locals_.map (·.2))} locals \{ x {" ".intercalate (locals_.map (·.1))} } \{ {body} } ;"
+    -- Both leave `x` and the quotation that does nothing.
+    expectEq (← runWord source [int 9, int 5]).1 [int 9, int 5, empty] s!"result of {source}"
+  -- `a` and `b` have to run on the word's stack, and `i`, which `rowi` and the
+  -- last use take at other rows, must not.
+  let one := [("a", "[ 1 prim + ]"), ("i", "[ ]"), ("b", "[ 1 prim + ]")]
+  let other := [("q0", "2 adder"), ("q1", "[ ]"), ("q2", "[ ]"), ("q3", "[ 1 prim + ]")]
+  let rec orders : List (String × String) → List (List (String × String))
+    | [] => [[]]
+    | first :: rest => (orders rest).flatMap fun order =>
+        (List.range (order.length + 1)).map fun at_ => order.take at_ ++ [first] ++ order.drop at_
+  for order in orders one do
+    run order "a i compose rowi x b call i apply drop x i"
+  for order in orders other do
+    run order "x q2 call [ locals { a } { a q3 call q1 call } ] call drop x x q0 dip drop drop 4 q0 row2 drop x q1"
+
 /-- The programs that the hint for a quotation taking too few values gives
 when it is applied word for word, each with its result. -/
 private def runShortQuotationHintTests : IO Unit := do
@@ -567,6 +614,7 @@ def main : IO Unit := do
   runReachTests
   runLeftTests
   runReuseTests
+  runParkingChoiceTests
   runShortQuotationHintTests
   runWarningTests
   IO.println "quotation tests passed"

@@ -43,7 +43,7 @@ What works, and where to check it:
   A word can take or return a quotation, declared in its stack effect
   (`f:[ x:Int -- y:Int ]`), so `each`, `fold` and `map-int` are ordinary
   words (`examples/programs/callbacks.firth`). A quotation held in a local can
-  be used many times (`examples/programs/reused-quotation.firth`). A word can bind type variables
+  be used more than once (`examples/programs/reused-quotation.firth`). A word can bind type variables
   (`forall ρ T;`) and be used at every type its body allows
   (`examples/programs/generic-seqs.firth`).
 - **Data.** `record` and `variant` declarations, with type parameters and
@@ -63,9 +63,9 @@ What works, and where to check it:
   syntax error still stops the file there, and a word that calls one with
   an invalid signature is reported as unchecked
   ([the guide's section on diagnostics](firth-agent-guide.md#6-deterministic-diagnostics)).
-- **Example programs.** `firth test examples/programs/cases.json` runs 390 cases
+- **Example programs.** `firth test examples/programs/cases.json` runs 393 cases
   of the small programs, including sort, sieve, gcd, Fibonacci and factorial:
-  318 expected values, 33 expected traps, and 39 programs that the checker must
+  319 expected values, 33 expected traps, and 41 programs that the checker must
   refuse. The five tools under `examples/tools/` (`calc`, `json`, `csv`,
   `inventory` and `count`) read input and write output, each with a specification
   and its own cases. The earlier inventory allocator (`examples/inventory/`) passes all

@@ -831,10 +831,12 @@ A quotation in a local has one type, and so one stack below what it takes
 (`spec/types/type-system.md` section 2.2), while two uses of the local can lie
 above different values. A word is erased as above first, and that is its
 program when the checker accepts it. Where the checker refuses it, locals that
-hold a `many` quotation of known effect are *parked* until it is accepted or no
-more help (`dec.quotation-in-locals`): the one that gets the check furthest,
-the one bound last among equals, and all of them together where none helps
-alone. Every use of a parked local runs its quotation on the stack below all
+hold a `many` quotation of known effect are *parked*, until the word is accepted
+or nothing helps (`dec.quotation-in-locals`). Each step takes the first of these
+that gets the check further: one more local parked, one that several quotations
+capture parked in all of them, all parked, all that are parked but one, all but
+one. Locals used more than once come first, and among them those used nearest
+before the error; at most eight of a kind are tried. Every use of a parked local runs its quotation on the stack below all
 that the body around the local's block took or made: in a word, its row. The
 values above that, other than the ones the quotation takes, are moved away
 first and back after, as for a quotation the word declares as an input. So
@@ -846,8 +848,10 @@ in which the first `call` runs without the second copy of the quotation below
 it. A quotation that uses a parked local of the body around it runs on that
 same stack; one whose own body holds the block does not. A word whose uses of
 one local need two stacks even so, such as one that runs a quotation and then
-returns it to run on any stack, is refused
-(`firth.type.quotation-two-stacks`).
+returns it to run on any stack, is refused. Where two uses of one local are found
+that explain the refusal, among those nearest the error, the code is
+`firth.type.quotation-two-stacks`; otherwise it is the one of the rule that
+failed.
 
 The two quotation literals written just before an `if` are not closed over
 anything (`dec.if-in-place`). In `c [ a ] [ b ] if` the condition is brought

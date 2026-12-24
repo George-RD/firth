@@ -435,6 +435,25 @@ private partial def usesOf (binding : LocatedName) (bound : Bool) : List Item �
       usesOf binding inside items ++ usesOf binding bound rest
   | _ :: rest => usesOf binding bound rest
 
+/-- Whether a report may come only from a quotation that would need two
+stacks: another mistake at the same place says more. -/
+private def aboutStacks (diagnostic : StackEffect.Diagnostic) : Bool :=
+  diagnostic.code == "firth.type.occurs-check" ||
+    diagnostic.callback.any fun fault => fault.reason matches .elsewhere
+
+/-- Whether a report comes from the values an operation is given or a word
+leaves, whichever stacks quotations run on: they are of two types, and neither
+is a quotation's. -/
+private def aboutValues (diagnostic : StackEffect.Diagnostic) : Bool :=
+  let rec differ : AStack → AStack → Bool
+    | .snoc one left, .snoc other right => (match left, right with
+        | .quotation .., _ | _, .quotation .. | .mvar .., _ | _, .mvar .. => false
+        | _, _ => left != right) || differ one other
+    | _, _ => false
+  ["firth.type.primitive-input-mismatch", "firth.type.word-input-mismatch",
+    "firth.type.declared-effect-mismatch"].contains diagnostic.code &&
+    ((diagnostic.expected.bind fun one => diagnostic.actual.map (differ one)).getD false)
+
 /-- Whether `result` got further than the report `than` on `word`. -/
 private def getsPast (word : WordDefinition) (than : StackEffect.Diagnostic) :
     Except StackEffect.Diagnostic α → Bool
@@ -442,14 +461,35 @@ private def getsPast (word : WordDefinition) (than : StackEffect.Diagnostic) :
   | .error found => (PipelineDiagnostic.stackEffect found).reached word >
       (PipelineDiagnostic.stackEffect than).reached word
 
+/-- The locals among `held` that hold a quotation of known effect and are used
+before byte `reached`, with their uses. Those used more than once come first,
+and among these the one used last before `reached`. Erasure binds a local again
+in each quotation that captures it: such a binding is at its first use there,
+and has no uses here. -/
+private def heldBefore (word : WordDefinition) (reached : Nat) (held : List HeldLocal) :
+    List (HeldLocal × List Span) :=
+  let used := (held.filter (·.effect.isSome)).eraseDups.filterMap fun local_ =>
+    let uses := usesOf local_.binding false word.body
+    let last := if uses.isEmpty then some local_.binding.span else
+      (uses.filter (·.start.offset < reached)).getLast?
+    last.bind fun last => if last.start.offset < reached then some (last.start.offset, local_, uses) else none
+  let sorted := (used.mergeSort fun one other => one.1 ≥ other.1).map (·.2)
+  sorted.filter (·.2.length != 1) ++ sorted.filter (·.2.length == 1)
+
 /-- A word erased and checked. A value on the stack has one type, so a
 quotation in a local has one row, while two uses of the local can lie on two
-stacks. Where the checker refuses a word, the locals that hold a quotation of
-known effect are parked (`EffectEnv.parked`) one at a time, as long as that
-gets it further: the one that gets it furthest, the one bound last among
-those that get as far, and all of them where none does alone. A word the
-checker accepts as it is erased first is left so. Each local is tried again
-only after another was parked, so the work is at most their number squared. -/
+stacks. A word the checker accepts as it is erased first is left so. Where it
+refuses the word, the locals that hold a quotation of known effect are parked
+(`EffectEnv.parked`), and the first of these that gets the check further is
+gone on from: one more of them, one captured by several quotations in all of
+them, all of them, all that are parked but one, all of them but one. Those used
+nearest before the report come first (`heldBefore`), so the order in which a
+block names its locals decides nothing. A report at the same place gets
+further when it is no longer one that two stacks can cause (`aboutStacks`).
+No other choice helps against a report about values (`aboutValues`), and of a
+kind of choice only the nearest eight are tried, which bounds the time a
+refused word takes. Not every choice is tried, so a word that only another one makes acceptable is
+refused. -/
 private def settle (env : EffectEnv) (word : WordDefinition)
     (check : ErasureResult → Except StackEffect.Diagnostic α) :
     Except ErasureError (EffectEnv × ErasureResult × Except StackEffect.Diagnostic α) := do
@@ -457,39 +497,41 @@ private def settle (env : EffectEnv) (word : WordDefinition)
     let env := { env with parked }
     let erased ← erase env word.effect word.body
     pure (env, erased, check erased)
-  let rec go (fuel : Nat) (parked : List LocatedName)
-      (current : EffectEnv × ErasureResult × Except StackEffect.Diagnostic α) :=
+  let rec go (fuel : Nat) (current : EffectEnv × ErasureResult × Except StackEffect.Diagnostic α) :=
     match fuel, current.2.2 with
     | 0, _ | _, .ok _ => current
     | fuel + 1, .error diagnostic =>
-        let free := (((current.2.1.held.filter (·.effect.isSome)).map (·.binding)).filter
-          (!parked.contains ·)).reverse.eraseDups
-        let reach (result : Except StackEffect.Diagnostic α) := match result with
-          | .ok _ => none
-          | .error found => some ((PipelineDiagnostic.stackEffect found).reached word)
-        let further (one other : Except StackEffect.Diagnostic α) := match reach one, reach other with
-          | _, none => false
-          | none, _ => true
-          | some one, some other => one > other
-        let tries := free.map ([·]) ++ (if free.length > 1 then [free] else [])
-        let best := tries.foldl (init := none) fun best more =>
-          -- All of them together only where none helped alone.
-          if best.any (fun (_, found) => !(found.2.2 matches .error _) || more.length > 1) then best else
-          match attempt (more ++ parked) with
-          | .error _ => best
+        if aboutValues diagnostic then current else
+        let reached := (PipelineDiagnostic.stackEffect diagnostic).reached word
+        let near := heldBefore word reached current.2.1.held
+        let known := near.map (·.1.binding)
+        let parked := current.1.parked
+        let free := known.filter (!parked.contains ·)
+        let all := free ++ parked
+        let without (parked : List LocatedName) :=
+          ((known.filter parked.contains).take 8).map fun one => parked.filter (· != one)
+        -- The bindings of one local in the quotations that capture it.
+        let captured := ((near.filter (·.2.isEmpty)).map (·.1.binding)).filter free.contains
+        let together := (captured.map (·.name)).eraseDups.filterMap fun name =>
+          let same := captured.filter (·.name == name)
+          if same.length > 1 && same.length < free.length then some (same ++ parked) else none
+        let tries := (free.take 8).map (· :: parked) ++ together ++ (if free.length > 1 then [all] else []) ++
+          without parked ++ (if free.isEmpty then [] else without all)
+        match tries.findSome? fun parked => match attempt parked with
+          | .error _ => none
           | .ok found =>
-              if !getsPast word diagnostic found.2.2 then best else
-              match best with
-              | some (_, before) => if further found.2.2 before.2.2 then some (more, found) else best
-              | none => some (more, found)
-        match best with
-        | some (more, found) => go fuel (more ++ parked) found
+              let clearer := match found.2.2 with
+                | .ok _ => true
+                | .error other => aboutStacks diagnostic && !aboutStacks other &&
+                    (PipelineDiagnostic.stackEffect other).reached word == reached
+              if clearer || getsPast word diagnostic found.2.2 then some found else none with
+        | some found => go fuel found
         | none => current
   let first ← attempt []
-  pure (go (first.2.1.held.length + 1) [] first)
+  pure (go (4 * (first.2.1.held.length + 1)) first)
 
-/-- The key of a word that no source can name. -/
-private def renewName : String := " renew"
+/-- The key of the word below, which no source can name. -/
+private def renewName (takes leaves : Nat) : String := s!" renew {takes} {leaves}"
 
 /-- That word: it takes a quotation that takes and leaves so many values, and
 gives back one alike that runs on any stack. It is only checked, never made
@@ -501,59 +543,78 @@ private def renewWord (takes leaves : Nat) : Option WordDefinition :=
   let quotation (row : String) := s!"[ {row} {values taken} -- {row} {values left} ]"
   let source := s!": renew (forall ρ ρ1 ρ2 {" ".intercalate (taken ++ left)}; ρ held:{quotation "ρ1"} -- ρ own:{quotation "ρ2"}) ;"
   match parse source with
-  | .success file => (collectWords file.declarations).head?.map ({ · with name := renewName })
+  | .success file => (collectWords file.declarations).head?.map ({ · with name := renewName takes leaves })
   | .failure _ => none
 
-/-- `items` with the word `renewName` after each use of a local at one of `spans`. -/
-private partial def renewedAt (spans : List Span) (items : List Item) : List Item :=
+/-- `items` with the word named beside it after each use of a local at one of `uses`. -/
+private partial def renewedAt (uses : List (Span × String)) (items : List Item) : List Item :=
   items.flatMap fun
-    | .word name span => if spans.contains span then [.word name span, .word renewName span] else [.word name span]
-    | .quotation body span => [.quotation (renewedAt spans body) span]
-    | .locals names body span => [.locals names (renewedAt spans body) span]
+    | .word name span => match uses.lookup span with
+        | some renew => [.word name span, .word renew span]
+        | none => [.word name span]
+    | .quotation body span => [.quotation (renewedAt uses body) span]
+    | .locals names body span => [.locals names (renewedAt uses body) span]
     | item => [item]
 
 /-- The report for a word refused with `diagnostic`, when it is refused
 because two uses of a local need the quotation it holds to run on two stacks.
-That is checked, not guessed: with a quotation of its own at the one use, or
-at each of the last ones, checking gets past the report; and so it does with
-one at each of the uses before, of which as few are kept as can be. Only a
-quotation of known effect is looked at. -/
+That is checked, not guessed. With a quotation of its own at every use of the
+held locals, or of one of them, checking gets past the report. It does not
+once two uses of one local share its quotation again, wherever that local is
+parked. Only quotations of known effect are looked at, and only the
+locals and uses nearest before the report, so that the tries do not grow with
+the word: where they do not show it, the checker's own report stands. -/
 private def twoStacks (env : EffectEnv) (typing : Env) (word : WordDefinition) (held : List HeldLocal)
     (check : Env → ErasureResult → Except StackEffect.Diagnostic α)
-    (diagnostic : StackEffect.Diagnostic) : Option StackEffect.Diagnostic :=
+    (diagnostic : StackEffect.Diagnostic) : Option StackEffect.Diagnostic := do
   let reached := (PipelineDiagnostic.stackEffect diagnostic).reached word
-  let all := (held.filter (·.effect.isSome)).map (·.binding)
-  held.findSome? fun held => do
-    let (takes, leaves) ← held.effect
-    let uses := usesOf held.binding false word.body
-    let near := (uses.filter (·.start.offset < reached)).reverse
-    if near.length < 2 then none else
+  let near := if aboutValues diagnostic then [] else heldBefore word reached held
+  let known := near.filter (·.2.length > 1)
+  if known.isEmpty then none else
+  let renewed (known : List (HeldLocal × List Span)) : List (Span × String) :=
+    known.flatMap fun (local_, uses) => match local_.effect with
+      | some (takes, leaves) => uses.map (·, renewName takes leaves)
+      | none => []
+  let words : List (String × Signature × Scheme) := ((known.filterMap (·.1.effect)).eraseDups).filterMap fun (takes, leaves) => do
     let renew ← renewWord takes leaves
-    let scheme ← (schemeOfEffect renew.effect).toOption
-    let env := { env with word := fun name =>
-      if name == renewName then some (signatureOfEffect renew.effect) else env.word name }
-    let typing := { typing with word := fun name =>
-      if name == renewName then some scheme else typing.word name }
-    -- Another quotation at a use can make other locals need parking.
-    let past (spans : List Span) : Bool :=
-      [env.parked, all].any fun parked =>
-        match erase { env with parked } word.effect (renewedAt spans word.body) with
-        | .error _ => false
-        | .ok erased => getsPast word diagnostic (check typing erased)
-    -- One use, or the last ones together, such as one in each branch of an `if`.
-    let last := (List.range (near.length - 1)).map fun count => near.take (count + 1)
-    let here ← (near.dropLast.map ([·]) ++ last).find? past
-    let first ← here.getLast?
-    let earlier := near.filter (·.start.offset < first.start.offset)
-    if earlier.isEmpty || !past earlier then none else
-    -- The uses before it that are enough, as few as can be.
-    let other ← (earlier.foldl (init := earlier) fun kept span =>
-      let fewer := kept.filter (· != span)
-      if !fewer.isEmpty && past fewer then fewer else kept).head?
+    pure (renew.name, signatureOfEffect renew.effect, ← (schemeOfEffect renew.effect).toOption)
+  let env := { env with word := fun name => ((words.lookup name).map fun (found : Signature × Scheme) => found.1).or (env.word name) }
+  let typing := { typing with word := fun name => ((words.lookup name).map fun (found : Signature × Scheme) => found.2).or (typing.word name) }
+  let past (parked : List LocatedName) (uses : List (Span × String)) : Bool :=
+    match erase { env with parked } word.effect (renewedAt uses word.body) with
+    | .error _ => false
+    | .ok erased => getsPast word diagnostic (check typing erased)
+  -- With a quotation of its own at each use no local need be parked.
+  let each ← (known :: (if known.length > 1 then (known.take 4).map ([·]) else [])).find? fun each =>
+    past (if each.length == known.length then [] else env.parked) (renewed each)
+  let others (local_ : HeldLocal) := if each.length == known.length then [] else
+    env.parked.filter (· != local_.binding)
+  -- Whether the report comes back once the uses `shared` of `local_` are of one quotation.
+  let clash (local_ : HeldLocal) (shared : List Span) : Bool :=
+    let uses := (renewed each).filter fun (span, _) => !shared.contains span
+    !past (others local_) uses && !past (local_.binding :: others local_) uses &&
+      !past (near.map (·.1.binding)) uses
+  (each.take 8).findSome? fun (local_, uses) => do
+    if !clash local_ uses then none else
+    -- The first use that clashes with one before it, by halving.
+    let rec first (fuel low high : Nat) : Nat := match fuel with
+      | 0 => high
+      | fuel + 1 => if low + 1 ≥ high then high else
+          let middle := (low + high) / 2
+          if clash local_ (uses.take middle) then first fuel low middle else first fuel middle high
+    let count := first uses.length 1 uses.length
+    let here ← uses[count - 1]?
+    let other ← ((uses.take (count - 1)).reverse.take 8).find? fun other => clash local_ [other, here]
+    -- Nor does any choice of the quotations that capture it to park it in help.
+    let captured := ((near.filter fun (one, uses) => uses.isEmpty && one.binding.name == local_.binding.name).map
+      (·.1.binding)).take 4
+    let choices := captured.foldl (init := [[], [local_.binding]]) fun sets one => sets ++ sets.map (one :: ·)
+    let shared := (renewed each).filter fun (span, _) => span != here && span != other
+    if choices.any fun parked => past (parked ++ others local_) shared then none else
     pure { diagnostic with
-      code := "firth.type.quotation-two-stacks", primary := first
-      subject := some held.binding.name, word := some word.name
-      twoStacks := some { held := held.binding.name, other } }
+      code := "firth.type.quotation-two-stacks", primary := here
+      subject := some local_.binding.name, word := some word.name
+      twoStacks := some { held := local_.binding.name, other } }
 
 /-- The first error erasure or the type checker finds in `word` among
 `words`, as it is found: `none` when the word is accepted. The other words are
@@ -1705,11 +1766,12 @@ the declared types, names, the `locals` order, source refinements (refused),
 erasure, the declared effect and typing. A word that calls a word whose effect is refused is
 skipped before erasure, unless its own effect is refused too. The other words are trusted to have their declared
 effects, whatever their bodies do, so an error in one word is never charged
-to another. `words` are all the file's words, resolved where they could be. -/
+to another. `words` are all the file's words, resolved where they could be.
+`nameTwoStacks` is off where only the place and the kind of a report count. -/
 private def checkWord (config : PipelineConfig) (source : String)
     (words written : List WordDefinition) (env : EffectEnv) (typing : Env)
-    (unusable : List String) (word : WordDefinition) (resolution : Option ParseError) :
-    WordOutcome :=
+    (unusable : List String) (word : WordDefinition) (resolution : Option ParseError)
+    (nameTwoStacks : Bool := true) : WordOutcome :=
   -- A type the effect declares that is not one is the effect's first
   -- error, before a name in the body that does not resolve, its
   -- refinements, the body's `locals` or anything that counts or checks
@@ -1762,7 +1824,7 @@ private def checkWord (config : PipelineConfig) (source : String)
       | some (.inl fault) => .refused [.matched word.name fault]
       | some (.inr (.inr diagnostic)) => mistyped diagnostic
       | some (.inr (.inl error)) => uncounted error
-      | none => match twoStacks env typing word erased.held check diagnostic with
+      | none => match if nameTwoStacks then twoStacks env typing word erased.held check diagnostic else none with
         | some diagnostic => .refused [.stackEffect diagnostic]
         | none => mistyped diagnostic
   | .ok found =>
@@ -1939,6 +2001,7 @@ def elaborateWith (config : PipelineConfig) (source : String) : ElaborationResul
                       if name == callee.name then oneTyping.word name else typing.word name },
                    unusable.filter (· != callee.name) ++ oneUnusable)
             checkWord unedited source declared written probeEnv probeTyping probeUnusable word resolution
+              (nameTwoStacks := false)
           let changes (word : WordDefinition) (outcome : WordOutcome)
               (diagnostic : PipelineDiagnostic) : Bool :=
             match outcome with
