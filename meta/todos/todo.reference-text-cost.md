@@ -14,9 +14,12 @@ of bytes, so `text.len` walks all of it, `text.at` and `text.slice` walk to the
 position, and `text.concat` copies its left operand. A trace event also still
 shows each text on the stack whole, and each sequence with its items.
 
-This does not stop the cases of `todo.real-programs` on branch
-`claude/r6-programs`: the largest case is under 4 kB in all, and the specified
-runs over 100 kB to 1 MB are for `firth run`, which uses only the VM.
+This does not stop the cases of the tools in `examples/tools/`: they are small, but
+for a field of 60,000 bytes in `csv`, which takes about 40 seconds. The larger inputs
+that their pages name under "Sizes" are for `firth run`, which uses only the VM. CI runs
+those of `count` so. It does not run the 20,000 rows of `csv`, the two documents of
+`json`, the three long inputs of `calc` or the four runs of `inventory`. They were run
+by hand.
 
 Measured on 22 December 2026 on a 4-core container that other work kept busy
 (load 20 to 40), so the times are upper bounds. A compiled loop called
@@ -49,6 +52,9 @@ from about 10 kB the text primitives are nearly all of it.
   repeats it too (`firth test` reads at most 64 MiB from the VM), so both change
   together.
 - A test bounds each, and fails on the code as it is now.
+- CI runs each input that a page in `examples/tools/` names under "Sizes" and compares
+  the output with what the page gives: under `firth test` where the reference is fast
+  enough, or else under `firth run`, as for `count`.
 
 ## Traceability
 

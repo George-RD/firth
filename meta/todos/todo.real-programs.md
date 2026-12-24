@@ -1,6 +1,6 @@
 ---
 node: firth.ecosystem.specs
-status: open
+status: done
 created: 2026-12-15
 ---
 
@@ -46,6 +46,27 @@ the consumers that decide what the language and its library need.
   and filed as a todo.
 - CI runs the cases. A planted bug in one program (a wrong separator, an
   off-by-one) fails its cases.
+
+## Evidence
+
+Looked at on 24 December 2026, at b2f23c6. The pull request that sets row R6 of
+`docs/roadmap.md` to Met has the runs.
+
+- The programs are `count`, `json`, `csv`, `calc` and `inventory` in
+  `examples/tools/`, with 336, 784, 349, 343 and 391 lines of Firth that are neither
+  blank nor only a comment.
+- The specifications and main cases of `calc`, `csv`, `json` and `inventory` are of
+  5d067f6 (in #287), before any of the programs. Those four case files have not changed
+  since. Those of `count` are of 284af4a and 2aaa81f, before 3be153a, which adds the
+  program.
+- CI plants a wrong expected result for each program. A bug planted in a copy of each
+  program (`csv`: `;` for a `,`; `calc`, `json` and `count`: off by one; `inventory`:
+  `<` for `<=`) fails 27, 37, 62, 3 and 10 of its main cases, in the order `csv`,
+  `calc`, `json`, `count`, `inventory`. These are not in CI.
+- B1 to B15 are in `src/proofs/records.json` (`todo.inventory-tool-proof` has the
+  theorem of each).
+
+What stays open is in the row, each with its todo.
 
 ## Traceability
 
