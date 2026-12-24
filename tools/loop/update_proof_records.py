@@ -35,9 +35,11 @@ declared types, and a forged cover for a word the record does not cover. A recor
 declares types also gets two fields of one type exchanged in its list of them. The
 stale body digest is planted on each covered word in turn, callees included.
 A record that names a target theorem also gets a stale body digest on each
-word of its target image in turn, and another entry name. The planted record is
-read back alone, since each is audited on its own: no word may then be
-contract_verified, the one a forged cover names included. A contract whose target fields are
+word of its target image in turn, and another entry name. Each planted record is
+read back in a report of its own, so nothing else can make a word
+contract_verified: no word may then be, the one a forged cover names included. A
+contract is audited once in a run, and every planted record that names it is
+compared with that one result. A contract whose target fields are
 present but malformed must refuse the whole run.
 
 Usage: python3 tools/loop/update_proof_records.py [--check]
