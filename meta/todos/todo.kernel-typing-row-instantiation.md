@@ -1,6 +1,6 @@
 ---
 node: firth.language.kernel
-status: open
+status: done
 created: 2026-12-15
 ---
 
@@ -63,7 +63,7 @@ typing premise (`step_deterministic`) and covers them.
 
 The PR that adds `dec.kernel-row-instantiation` (branch
 `claude/kernel-row-instantiation`) does the following against each
-criterion. The todo stays open: the last criterion is for its own PR.
+criterion. The last criterion was left for its own PR.
 
 - Rows instantiated: done in that PR. `AtomTyping.word` and
   `AtomTyping.prim` take a row substitution `σ` (`RowSubst`,
@@ -107,8 +107,7 @@ criterion. The todo stays open: the last criterion is for its own PR.
 - The quotation criterion: done in that PR (`AtomTyping.quote` at any
   frame; `oneFiveQuoteCall_typed`, `fiveOneQuoteCall_typed`,
   `booleansDictionary_wellTyped`).
-- The S1 row: open. It is for its own PR (AGENTS.md rule 1), once that PR
-  has merged.
+- The S1 row: done in its own PR (AGENTS.md rule 1), on 24 December 2026.
 
 A check of S1 against #271 at 2048cd1 (17 December 2026) found two places
 where the mechanised judgement still differed from the specification's text.
@@ -150,6 +149,27 @@ The review of that PR found two more points, which the same PR closes
   the successor is typed at some stack types. `preservation_output` and
   `spec_preservation_output` keep the output stack type, under the same
   premises. Planted case: `wrongResult_only_weakly_preserved`.
+
+Added on 24 December 2026, in one PR:
+
+- `src/interpreter/Firth/SpecRules.lean` transcribes the rules of §4 and §5 from
+  the specification and proves the transcription equal to the mechanised rules
+  (`specProgramRule_iff`, `specStackRule_iff`, `specStep_iff`). What rests on
+  reading is now the transcription and the definitions both sides share, which
+  the header of the file names. Four wrong rules are proved to disagree in
+  `FirthSpecRulesTest.lean`. `specPrims_wellFormed` proves that §4's condition on
+  primitives gives the premise `PrimitivesWellFormed`.
+- The Lean test of the third criterion, a quotation that captures two locals,
+  had been lost: since #302 the branches of an `if` build no closure, and
+  `all-from`, which was the test, holds no `quote`. `closeTwo_typed` and
+  `allFrom_closed` (`FirthTypingTest.lean`) type that shape on its own.
+- `standardGamma_run_linear` (`Linearity.lean`) states linearity (§6 obligations 4
+  and 5) of any run of the reference `Γ` from a well-typed start under a
+  well-typed dictionary. The theorem before it took a tagging
+  of the start and of the dictionary as premises, shown for examples only.
+
+The S1 row was the last criterion. The PR that sets goal S1 to Met brings it up to
+date, and closes this todo.
 
 ## Evidence
 

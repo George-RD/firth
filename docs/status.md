@@ -63,8 +63,9 @@ What works, and where to check it:
 - **Example programs.** `firth test examples/programs/cases.json` runs 354 cases
   of the small programs, including sort, sieve, gcd, Fibonacci and factorial:
   287 expected values, 32 expected traps, and 35 programs that the checker must
-  refuse. The tools under `examples/tools/` read input and write output, each with
-  its own cases. The earlier inventory allocator (`examples/inventory/`) passes all
+  refuse. The five tools under `examples/tools/` (`calc`, `json`, `csv`,
+  `inventory` and `count`) read input and write output, each with a specification
+  and its own cases. The earlier inventory allocator (`examples/inventory/`) passes all
   53 cases of its fixed contract: 30 run on the VM and the reference interpreter,
   and 23 are invalid inputs its host must reject
   (`python3 examples/inventory/run_cases.py`).
@@ -75,16 +76,26 @@ What works, and where to check it:
   [roadmap](roadmap.md). The allocator host's ID encoding and the way it attaches
   results to IDs are proved too and run from Lean; its JSON handling (the Python
   checks and transport, and the Lean executable's JSON glue) is tested, not proved.
+  Two more contracts are about `batch.allocate`, the allocation word of the newer
+  tool in `examples/tools/inventory/`, which takes the order IDs as text. They are
+  about `batch.firth` compiled by itself. That each line the tool prints is right is
+  tested, not proved (`todo.inventory-tool-proof`). The other four tools are tested
+  only.
 
 ## Verification and its limits
 
 Lean mechanises the core kernel metatheory, including determinism, preservation
 and progress. Preservation and progress are proved for well-typed configurations
-as the specification states them (`spec_preservation` and `spec_progress` in
+under a well-typed dictionary, as the specification states them
+(`spec_preservation` and `spec_progress` in
 `src/interpreter/Firth/SpecTyping.lean`); a primitive declared partial may stop a
-run. The [roadmap](roadmap.md) still has goal S1 as reopened: its row describes an
-earlier, narrower judgement, and is to be updated in its own PR
-(`todo.kernel-typing-row-instantiation`). No theorem connects the checker to the
+run. The specification's typing and reduction rules, restated in
+`src/interpreter/Firth/SpecRules.lean`, are proved equal to the mechanised ones,
+and, under a well-typed dictionary, no run of the reference `Γ` from a well-typed
+configuration duplicates a linear value or consumes one twice
+(`standardGamma_run_linear`).
+Goal S1 in the [roadmap](roadmap.md) is met on this evidence, and its row lists
+the gaps that remain. No theorem connects the checker to the
 kernel's judgement: that a word it accepts is well typed is tested, not proved
 (`todo.kernel-checked-elaboration`). The program proofs above run over the reference
 interpreter, and `src/proofs/records.json` binds each one to the digests of
@@ -96,8 +107,9 @@ contract (`compileWords_correct` in
 `src/compiler/Firth/LoweringSimulation.lean`), and a proof record can name a
 target theorem that carries its contract to the compiled image
 (`src/compiler/Firth/ContractTarget.lean`), for the kernel cost only and
-except where the target exceeds its 256-frame call-depth bound. The allocator's
-contract is carried to that model this way. For a
+except where the target exceeds its 256-frame call-depth bound. The contracts
+of `allocate-batch`, the earlier allocator's word, and of `batch.allocate` are
+carried to that model this way. For a
 well-typed program, a run that holds the `World` is covered too, unless it
 quotes the `World` (`todo.compiler-linear-captures`): in source, a `World`
 named as a local and used inside a quotation run by `call` or `dip`, or an
@@ -122,8 +134,9 @@ exhaustion and integer overflow are failures, not successful comparisons.
 CI builds Lean, runs its suites, the proof escape-hatch audit and the
 proof-pin checks, and checks the Rust VM. It then executes the authored corpus,
 the documented multiword examples, the example programs against their expected
-results, the cases of the tools under `examples/tools/`, the inventory allocator's
-fixed acceptance corpus and cost bound, and a seeded differential campaign.
+results, the cases of the tools under `examples/tools/`, `count` on the inputs of
+megabytes that its specification names, the earlier inventory allocator's fixed
+acceptance corpus and cost bound, and a seeded differential campaign.
 Python regressions exercise request wiring and provenance tampering. The examples are implementation fixtures, not evidence of
 independent agent authorship; that is what the S7 eval measures. Passing the
 finite corpus is not a universal compiler proof.

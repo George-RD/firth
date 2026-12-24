@@ -81,7 +81,9 @@ def testWorld (id : Nat) : Firth.World.State :=
 #print axioms many_annotated_program_has_no_linear_tags
 #print axioms backward_adequacy
 #print axioms trace_backward_adequacy
-#print axioms annotated_dictionary_self_recursive_witness
+#print axioms tagged_start_exists
+#print axioms wordAnnotation_exists
+#print axioms standardGamma_run_linear
 
 example (tag : Tag) (value : Literal) :
     taggedLinearTagsValue (.literal tag value) = [] := by
@@ -122,10 +124,6 @@ example : InstrumentedStep standardPolicy (standardGamma []) emptyDictionary def
       program := .cons .ifThenElse .empty, nextTag := 13 }
     { stack := [], program := .empty, nextTag := 13 } := by
   exact .ifThenElse rfl rfl
-
-example : ∃ (dictionary : Dictionary) (annotated : String → Option AProgram),
-    AnnotatedDictionary dictionary annotated :=
-  annotated_dictionary_self_recursive_witness
 
 /-! An I/O primitive moves the `World`: it comes back under the tag it had,
 with the next state, and nothing is consumed or produced. -/
@@ -356,6 +354,39 @@ theorem copyWorld_has_no_lift (policy : PrimitiveOwnershipPolicy) :
           | nil => simp [taggedLiterals] at length
           | cons result _ => simp [taggedLiterals, eraseValue] at erases
 
+/-! `standardGamma_run_linear` needs a typed start. `dup` on a `World` is a run of
+the interpreter that duplicates it, and no tagged run stands for it. -/
+
+def worldDupStart : Config := { stack := [.world (testWorld 0)], program := .cons .dup .empty }
+
+theorem worldDup_runs : Trace (standardGamma []) emptyDictionary defaultCosts worldDupStart
+    [{ stack := [.world (testWorld 0), .world (testWorld 0)], program := .empty }] :=
+  ⟨⟨_, rfl⟩, trivial⟩
+
+theorem worldDup_has_no_tagged_run (before after : AConfig) (erases : eraseAConfig before = worldDupStart) :
+    ¬ InstrumentedStep standardPolicy (standardGamma []) emptyDictionary defaultCosts before after := by
+  intro step
+  rcases before with ⟨stack, program, nextTag⟩
+  simp only [eraseAConfig, worldDupStart, Config.mk.injEq] at erases
+  obtain ⟨stackErases, programErases⟩ := erases
+  cases step <;> try (simp only [eraseProgram, eraseAtom, Program.cons.injEq, reduceCtorEq, false_and] at programErases; done)
+  next value _ _ noTags =>
+    have isWorld := (List.cons.inj stackErases).1
+    cases value with
+    | world => cases noTags
+    | literal | quotation => cases isWorld
+
+/-- `unfolded_body_no_tags` needs a body that captures nothing linear. This one is
+typed, but it is not a program of the specification's §2, which has no `push`. -/
+theorem pushWorld_body_has_tag :
+    WordAnnotation (.cons (.push (.world (testWorld 0))) .empty)
+        (.cons (.push (.world 5 (testWorld 0))) .empty) 5 6 ∧
+      taggedLinearTagsProgram (.cons (.push (.world 5 (testWorld 0))) .empty) = [5] :=
+  ⟨⟨rfl, by decide, by simp [taggedLinearTagsProgram, taggedLinearTagsAtom, taggedLinearTagsValue],
+    by simp [taggedLinearTagsProgram, taggedLinearTagsAtom, taggedLinearTagsValue]⟩, rfl⟩
+
+#print axioms worldDup_has_no_tagged_run
+#print axioms pushWorld_body_has_tag
 #print axioms copyWorld_has_no_lift
 #print axioms exact_once_of_terminating_world_residue
 #print axioms retaining_tag_contract
@@ -381,9 +412,6 @@ theorem example_backward_adequacy_primitive_step :
       program := .cons (.prim (.int .add)) .empty }
   let after : Config :=
     { stack := [.literal (.int (4 + 3))], program := .empty }
-  have hdictionary : AnnotatedDictionary emptyDictionary (fun _ => none) := by
-    intro name entry frontier hentry
-    simp [emptyDictionary] at hentry
   have hwellformed : InstrumentedWellFormed annotatedBefore := by
     change [].Nodup ∧ ∀ tag, tag ∈ [] → tag < 2
     exact ⟨List.nodup_nil, fun _ htag => (List.not_mem_nil htag).elim⟩
@@ -406,8 +434,7 @@ theorem example_backward_adequacy_primitive_step :
     InstrumentedWellFormed annotatedAfter
   exact backward_adequacy (dictionary := emptyDictionary)
       (policy := standardPolicy) (gamma := standardGamma [])
-      (costs := defaultCosts) (fun _ => none) hdictionary
-      standardGamma_primitiveTagLift hwellformed herases htyped hstep
+      (costs := defaultCosts) standardGamma_primitiveTagLift hwellformed herases htyped hstep
 
 #print axioms example_backward_adequacy_primitive_step
 
