@@ -5,7 +5,9 @@ import exports.Stdlib.Text
 /-!
 # `text.lines` and `text.words` of `stdlib/text.firth`
 
-Both cut a text at the bytes a test holds of, which is `List.splitOnP`. Under them is
+Both cut a text at the bytes a test holds of, as `List.splitOnP` does. `text.lines` first
+leaves out a last newline and gives no lines for the empty text, and `text.words` leaves
+out the empty parts. Under them is
 `text.place-where`, the search for the first such byte. Its rule here is for any test
 with a bound and any program that has the word.
 -/
@@ -220,7 +222,7 @@ theorem lines_rule {t : Bytes} (hLength : InInt64 t.length) (below : Stack) :
       data_chain [ends, newline, this.word (name := "text.split-byte") rfl]
 
 /-- `lines` are the lines of `t`: none has a newline in it, and with one after each they
-are `t`, or `t` with the newline that its last line lacked. -/
+are `t`, or `t` with the newline that its last line lacked. The empty text has no lines. -/
 structure Lines (t : Bytes) (lines : List Bytes) : Prop where
   whole : ∀ line ∈ lines, 10 ∉ line
   all : (lines.map (· ++ [10])).flatten =
@@ -433,7 +435,7 @@ theorem words_rule {t : Bytes} (hLength : InInt64 t.length) (below : Stack) :
 
 /-! ## The contracts -/
 
-/-- `text.lines` leaves the lines of a text. The bounds are loose. -/
+/-- `text.lines` leaves the lines of a text. The bounds are close for a text of empty lines. -/
 def linesContract : WordContract where
   Args := Bytes
   pre t := t.length < 2 ^ 63

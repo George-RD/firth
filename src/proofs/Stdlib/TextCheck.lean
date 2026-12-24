@@ -43,9 +43,9 @@ private def within (contract : WordContract) (h : contract.Args = Bytes) (progra
 
 private def many (n : Nat) (t : String) : Bytes := (List.replicate n t.toUTF8.toList).flatten
 
--- Ten lines with nothing in them, which cost the most for their length. The bound on the
--- cost is 143 + 62 * 10.
-#guard within linesContract rfl «text.lines».body (many 10 "\n") == some (671, 633, true)
+-- Nine empty lines and a line of one letter, which cost the most of the texts of ten bytes
+-- made of newlines and that letter. The bound on the cost is 143 + 62 * 10.
+#guard within linesContract rfl «text.lines».body (many 9 "\n" ++ [97]) == some (700, 658, true)
 -- Ten words of one letter. The bound on the cost is 79 + 180 * 20.
 #guard within wordsContract rfl «text.words».body (many 10 "a ") == some (2429, 2308, true)
 #guard ["", "a", "\n", " ", "a\n", "a b", "ab  \n"].all fun t => [0, 1, 7, 50].all fun n =>
@@ -89,7 +89,7 @@ example : ¬ linesContract.Holds gamma noEnd defaultCosts «text.lines».body :=
 
 -- One line too many, a line with a newline in it, and a line left out.
 example : ¬ Lines [97, 10] [[97], []] := fun h => absurd h.all (by decide)
-example : ¬ Lines [97, 10, 98] [[97, 10, 98]] := fun h => 
+example : ¬ Lines [97, 10, 98] [[97, 10, 98]] := fun h =>
   absurd (h.whole [97, 10, 98] (by simp)) (by decide)
 example : ¬ Lines [97, 10, 98] [[97]] := fun h => absurd h.all (by decide)
 -- A word cut in two, and a word left out.
