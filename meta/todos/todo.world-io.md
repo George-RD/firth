@@ -1,6 +1,6 @@
 ---
 node: firth.language.kernel
-status: open
+status: done
 created: 2026-12-15
 ---
 
@@ -60,12 +60,14 @@ was refused by the compiler, and `World` could not be reached from source.
 
 ## Progress
 
-The work landed in five stages. One criterion is not met, and this todo stays
-open for it: the VM and the reference agree on scripted worlds. `firth test`
-compares the reference with the production executor within the limits that
-`dec.firth-test-limits` states; what it cannot judge yet is in
-`todo.scripted-world-limits`. What else the stages left open is now in
-`todo.real-host-limits`, `todo.scripted-world-limits`,
+The work landed in five stages, and every criterion is met. The last was that the VM
+and the reference agree on scripted worlds: `firth test` judges a case by the reference
+and the production executor, the one `firth run` uses, however deep the program recurses
+(`dec.firth-test-executors`), and the other two executors must agree up to their limits.
+A case that is not judged, such as one that needs more memory than there is, is a tool
+failure and no agreement; those are in `todo.scripted-world-limits` and
+`todo.trap-case-with-quotation`. What else the stages left open is in
+`todo.real-host-limits`, `todo.production-checks-past-limits`,
 `todo.compiler-linear-captures`, `todo.firth-command` and
 `todo.program-fault-location`.
 
