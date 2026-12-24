@@ -1,0 +1,18 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "Written by hand, from the comment at the top of the program.",
+  "source": "word-count.firth",
+  "cases": [
+    {"name": "counts, in lower case and in order",
+     "world": {"stdin": "The cat saw the dog.\nThe dog saw the cat\n"},
+     "expect_world": {"stdout": "cat: 2\ndog: 1\ndog.: 1\nsaw: 2\nthe: 4\n", "stdin_rest": ""}},
+    {"name": "tabs, runs of spaces, no newline at the end",
+     "world": {"stdin": "  b\ta  b\r\n\n b"},
+     "expect_world": {"stdout": "a: 1\nb: 3\n", "stdin_rest": ""}},
+    {"name": "digits and signs come before letters, bytes past ASCII after them",
+     "world": {"stdin": "é z 10 9 - z"},
+     "expect_world": {"stdout": "-: 1\n10: 1\n9: 1\nz: 2\né: 1\n", "stdin_rest": ""}},
+    {"name": "no words", "world": {"stdin": " \n"},
+     "expect_world": {"stdout": "", "stdin_rest": ""}}
+  ]
+}

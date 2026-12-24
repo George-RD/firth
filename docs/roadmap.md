@@ -46,8 +46,9 @@ the example corpus still builds and runs. It is not evidence for S5 or S7.
 ## Real software (M4) status
 
 Added 15 December 2026 by `dec.real-software-direction`, section 1. Each row
-is Open until a PR shows its evidence under `AGENTS.md` rule 1. Checked
-against `main` at df11e2c.
+is Open until a PR shows its evidence under `AGENTS.md` rule 1. The rows were
+first checked against `main` at df11e2c. Parts of some have been rewritten
+since, so a row can hold text older than its last change, and can lag `main`.
 
 | Row | Status | What honestly done looks like | Where it stands |
 | --- | --- | --- | --- |
