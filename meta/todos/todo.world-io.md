@@ -1,6 +1,6 @@
 ---
 node: firth.language.kernel
-status: done
+status: open
 created: 2026-12-15
 ---
 
@@ -60,16 +60,41 @@ was refused by the compiler, and `World` could not be reached from source.
 
 ## Progress
 
-The work landed in five stages, and every criterion is met. The last was that the VM
-and the reference agree on scripted worlds: `firth test` judges a case by the reference
-and the production executor, the one `firth run` uses, however deep the program recurses
-(`dec.firth-test-executors`), and the other two executors must agree up to their limits.
-A case that is not judged, such as one that needs more memory than there is, is a tool
-failure and no agreement; those are in `todo.scripted-world-limits` and
-`todo.trap-case-with-quotation`. What else the stages left open is in
-`todo.real-host-limits`, `todo.production-checks-past-limits`,
-`todo.compiler-linear-captures`, `todo.firth-command` and
-`todo.program-fault-location`.
+One thing is left, from the second criterion, so this todo stays open:
+
+- **Open: a result type in place of the flag.** Variants exist, and the library still has
+  no words over `io.read-line`, `io.arg`, `io.read-file` and `io.write-file` that leave
+  an `Option` or a `Result` where the primitive leaves a flag. Done is such words in
+  `stdlib/`, each with cases written by hand for both outcomes.
+
+The others are met, looked at on 24 December 2026:
+
+- `World` and its state: `src/interpreter/Firth/World.lean`; `World` is a type of
+  `spec/surface/syntax.md`.
+- The eight primitives: their types and results are in the kernel specification's `Γ`
+  section and in `docs/firth-agent-guide.md`, and `FirthWorldTest.lean` checks that each
+  has a case with a result written by hand.
+- `send`, `Handle` and `Bytes`: removed (`dec.io-from-source` says so; the syntax
+  specification no longer names them).
+- The theorems and the linearity contract: IO-1 below.
+- The compiler: IO-3 below. `compileWords_correct` covers a run that holds a `World`, and
+  `todo.compiler-linear-captures` has the runs that it does not cover.
+- Agreement on scripted worlds: `firth test` judges a case by the reference and the
+  production executor, the one `firth run` uses, however deep the program recurses
+  (`dec.firth-test-executors`), and the other two executors must agree up to their
+  limits. `src/diffharness/worlds.py` compares generated programs. A case that is not
+  judged, such as one that needs more memory than there is, is a tool failure and no
+  agreement (`todo.scripted-world-limits`, `todo.trap-case-with-quotation`), and past the
+  two limits the total cost is not compared (`todo.production-checks-past-limits`).
+- `firth run` and `firth test`: IO-4 below.
+- The examples, with 40 cases, are in `examples/io/`, and the refused programs in
+  `examples/programs/refused/`. Planted bugs of the host are caught in CI
+  (`src/diffharness/worlds.py`).
+- The bar on an I/O layer: lifted in "Deliberately not next" and by
+  `dec.real-software-direction`.
+
+What else the five stages left open is in `todo.real-host-limits`,
+`todo.firth-command` and `todo.program-fault-location`.
 
 - IO-1, the kernel: `World` carries the state (`Firth/World.lean`), the eight
   primitives are in `standardGamma` under their keys (`io.read-line`,
