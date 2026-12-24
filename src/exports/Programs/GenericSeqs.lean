@@ -305,27 +305,27 @@ def dictionary : Dictionary
 /-! Each word's dictionary entry, which a proof unfolding a call to it needs. -/
 
 theorem «fold[Int,Seq(Bool)]».entry :
-    dictionary "fold[Int,Seq(Bool)]" = some { type := adapterWordType, body := «fold[Int,Seq(Bool)]».body } := rfl
+    dictionary "fold[Int,Seq(Bool)]" = some { type := adapterWordType, body := «fold[Int,Seq(Bool)]».body } := (rfl)
 
 theorem «fold[Int,Seq(Int)]».entry :
-    dictionary "fold[Int,Seq(Int)]" = some { type := adapterWordType, body := «fold[Int,Seq(Int)]».body } := rfl
+    dictionary "fold[Int,Seq(Int)]" = some { type := adapterWordType, body := «fold[Int,Seq(Int)]».body } := (rfl)
 
 theorem «fold-from..examples!programs!generic-seqs[Int,Seq(Bool)]».entry :
-    dictionary "fold-from..examples!programs!generic-seqs[Int,Seq(Bool)]" = some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[Int,Seq(Bool)]».body } := rfl
+    dictionary "fold-from..examples!programs!generic-seqs[Int,Seq(Bool)]" = some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[Int,Seq(Bool)]».body } := (rfl)
 
 theorem «fold-from..examples!programs!generic-seqs[Int,Seq(Int)]».entry :
-    dictionary "fold-from..examples!programs!generic-seqs[Int,Seq(Int)]" = some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[Int,Seq(Int)]».body } := rfl
+    dictionary "fold-from..examples!programs!generic-seqs[Int,Seq(Int)]" = some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[Int,Seq(Int)]».body } := (rfl)
 
 theorem «map[Int,Bool]».entry :
-    dictionary "map[Int,Bool]" = some { type := adapterWordType, body := «map[Int,Bool]».body } := rfl
+    dictionary "map[Int,Bool]" = some { type := adapterWordType, body := «map[Int,Bool]».body } := (rfl)
 
 theorem «filter[Int]».entry :
-    dictionary "filter[Int]" = some { type := adapterWordType, body := «filter[Int]».body } := rfl
+    dictionary "filter[Int]" = some { type := adapterWordType, body := «filter[Int]».body } := (rfl)
 
 theorem «apply[Int,Int,^many]».entry :
-    dictionary "apply[Int,Int,^many]" = some { type := adapterWordType, body := «apply[Int,Int,^many]».body } := rfl
+    dictionary "apply[Int,Int,^many]" = some { type := adapterWordType, body := «apply[Int,Int,^many]».body } := (rfl)
 
 theorem «apply[World,World,^linear]».entry :
-    dictionary "apply[World,World,^linear]" = some { type := adapterWordType, body := «apply[World,World,^linear]».body } := rfl
+    dictionary "apply[World,World,^linear]" = some { type := adapterWordType, body := «apply[World,World,^linear]».body } := (rfl)
 
 end Firth.Exports.Programs.GenericSeqs

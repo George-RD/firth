@@ -53,14 +53,14 @@ fn keeps_operands(
 #[test]
 fn an_instruction_without_memory_leaves_its_operands() {
     let quoted = |value| {
-        Value::Quotation(Quotation {
+        Value::quotation(Quotation {
             code: vec![push_capture(0)],
             captures: vec![Value::Int(value)],
             consumed: vec![false],
         })
     };
     let literal = |value| {
-        Value::Quotation(Quotation {
+        Value::quotation(Quotation {
             code: vec![instruction(
                 Op::PushLiteral,
                 Some(Operand::Literal(Value::Int(value))),
@@ -70,7 +70,10 @@ fn an_instruction_without_memory_leaves_its_operands() {
         })
     };
     let push = |value: Value| match value {
-        Value::Quotation(quotation) => instruction(Op::PushQuote, Some(Operand::Quote(quotation))),
+        Value::Quotation(quotation) => instruction(
+            Op::PushQuote,
+            Some(Operand::Quote(quotation.into_quotation())),
+        ),
         value => instruction(Op::PushLiteral, Some(Operand::Literal(value))),
     };
     let shared = keeps_operands(

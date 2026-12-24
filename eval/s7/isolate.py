@@ -484,14 +484,16 @@ def sandbox_command(dir: Path, command: list[str], keep: tuple[str, ...] = (),
               f"mount -o remount,bind,ro {new} {new}"]
     # Swap roots and detach the host's. /.old exists only in this namespace.
     lines += [f"cd {new}", "pivot_root . .old", "umount -l /.old", f"cd {INSIDE}",
-              "exec setpriv --bounding-set=-all --inh-caps=-all --no-new-privs"
+              "exec setpriv --bounding-set=-all --inh-caps=-all --no-new-privs --pdeathsig KILL"
               + (f" --reuid={uid} --regid={uid} --clear-groups" if uid is not None else "")
               + ' -- "$@"']
     # --kill-child alone does not stop a runaway: dropping to another uid clears
-    # the death signal it sets. `contained` kills the namespace itself.
+    # the death signal it sets. So `setpriv` sets it again after the drop, and `unshare`
+    # gets one from its parent: when the runner is killed, however it is killed, `unshare`
+    # dies and the namespace's first process with it. On a timeout `contained` kills the namespace.
     # --ipc: System V shared memory and POSIX message queues would otherwise
     # outlive the run on the host, a channel from one attempt to the next.
-    return ["unshare", "--mount", "--pid", "--ipc", "--fork", "--kill-child",
+    return ["setpriv", "--pdeathsig", "KILL", "--", "unshare", "--mount", "--pid", "--ipc", "--fork", "--kill-child",
             "--propagation", "private",
             *([] if network else ["--net"]),
             "bash", "-c", "\n".join(lines), "sandbox", *command]

@@ -1,0 +1,9 @@
+{
+  "schema": "firth.cases.v1",
+  "source": "nested-quotations.firth",
+  "comment": "The outermost of 30,000 nested quotations is dropped, or left on the stack of a fault.",
+  "cases": [
+    {"name": "finishes", "entry": "finishes", "stack": [30000], "fuel": 1000000, "expect": [1]},
+    {"name": "faults", "entry": "faults", "stack": [30000], "fuel": 1000000, "expect_trap": "primitive-fault"}
+  ]
+}

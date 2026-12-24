@@ -174,7 +174,7 @@ fn nested_code_vectors_cannot_bypass_the_limit() {
         image(vec![quote(quotation.clone())]),
         VmError::InstructionLimit,
     );
-    assert_stack_rejected(vec![Value::Quotation(quotation)], VmError::InstructionLimit);
+    assert_stack_rejected(vec![Value::quotation(quotation)], VmError::InstructionLimit);
 }
 
 #[test]
@@ -186,7 +186,7 @@ fn quotation_capture_vectors_cannot_bypass_the_limit() {
         image(vec![quote(quotation.clone())]),
         VmError::InstructionLimit,
     );
-    assert_stack_rejected(vec![Value::Quotation(quotation)], VmError::InstructionLimit);
+    assert_stack_rejected(vec![Value::quotation(quotation)], VmError::InstructionLimit);
 }
 
 #[test]
@@ -232,7 +232,7 @@ fn nested_input_captures_share_the_stack_budget() {
         consumed: vec![false; 2],
         ..empty_quote()
     };
-    assert_stack_rejected(vec![Value::Quotation(quotation)], VmError::LengthLimit);
+    assert_stack_rejected(vec![Value::quotation(quotation)], VmError::LengthLimit);
 }
 
 #[test]
@@ -245,16 +245,16 @@ fn unused_initial_capture_indices_are_checked() {
         ..empty_quote()
     };
     assert_stack_rejected(
-        vec![Value::Quotation(invalid.clone())],
+        vec![Value::quotation(invalid.clone())],
         VmError::InvalidCaptureIndex(0),
     );
     let nested = Quotation {
-        captures: vec![Value::Quotation(invalid)],
+        captures: vec![Value::quotation(invalid)],
         consumed: vec![false],
         ..empty_quote()
     };
     assert_stack_rejected(
-        vec![Value::Quotation(nested)],
+        vec![Value::quotation(nested)],
         VmError::InvalidCaptureIndex(0),
     );
 }
@@ -276,7 +276,7 @@ fn malformed_capture_bitmap_is_rejected_before_hashing() {
         image.words[0].code = vec![quote(quotation.clone())];
         assert_image_rejected(image, VmError::InvalidCaptureBitmap);
         assert_stack_rejected(
-            vec![Value::Quotation(quotation)],
+            vec![Value::quotation(quotation)],
             VmError::InvalidCaptureBitmap,
         );
     }
@@ -341,7 +341,7 @@ fn nested_code(depth: usize) -> Vec<Instruction> {
 fn nested_capture(depth: usize) -> Value {
     let mut value = Value::Int(7);
     for _ in 0..depth {
-        value = Value::Quotation(Quotation {
+        value = Value::quotation(Quotation {
             captures: vec![value],
             consumed: vec![false],
             ..empty_quote()
@@ -366,7 +366,7 @@ fn deepest_valid_capture_matches_the_binary_decoder() {
     let Value::Quotation(quotation) = &value else {
         panic!("quotation required")
     };
-    let quoted_image = image(vec![quote(quotation.clone())]);
+    let quoted_image = image(vec![quote((**quotation).clone())]);
     assert_eq!(
         decode(&encode_image(&quoted_image)),
         Ok(quoted_image.clone())
@@ -400,7 +400,7 @@ fn valid_capture_indices_and_bitmap_at_the_vector_limit_are_accepted() {
         captures: vec![Value::Bool(false); LIMIT],
         consumed: vec![false; LIMIT],
     };
-    let stack = vec![Value::Quotation(quotation)];
+    let stack = vec![Value::quotation(quotation)];
     assert_eq!(
         execute_report_with_stack(&image(vec![]), stack.clone(), 0, &default_registry())
             .unwrap()

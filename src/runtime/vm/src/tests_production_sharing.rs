@@ -8,7 +8,7 @@
 fn nested_linear(inner: Vec<Instruction>) -> Quotation {
     Quotation {
         code: vec![push_capture(0), instruction(Op::Call, None)],
-        captures: vec![Value::Quotation(linear_quote(inner))],
+        captures: vec![Value::quotation(linear_quote(inner))],
         consumed: vec![false],
     }
 }
@@ -154,7 +154,7 @@ fn sharing_corpus() -> Vec<ProductionCase> {
                     instruction(Op::PushQuote, Some(Operand::Quote(quote(reads)))),
                 );
             } else {
-                stack.push(Value::Quotation(quote(reads)));
+                stack.push(Value::quotation(quote(reads)));
             }
             raw_case(
                 &alloc::format!("nested-linear-{name}-{reads}"),

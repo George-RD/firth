@@ -215,21 +215,21 @@ def dictionary : Dictionary
 /-! Each word's dictionary entry, which a proof unfolding a call to it needs. -/
 
 theorem «divmod».entry :
-    dictionary "divmod" = some { type := adapterWordType, body := «divmod».body } := rfl
+    dictionary "divmod" = some { type := adapterWordType, body := «divmod».body } := (rfl)
 
 theorem «abs».entry :
-    dictionary "abs" = some { type := adapterWordType, body := «abs».body } := rfl
+    dictionary "abs" = some { type := adapterWordType, body := «abs».body } := (rfl)
 
 theorem «digit-sum-from».entry :
-    dictionary "digit-sum-from" = some { type := adapterWordType, body := «digit-sum-from».body } := rfl
+    dictionary "digit-sum-from" = some { type := adapterWordType, body := «digit-sum-from».body } := (rfl)
 
 theorem «digit-sum-negative».entry :
-    dictionary "digit-sum-negative" = some { type := adapterWordType, body := «digit-sum-negative».body } := rfl
+    dictionary "digit-sum-negative" = some { type := adapterWordType, body := «digit-sum-negative».body } := (rfl)
 
 theorem «digit-sum».entry :
-    dictionary "digit-sum" = some { type := adapterWordType, body := «digit-sum».body } := rfl
+    dictionary "digit-sum" = some { type := adapterWordType, body := «digit-sum».body } := (rfl)
 
 theorem «gcd».entry :
-    dictionary "gcd" = some { type := adapterWordType, body := «gcd».body } := rfl
+    dictionary "gcd" = some { type := adapterWordType, body := «gcd».body } := (rfl)
 
 end Firth.Exports.Programs.Division

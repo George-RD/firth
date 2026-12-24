@@ -397,6 +397,17 @@ private def runs (counter : IO.Ref Nat) : IO Unit := do
   -- tri 300 = 300 * 301 / 2 = 45150.
   let _ ← expectRun counter "run non-tail recursion 300 frames deep" ["run",
     "src/agent/cli-fixtures/limits.firth", "--entry", "tri", "--stack", "[300]"] 0 (stdout := some "[45150]\n")
+  -- Quotations nested 100,000 deep are on the stack a run stops with. At 12,500
+  -- `firth-vm` once ended with a native stack overflow, and `run` with 69.
+  let nested := "src/agent/cli-fixtures/nested-quotations.firth"
+  let _ ← expectRun counter "run a fault over deeply nested quotations" ["run", nested,
+    "--entry", "faults", "--stack", "[100000]"] 70 (stdout := some "")
+    (stderr := some s!"{nested}: `faults` trapped with primitive-fault\n  stack at the trap, bottom to top: [\"<quotation>\", 1, 0]\n")
+  let stopped ← expectRun counter "run deeply nested quotations into a step limit" ["run", nested,
+    "--entry", "finishes", "--stack", "[1000000]", "--fuel", "1300000"] 70 (stdout := some "")
+  expectThat counter "the step limit over deeply nested quotations is reported"
+    (stopped.stderr.startsWith s!"{nested}: `finishes` reached the limit of 1300000 steps that --fuel gave\n" &&
+      stopped.stderr.contains "\"<quotation>\"") stopped.stderr
   -- The VM's 4096-value starting stack: 4096 values run, 4097 are refused.
   let zeros (n : Nat) : String := "[" ++ ", ".intercalate (List.replicate n "0") ++ "]"
   let _ ← expectRun counter "run with a starting stack of 4096 values" ["run", "examples/mvp/double.firth",
@@ -753,6 +764,18 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
       "ERROR expects the fault: tool failure: expects the fault: a final stack holds a quotation; body/capture equivalence is not implemented",
       "ERROR expects a stack: tool failure: expects a stack: a final stack holds a quotation; body/capture equivalence is not implemented",
       "2 cases: 0 passed, 0 failed, 0 disagreed, 2 tool failures"]))
+  -- Quotations nested 30,000 deep. This guards the VM: one that copies what is
+  -- nested at each step takes hours, and one that writes it out by native recursion
+  -- ends with 134. It does not guard the reference runner: one that builds the text
+  -- of a quotation again at each level passes too, only later (45 s was measured).
+  let deep ← expectRun counter "test deeply nested quotations" ["test", "src/agent/cli-fixtures/nested-quotations.cases.json"] 69
+  expectThat counter "deeply nested quotations are dropped, or left on the stack of a fault"
+    (match deep.stdout.splitOn "\n" with
+      | [finishes, faults, total, ""] =>
+          finishes.startsWith "ok    finishes: [1] (kernel cost " &&
+          faults == "ERROR faults: tool failure: faults: a final stack holds a quotation; body/capture equivalence is not implemented" &&
+          total == "2 cases: 1 passed, 0 failed, 0 disagreed, 1 tool failure"
+      | _ => false) deep.stdout
   -- An i64 overflow faults on every executor (`dec.int64-arithmetic`): a
   -- passing case, unless a quotation on the stack keeps it from being judged.
   let _ ← expectRun counter "test an overflow, without and with a quotation on the stack" ["test", "--trace", "src/agent/cli-fixtures/qovf.cases.json"] 69

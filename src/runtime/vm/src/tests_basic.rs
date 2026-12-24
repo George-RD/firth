@@ -212,7 +212,7 @@ fn a_static_quotation_with_a_consumed_capture_is_refused_everywhere() {
     assert_eq!(
         execute_report_with_stack(
             &fixture_image(vec![word("main", vec![])]),
-            vec![Value::Quotation(consumed)],
+            vec![Value::quotation(consumed)],
             8,
             &default_registry(),
         )
