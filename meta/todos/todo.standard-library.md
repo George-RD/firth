@@ -10,7 +10,9 @@ A standard library written in Firth that real programs use
 (`dec.real-software-direction` section 1 R3, work order line 10; PRD S4).
 Today `stdlib/` has option, result, sequence, text, bytes, checked, decimal and
 map, each word with a comment and hand-written cases, and `core.firth` with
-four stack shuffles, an example and two proved words.
+four stack shuffles, an example and two proved words. One of the shuffles,
+`core.exchange-int`, has no case, and no word or program uses it: the Lean tests
+check its type and that it compiles to `swap`, and no result of it.
 
 Still open below: abs and clamp on integers, and, or and not as words (`prim =`
 compares two `Bool`), the proofs, and the programs that use the library:
