@@ -26,7 +26,8 @@ pub enum Value {
     Int(i64),
     Bool(bool),
     Bytes(Vec<u8>),
-    Quotation(Quotation),
+    /// A quotation, held by a reference as a node is.
+    Quotation(SharedQuotation),
     /// The one value of `Unit`.
     Unit,
     /// A `Text`: any bytes, held by a reference as a node is.
@@ -46,7 +47,12 @@ pub enum Value {
     World,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Quotations nest in their captures without a bound: a run can quote a
+/// quotation as often as it has steps. So nothing that reads, compares, writes
+/// or drops one may go into its captures by native recursion. In their code
+/// they nest at most `MAX_NESTING` deep, since an image with more is refused
+/// and no instruction writes a quotation into code.
+#[derive(Clone)]
 pub struct Quotation {
     pub code: Vec<Instruction>,
     pub captures: Vec<Value>,
@@ -62,7 +68,192 @@ impl Quotation {
     }
 }
 
+impl PartialEq for Quotation {
+    fn eq(&self, other: &Self) -> bool {
+        /// Compares two values, and leaves two quotations for later.
+        fn same<'a>(
+            left: &'a Value,
+            right: &'a Value,
+            pending: &mut Vec<(&'a Quotation, &'a Quotation)>,
+        ) -> bool {
+            match (left, right) {
+                (Value::Quotation(left), Value::Quotation(right)) => {
+                    if !Arc::ptr_eq(&left.0, &right.0) {
+                        pending.push((left, right));
+                    }
+                    true
+                }
+                (left, right) => left == right,
+            }
+        }
+        let mut pending = vec![(self, other)];
+        while let Some((left, right)) = pending.pop() {
+            let same = left.consumed == right.consumed
+                && left.captures.len() == right.captures.len()
+                && left.code.len() == right.code.len()
+                && (left.captures.iter())
+                    .zip(&right.captures)
+                    .all(|(left, right)| same(left, right, &mut pending))
+                && left.code.iter().zip(&right.code).all(|(left, right)| {
+                    left.op == right.op
+                        && match (&left.operand, &right.operand) {
+                            (Some(Operand::Quote(left)), Some(Operand::Quote(right))) => {
+                                pending.push((left, right));
+                                true
+                            }
+                            (Some(Operand::Literal(left)), Some(Operand::Literal(right))) => {
+                                same(left, right, &mut pending)
+                            }
+                            (left, right) => left == right,
+                        }
+                });
+            if !same {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+impl Eq for Quotation {}
+
+/// A quotation among the captures is shown by the sizes of its parts, since it
+/// may be deep.
+impl core::fmt::Debug for Quotation {
+    fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        struct Capture<'a>(&'a Value);
+        impl core::fmt::Debug for Capture<'_> {
+            fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                match self.0 {
+                    Value::Quotation(quotation) => write!(
+                        out,
+                        "Quotation({} instructions, {} captures)",
+                        quotation.code.len(),
+                        quotation.captures.len()
+                    ),
+                    value => value.fmt(out),
+                }
+            }
+        }
+        let captures: Vec<Capture<'_>> = self.captures.iter().map(Capture).collect();
+        out.debug_struct("Quotation")
+            .field("code", &self.code)
+            .field("captures", &captures)
+            .field("consumed", &self.consumed)
+            .finish()
+    }
+}
+
+/// A quotation as a value. Copying one takes constant time, and so does asking
+/// for its usage, however deep it is.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SharedQuotation(Arc<HeldQuotation>);
+
+#[derive(PartialEq, Eq)]
+struct HeldQuotation {
+    quotation: Quotation,
+    owns: Owns,
+}
+
+/// What decides a quotation's usage, found once from what it captures.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Owns {
+    /// Only data, or nothing.
+    Data,
+    /// An opaque value, whose usage a registry says. No instruction makes one.
+    Opaque,
+    /// The `World`, so it is linear.
+    World,
+}
+
+impl Drop for HeldQuotation {
+    fn drop(&mut self) {
+        let nested = |value: &Value| matches!(value, Value::Quotation(_));
+        if !self.quotation.captures.iter().any(nested) {
+            return;
+        }
+        let mut pending = core::mem::take(&mut self.quotation.captures);
+        while let Some(value) = pending.pop() {
+            if let Value::Quotation(shared) = value
+                && let Some(mut held) = Arc::into_inner(shared.0)
+            {
+                queue_dropped(&mut pending, &mut held.quotation.captures, nested);
+            }
+        }
+    }
+}
+
+impl From<Quotation> for SharedQuotation {
+    fn from(quotation: Quotation) -> Self {
+        let owns = |value: &Value| match value {
+            Value::World => Owns::World,
+            Value::PrimitiveValue { .. } => Owns::Opaque,
+            Value::Quotation(quotation) => quotation.0.owns,
+            _ => Owns::Data,
+        };
+        let owns = quotation.captures.iter().map(owns).max();
+        Self(Arc::new(HeldQuotation {
+            quotation,
+            owns: owns.unwrap_or(Owns::Data),
+        }))
+    }
+}
+
+impl core::ops::Deref for SharedQuotation {
+    type Target = Quotation;
+
+    fn deref(&self) -> &Quotation {
+        &self.0.quotation
+    }
+}
+
+impl core::fmt::Debug for SharedQuotation {
+    fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.0.quotation.fmt(out)
+    }
+}
+
+impl SharedQuotation {
+    /// The quotation itself. One held elsewhere too is copied, one level deep.
+    pub fn into_quotation(self) -> Quotation {
+        match Arc::try_unwrap(self.0) {
+            Ok(mut held) => Quotation {
+                code: core::mem::take(&mut held.quotation.code),
+                captures: core::mem::take(&mut held.quotation.captures),
+                consumed: core::mem::take(&mut held.quotation.consumed),
+            },
+            Err(shared) => shared.quotation.clone(),
+        }
+    }
+
+    pub fn usage(&self, registry: &PrimitiveRegistry) -> Usage {
+        match self.0.owns {
+            Owns::Data => Usage::Many,
+            Owns::World => Usage::Linear,
+            Owns::Opaque => {
+                let mut pending = vec![self];
+                while let Some(quotation) = pending.pop() {
+                    for value in &quotation.captures {
+                        match value {
+                            Value::Quotation(inside) => pending.push(inside),
+                            value if value.usage(registry) == Usage::Linear => {
+                                return Usage::Linear;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                Usage::Many
+            }
+        }
+    }
+}
+
 impl Value {
+    pub fn quotation(quotation: Quotation) -> Self {
+        Self::Quotation(quotation.into())
+    }
+
     /// The `Text` with these bytes.
     pub fn text(bytes: Vec<u8>) -> Self {
         Self::Text(Arc::new(bytes))

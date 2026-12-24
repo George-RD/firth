@@ -6748,492 +6748,492 @@ def dictionary : Dictionary
 /-! Each word's dictionary entry, which a proof unfolding a call to it needs. -/
 
 theorem «result.map[@Product,@Stock,Text]».entry :
-    dictionary "result.map[@Product,@Stock,Text]" = some { type := adapterWordType, body := «result.map[@Product,@Stock,Text]».body } := rfl
+    dictionary "result.map[@Product,@Stock,Text]" = some { type := adapterWordType, body := «result.map[@Product,@Stock,Text]».body } := (rfl)
 
 theorem «result.map[Int,@Product,Text]».entry :
-    dictionary "result.map[Int,@Product,Text]" = some { type := adapterWordType, body := «result.map[Int,@Product,Text]».body } := rfl
+    dictionary "result.map[Int,@Product,Text]" = some { type := adapterWordType, body := «result.map[Int,@Product,Text]».body } := (rfl)
 
 theorem «result.map[@OrderLine..examples!tools!inventory!reading,@Orders,Text]».entry :
-    dictionary "result.map[@OrderLine..examples!tools!inventory!reading,@Orders,Text]" = some { type := adapterWordType, body := «result.map[@OrderLine..examples!tools!inventory!reading,@Orders,Text]».body } := rfl
+    dictionary "result.map[@OrderLine..examples!tools!inventory!reading,@Orders,Text]" = some { type := adapterWordType, body := «result.map[@OrderLine..examples!tools!inventory!reading,@Orders,Text]».body } := (rfl)
 
 theorem «result.map[Int,@OrderLine..examples!tools!inventory!reading,Text]».entry :
-    dictionary "result.map[Int,@OrderLine..examples!tools!inventory!reading,Text]" = some { type := adapterWordType, body := «result.map[Int,@OrderLine..examples!tools!inventory!reading,Text]».body } := rfl
+    dictionary "result.map[Int,@OrderLine..examples!tools!inventory!reading,Text]" = some { type := adapterWordType, body := «result.map[Int,@OrderLine..examples!tools!inventory!reading,Text]».body } := (rfl)
 
 theorem «result.map[Seq(@Allocation),Text,@Problem]».entry :
-    dictionary "result.map[Seq(@Allocation),Text,@Problem]" = some { type := adapterWordType, body := «result.map[Seq(@Allocation),Text,@Problem]».body } := rfl
+    dictionary "result.map[Seq(@Allocation),Text,@Problem]" = some { type := adapterWordType, body := «result.map[Seq(@Allocation),Text,@Problem]».body } := (rfl)
 
 theorem «result.map[@Allocation,Seq(@Allocation),@Problem]».entry :
-    dictionary "result.map[@Allocation,Seq(@Allocation),@Problem]" = some { type := adapterWordType, body := «result.map[@Allocation,Seq(@Allocation),@Problem]».body } := rfl
+    dictionary "result.map[@Allocation,Seq(@Allocation),@Problem]" = some { type := adapterWordType, body := «result.map[@Allocation,Seq(@Allocation),@Problem]».body } := (rfl)
 
 theorem «result.map-error[@Stock,Text,@Problem]».entry :
-    dictionary "result.map-error[@Stock,Text,@Problem]" = some { type := adapterWordType, body := «result.map-error[@Stock,Text,@Problem]».body } := rfl
+    dictionary "result.map-error[@Stock,Text,@Problem]" = some { type := adapterWordType, body := «result.map-error[@Stock,Text,@Problem]».body } := (rfl)
 
 theorem «result.map-error[@Orders,Text,@Problem]».entry :
-    dictionary "result.map-error[@Orders,Text,@Problem]" = some { type := adapterWordType, body := «result.map-error[@Orders,Text,@Problem]».body } := rfl
+    dictionary "result.map-error[@Orders,Text,@Problem]" = some { type := adapterWordType, body := «result.map-error[@Orders,Text,@Problem]».body } := (rfl)
 
 theorem «result.map-error[@Allocation,@Refusal,@Problem]».entry :
-    dictionary "result.map-error[@Allocation,@Refusal,@Problem]" = some { type := adapterWordType, body := «result.map-error[@Allocation,@Refusal,@Problem]».body } := rfl
+    dictionary "result.map-error[@Allocation,@Refusal,@Problem]" = some { type := adapterWordType, body := «result.map-error[@Allocation,@Refusal,@Problem]».body } := (rfl)
 
 theorem «result.and-then[Int,Int,@DecimalError]».entry :
-    dictionary "result.and-then[Int,Int,@DecimalError]" = some { type := adapterWordType, body := «result.and-then[Int,Int,@DecimalError]».body } := rfl
+    dictionary "result.and-then[Int,Int,@DecimalError]" = some { type := adapterWordType, body := «result.and-then[Int,Int,@DecimalError]».body } := (rfl)
 
 theorem «result.and-then[@Orders,Text,@Problem]».entry :
-    dictionary "result.and-then[@Orders,Text,@Problem]" = some { type := adapterWordType, body := «result.and-then[@Orders,Text,@Problem]».body } := rfl
+    dictionary "result.and-then[@Orders,Text,@Problem]" = some { type := adapterWordType, body := «result.and-then[@Orders,Text,@Problem]».body } := (rfl)
 
 theorem «result.and-then[@Stock,Text,@Problem]».entry :
-    dictionary "result.and-then[@Stock,Text,@Problem]" = some { type := adapterWordType, body := «result.and-then[@Stock,Text,@Problem]».body } := rfl
+    dictionary "result.and-then[@Stock,Text,@Problem]" = some { type := adapterWordType, body := «result.and-then[@Stock,Text,@Problem]».body } := (rfl)
 
 theorem «result.from-option[Int,@DecimalError]».entry :
-    dictionary "result.from-option[Int,@DecimalError]" = some { type := adapterWordType, body := «result.from-option[Int,@DecimalError]».body } := rfl
+    dictionary "result.from-option[Int,@DecimalError]" = some { type := adapterWordType, body := «result.from-option[Int,@DecimalError]».body } := (rfl)
 
 theorem «bytes.tab».entry :
-    dictionary "bytes.tab" = some { type := adapterWordType, body := «bytes.tab».body } := rfl
+    dictionary "bytes.tab" = some { type := adapterWordType, body := «bytes.tab».body } := (rfl)
 
 theorem «bytes.newline».entry :
-    dictionary "bytes.newline" = some { type := adapterWordType, body := «bytes.newline».body } := rfl
+    dictionary "bytes.newline" = some { type := adapterWordType, body := «bytes.newline».body } := (rfl)
 
 theorem «bytes.carriage-return».entry :
-    dictionary "bytes.carriage-return" = some { type := adapterWordType, body := «bytes.carriage-return».body } := rfl
+    dictionary "bytes.carriage-return" = some { type := adapterWordType, body := «bytes.carriage-return».body } := (rfl)
 
 theorem «bytes.between?».entry :
-    dictionary "bytes.between?" = some { type := adapterWordType, body := «bytes.between?».body } := rfl
+    dictionary "bytes.between?" = some { type := adapterWordType, body := «bytes.between?».body } := (rfl)
 
 theorem «bytes.digit?».entry :
-    dictionary "bytes.digit?" = some { type := adapterWordType, body := «bytes.digit?».body } := rfl
+    dictionary "bytes.digit?" = some { type := adapterWordType, body := «bytes.digit?».body } := (rfl)
 
 theorem «bytes.letter?».entry :
-    dictionary "bytes.letter?" = some { type := adapterWordType, body := «bytes.letter?».body } := rfl
+    dictionary "bytes.letter?" = some { type := adapterWordType, body := «bytes.letter?».body } := (rfl)
 
 theorem «bytes.blank?».entry :
-    dictionary "bytes.blank?" = some { type := adapterWordType, body := «bytes.blank?».body } := rfl
+    dictionary "bytes.blank?" = some { type := adapterWordType, body := «bytes.blank?».body } := (rfl)
 
 theorem «bytes.space?».entry :
-    dictionary "bytes.space?" = some { type := adapterWordType, body := «bytes.space?».body } := rfl
+    dictionary "bytes.space?" = some { type := adapterWordType, body := «bytes.space?».body } := (rfl)
 
 theorem «checked.greatest..std!!checked».entry :
-    dictionary "checked.greatest..std!!checked" = some { type := adapterWordType, body := «checked.greatest..std!!checked».body } := rfl
+    dictionary "checked.greatest..std!!checked" = some { type := adapterWordType, body := «checked.greatest..std!!checked».body } := (rfl)
 
 theorem «checked.least..std!!checked».entry :
-    dictionary "checked.least..std!!checked" = some { type := adapterWordType, body := «checked.least..std!!checked».body } := rfl
+    dictionary "checked.least..std!!checked" = some { type := adapterWordType, body := «checked.least..std!!checked».body } := (rfl)
 
 theorem «checked.add».entry :
-    dictionary "checked.add" = some { type := adapterWordType, body := «checked.add».body } := rfl
+    dictionary "checked.add" = some { type := adapterWordType, body := «checked.add».body } := (rfl)
 
 theorem «checked.sub».entry :
-    dictionary "checked.sub" = some { type := adapterWordType, body := «checked.sub».body } := rfl
+    dictionary "checked.sub" = some { type := adapterWordType, body := «checked.sub».body } := (rfl)
 
 theorem «checked.negate».entry :
-    dictionary "checked.negate" = some { type := adapterWordType, body := «checked.negate».body } := rfl
+    dictionary "checked.negate" = some { type := adapterWordType, body := «checked.negate».body } := (rfl)
 
 theorem «checked.mul».entry :
-    dictionary "checked.mul" = some { type := adapterWordType, body := «checked.mul».body } := rfl
+    dictionary "checked.mul" = some { type := adapterWordType, body := «checked.mul».body } := (rfl)
 
 theorem «checked.mul-fits?..std!!checked».entry :
-    dictionary "checked.mul-fits?..std!!checked" = some { type := adapterWordType, body := «checked.mul-fits?..std!!checked».body } := rfl
+    dictionary "checked.mul-fits?..std!!checked" = some { type := adapterWordType, body := «checked.mul-fits?..std!!checked».body } := (rfl)
 
 theorem «checked.quotient».entry :
-    dictionary "checked.quotient" = some { type := adapterWordType, body := «checked.quotient».body } := rfl
+    dictionary "checked.quotient" = some { type := adapterWordType, body := «checked.quotient».body } := (rfl)
 
 theorem «checked.toward-zero..std!!checked».entry :
-    dictionary "checked.toward-zero..std!!checked" = some { type := adapterWordType, body := «checked.toward-zero..std!!checked».body } := rfl
+    dictionary "checked.toward-zero..std!!checked" = some { type := adapterWordType, body := «checked.toward-zero..std!!checked».body } := (rfl)
 
 theorem «checked.remainder».entry :
-    dictionary "checked.remainder" = some { type := adapterWordType, body := «checked.remainder».body } := rfl
+    dictionary "checked.remainder" = some { type := adapterWordType, body := «checked.remainder».body } := (rfl)
 
 theorem «checked.remainder-of..std!!checked».entry :
-    dictionary "checked.remainder-of..std!!checked" = some { type := adapterWordType, body := «checked.remainder-of..std!!checked».body } := rfl
+    dictionary "checked.remainder-of..std!!checked" = some { type := adapterWordType, body := «checked.remainder-of..std!!checked».body } := (rfl)
 
 theorem «seq.fold[Text,Text]».entry :
-    dictionary "seq.fold[Text,Text]" = some { type := adapterWordType, body := «seq.fold[Text,Text]».body } := rfl
+    dictionary "seq.fold[Text,Text]" = some { type := adapterWordType, body := «seq.fold[Text,Text]».body } := (rfl)
 
 theorem «seq.fold[Int,@Allocation]».entry :
-    dictionary "seq.fold[Int,@Allocation]" = some { type := adapterWordType, body := «seq.fold[Int,@Allocation]».body } := rfl
+    dictionary "seq.fold[Int,@Allocation]" = some { type := adapterWordType, body := «seq.fold[Int,@Allocation]».body } := (rfl)
 
 theorem «seq.fold[@Result(@Allocation,@Problem),@Result(Seq(@Allocation),@Problem)]».entry :
-    dictionary "seq.fold[@Result(@Allocation,@Problem),@Result(Seq(@Allocation),@Problem)]" = some { type := adapterWordType, body := «seq.fold[@Result(@Allocation,@Problem),@Result(Seq(@Allocation),@Problem)]».body } := rfl
+    dictionary "seq.fold[@Result(@Allocation,@Problem),@Result(Seq(@Allocation),@Problem)]" = some { type := adapterWordType, body := «seq.fold[@Result(@Allocation,@Problem),@Result(Seq(@Allocation),@Problem)]».body } := (rfl)
 
 theorem «seq.fold[@Order,Text]».entry :
-    dictionary "seq.fold[@Order,Text]" = some { type := adapterWordType, body := «seq.fold[@Order,Text]».body } := rfl
+    dictionary "seq.fold[@Order,Text]" = some { type := adapterWordType, body := «seq.fold[@Order,Text]».body } := (rfl)
 
 theorem «seq.fold[Int,Seq(Int)]».entry :
-    dictionary "seq.fold[Int,Seq(Int)]" = some { type := adapterWordType, body := «seq.fold[Int,Seq(Int)]».body } := rfl
+    dictionary "seq.fold[Int,Seq(Int)]" = some { type := adapterWordType, body := «seq.fold[Int,Seq(Int)]».body } := (rfl)
 
 theorem «seq.fold[@Product,Seq(@Batch)]».entry :
-    dictionary "seq.fold[@Product,Seq(@Batch)]" = some { type := adapterWordType, body := «seq.fold[@Product,Seq(@Batch)]».body } := rfl
+    dictionary "seq.fold[@Product,Seq(@Batch)]" = some { type := adapterWordType, body := «seq.fold[@Product,Seq(@Batch)]».body } := (rfl)
 
 theorem «seq.fold[Int,Seq(@Result(@Allocation,@Problem))]».entry :
-    dictionary "seq.fold[Int,Seq(@Result(@Allocation,@Problem))]" = some { type := adapterWordType, body := «seq.fold[Int,Seq(@Result(@Allocation,@Problem))]».body } := rfl
+    dictionary "seq.fold[Int,Seq(@Result(@Allocation,@Problem))]" = some { type := adapterWordType, body := «seq.fold[Int,Seq(@Result(@Allocation,@Problem))]».body } := (rfl)
 
 theorem «seq.fold[Int,Seq(Text)]».entry :
-    dictionary "seq.fold[Int,Seq(Text)]" = some { type := adapterWordType, body := «seq.fold[Int,Seq(Text)]».body } := rfl
+    dictionary "seq.fold[Int,Seq(Text)]" = some { type := adapterWordType, body := «seq.fold[Int,Seq(Text)]».body } := (rfl)
 
 theorem «seq.fold-from..std!!sequence[Text,Text]».entry :
-    dictionary "seq.fold-from..std!!sequence[Text,Text]" = some { type := adapterWordType, body := «seq.fold-from..std!!sequence[Text,Text]».body } := rfl
+    dictionary "seq.fold-from..std!!sequence[Text,Text]" = some { type := adapterWordType, body := «seq.fold-from..std!!sequence[Text,Text]».body } := (rfl)
 
 theorem «seq.fold-from..std!!sequence[Int,@Allocation]».entry :
-    dictionary "seq.fold-from..std!!sequence[Int,@Allocation]" = some { type := adapterWordType, body := «seq.fold-from..std!!sequence[Int,@Allocation]».body } := rfl
+    dictionary "seq.fold-from..std!!sequence[Int,@Allocation]" = some { type := adapterWordType, body := «seq.fold-from..std!!sequence[Int,@Allocation]».body } := (rfl)
 
 theorem «seq.fold-from..std!!sequence[@Result(@Allocation,@Problem),@Result(Seq(@Allocation),@Problem)]».entry :
-    dictionary "seq.fold-from..std!!sequence[@Result(@Allocation,@Problem),@Result(Seq(@Allocation),@Problem)]" = some { type := adapterWordType, body := «seq.fold-from..std!!sequence[@Result(@Allocation,@Problem),@Result(Seq(@Allocation),@Problem)]».body } := rfl
+    dictionary "seq.fold-from..std!!sequence[@Result(@Allocation,@Problem),@Result(Seq(@Allocation),@Problem)]" = some { type := adapterWordType, body := «seq.fold-from..std!!sequence[@Result(@Allocation,@Problem),@Result(Seq(@Allocation),@Problem)]».body } := (rfl)
 
 theorem «seq.fold-from..std!!sequence[@Order,Text]».entry :
-    dictionary "seq.fold-from..std!!sequence[@Order,Text]" = some { type := adapterWordType, body := «seq.fold-from..std!!sequence[@Order,Text]».body } := rfl
+    dictionary "seq.fold-from..std!!sequence[@Order,Text]" = some { type := adapterWordType, body := «seq.fold-from..std!!sequence[@Order,Text]».body } := (rfl)
 
 theorem «seq.fold-from..std!!sequence[Int,Seq(Int)]».entry :
-    dictionary "seq.fold-from..std!!sequence[Int,Seq(Int)]" = some { type := adapterWordType, body := «seq.fold-from..std!!sequence[Int,Seq(Int)]».body } := rfl
+    dictionary "seq.fold-from..std!!sequence[Int,Seq(Int)]" = some { type := adapterWordType, body := «seq.fold-from..std!!sequence[Int,Seq(Int)]».body } := (rfl)
 
 theorem «seq.fold-from..std!!sequence[@Product,Seq(@Batch)]».entry :
-    dictionary "seq.fold-from..std!!sequence[@Product,Seq(@Batch)]" = some { type := adapterWordType, body := «seq.fold-from..std!!sequence[@Product,Seq(@Batch)]».body } := rfl
+    dictionary "seq.fold-from..std!!sequence[@Product,Seq(@Batch)]" = some { type := adapterWordType, body := «seq.fold-from..std!!sequence[@Product,Seq(@Batch)]».body } := (rfl)
 
 theorem «seq.fold-from..std!!sequence[Int,Seq(@Result(@Allocation,@Problem))]».entry :
-    dictionary "seq.fold-from..std!!sequence[Int,Seq(@Result(@Allocation,@Problem))]" = some { type := adapterWordType, body := «seq.fold-from..std!!sequence[Int,Seq(@Result(@Allocation,@Problem))]».body } := rfl
+    dictionary "seq.fold-from..std!!sequence[Int,Seq(@Result(@Allocation,@Problem))]" = some { type := adapterWordType, body := «seq.fold-from..std!!sequence[Int,Seq(@Result(@Allocation,@Problem))]».body } := (rfl)
 
 theorem «seq.fold-from..std!!sequence[Int,Seq(Text)]».entry :
-    dictionary "seq.fold-from..std!!sequence[Int,Seq(Text)]" = some { type := adapterWordType, body := «seq.fold-from..std!!sequence[Int,Seq(Text)]».body } := rfl
+    dictionary "seq.fold-from..std!!sequence[Int,Seq(Text)]" = some { type := adapterWordType, body := «seq.fold-from..std!!sequence[Int,Seq(Text)]».body } := (rfl)
 
 theorem «seq.try-fold[Text,@Stock,@Problem]».entry :
-    dictionary "seq.try-fold[Text,@Stock,@Problem]" = some { type := adapterWordType, body := «seq.try-fold[Text,@Stock,@Problem]».body } := rfl
+    dictionary "seq.try-fold[Text,@Stock,@Problem]" = some { type := adapterWordType, body := «seq.try-fold[Text,@Stock,@Problem]».body } := (rfl)
 
 theorem «seq.try-fold[Text,@Orders,@Problem]».entry :
-    dictionary "seq.try-fold[Text,@Orders,@Problem]" = some { type := adapterWordType, body := «seq.try-fold[Text,@Orders,@Problem]».body } := rfl
+    dictionary "seq.try-fold[Text,@Orders,@Problem]" = some { type := adapterWordType, body := «seq.try-fold[Text,@Orders,@Problem]».body } := (rfl)
 
 theorem «seq.try-fold-from..std!!sequence[Text,@Stock,@Problem]».entry :
-    dictionary "seq.try-fold-from..std!!sequence[Text,@Stock,@Problem]" = some { type := adapterWordType, body := «seq.try-fold-from..std!!sequence[Text,@Stock,@Problem]».body } := rfl
+    dictionary "seq.try-fold-from..std!!sequence[Text,@Stock,@Problem]" = some { type := adapterWordType, body := «seq.try-fold-from..std!!sequence[Text,@Stock,@Problem]».body } := (rfl)
 
 theorem «seq.try-fold-from..std!!sequence[Text,@Orders,@Problem]».entry :
-    dictionary "seq.try-fold-from..std!!sequence[Text,@Orders,@Problem]" = some { type := adapterWordType, body := «seq.try-fold-from..std!!sequence[Text,@Orders,@Problem]».body } := rfl
+    dictionary "seq.try-fold-from..std!!sequence[Text,@Orders,@Problem]" = some { type := adapterWordType, body := «seq.try-fold-from..std!!sequence[Text,@Orders,@Problem]».body } := (rfl)
 
 theorem «seq.map[Int,Int]».entry :
-    dictionary "seq.map[Int,Int]" = some { type := adapterWordType, body := «seq.map[Int,Int]».body } := rfl
+    dictionary "seq.map[Int,Int]" = some { type := adapterWordType, body := «seq.map[Int,Int]».body } := (rfl)
 
 theorem «seq.map[@Product,@Batch]».entry :
-    dictionary "seq.map[@Product,@Batch]" = some { type := adapterWordType, body := «seq.map[@Product,@Batch]».body } := rfl
+    dictionary "seq.map[@Product,@Batch]" = some { type := adapterWordType, body := «seq.map[@Product,@Batch]».body } := (rfl)
 
 theorem «seq.map[Int,@Result(@Allocation,@Problem)]».entry :
-    dictionary "seq.map[Int,@Result(@Allocation,@Problem)]" = some { type := adapterWordType, body := «seq.map[Int,@Result(@Allocation,@Problem)]».body } := rfl
+    dictionary "seq.map[Int,@Result(@Allocation,@Problem)]" = some { type := adapterWordType, body := «seq.map[Int,@Result(@Allocation,@Problem)]».body } := (rfl)
 
 theorem «seq.map[Int,Text]».entry :
-    dictionary "seq.map[Int,Text]" = some { type := adapterWordType, body := «seq.map[Int,Text]».body } := rfl
+    dictionary "seq.map[Int,Text]" = some { type := adapterWordType, body := «seq.map[Int,Text]».body } := (rfl)
 
 theorem «seq.any?[Int]».entry :
-    dictionary "seq.any?[Int]" = some { type := adapterWordType, body := «seq.any?[Int]».body } := rfl
+    dictionary "seq.any?[Int]" = some { type := adapterWordType, body := «seq.any?[Int]».body } := (rfl)
 
 theorem «seq.all?[Int]».entry :
-    dictionary "seq.all?[Int]" = some { type := adapterWordType, body := «seq.all?[Int]».body } := rfl
+    dictionary "seq.all?[Int]" = some { type := adapterWordType, body := «seq.all?[Int]».body } := (rfl)
 
 theorem «seq.index-from..std!!sequence[Int]».entry :
-    dictionary "seq.index-from..std!!sequence[Int]" = some { type := adapterWordType, body := «seq.index-from..std!!sequence[Int]».body } := rfl
+    dictionary "seq.index-from..std!!sequence[Int]" = some { type := adapterWordType, body := «seq.index-from..std!!sequence[Int]».body } := (rfl)
 
 theorem «seq.range».entry :
-    dictionary "seq.range" = some { type := adapterWordType, body := «seq.range».body } := rfl
+    dictionary "seq.range" = some { type := adapterWordType, body := «seq.range».body } := (rfl)
 
 theorem «seq.push-range..std!!sequence».entry :
-    dictionary "seq.push-range..std!!sequence" = some { type := adapterWordType, body := «seq.push-range..std!!sequence».body } := rfl
+    dictionary "seq.push-range..std!!sequence" = some { type := adapterWordType, body := «seq.push-range..std!!sequence».body } := (rfl)
 
 theorem «seq.skip[Text]».entry :
-    dictionary "seq.skip[Text]" = some { type := adapterWordType, body := «seq.skip[Text]».body } := rfl
+    dictionary "seq.skip[Text]" = some { type := adapterWordType, body := «seq.skip[Text]».body } := (rfl)
 
 theorem «seq.cut..std!!sequence[Text]».entry :
-    dictionary "seq.cut..std!!sequence[Text]" = some { type := adapterWordType, body := «seq.cut..std!!sequence[Text]».body } := rfl
+    dictionary "seq.cut..std!!sequence[Text]" = some { type := adapterWordType, body := «seq.cut..std!!sequence[Text]».body } := (rfl)
 
 theorem «seq.cut..std!!sequence[@Product]».entry :
-    dictionary "seq.cut..std!!sequence[@Product]" = some { type := adapterWordType, body := «seq.cut..std!!sequence[@Product]».body } := rfl
+    dictionary "seq.cut..std!!sequence[@Product]" = some { type := adapterWordType, body := «seq.cut..std!!sequence[@Product]».body } := (rfl)
 
 theorem «seq.zip-with[@Product,@Batch,@Result(@Allocation,@Problem)]».entry :
-    dictionary "seq.zip-with[@Product,@Batch,@Result(@Allocation,@Problem)]" = some { type := adapterWordType, body := «seq.zip-with[@Product,@Batch,@Result(@Allocation,@Problem)]».body } := rfl
+    dictionary "seq.zip-with[@Product,@Batch,@Result(@Allocation,@Problem)]" = some { type := adapterWordType, body := «seq.zip-with[@Product,@Batch,@Result(@Allocation,@Problem)]».body } := (rfl)
 
 theorem «seq.zip-with[@Product,@Allocation,Text]».entry :
-    dictionary "seq.zip-with[@Product,@Allocation,Text]" = some { type := adapterWordType, body := «seq.zip-with[@Product,@Allocation,Text]».body } := rfl
+    dictionary "seq.zip-with[@Product,@Allocation,Text]" = some { type := adapterWordType, body := «seq.zip-with[@Product,@Allocation,Text]».body } := (rfl)
 
 theorem «text.join».entry :
-    dictionary "text.join" = some { type := adapterWordType, body := «text.join».body } := rfl
+    dictionary "text.join" = some { type := adapterWordType, body := «text.join».body } := (rfl)
 
 theorem «text.split-byte».entry :
-    dictionary "text.split-byte" = some { type := adapterWordType, body := «text.split-byte».body } := rfl
+    dictionary "text.split-byte" = some { type := adapterWordType, body := «text.split-byte».body } := (rfl)
 
 theorem «text.split-from..std!!text».entry :
-    dictionary "text.split-from..std!!text" = some { type := adapterWordType, body := «text.split-from..std!!text».body } := rfl
+    dictionary "text.split-from..std!!text" = some { type := adapterWordType, body := «text.split-from..std!!text».body } := (rfl)
 
 theorem «text.lines».entry :
-    dictionary "text.lines" = some { type := adapterWordType, body := «text.lines».body } := rfl
+    dictionary "text.lines" = some { type := adapterWordType, body := «text.lines».body } := (rfl)
 
 theorem «text.words».entry :
-    dictionary "text.words" = some { type := adapterWordType, body := «text.words».body } := rfl
+    dictionary "text.words" = some { type := adapterWordType, body := «text.words».body } := (rfl)
 
 theorem «text.words-from..std!!text».entry :
-    dictionary "text.words-from..std!!text" = some { type := adapterWordType, body := «text.words-from..std!!text».body } := rfl
+    dictionary "text.words-from..std!!text" = some { type := adapterWordType, body := «text.words-from..std!!text».body } := (rfl)
 
 theorem «text.trim».entry :
-    dictionary "text.trim" = some { type := adapterWordType, body := «text.trim».body } := rfl
+    dictionary "text.trim" = some { type := adapterWordType, body := «text.trim».body } := (rfl)
 
 theorem «text.space-start..std!!text».entry :
-    dictionary "text.space-start..std!!text" = some { type := adapterWordType, body := «text.space-start..std!!text».body } := rfl
+    dictionary "text.space-start..std!!text" = some { type := adapterWordType, body := «text.space-start..std!!text».body } := (rfl)
 
 theorem «text.starts-with?».entry :
-    dictionary "text.starts-with?" = some { type := adapterWordType, body := «text.starts-with?».body } := rfl
+    dictionary "text.starts-with?" = some { type := adapterWordType, body := «text.starts-with?».body } := (rfl)
 
 theorem «text.ends-with?».entry :
-    dictionary "text.ends-with?" = some { type := adapterWordType, body := «text.ends-with?».body } := rfl
+    dictionary "text.ends-with?" = some { type := adapterWordType, body := «text.ends-with?».body } := (rfl)
 
 theorem «text.holds-at?».entry :
-    dictionary "text.holds-at?" = some { type := adapterWordType, body := «text.holds-at?».body } := rfl
+    dictionary "text.holds-at?" = some { type := adapterWordType, body := «text.holds-at?».body } := (rfl)
 
 theorem «text.find».entry :
-    dictionary "text.find" = some { type := adapterWordType, body := «text.find».body } := rfl
+    dictionary "text.find" = some { type := adapterWordType, body := «text.find».body } := (rfl)
 
 theorem «text.find-from..std!!text».entry :
-    dictionary "text.find-from..std!!text" = some { type := adapterWordType, body := «text.find-from..std!!text».body } := rfl
+    dictionary "text.find-from..std!!text" = some { type := adapterWordType, body := «text.find-from..std!!text».body } := (rfl)
 
 theorem «text.find-byte».entry :
-    dictionary "text.find-byte" = some { type := adapterWordType, body := «text.find-byte».body } := rfl
+    dictionary "text.find-byte" = some { type := adapterWordType, body := «text.find-byte».body } := (rfl)
 
 theorem «text.has-byte?».entry :
-    dictionary "text.has-byte?" = some { type := adapterWordType, body := «text.has-byte?».body } := rfl
+    dictionary "text.has-byte?" = some { type := adapterWordType, body := «text.has-byte?».body } := (rfl)
 
 theorem «text.byte-from».entry :
-    dictionary "text.byte-from" = some { type := adapterWordType, body := «text.byte-from».body } := rfl
+    dictionary "text.byte-from" = some { type := adapterWordType, body := «text.byte-from».body } := (rfl)
 
 theorem «text.place-where».entry :
-    dictionary "text.place-where" = some { type := adapterWordType, body := «text.place-where».body } := rfl
+    dictionary "text.place-where" = some { type := adapterWordType, body := «text.place-where».body } := (rfl)
 
 theorem «text.byte-or».entry :
-    dictionary "text.byte-or" = some { type := adapterWordType, body := «text.byte-or».body } := rfl
+    dictionary "text.byte-or" = some { type := adapterWordType, body := «text.byte-or».body } := (rfl)
 
 theorem «text.repeat».entry :
-    dictionary "text.repeat" = some { type := adapterWordType, body := «text.repeat».body } := rfl
+    dictionary "text.repeat" = some { type := adapterWordType, body := «text.repeat».body } := (rfl)
 
 theorem «text.add-times..std!!text».entry :
-    dictionary "text.add-times..std!!text" = some { type := adapterWordType, body := «text.add-times..std!!text».body } := rfl
+    dictionary "text.add-times..std!!text" = some { type := adapterWordType, body := «text.add-times..std!!text».body } := (rfl)
 
 theorem «text.pad-left».entry :
-    dictionary "text.pad-left" = some { type := adapterWordType, body := «text.pad-left».body } := rfl
+    dictionary "text.pad-left" = some { type := adapterWordType, body := «text.pad-left».body } := (rfl)
 
 theorem «text.pad-right».entry :
-    dictionary "text.pad-right" = some { type := adapterWordType, body := «text.pad-right».body } := rfl
+    dictionary "text.pad-right" = some { type := adapterWordType, body := «text.pad-right».body } := (rfl)
 
 theorem «text.missing-spaces..std!!text».entry :
-    dictionary "text.missing-spaces..std!!text" = some { type := adapterWordType, body := «text.missing-spaces..std!!text».body } := rfl
+    dictionary "text.missing-spaces..std!!text" = some { type := adapterWordType, body := «text.missing-spaces..std!!text».body } := (rfl)
 
 theorem «text.lower».entry :
-    dictionary "text.lower" = some { type := adapterWordType, body := «text.lower».body } := rfl
+    dictionary "text.lower" = some { type := adapterWordType, body := «text.lower».body } := (rfl)
 
 theorem «text.upper».entry :
-    dictionary "text.upper" = some { type := adapterWordType, body := «text.upper».body } := rfl
+    dictionary "text.upper" = some { type := adapterWordType, body := «text.upper».body } := (rfl)
 
 theorem «decimal.show».entry :
-    dictionary "decimal.show" = some { type := adapterWordType, body := «decimal.show».body } := rfl
+    dictionary "decimal.show" = some { type := adapterWordType, body := «decimal.show».body } := (rfl)
 
 theorem «decimal.show-digits..std!!decimal».entry :
-    dictionary "decimal.show-digits..std!!decimal" = some { type := adapterWordType, body := «decimal.show-digits..std!!decimal».body } := rfl
+    dictionary "decimal.show-digits..std!!decimal" = some { type := adapterWordType, body := «decimal.show-digits..std!!decimal».body } := (rfl)
 
 theorem «decimal.digit..std!!decimal».entry :
-    dictionary "decimal.digit..std!!decimal" = some { type := adapterWordType, body := «decimal.digit..std!!decimal».body } := rfl
+    dictionary "decimal.digit..std!!decimal" = some { type := adapterWordType, body := «decimal.digit..std!!decimal».body } := (rfl)
 
 theorem «decimal.parse».entry :
-    dictionary "decimal.parse" = some { type := adapterWordType, body := «decimal.parse».body } := rfl
+    dictionary "decimal.parse" = some { type := adapterWordType, body := «decimal.parse».body } := (rfl)
 
 theorem «decimal.negated..std!!decimal».entry :
-    dictionary "decimal.negated..std!!decimal" = some { type := adapterWordType, body := «decimal.negated..std!!decimal».body } := rfl
+    dictionary "decimal.negated..std!!decimal" = some { type := adapterWordType, body := «decimal.negated..std!!decimal».body } := (rfl)
 
 theorem «decimal.positive..std!!decimal».entry :
-    dictionary "decimal.positive..std!!decimal" = some { type := adapterWordType, body := «decimal.positive..std!!decimal».body } := rfl
+    dictionary "decimal.positive..std!!decimal" = some { type := adapterWordType, body := «decimal.positive..std!!decimal».body } := (rfl)
 
 theorem «decimal.digits-to-end?..std!!decimal».entry :
-    dictionary "decimal.digits-to-end?..std!!decimal" = some { type := adapterWordType, body := «decimal.digits-to-end?..std!!decimal».body } := rfl
+    dictionary "decimal.digits-to-end?..std!!decimal" = some { type := adapterWordType, body := «decimal.digits-to-end?..std!!decimal».body } := (rfl)
 
 theorem «decimal.add-digits..std!!decimal».entry :
-    dictionary "decimal.add-digits..std!!decimal" = some { type := adapterWordType, body := «decimal.add-digits..std!!decimal».body } := rfl
+    dictionary "decimal.add-digits..std!!decimal" = some { type := adapterWordType, body := «decimal.add-digits..std!!decimal».body } := (rfl)
 
 theorem «decimal.room?..std!!decimal».entry :
-    dictionary "decimal.room?..std!!decimal" = some { type := adapterWordType, body := «decimal.room?..std!!decimal».body } := rfl
+    dictionary "decimal.room?..std!!decimal" = some { type := adapterWordType, body := «decimal.room?..std!!decimal».body } := (rfl)
 
 theorem «batch.allocate».entry :
-    dictionary "batch.allocate" = some { type := adapterWordType, body := «batch.allocate».body } := rfl
+    dictionary "batch.allocate" = some { type := adapterWordType, body := «batch.allocate».body } := (rfl)
 
 theorem «batch.most-orders..examples!tools!inventory!batch».entry :
-    dictionary "batch.most-orders..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.most-orders..examples!tools!inventory!batch».body } := rfl
+    dictionary "batch.most-orders..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.most-orders..examples!tools!inventory!batch».body } := (rfl)
 
 theorem «batch.most-units..examples!tools!inventory!batch».entry :
-    dictionary "batch.most-units..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.most-units..examples!tools!inventory!batch».body } := rfl
+    dictionary "batch.most-units..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.most-units..examples!tools!inventory!batch».body } := (rfl)
 
 theorem «batch.refusal..examples!tools!inventory!batch».entry :
-    dictionary "batch.refusal..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.refusal..examples!tools!inventory!batch».body } := rfl
+    dictionary "batch.refusal..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.refusal..examples!tools!inventory!batch».body } := (rfl)
 
 theorem «batch.range-refusal..examples!tools!inventory!batch».entry :
-    dictionary "batch.range-refusal..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.range-refusal..examples!tools!inventory!batch».body } := rfl
+    dictionary "batch.range-refusal..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.range-refusal..examples!tools!inventory!batch».body } := (rfl)
 
 theorem «batch.order-refusal..examples!tools!inventory!batch».entry :
-    dictionary "batch.order-refusal..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.order-refusal..examples!tools!inventory!batch».body } := rfl
+    dictionary "batch.order-refusal..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.order-refusal..examples!tools!inventory!batch».body } := (rfl)
 
 theorem «batch.orderable?..examples!tools!inventory!batch».entry :
-    dictionary "batch.orderable?..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.orderable?..examples!tools!inventory!batch».body } := rfl
+    dictionary "batch.orderable?..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.orderable?..examples!tools!inventory!batch».body } := (rfl)
 
 theorem «batch.repeat-refusal..examples!tools!inventory!batch».entry :
-    dictionary "batch.repeat-refusal..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.repeat-refusal..examples!tools!inventory!batch».body } := rfl
+    dictionary "batch.repeat-refusal..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.repeat-refusal..examples!tools!inventory!batch».body } := (rfl)
 
 theorem «batch.place-of..examples!tools!inventory!batch».entry :
-    dictionary "batch.place-of..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.place-of..examples!tools!inventory!batch».body } := rfl
+    dictionary "batch.place-of..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.place-of..examples!tools!inventory!batch».body } := (rfl)
 
 theorem «batch.grant-all..examples!tools!inventory!batch».entry :
-    dictionary "batch.grant-all..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.grant-all..examples!tools!inventory!batch».body } := rfl
+    dictionary "batch.grant-all..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.grant-all..examples!tools!inventory!batch».body } := (rfl)
 
 theorem «batch.grant-next..examples!tools!inventory!batch».entry :
-    dictionary "batch.grant-next..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.grant-next..examples!tools!inventory!batch».body } := rfl
+    dictionary "batch.grant-next..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.grant-next..examples!tools!inventory!batch».body } := (rfl)
 
 theorem «batch.grant..examples!tools!inventory!batch».entry :
-    dictionary "batch.grant..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.grant..examples!tools!inventory!batch».body } := rfl
+    dictionary "batch.grant..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.grant..examples!tools!inventory!batch».body } := (rfl)
 
 theorem «problem.first».entry :
-    dictionary "problem.first" = some { type := adapterWordType, body := «problem.first».body } := rfl
+    dictionary "problem.first" = some { type := adapterWordType, body := «problem.first».body } := (rfl)
 
 theorem «problem.rank..examples!tools!inventory!problem».entry :
-    dictionary "problem.rank..examples!tools!inventory!problem" = some { type := adapterWordType, body := «problem.rank..examples!tools!inventory!problem».body } := rfl
+    dictionary "problem.rank..examples!tools!inventory!problem" = some { type := adapterWordType, body := «problem.rank..examples!tools!inventory!problem».body } := (rfl)
 
 theorem «problem.message».entry :
-    dictionary "problem.message" = some { type := adapterWordType, body := «problem.message».body } := rfl
+    dictionary "problem.message" = some { type := adapterWordType, body := «problem.message».body } := (rfl)
 
 theorem «map.get[Int]».entry :
-    dictionary "map.get[Int]" = some { type := adapterWordType, body := «map.get[Int]».body } := rfl
+    dictionary "map.get[Int]" = some { type := adapterWordType, body := «map.get[Int]».body } := (rfl)
 
 theorem «map.put[Int]».entry :
-    dictionary "map.put[Int]" = some { type := adapterWordType, body := «map.put[Int]».body } := rfl
+    dictionary "map.put[Int]" = some { type := adapterWordType, body := «map.put[Int]».body } := (rfl)
 
 theorem «map.get-by[Text,Int]».entry :
-    dictionary "map.get-by[Text,Int]" = some { type := adapterWordType, body := «map.get-by[Text,Int]».body } := rfl
+    dictionary "map.get-by[Text,Int]" = some { type := adapterWordType, body := «map.get-by[Text,Int]».body } := (rfl)
 
 theorem «map.put-by[Text,Int]».entry :
-    dictionary "map.put-by[Text,Int]" = some { type := adapterWordType, body := «map.put-by[Text,Int]».body } := rfl
+    dictionary "map.put-by[Text,Int]" = some { type := adapterWordType, body := «map.put-by[Text,Int]».body } := (rfl)
 
 theorem «map.height..std!!map[Text,Int]».entry :
-    dictionary "map.height..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.height..std!!map[Text,Int]».body } := rfl
+    dictionary "map.height..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.height..std!!map[Text,Int]».body } := (rfl)
 
 theorem «map.taller?..std!!map[Text,Int]».entry :
-    dictionary "map.taller?..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.taller?..std!!map[Text,Int]».body } := rfl
+    dictionary "map.taller?..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.taller?..std!!map[Text,Int]».body } := (rfl)
 
 theorem «map.join..std!!map[Text,Int]».entry :
-    dictionary "map.join..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.join..std!!map[Text,Int]».body } := rfl
+    dictionary "map.join..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.join..std!!map[Text,Int]».body } := (rfl)
 
 theorem «map.balance..std!!map[Text,Int]».entry :
-    dictionary "map.balance..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.balance..std!!map[Text,Int]».body } := rfl
+    dictionary "map.balance..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.balance..std!!map[Text,Int]».body } := (rfl)
 
 theorem «map.turn-right..std!!map[Text,Int]».entry :
-    dictionary "map.turn-right..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.turn-right..std!!map[Text,Int]».body } := rfl
+    dictionary "map.turn-right..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.turn-right..std!!map[Text,Int]».body } := (rfl)
 
 theorem «map.turn-left..std!!map[Text,Int]».entry :
-    dictionary "map.turn-left..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.turn-left..std!!map[Text,Int]».body } := rfl
+    dictionary "map.turn-left..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.turn-left..std!!map[Text,Int]».body } := (rfl)
 
 theorem «map.lean-left..std!!map[Text,Int]».entry :
-    dictionary "map.lean-left..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.lean-left..std!!map[Text,Int]».body } := rfl
+    dictionary "map.lean-left..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.lean-left..std!!map[Text,Int]».body } := (rfl)
 
 theorem «map.lean-right..std!!map[Text,Int]».entry :
-    dictionary "map.lean-right..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.lean-right..std!!map[Text,Int]».body } := rfl
+    dictionary "map.lean-right..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.lean-right..std!!map[Text,Int]».body } := (rfl)
 
 theorem «read.each-line..examples!tools!inventory!reading[@Stock]».entry :
-    dictionary "read.each-line..examples!tools!inventory!reading[@Stock]" = some { type := adapterWordType, body := «read.each-line..examples!tools!inventory!reading[@Stock]».body } := rfl
+    dictionary "read.each-line..examples!tools!inventory!reading[@Stock]" = some { type := adapterWordType, body := «read.each-line..examples!tools!inventory!reading[@Stock]».body } := (rfl)
 
 theorem «read.each-line..examples!tools!inventory!reading[@Orders]».entry :
-    dictionary "read.each-line..examples!tools!inventory!reading[@Orders]" = some { type := adapterWordType, body := «read.each-line..examples!tools!inventory!reading[@Orders]».body } := rfl
+    dictionary "read.each-line..examples!tools!inventory!reading[@Orders]" = some { type := adapterWordType, body := «read.each-line..examples!tools!inventory!reading[@Orders]».body } := (rfl)
 
 theorem «read.with-fields..examples!tools!inventory!reading[@Stock]».entry :
-    dictionary "read.with-fields..examples!tools!inventory!reading[@Stock]" = some { type := adapterWordType, body := «read.with-fields..examples!tools!inventory!reading[@Stock]».body } := rfl
+    dictionary "read.with-fields..examples!tools!inventory!reading[@Stock]" = some { type := adapterWordType, body := «read.with-fields..examples!tools!inventory!reading[@Stock]».body } := (rfl)
 
 theorem «read.with-fields..examples!tools!inventory!reading[@Orders]».entry :
-    dictionary "read.with-fields..examples!tools!inventory!reading[@Orders]" = some { type := adapterWordType, body := «read.with-fields..examples!tools!inventory!reading[@Orders]».body } := rfl
+    dictionary "read.with-fields..examples!tools!inventory!reading[@Orders]" = some { type := adapterWordType, body := «read.with-fields..examples!tools!inventory!reading[@Orders]».body } := (rfl)
 
 theorem «read.stock-file».entry :
-    dictionary "read.stock-file" = some { type := adapterWordType, body := «read.stock-file».body } := rfl
+    dictionary "read.stock-file" = some { type := adapterWordType, body := «read.stock-file».body } := (rfl)
 
 theorem «read.add-product..examples!tools!inventory!reading».entry :
-    dictionary "read.add-product..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.add-product..examples!tools!inventory!reading».body } := rfl
+    dictionary "read.add-product..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.add-product..examples!tools!inventory!reading».body } := (rfl)
 
 theorem «read.product-from..examples!tools!inventory!reading».entry :
-    dictionary "read.product-from..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.product-from..examples!tools!inventory!reading».body } := rfl
+    dictionary "read.product-from..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.product-from..examples!tools!inventory!reading».body } := (rfl)
 
 theorem «read.put-product..examples!tools!inventory!reading».entry :
-    dictionary "read.put-product..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.put-product..examples!tools!inventory!reading».body } := rfl
+    dictionary "read.put-product..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.put-product..examples!tools!inventory!reading».body } := (rfl)
 
 theorem «read.find-product..examples!tools!inventory!reading».entry :
-    dictionary "read.find-product..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.find-product..examples!tools!inventory!reading».body } := rfl
+    dictionary "read.find-product..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.find-product..examples!tools!inventory!reading».body } := (rfl)
 
 theorem «read.order-list».entry :
-    dictionary "read.order-list" = some { type := adapterWordType, body := «read.order-list».body } := rfl
+    dictionary "read.order-list" = some { type := adapterWordType, body := «read.order-list».body } := (rfl)
 
 theorem «read.no-orders..examples!tools!inventory!reading».entry :
-    dictionary "read.no-orders..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.no-orders..examples!tools!inventory!reading».body } := rfl
+    dictionary "read.no-orders..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.no-orders..examples!tools!inventory!reading».body } := (rfl)
 
 theorem «read.add-order..examples!tools!inventory!reading».entry :
-    dictionary "read.add-order..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.add-order..examples!tools!inventory!reading».body } := rfl
+    dictionary "read.add-order..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.add-order..examples!tools!inventory!reading».body } := (rfl)
 
 theorem «read.order-from..examples!tools!inventory!reading».entry :
-    dictionary "read.order-from..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.order-from..examples!tools!inventory!reading».body } := rfl
+    dictionary "read.order-from..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.order-from..examples!tools!inventory!reading».body } := (rfl)
 
 theorem «read.put-order..examples!tools!inventory!reading».entry :
-    dictionary "read.put-order..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.put-order..examples!tools!inventory!reading».body } := rfl
+    dictionary "read.put-order..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.put-order..examples!tools!inventory!reading».body } := (rfl)
 
 theorem «read.put-in-batch..examples!tools!inventory!reading».entry :
-    dictionary "read.put-in-batch..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.put-in-batch..examples!tools!inventory!reading».body } := rfl
+    dictionary "read.put-in-batch..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.put-in-batch..examples!tools!inventory!reading».body } := (rfl)
 
 theorem «read.badly-written..examples!tools!inventory!reading».entry :
-    dictionary "read.badly-written..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.badly-written..examples!tools!inventory!reading».body } := rfl
+    dictionary "read.badly-written..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.badly-written..examples!tools!inventory!reading».body } := (rfl)
 
 theorem «read.name?..examples!tools!inventory!reading».entry :
-    dictionary "read.name?..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.name?..examples!tools!inventory!reading».body } := rfl
+    dictionary "read.name?..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.name?..examples!tools!inventory!reading».body } := (rfl)
 
 theorem «read.name-byte?..examples!tools!inventory!reading».entry :
-    dictionary "read.name-byte?..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.name-byte?..examples!tools!inventory!reading».body } := rfl
+    dictionary "read.name-byte?..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.name-byte?..examples!tools!inventory!reading».body } := (rfl)
 
 theorem «read.whole-number..examples!tools!inventory!reading».entry :
-    dictionary "read.whole-number..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.whole-number..examples!tools!inventory!reading».body } := rfl
+    dictionary "read.whole-number..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.whole-number..examples!tools!inventory!reading».body } := (rfl)
 
 theorem «read.out-of-every-range..examples!tools!inventory!reading».entry :
-    dictionary "read.out-of-every-range..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.out-of-every-range..examples!tools!inventory!reading».body } := rfl
+    dictionary "read.out-of-every-range..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.out-of-every-range..examples!tools!inventory!reading».body } := (rfl)
 
 theorem «read.leading-zero?..examples!tools!inventory!reading».entry :
-    dictionary "read.leading-zero?..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.leading-zero?..examples!tools!inventory!reading».body } := rfl
+    dictionary "read.leading-zero?..examples!tools!inventory!reading" = some { type := adapterWordType, body := «read.leading-zero?..examples!tools!inventory!reading».body } := (rfl)
 
 theorem «main».entry :
-    dictionary "main" = some { type := adapterWordType, body := «main».body } := rfl
+    dictionary "main" = some { type := adapterWordType, body := «main».body } := (rfl)
 
 theorem «argument».entry :
-    dictionary "argument" = some { type := adapterWordType, body := «argument».body } := rfl
+    dictionary "argument" = some { type := adapterWordType, body := «argument».body } := (rfl)
 
 theorem «policy-named».entry :
-    dictionary "policy-named" = some { type := adapterWordType, body := «policy-named».body } := rfl
+    dictionary "policy-named" = some { type := adapterWordType, body := «policy-named».body } := (rfl)
 
 theorem «with-stock-file».entry :
-    dictionary "with-stock-file" = some { type := adapterWordType, body := «with-stock-file».body } := rfl
+    dictionary "with-stock-file" = some { type := adapterWordType, body := «with-stock-file».body } := (rfl)
 
 theorem «fail».entry :
-    dictionary "fail" = some { type := adapterWordType, body := «fail».body } := rfl
+    dictionary "fail" = some { type := adapterWordType, body := «fail».body } := (rfl)
 
 theorem «allocate».entry :
-    dictionary "allocate" = some { type := adapterWordType, body := «allocate».body } := rfl
+    dictionary "allocate" = some { type := adapterWordType, body := «allocate».body } := (rfl)
 
 theorem «allocate-all».entry :
-    dictionary "allocate-all" = some { type := adapterWordType, body := «allocate-all».body } := rfl
+    dictionary "allocate-all" = some { type := adapterWordType, body := «allocate-all».body } := (rfl)
 
 theorem «allocate-product».entry :
-    dictionary "allocate-product" = some { type := adapterWordType, body := «allocate-product».body } := rfl
+    dictionary "allocate-product" = some { type := adapterWordType, body := «allocate-product».body } := (rfl)
 
 theorem «gather».entry :
-    dictionary "gather" = some { type := adapterWordType, body := «gather».body } := rfl
+    dictionary "gather" = some { type := adapterWordType, body := «gather».body } := (rfl)
 
 theorem «explain».entry :
-    dictionary "explain" = some { type := adapterWordType, body := «explain».body } := rfl
+    dictionary "explain" = some { type := adapterWordType, body := «explain».body } := (rfl)
 
 theorem «line-of».entry :
-    dictionary "line-of" = some { type := adapterWordType, body := «line-of».body } := rfl
+    dictionary "line-of" = some { type := adapterWordType, body := «line-of».body } := (rfl)
 
 theorem «report-of».entry :
-    dictionary "report-of" = some { type := adapterWordType, body := «report-of».body } := rfl
+    dictionary "report-of" = some { type := adapterWordType, body := «report-of».body } := (rfl)
 
 theorem «add-order-line».entry :
-    dictionary "add-order-line" = some { type := adapterWordType, body := «add-order-line».body } := rfl
+    dictionary "add-order-line" = some { type := adapterWordType, body := «add-order-line».body } := (rfl)
 
 theorem «reason-word».entry :
-    dictionary "reason-word" = some { type := adapterWordType, body := «reason-word».body } := rfl
+    dictionary "reason-word" = some { type := adapterWordType, body := «reason-word».body } := (rfl)
 
 theorem «remaining-line».entry :
-    dictionary "remaining-line" = some { type := adapterWordType, body := «remaining-line».body } := rfl
+    dictionary "remaining-line" = some { type := adapterWordType, body := «remaining-line».body } := (rfl)
 
 end Firth.Exports.Tools.Inventory

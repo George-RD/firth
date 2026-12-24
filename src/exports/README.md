@@ -31,7 +31,10 @@ Two checks bind them:
   re-exports every source and fails on any difference or on a stray file. It
   also exports a copy of `signed.firth` with a planted edit and fails unless
   the export of `abs` changes, and a copy of `src/prooftests/pairs.firth` with two
-  fields of one type exchanged, which must change `types` and no word.
+  fields of one type exchanged, which must change `types` and no word. Last, it
+  has Lean compile the export of `signed.firth`, which must pass, and that export
+  with the `entry` lemma of `abs` stating the body of `diff`, which Lean must
+  refuse at that lemma and nowhere else.
   `lake build` builds the exporter it runs.
 - `lake exe firthExportsTest` (part of `lake test`) lowers each `body` again
   and fails unless it hashes to `bodyDigest`, and fails unless the source

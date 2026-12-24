@@ -160,7 +160,7 @@ fn decode_value(
         0 => Ok(Value::Int(reader.signed()?)),
         1 => read_bool(reader).map(Value::Bool),
         2 => Ok(Value::Bytes(reader.bytes()?.to_vec())),
-        3 => Ok(Value::Quotation(decode_quotation(
+        3 => Ok(Value::quotation(decode_quotation(
             reader,
             types,
             depth + 1,

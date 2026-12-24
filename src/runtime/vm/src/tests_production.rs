@@ -500,7 +500,7 @@ fn production_corpus() -> Vec<ProductionCase> {
     cases.push(raw_case(
         "capture-read-twice-from-the-stack",
         main_image(vec![instruction(Op::Call, None)]),
-        vec![Value::Quotation(literal)],
+        vec![Value::quotation(literal)],
         vec![Value::Int(5), Value::Int(5)],
     ));
     let adding = reads_twice(vec![instruction(
@@ -598,7 +598,7 @@ fn production_corpus() -> Vec<ProductionCase> {
         )
         .traps("resource-fault")
         .at("main", 0)
-        .leaving(vec![Value::Quotation(first)]),
+        .leaving(vec![Value::quotation(first)]),
     );
     // `IF` with linear branches: true at pc 0, the two quotations at
     // pc 1 and 2, `IF` at pc 3.

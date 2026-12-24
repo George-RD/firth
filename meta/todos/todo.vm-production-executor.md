@@ -71,23 +71,8 @@ adds `src/runtime/vm/src/production.rs`):
     have ends with a status. Open on other systems
     (`todo.run-memory-limit-elsewhere`), for a build without `std` and for the
     conformance executor, whose growth still aborts the process.
-  - Deeply nested values overflow the native stack. `main: pushi:1 word:q;
-    q: quote word:q` with a step limit of 30,000 or 40,000 aborts with
-    "thread 'main' has overflowed its stack" on the 8 MiB main thread
-    (measured on both). Exporting a composed quotation (`export`),
-    measuring the exported value (`value_usage`) and dropping it (the
-    generated drop of nested `Box<DynQuote>`) all recurse over its nesting;
-    which of them overflows first was not identified. The conformance executor
-    finishes the same input with `fuel-exhausted` at both budgets in a
-    release build (measured: about 850 MB resident, and over a minute at
-    40,000); in a debug build it overflows the native stack too (seen in
-    review at fuel 30,000).
-    Making `export` and `Drop` iterative alone would not close this: the
-    exported `Value` is itself a nested `Quotation`, whose own drop and
-    rendering also recurse (the conformance executor survives this depth,
-    not every depth), so the fix is a run-time nesting budget or iterative
-    handling of both forms, which this PR leaves to the change to shared
-    values.
+  - Met (`claude/deep-quotations`, below): deeply nested values overflowed the
+    native stack.
 - Partly met: replacing and appending one element copy nothing on a sequence held
   once, at 1e3, 1e4 and 1e5 elements (`copied_bytes`, a deterministic
   count; `element_updates_copy_nothing_at_any_size` in
@@ -171,8 +156,8 @@ adds `src/runtime/vm/src/production.rs`):
   `firth-vm exec` and `execute_production_program`, which do not write out the
   stack of a run that stopped. Open: `vm-run` and `execute_production` do write
   it out as `Value`s, and that can still exhaust memory (shared values become
-  separate copies) or the native stack (`export` and the drop of a nested
-  `Value` recurse). A limit of memory, which was open here too, is met on Linux
+  separate copies). It could exhaust the native stack too, until
+  `claude/deep-quotations` (below). A limit of memory, which was open here too, is met on Linux
   (`dec.run-memory-limit`).
 - The corpus is 208 cases and the planted defects it rejects 18. The generator
   makes texts and sequences, copies them and writes to one of the copies, and
@@ -247,3 +232,27 @@ planted defects included, and a second place where the limits and charges of
 `if` and `dip` are decided. The bar was a quarter fewer instructions on most of
 the real programs. Of the six above the scalar loop only `wc` and `calc` reach
 it, so the change was not taken.
+
+24 December 2026, branch `claude/deep-quotations`:
+
+- Met: a run that ends with a fault or at its step limit with deeply nested
+  quotations on its stack reports it. `firth run` ended with 69 and "stack
+  overflow" from about 12,500 deep; at 300,000 it now gives the fault or the
+  limit, and 70. A quotation is a value held by a reference
+  (`SharedQuotation`), and `export`, comparison, drop and rendering keep what is
+  still to do on the heap (`src/runtime/vm/tests/deep_quotations.rs`, on 128 KiB
+  of native stack). Quotations in the code of an image, and in a stack that a
+  request gives, are still walked by recursion: at most 32 may nest there.
+- Met: the conformance executor copied every nested quotation at each step, and
+  walked it to learn its usage, so its time grew with the square of the depth. It
+  now does neither. The reference runner built the text of a quotation again for
+  each one around it, which was a second square; it now writes at the end of one text.
+- Open: the answer to `firth run` holds every level, about 100 bytes each, though
+  `firth` prints only `"<quotation>"`. The most an answer may have follows from
+  the free memory, so 300,000 deep needs about 10 GB free. With less the run
+  ends with 69 and `output-too-large`, not with a crash.
+- Open: a trace shows the whole stack at each step, so its size grows with the
+  depth times the steps, and `firth test --trace` refuses it past 64 MiB
+  (`output-too-large`). `src/agent/cli-fixtures/nested-quotations.firth` takes 14 steps
+  for a level: 200 deep passes and 300 is refused. At one step for a level it would be
+  about 1,000 deep.

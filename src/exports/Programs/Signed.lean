@@ -193,21 +193,21 @@ def dictionary : Dictionary
 /-! Each word's dictionary entry, which a proof unfolding a call to it needs. -/
 
 theorem «diff».entry :
-    dictionary "diff" = some { type := adapterWordType, body := «diff».body } := rfl
+    dictionary "diff" = some { type := adapterWordType, body := «diff».body } := (rfl)
 
 theorem «abs».entry :
-    dictionary "abs" = some { type := adapterWordType, body := «abs».body } := rfl
+    dictionary "abs" = some { type := adapterWordType, body := «abs».body } := (rfl)
 
 theorem «minimum-from».entry :
-    dictionary "minimum-from" = some { type := adapterWordType, body := «minimum-from».body } := rfl
+    dictionary "minimum-from" = some { type := adapterWordType, body := «minimum-from».body } := (rfl)
 
 theorem «minimum».entry :
-    dictionary "minimum" = some { type := adapterWordType, body := «minimum».body } := rfl
+    dictionary "minimum" = some { type := adapterWordType, body := «minimum».body } := (rfl)
 
 theorem «offsets».entry :
-    dictionary "offsets" = some { type := adapterWordType, body := «offsets».body } := rfl
+    dictionary "offsets" = some { type := adapterWordType, body := «offsets».body } := (rfl)
 
 theorem «element».entry :
-    dictionary "element" = some { type := adapterWordType, body := «element».body } := rfl
+    dictionary "element" = some { type := adapterWordType, body := «element».body } := (rfl)
 
 end Firth.Exports.Programs.Signed

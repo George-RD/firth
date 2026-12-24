@@ -79,7 +79,8 @@ records, I/O or a library, and their task sets were shaped by a
   `todo.s7-harder-task-tier`.
 - Reported: correct on the first answer and within two rounds, per language
   and model, over the declared samples, with retained transcripts that
-  name the model and date, and the time taken. The report says whether
+  name the model and date, and the time taken (`dec.r8-kept-logs` says what is
+  kept of a transcript). The report says whether
   Firth's pass rate is materially higher than Python's (the S7 criterion,
   as written). It lists what Firth's checker gives that Python does not
   (checked types, stack effects, linear ownership, declared effects; a cost
