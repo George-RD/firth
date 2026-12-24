@@ -206,7 +206,9 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   left, and the reference runs in the same process.
 - Open: `firth` should read an answer in memory near its own size, which makes the
   limits of an answer in `firth run` and `firth test` (a share of the memory, measured
-  and not derived) unnecessary. Now `validatePortableStack` (`Firth/Cli/Compare.lean`)
+  and not derived) unnecessary. In `firth run` the answer of a word on a stack may take
+  1/320 of the memory that `firth` itself can still take, and a larger one is a tool
+  failure (69). Now `validatePortableStack` (`Firth/Cli/Compare.lean`)
   decodes a text, and a sequence other than `Seq Int` and `Seq Bool`, and encodes it
   again to compare: `decodeTextJson`
   (`Firth/Agent/JsonMembers.lean`) turns a text into an array of 8 bytes for each byte
@@ -223,10 +225,20 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   program and the whole stack, quotation bodies included
   (`todo.reference-trace-residual-program`, with measurements).
 - Open: only Linux is tested, in CI and by hand, though
-  `docs/getting-started.md` tells a macOS user what to install. The commands need
-  `/bin/sh`, `mktemp`, `mkfifo` and `rm`, and `/dev/fd`. Done is
+  `docs/getting-started.md` tells a macOS user what to install. Done is
   `firthCliTest`, or a part of it that covers all four commands, passing on
   macOS, or a statement that only Linux is supported.
+- Open, small: `firth build <file> -o nodir/calc`, where `nodir` is missing, writes
+  `firth: cannot write nodir/calc: no such file or directory (error code: 2)\u000a  file:
+  nodir/.firth-build-19967-4462258382722.tmp`: a line feed shown as its escape, and the
+  name of a temporary file. It should say that the directory `nodir` does not exist.
+- Open, small: a case file that is not JSON gets `case file: not valid JSON`, with no
+  line or column.
+- Open: `firth run` and `firth test` need programs of the system: both `/bin/sh` and
+  `mktemp`; running a program also needs `mkfifo`, `rm` and `/dev/fd`, and the other runs
+  use `rm` to clear up when `firth` is interrupted (`programScript`, `execProgram` and
+  `vmScript` in `src/agent/Firth/Cli/Pipeline.lean`). `docs/getting-started.md` does not
+  name `rm` and `/dev/fd`.
 - Open: what `firth build` does not guard when it replaces a file
   (`todo.build-output-leftovers`).
 - Gaps found: `todo.reference-trace-residual-program`,
