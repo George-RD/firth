@@ -251,5 +251,8 @@ it, so the change was not taken.
   `firth` prints only `"<quotation>"`. The most an answer may have follows from
   the free memory, so 300,000 deep needs about 10 GB free. With less the run
   ends with 69 and `output-too-large`, not with a crash.
-- Open: a trace shows the whole stack at each step, so `firth test --trace`
-  refuses a run whose quotations nest about 1,000 deep (`output-too-large`, 64 MiB).
+- Open: a trace shows the whole stack at each step, so its size grows with the
+  depth times the steps, and `firth test --trace` refuses it past 64 MiB
+  (`output-too-large`). `src/agent/cli-fixtures/nested-quotations.firth` takes 14 steps
+  for a level: 200 deep passes and 300 is refused. At one step for a level it would be
+  about 1,000 deep.

@@ -309,8 +309,10 @@ resource.
 `COMPOSE` creates code `code1 ; code2` and capture vector `captures1 ++
 captures2`. Every `PUSH_CAPTURE i` originating in `code2` is rebased to
 `i + len(captures1)`; code1 indices are unchanged. Capture slots are consumed
-according to their usage. Duplicating a many quotation deep-copies its many
-capture values; duplicating a linear quotation traps with `resource-fault`.
+according to their usage. Duplicating a many quotation gives a second value that
+behaves as a separate copy, with captures of its own; an executor may share what
+the two capture, since no instruction can tell. Duplicating a linear quotation
+traps with `resource-fault`.
 These rules make quotation composition and copying independent of pointers.
 
 Instruction decoding and dispatch are deterministic. For a given image,

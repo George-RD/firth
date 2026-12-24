@@ -764,9 +764,10 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
       "ERROR expects the fault: tool failure: expects the fault: a final stack holds a quotation; body/capture equivalence is not implemented",
       "ERROR expects a stack: tool failure: expects a stack: a final stack holds a quotation; body/capture equivalence is not implemented",
       "2 cases: 0 passed, 0 failed, 0 disagreed, 2 tool failures"]))
-  -- Quotations nested 30,000 deep: every executor takes time in proportion to
-  -- the depth. An executor that copies what is nested at each step takes hours,
-  -- and a VM that writes it out by native recursion ends with 134.
+  -- Quotations nested 30,000 deep. This guards the VM: one that copies what is
+  -- nested at each step takes hours, and one that writes it out by native recursion
+  -- ends with 134. It does not guard the reference runner: one that builds the text
+  -- of a quotation again at each level passes too, only later (45 s was measured).
   let deep ← expectRun counter "test deeply nested quotations" ["test", "src/agent/cli-fixtures/nested-quotations.cases.json"] 69
   expectThat counter "deeply nested quotations are dropped, or left on the stack of a fault"
     (match deep.stdout.splitOn "\n" with

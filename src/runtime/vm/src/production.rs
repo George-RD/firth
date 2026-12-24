@@ -21,9 +21,7 @@
 
 /// The most frames the production executor holds unless told otherwise:
 /// about 32 MiB of frame records. A deeper run stops with
-/// `ProductionLimit::Frames`; a call does not use the native stack. (Values
-/// nested deeply enough still can: see `target-spec.md`, "Production
-/// executor".)
+/// `ProductionLimit::Frames`; a call does not use the native stack.
 pub const DEFAULT_PRODUCTION_MAX_FRAMES: usize = 1 << 20;
 
 /// The most values the production executor holds on its value stack
