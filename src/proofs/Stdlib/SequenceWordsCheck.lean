@@ -46,6 +46,20 @@ private def findOf (f : Program) (xs : List Int) : Option Literal :=
 #guard findOf small [3, 2, 1] == some (.node "Option(Int)" 0 [.int 2])
 #guard findOf small [3, 4] == some (.node "Option(Int)" 1 [])
 
+/-- `range` from `start` up to `stop`. -/
+private def rangeOf (start stop : Int) : Option Literal :=
+  (outcome dictionary «seq.range».body [int stop, int start]).map (·.1)
+#guard rangeOf 0 3 == some (list [0, 1, 2])
+#guard rangeOf (-1) 3 == some (list [-1, 0, 1, 2])
+#guard rangeOf 4 3 == some (list [])
+
+/-! The bodies that `SequenceLogic.lean` has a rule for and no contract. -/
+
+example : «seq.range».body = Seq.range "seq.push-range..std!!sequence" := rfl
+example : «seq.push-range..std!!sequence».body = Seq.pushRange "seq.push-range..std!!sequence" :=
+  rfl
+example : «seq.cut..std!!sequence[Int]».body = Seq.cut .int := rfl
+
 /-! ## The bounds -/
 
 private def within (program : Program) (stack : Stack) (steps cost : Nat) : Bool :=
@@ -94,7 +108,25 @@ private theorem few_right {xs : List Int} (small : Small xs) :
 example (xs : List Int) (hLength : xs.length < 2 ^ 63) (small : Small xs) :
     filterContract.pre ⟨xs, few, fun x => decide (x * 10 < 50), 4, 4⟩ ∧
       findContract.pre ⟨xs, few, fun x => decide (x * 10 < 50), 4, 4⟩ :=
-  ⟨⟨hLength, few_right small⟩, ⟨hLength, few_right small⟩⟩
+  ⟨⟨hLength, few_right small⟩,
+    ⟨hLength, fun _ x hx _ => few_right small x (List.mem_of_getElem? hx)⟩⟩
+
+/-- `[ locals { n } { 100 n prim div 10 prim > } ]`, which faults on 0, finds 5 before it
+comes to the 0. -/
+private def overTen : Program :=
+  .cons (.lit (.int 100)) <| .cons .swap <| .cons (.prim (.int .div)) <|
+  .cons (.lit (.int 10)) <| .cons (.prim (.cmp .gt)) .empty
+
+#guard findOf overTen [50, 5, 0] == some (.node "Option(Int)" 0 [.int 5])
+example : findContract.pre ⟨[50, 5, 0], overTen, fun x => decide (100 / x > 10), 5, 5⟩ := by
+  refine ⟨by decide, fun i x hx before below => ?_⟩
+  match i with
+  | 0 | 1 =>
+    cases hx
+    simp only [overTen, List.cons_append, List.nil_append]
+    data_chain
+  | 2 => exact absurd (before 5 (by simp)) (by decide)
+  | i + 3 => cases hx
 
 /-- `[ prim + ]`, whose sums are all `Int`s here though not for all integers. -/
 example : foldContract.pre ⟨[2 ^ 62, 2 ^ 61, 5], 1, add, fun s x => x + s, 1, 1⟩ := by
@@ -144,6 +176,11 @@ private theorem low_right (cs : List (List UInt8 × Int)) : ∀ x ∈ cs.map car
   simp only [low, isLow, rank, card, List.cons_append, List.nil_append]
   data_chain
 
+private theorem low_at (cs : List (List UInt8 × Int)) {before : Nat → Prop} :
+    ∀ (i : Nat) x, (cs.map card)[i]? = some x → before i →
+      Callback (standardGamma cards) words low [.literal x] [.literal (.bool (isLow x))] 3 3 :=
+  fun _ x hx _ => low_right cs x (List.mem_of_getElem? hx)
+
 private theorem typed (cs : List (List UInt8 × Int)) :
     ∀ x ∈ cs.map card, x.dataType = .named "Card" := by
   intro x hx
@@ -189,12 +226,12 @@ example {any index : String}
       RunsWithin (standardGamma cards) words defaultCosts (Seq.all any)
         (.quotation low .many :: hand cs :: below)
         (.literal (.bool ((cs.map card).all isLow)) :: below) s c :=
-  ⟨_, _, (Seq.find_rule rfl rfl rfl hIndex h (typed cs) (low_right cs) below).weaken
+  ⟨_, _, (Seq.find_rule rfl rfl rfl hIndex h (typed cs) (low_at cs) below).weaken
       (Nat.le_add_right _ _) (Nat.le_add_right _ _),
-    (Seq.any_rule rfl hIndex h (low_right cs) below).weaken
+    (Seq.any_rule rfl hIndex h (low_at cs) below).weaken
       (Nat.le_trans (Nat.le_add_right _ _) (Nat.le_add_left _ _))
       (Nat.le_trans (Nat.le_add_right _ _) (Nat.le_add_left _ _)),
-    (Seq.all_rule rfl hAny hIndex h (low_right cs) below).weaken
+    (Seq.all_rule rfl hAny hIndex h (low_at cs) below).weaken
       (Nat.le_trans (Nat.le_add_left _ _) (Nat.le_add_left _ _))
       (Nat.le_trans (Nat.le_add_left _ _) (Nat.le_add_left _ _))⟩
 

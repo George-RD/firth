@@ -3,13 +3,17 @@ import Firth.SeqLogic
 /-!
 # The rules for the words of a sequence
 
-`map`, `filter`, `find`, `any?`, `all?`, `try-fold`, `range` and `zip-with` of `stdlib/sequence.firth`, for
-every type of element and in every program that has their bodies. As in `Firth.SeqLogic`,
-each body is written as a function of what two instances differ in, and an exported
-instance meets the premises by `rfl`.
+`map`, `filter`, `find`, `any?`, `all?`, `try-fold` and `range` of `stdlib/sequence.firth`, and
+`zip-with` of two sequences of one length, for every type of element and in every program
+that has their bodies. As in `Firth.SeqLogic`, each body is written as a function of what two
+instances differ in, and an exported instance meets the premises by `rfl`.
+`SequenceWordsCheck.lean` checks that for `range` and what it calls; no export has `any?`,
+`all?`, `try-fold` or `zip-with` yet.
 
-Each rule names what the callback does with the element at each place, so a callback may
-do something else at every one. It says nothing of a callback that faults.
+The rules for a fold, `map`, `zip-with` and `try-fold` name what the callback does with the
+element at each place. `filter`'s names what the test says of each element, and those of
+`find`, `any?` and `all?` what it says up to the element that decides. None says anything of a
+callback that faults on an element it is given.
 -/
 
 namespace Firth.Logic
@@ -265,34 +269,47 @@ theorem filter_rule (known : element.declared decls = true) {fold from_ : String
 /-! ## `range` and `zip-with` -/
 
 /-- The numbers from `start` on, `n` of them. -/
-def numbers (start n : Nat) : List Literal := (List.range' start n).map fun k : Nat => .int k
+def numbers (start : Int) (n : Nat) : List Literal :=
+  (List.range n).map fun k : Nat => .int (start + k)
+
+theorem numbers_succ (start : Int) (n : Nat) :
+    numbers start (n + 1) = .int start :: numbers (start + 1) n := by
+  simp only [numbers, List.range_succ_eq_map, List.map_cons, List.map_map, Int.natCast_zero,
+    Int.add_zero]
+  congr 1
+  refine List.map_congr_left fun k _ => ?_
+  show Literal.int (start + ((k + 1 : Nat) : Int)) = .int (start + 1 + k)
+  congr 1; omega
 
 theorem push_range_rule {self : String} {type : WordType}
-    (hSelf : dictionary self = some { type, body := pushRange self }) {stop : Nat}
-    (hStop : stop < 2 ^ 63) :
-    ∀ (left i : Nat), i + left = stop → ∀ done below,
+    (hSelf : dictionary self = some { type, body := pushRange self }) {stop : Int}
+    (hStop : InInt64 stop) :
+    ∀ (left : Nat) (i : Int), InInt64 i → (stop - i).toNat = left → ∀ done below,
       RunsWithin (standardGamma decls) dictionary defaultCosts (pushRange self)
         (int stop :: int i :: items .int done :: below)
         (items .int (done ++ numbers i left) :: below) (10 + 20 * left) (10 + 20 * left)
-  | 0, i, hi, done, below => by
-    obtain rfl : i = stop := by omega
-    rw [numbers, List.range'_zero, List.map_nil, List.append_nil]
+  | 0, i, _, hi, done, below => by
+    rw [numbers, List.range_zero, List.map_nil, List.append_nil]
     data_chain
-  | left + 1, i, hi, done, below => by
-    have later := push_range_rule hSelf hStop left (i + 1) (by omega) (done ++ [.int i]) below
-    rw [Int.natCast_add] at later
-    rw [numbers, List.range'_succ, List.map_cons, ← numbers]
+  | left + 1, i, hInt, hi, done, below => by
+    simp only [InInt64] at hStop hInt
+    have later := push_range_rule hSelf hStop left (i + 1) (by simp only [InInt64]; omega)
+      (by omega) (done ++ [.int i]) below
+    rw [numbers_succ]
     rw [List.append_assoc, List.singleton_append] at later
     data_chain [later.word hSelf]
 
+/-- `range` leaves the numbers from `start` up to and without `stop`, and none when `stop`
+is not above `start`. -/
 theorem range_rule {push : String} {pushType : WordType}
-    (hPush : dictionary push = some { type := pushType, body := pushRange push }) {stop : Nat}
-    (hStop : stop < 2 ^ 63) (below : Stack) :
+    (hPush : dictionary push = some { type := pushType, body := pushRange push })
+    {start stop : Int} (hStart : InInt64 start) (hStop : InInt64 stop) (below : Stack) :
     RunsWithin (standardGamma decls) dictionary defaultCosts (Seq.range push)
-      (int stop :: int 0 :: below) (items .int (numbers 0 stop) :: below)
-      (23 + 20 * stop) (23 + 20 * stop) := by
-  have all := push_range_rule (decls := decls) hPush hStop stop 0 (by omega) [] below
-  rw [List.nil_append, Int.natCast_zero] at all
+      (int stop :: int start :: below)
+      (items .int (numbers start (stop - start).toNat) :: below)
+      (23 + 20 * (stop - start).toNat) (23 + 20 * (stop - start).toNat) := by
+  have all := push_range_rule (decls := decls) hPush hStop _ start hStart rfl [] below
+  rw [List.nil_append] at all
   data_chain [all.word hPush]
 
 /-- The names of the words under one instance of `zip-with`. -/
@@ -318,13 +335,11 @@ structure ZipWords (dictionary : Dictionary) (first second result : DataType) (n
 
 theorem numbers_getElem? {n i : Nat} {x : Literal} (h : (numbers 0 n)[i]? = some x) :
     i < n ∧ x = .int i := by
-  simp only [numbers, List.getElem?_map, Option.map_eq_some_iff] at h
+  simp only [numbers, List.getElem?_map, Option.map_eq_some_iff, Int.zero_add] at h
   obtain ⟨k, hk, rfl⟩ := h
-  have := List.getElem?_eq_some_iff.mp hk
-  obtain ⟨hi, hk⟩ := this
-  rw [List.length_range'] at hi
-  rw [List.getElem_range'] at hk
-  exact ⟨hi, by congr 1; omega⟩
+  obtain ⟨hi, rfl⟩ := List.getElem?_eq_some_iff.mp hk
+  rw [List.length_range] at hi
+  exact ⟨hi, by rw [List.getElem_range]⟩
 
 /-- `zip-with` of two sequences of one length leaves `zs` when the callback makes each of
 them of the two elements at its place. -/
@@ -356,7 +371,9 @@ theorem zip_call {first second result : DataType} (knownFirst : first.declared d
     intro below
     refine RunsWithin.word hCut ?_
     data_chain
-  have numbered := fun below => range_rule (decls := decls) hPush hLength below
+  have numbered := fun below => range_rule (decls := decls) hPush (start := 0)
+    (stop := xs.length) (by decide) hx below
+  rw [Int.sub_zero, Int.toNat_natCast] at numbered
   have mapped := fun {usage'} below => map_rule (decls := decls) (element := .int) rfl knownResult
     hFold hFrom (usage := usage') (xs := numbers 0 xs.length) (ys := zs)
     (steps := 14 + steps) (cost := 14 + cost)
@@ -390,35 +407,41 @@ theorem index_from_rule (known : element.declared decls = true) {self : String} 
     (hSelf : dictionary self = some { type, body := indexFrom element self })
     {f : Program} {usage : Usage} {xs : List Literal} (hLength : InInt64 xs.length)
     {p : Literal → Bool} {steps cost : Nat}
-    (hStep : ∀ x ∈ xs, Callback (standardGamma decls) dictionary f [.literal x] [bool (p x)]
-      steps cost) :
-    ∀ (left i : Nat), i + left = xs.length → ∀ below,
+    (hStep : ∀ (i : Nat) x, xs[i]? = some x → (∀ y ∈ xs.take i, p y = false) →
+      Callback (standardGamma decls) dictionary f [.literal x] [bool (p x)] steps cost) :
+    ∀ (left i : Nat), i + left = xs.length → (∀ y ∈ xs.take i, p y = false) → ∀ below,
       RunsWithin (standardGamma decls) dictionary defaultCosts (indexFrom element self)
         (.quotation f usage :: int i :: items element xs :: below)
         (int ((i + (xs.drop i).findIdx p : Nat) : Int) :: below) (12 + (36 + steps) * left)
         (12 + (36 + cost) * left)
-  | 0, i, hi, below => by
+  | 0, i, hi, _, below => by
     obtain rfl : i = xs.length := by omega
     rw [List.drop_length, List.findIdx_nil, Nat.add_zero]
     data_chain
-  | left + 1, i, hi, below => by
+  | left + 1, i, hi, before, below => by
     have hLt : i < xs.length := by omega
     have hItem : xs[i]? = some xs[i] := List.getElem?_eq_getElem hLt
-    have hCall := hStep xs[i] (List.getElem_mem hLt)
-    have later := index_from_rule known hSelf hLength (usage := usage) hStep left (i + 1)
-      (by omega) below
+    have hCall := hStep i xs[i] hItem before
     have s : (36 + steps) * (left + 1) = (36 + steps) * left + (36 + steps) := Nat.mul_succ ..
     have c : (36 + cost) * (left + 1) = (36 + cost) * left + (36 + cost) := Nat.mul_succ ..
-    simp only [InInt64] at hLength
     rw [List.drop_eq_getElem_cons hLt, List.findIdx_cons]
     cases h : p xs[i]
-    · rw [h] at hCall
+    · have later := index_from_rule known hSelf hLength (usage := usage) hStep left (i + 1)
+        (by omega) (by
+          rw [← List.take_append_getElem hLt]
+          intro y hy
+          rcases List.mem_append.mp hy with hy | hy
+          · exact before y hy
+          · rw [List.mem_singleton.mp hy, h]) below
+      simp only [InInt64] at hLength
+      rw [h] at hCall
       rw [show i + 1 + (xs.drop (i + 1)).findIdx p = i + ((xs.drop (i + 1)).findIdx p + 1) by
         omega] at later
       rw [Int.natCast_add i 1] at later
       simp only [cond_false]
       data_chain [hCall _, later.word hSelf]
-    · rw [h] at hCall
+    · simp only [InInt64] at hLength
+      rw [h] at hCall
       simp only [cond_true, Nat.add_zero]
       data_chain [hCall _]
 
@@ -434,14 +457,15 @@ theorem find_rule (known : element.declared decls = true) {index option : String
     (hIndex : dictionary index = some { type := indexType, body := indexFrom element index })
     {f : Program} {usage : Usage} {xs : List Literal} (hLength : InInt64 xs.length)
     (typed : ∀ x ∈ xs, x.dataType = element) {p : Literal → Bool} {steps cost : Nat}
-    (hStep : ∀ x ∈ xs, Callback (standardGamma decls) dictionary f [.literal x] [bool (p x)]
-      steps cost) (below : Stack) :
+    (hStep : ∀ (i : Nat) x, xs[i]? = some x → (∀ y ∈ xs.take i, p y = false) →
+      Callback (standardGamma decls) dictionary f [.literal x] [bool (p x)] steps cost)
+    (below : Stack) :
     RunsWithin (standardGamma decls) dictionary defaultCosts (Seq.find element option index)
       (.quotation f usage :: items element xs :: below)
       (.literal (optional option (xs.find? p)) :: below) (31 + (36 + steps) * xs.length)
       (31 + (36 + cost) * xs.length) := by
   have all := fun below => index_from_rule known hIndex hLength (usage := usage) hStep xs.length 0
-    (by omega) below
+    (by omega) (by simp) below
   simp only [List.drop_zero, Nat.zero_add, Int.natCast_zero] at all
   cases h : xs.find? p with
   | none =>
@@ -463,13 +487,14 @@ theorem any_rule (known : element.declared decls = true) {index : String}
     (hIndex : dictionary index = some { type := indexType, body := indexFrom element index })
     {f : Program} {usage : Usage} {xs : List Literal} (hLength : InInt64 xs.length)
     {p : Literal → Bool} {steps cost : Nat}
-    (hStep : ∀ x ∈ xs, Callback (standardGamma decls) dictionary f [.literal x] [bool (p x)]
-      steps cost) (below : Stack) :
+    (hStep : ∀ (i : Nat) x, xs[i]? = some x → (∀ y ∈ xs.take i, p y = false) →
+      Callback (standardGamma decls) dictionary f [.literal x] [bool (p x)] steps cost)
+    (below : Stack) :
     RunsWithin (standardGamma decls) dictionary defaultCosts (Seq.any element index)
       (.quotation f usage :: items element xs :: below) (bool (xs.any p) :: below)
       (23 + (36 + steps) * xs.length) (23 + (36 + cost) * xs.length) := by
   have all := fun below => index_from_rule known hIndex hLength (usage := usage) hStep xs.length 0
-    (by omega) below
+    (by omega) (by simp) below
   simp only [List.drop_zero, Nat.zero_add, Int.natCast_zero] at all
   have answer : xs.any p = decide ((xs.findIdx p : Int) < xs.length) := by
     rw [Bool.eq_iff_iff, decide_eq_true_iff, List.any_eq_true, ← List.findIdx_lt_length]; omega
@@ -482,8 +507,9 @@ theorem all_rule (known : element.declared decls = true) {any index : String}
     (hIndex : dictionary index = some { type := indexType, body := indexFrom element index })
     {f : Program} {usage : Usage} {xs : List Literal} (hLength : InInt64 xs.length)
     {p : Literal → Bool} {steps cost : Nat}
-    (hStep : ∀ x ∈ xs, Callback (standardGamma decls) dictionary f [.literal x] [bool (p x)]
-      steps cost) (below : Stack) :
+    (hStep : ∀ (i : Nat) x, xs[i]? = some x → (∀ y ∈ xs.take i, p y = true) →
+      Callback (standardGamma decls) dictionary f [.literal x] [bool (p x)] steps cost)
+    (below : Stack) :
     RunsWithin (standardGamma decls) dictionary defaultCosts (Seq.all any)
       (.quotation f usage :: items element xs :: below) (bool (xs.all p) :: below)
       (33 + (40 + steps) * xs.length) (33 + (40 + cost) * xs.length) := by
@@ -492,8 +518,8 @@ theorem all_rule (known : element.declared decls = true) {any index : String}
     (f := (Program.cons (.push (.quotation f usage)) .empty).append <|
       .cons .call <| .cons (.prim (.bool .not)) .empty)
     (by
-      intro x hx below
-      have hCall := hStep x hx
+      intro i x hx before below
+      have hCall := hStep i x hx fun y hy => by simpa using before y hy
       simp only [List.cons_append, List.nil_append, Program.append]
       data_chain [hCall _]) below
   have answer : xs.all p = !xs.any fun x => !p x := by

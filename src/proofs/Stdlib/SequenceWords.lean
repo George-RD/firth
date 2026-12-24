@@ -9,8 +9,8 @@ the contracts of the instances for integers. The quotation that a word runs is o
 contract's arguments, so a contract is about every quotation that does, within some bound,
 what a function on integers says.
 
-The quotation need be right only for the elements of the sequence. It uses only its
-arguments: one that reads what lies below them, which the library allows, is not covered. Nor
+The quotation need be right only for the elements of the sequence; for `seq.find`, only up to
+the first element wanted. It uses only its arguments: one that reads what lies below them, which the library allows, is not covered. Nor
 is one that calls a word that `sequence.firth` does not have.
 -/
 
@@ -195,15 +195,20 @@ theorem found_find (p : Int → Bool) (xs : List Int) : Found p xs (xs.find? p) 
     obtain ⟨hx, before, after, same, other⟩ := List.find?_eq_some_iff_append.mp h
     exact ⟨hx, before, after, same, fun y hy => by simpa using other y hy⟩
 
+/-- The quotation says whether `p` holds of each element up to the first that it holds of. -/
+def TestArgs.RightUpToFirst (a : TestArgs) : Prop := ∀ (i : Nat) x, a.xs[i]? = some x →
+  (∀ y ∈ a.xs.take i, a.p y = false) →
+  Callback gamma dictionary a.body [int x] [.literal (.bool (a.p x))] a.steps a.cost
+
 /-- `seq.find` leaves the first element for which the test leaves true, or `none`. -/
 def findContract : WordContract where
   Args := TestArgs
-  pre a := a.xs.length < 2 ^ 63 ∧ a.Right
+  pre a := a.xs.length < 2 ^ 63 ∧ a.RightUpToFirst
   input a := [quoted a.body, ints a.xs]
   output a := [.literal (Seq.optional "Option(Int)" ((a.xs.find? a.p).map .int))]
   steps a := 31 + (36 + a.steps) * a.xs.length
   cost a := 31 + (36 + a.cost) * a.xs.length
-  witness := ⟨⟨[], .empty, fun _ => true, 0, 0⟩, by decide, fun x h => by cases h⟩
+  witness := ⟨⟨[], .empty, fun _ => true, 0, 0⟩, by decide, fun i x h => by simp at h⟩
   property a left := ∃ found : Option Int,
     left = [.literal (Seq.optional "Option(Int)" (found.map .int))] ∧ Found a.p a.xs found
   property_holds a _ := ⟨_, rfl, found_find a.p a.xs⟩
@@ -214,9 +219,16 @@ theorem find_contract :
   have := Seq.find_rule (decls := types) (dictionary := dictionary) (element := .int) rfl
     (index := "seq.index-from..std!!sequence[Int]") (option := "Option(Int)") rfl rfl rfl
     (f := a.body) (usage := .many) (xs := a.xs.map .int)
-    (by simp only [InInt64, List.length_map]; omega) typed (right_literal hStep) below
-  rw [List.length_map, List.find?_map] at this
-  exact this
+    (by simp only [InInt64, List.length_map]; omega) typed
+    (p := onInt a.p) (steps := a.steps) (cost := a.cost) ?_ below
+  · rw [List.length_map, List.find?_map] at this
+    exact this
+  · intro i x hx before
+    rw [List.getElem?_map, Option.map_eq_some_iff] at hx
+    obtain ⟨n, hn, rfl⟩ := hx
+    refine hStep i n hn fun y hy => before (.int y) ?_
+    rw [← List.map_take]
+    exact List.mem_map_of_mem hy
 
 /-! ## On the target -/
 

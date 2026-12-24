@@ -124,8 +124,9 @@ that writes a number no `Int` can hold. `parseOf_showOf` says that it reads back
 `Int` elements and any quotation that does, within some bound and with its arguments alone,
 what a function says of the elements. The records are about `sequence.firth` compiled by
 itself, so they do not cover a quotation that calls a word of the importing program. Their
-rules, with those for `any?`, `all?`, `try-fold`, `range` and `zip-with`, are in
-`src/interpreter/Firth/SequenceLogic.lean`, for every type of element.
+rules, with those for `any?`, `all?`, `try-fold`, `range`, and `zip-with` of two sequences of
+one length, are in `src/interpreter/Firth/SequenceLogic.lean`, for every type of element. The
+test that `seq.find` is given has to answer only up to the first element wanted.
 
 `Stdlib/MapCheck.lean`, `Stdlib/TextCheck.lean`, `Stdlib/DecimalCheck.lean`,
 `Stdlib/SequenceCheck.lean` and `Stdlib/SequenceWordsCheck.lean` run the exported words on
