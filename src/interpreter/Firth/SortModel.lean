@@ -76,7 +76,7 @@ theorem le_total (o : Order before) (a b : α) : (le before a b || le before b a
   | false => simp [le, h]
   | true => simp [le, o.asymm b a h]
 
-/-- No element stands before one that is in front of it. -/
+/-- No element stands after one that it must come before. -/
 theorem sort_pairwise (o : Order before) (xs : List α) :
     (sort before xs).Pairwise fun a b => before b a = false := by
   have : (sort before xs).Pairwise fun a b => le before a b = true := by

@@ -79,7 +79,10 @@ path compares its own total with the limits. `SeqLogic.lean` has the rule for a
 `MapLogic.lean` has the rules for the search tree of `stdlib/map.firth`, for every
 type of key and value and every order of the keys, and `MapModel.lean` what is true
 of that tree. `SortLogic.lean` and `SortModel.lean` are the same for `seq.sort` of
-`stdlib/sequence.firth`, for every type of element and every test that is an order.
+`stdlib/sequence.firth`, for every type of element and every test that
+answers for the elements of the sequence and is an order. An order is what `Order` in
+`SortModel.lean` says: if a comes before b then b does not come before a, and "does not
+come before" is transitive, so a partial order such as divisibility is not one.
 
 `Tools/Batch.lean` proves `batch.allocate`, the allocation word of
 `examples/tools/inventory/batch.firth`, with `DataLogic.lean` and `SeqLogic.lean`.
@@ -106,7 +109,7 @@ the four bytes that `bytes.space?` takes.
 `Stdlib/Sequence.lean` proves `seq.sort`: the same elements, sorted, and two elements of
 which neither has to come first keep their order. The bound on the cost allows
 `n · (log2 n + 1)` runs of the test. The record is for `Int` elements and any test that
-is an order.
+is an order, answers for the numbers of the sequence and uses nothing but its two arguments.
 `Stdlib/MapCheck.lean`, `Stdlib/TextCheck.lean` and `Stdlib/SequenceCheck.lean` run the
 exported words on known values and refuse planted faults.
 

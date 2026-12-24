@@ -15,7 +15,7 @@ four stack shuffles, an example and two proved words. One of the shuffles,
 check its type and that it compiles to `swap`, and no result of it.
 
 Still open below: abs and clamp on integers, and, or and not as words (`prim =`
-compares two `Bool`), the proofs, and the programs that use the library:
+compares two `Bool`), and the programs that use the library:
 `calc`, `json`, `csv`, `inventory` and `count`, the tools in `examples/tools`, do.
 
 `bytes.space?`, and with it `text.words` and `text.trim`, takes four bytes for
@@ -27,7 +27,8 @@ which it leaves out and why.
 `map.get` and `map.put` are proved and recorded (`src/proofs/Stdlib/Map.lean`): the
 map's lookup after insert, from the criterion about proofs. So are `text.lines` and
 `text.words` (`src/proofs/Stdlib/Text.lean`), and the sort: `seq.sort` leaves the same elements
-sorted, and is stable (`src/proofs/Stdlib/Sequence.lean`).
+sorted, and is stable (`src/proofs/Stdlib/Sequence.lean`). That is the subset the
+criterion about proofs asks for at least.
 
 ## Acceptance criteria
 

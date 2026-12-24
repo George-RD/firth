@@ -7,11 +7,14 @@ import exports.Stdlib.Sequence
 
 The rules of `Firth.SortLogic` hold for every type of element. A record is about one
 exported program, so this contract is about the instance for `Int`. Another program's
-instance needs only the two facts `types_ok` and `words_ok` below, which are lookups.
+instance needs only three facts, each by `rfl`: that the type of its elements is declared, and
+`types_ok` and `words_ok` below.
 
 The test is an argument, as in the source: the contract holds for every quotation that
-says, within a bound of its own, whether one number must come before another, when that
-is an order (`Firth.SortModel.Order`).
+says, within a bound of its own, which of two numbers of the sequence must come before the
+other, when that is an order (`Firth.SortModel.Order`). It need not answer for any other
+number. The test uses only its two arguments: one that reads what lies below the sequence,
+which the library allows, is not covered.
 -/
 
 namespace Firth.Proofs.Stdlib.Sequence
@@ -77,7 +80,7 @@ theorem less_test (x y : Int) : Callback gamma dictionary (.cons (.prim (.cmp .l
 test, as for any merge sort. They are loose. -/
 def sortContract : WordContract where
   Args := SortArgs
-  pre a := a.xs.length < 2 ^ 63 ∧ Order a.before ∧ ∀ x y : Int,
+  pre a := a.xs.length < 2 ^ 63 ∧ Order a.before ∧ ∀ x ∈ a.xs, ∀ y ∈ a.xs,
     Callback gamma dictionary a.test [int y, int x] [.literal (.bool (a.before x y))]
       a.steps a.cost
   input a := [.quotation a.test a.usage, ints a.xs]
@@ -87,7 +90,7 @@ def sortContract : WordContract where
   cost a := 200 * (2 * a.xs.length + 1) +
     (86 + a.cost) * (a.xs.length * (a.xs.length.log2 + 1))
   witness := ⟨⟨[], .cons (.prim (.cmp .lt)) .empty, .many, less, 1, 1⟩, by decide, less_order,
-    less_test⟩
+    fun _ _ _ _ => less_test _ _⟩
   property a left := ∃ ys, left = [ints ys] ∧ Sorted a.before a.xs ys
   property_holds a h := ⟨_, rfl, sort_perm _, sort_pairwise h.2.1 _,
     fun _ => sublist_sort h.2.1⟩
@@ -99,13 +102,14 @@ def onLiterals (before : Int → Int → Bool) : Literal → Literal → Bool
 
 theorem sort_contract : sortContract.Holds gamma dictionary defaultCosts «seq.sort[Int]».body := by
   intro a below ⟨hLength, _, hTest⟩
-  have tests : Tests types dictionary .int a.test (onLiterals a.before) a.steps a.cost := by
+  have tests : Tests types dictionary (· ∈ a.xs.map .int) a.test (onLiterals a.before)
+      a.steps a.cost := by
     intro x y hx hy
-    cases x <;> cases hx
-    cases y <;> cases hy
-    exact hTest _ _
+    obtain ⟨_, mx, rfl⟩ := List.mem_map.mp hx
+    obtain ⟨_, my, rfl⟩ := List.mem_map.mp hy
+    exact hTest _ mx _ my
   have := sort_rule rfl types_ok words_ok tests (a.xs.map .int)
-    (by simp [Typed, names, Literal.dataType])
+    (by simp +contextual [Typed, names, Literal.dataType])
     (by rw [List.length_map]; simp only [InInt64]; omega) a.usage below
   rw [sort_map (before := a.before) (f := Literal.int) (fun _ _ => rfl), List.length_map] at this
   exact this.weaken (time_le ..) (time_le ..)

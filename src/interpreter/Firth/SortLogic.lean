@@ -9,11 +9,14 @@ instance of its own (`dec.generic-words`). As `Firth.MapLogic` does for the map,
 writes the bodies of `sort` and of the nine words under it as functions of what two
 instances differ in: the type of the elements and the names (`Sort.Instance`). The rules
 hold in every program that has these bodies (`Sort.Words`) and declares the type `Unread`
-(`Sort.Types`), for any type of element and any test given by a quotation with a bound.
-An exported instance meets both premises by `rfl`.
+(`Sort.Types`), for any type of element that the program declares. An exported instance
+meets these three premises by `rfl`. The test is any quotation that answers, within a bound,
+for two elements of the sequence (`Sort.Tests`). It is not asked about other values: a test
+that reads a field of a record has no answer for a value that is no such record, and one
+that does arithmetic faults where the result is no `Int`.
 
 `sort_rule` says that the word computes `sort` of `Firth.SortModel`, and bounds its steps
-and cost by a multiple of `n · log2 n` for `n` elements.
+and cost by `time`.
 -/
 
 namespace Firth.Logic.Sort
@@ -149,8 +152,9 @@ def reader (n : Instance) (items : List Literal) (at_ : Nat) : Value :=
 
 abbrev items (n : Instance) (xs : List Literal) : Value := .literal (.seq n.element xs)
 
-/-- Every element has the type of the elements. -/
-abbrev Typed (n : Instance) (xs : List Literal) : Prop := ∀ x ∈ xs, x.dataType = n.element
+/-- Every element is one that `Element` allows, and has the type of the elements. -/
+abbrev Typed (n : Instance) (Element : Literal → Prop) (xs : List Literal) : Prop :=
+  ∀ x ∈ xs, Element x ∧ x.dataType = n.element
 
 /-- The call of a word, with whatever lies below its arguments. -/
 abbrev Call (decls : Decls) (dictionary : Dictionary) (word : String) (before after : Stack)
@@ -238,20 +242,21 @@ theorem rest_call (known : n.element.declared decls = true) (types : Types decls
   simp only [reader, List.cons_append, List.nil_append]
   data_chain [skip_call known words hLength hi _]
 
-/-- `f` is a program that says of two elements whether the first must come before the
-second. -/
-def Tests (decls : Decls) (dictionary : Dictionary) (element : DataType) (f : Program)
+/-- `f` is a program that says of any two values that `Element` allows whether the first must
+come before the second. -/
+def Tests (decls : Decls) (dictionary : Dictionary) (Element : Literal → Prop) (f : Program)
     (before : Literal → Literal → Bool) (steps cost : Nat) : Prop :=
-  ∀ a b : Literal, a.dataType = element → b.dataType = element →
+  ∀ a b : Literal, Element a → Element b →
     Callback (standardGamma decls) dictionary f [.literal b, .literal a]
       [.literal (.bool (before a b))] steps cost
 
-variable {f : Program} {usage : Usage} {before : Literal → Literal → Bool} {steps cost : Nat}
+variable {Element : Literal → Prop} {f : Program} {usage : Usage}
+  {before : Literal → Literal → Bool} {steps cost : Nat}
 
 theorem mergeFrom_rule (known : n.element.declared decls = true) (types : Types decls n)
-    (words : Words dictionary n) (hf : Tests decls dictionary n.element f before steps cost)
-    {xs ys : List Literal} (hx : Typed n xs) (hy : Typed n ys) (hxs : InInt64 xs.length)
-    (hys : InInt64 ys.length) :
+    (words : Words dictionary n) (hf : Tests decls dictionary Element f before steps cost)
+    {xs ys : List Literal} (hx : Typed n Element xs) (hy : Typed n Element ys)
+    (hxs : InInt64 xs.length) (hys : InInt64 ys.length) :
     ∀ (left i j : Nat), i ≤ xs.length → j ≤ ys.length →
       (xs.length - i) + (ys.length - j) = left → ∀ zs : List Literal,
       Call decls dictionary n.mergeFrom
@@ -267,9 +272,9 @@ theorem mergeFrom_rule (known : n.element.declared decls = true) (types : Types 
       obtain ⟨left, rfl⟩ : ∃ k, left = k + 1 := ⟨left - 1, by omega⟩
       have nextX := next_call known types words (List.getElem?_eq_getElem hi')
       have nextY := next_call known types words (List.getElem?_eq_getElem hj')
-      have test := hf ys[j] xs[i] (hy _ (List.getElem_mem hj')) (hx _ (List.getElem_mem hi'))
-      have tx := hx _ (List.getElem_mem hi')
-      have ty := hy _ (List.getElem_mem hj')
+      have test := hf ys[j] xs[i] (hy _ (List.getElem_mem hj')).1 (hx _ (List.getElem_mem hi')).1
+      have tx := (hx _ (List.getElem_mem hi')).2
+      have ty := (hy _ (List.getElem_mem hj')).2
       have s : (91 + steps) * (left + 1) = (91 + steps) * left + (91 + steps) := Nat.mul_succ ..
       have c : (86 + cost) * (left + 1) = (86 + cost) * left + (86 + cost) := Nat.mul_succ ..
       rw [List.drop_eq_getElem_cons hi', List.drop_eq_getElem_cons hj', List.merge]
@@ -310,9 +315,9 @@ theorem mergeFrom_rule (known : n.element.declared decls = true) (types : Types 
       data_chain [readX _, readY _, restX _, restY _]
 
 theorem merge_call (known : n.element.declared decls = true) (types : Types decls n)
-    (words : Words dictionary n) (hf : Tests decls dictionary n.element f before steps cost)
-    {xs ys : List Literal} (hx : Typed n xs) (hy : Typed n ys) (hxs : InInt64 xs.length)
-    (hys : InInt64 ys.length) :
+    (words : Words dictionary n) (hf : Tests decls dictionary Element f before steps cost)
+    {xs ys : List Literal} (hx : Typed n Element xs) (hy : Typed n Element ys)
+    (hxs : InInt64 xs.length) (hys : InInt64 ys.length) :
     Call decls dictionary n.merge [.quotation f usage, items n ys, items n xs]
       [items n (xs.merge ys (le before))]
       (108 + (91 + steps) * (xs.length + ys.length))
@@ -330,8 +335,9 @@ theorem merge_call (known : n.element.declared decls = true) (types : Types decl
 
 /-- **`seq.sort`** computes `sort` in every program that has it. -/
 theorem sort_rule (known : n.element.declared decls = true) (types : Types decls n)
-    (words : Words dictionary n) (hf : Tests decls dictionary n.element f before steps cost)
-    (xs : List Literal) : Typed n xs → InInt64 xs.length → ∀ (usage : Usage) (below : Stack),
+    (words : Words dictionary n) (hf : Tests decls dictionary Element f before steps cost)
+    (xs : List Literal) : Typed n Element xs → InInt64 xs.length →
+    ∀ (usage : Usage) (below : Stack),
     RunsWithin (standardGamma decls) dictionary defaultCosts (Body.sort n)
       (.quotation f usage :: items n xs :: below) (items n (sort before xs) :: below)
       (time 200 (91 + steps) xs.length) (time 200 (86 + cost) xs.length) := by
@@ -350,7 +356,7 @@ theorem sort_rule (known : n.element.declared decls = true) (types : Types decls
       rw [List.length_take]; omega
     have hD : (xs.drop (xs.length / 2)).length = xs.length - xs.length / 2 := List.length_drop
     have sorted (ys : List Literal) (hy : ys.Sublist xs) :
-        Typed n ys ∧ Typed n (sort before ys) ∧ InInt64 ys.length ∧
+        Typed n Element ys ∧ Typed n Element (sort before ys) ∧ InInt64 ys.length ∧
           InInt64 (sort before ys).length := by
       have := hy.length_le
       refine ⟨fun x hx' => hx x (hy.subset hx'),

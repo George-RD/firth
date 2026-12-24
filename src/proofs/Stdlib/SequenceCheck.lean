@@ -50,6 +50,45 @@ private def costs (xs : List Int) : Option (Nat × Nat) := do
 #guard [0, 1, 2, 3, 4, 5, 8, 9, 31, 32, 33, 100].all fun n =>
   (costs ((List.range n).map fun i => (i * 37 % 101 : Nat))).any fun (cost, bound) => cost ≤ bound
 
+/-! ## Tests that the contract and the rules take
+
+A premise that asks the test about every value of its type would leave these two out. -/
+
+/-- What `tens` says of two numbers. -/
+private def byTens (a b : Int) : Bool := decide (a / 10 < b / 10)
+
+/-- `tens` divides, so it answers for an `Int` and faults on a number that is none. The
+contract takes it for every sequence of `Int`s. -/
+example (xs : List Int) (hLength : xs.length < 2 ^ 63) (hInts : ∀ x ∈ xs, InInt64 x) :
+    sortContract.pre ⟨xs, tens, .many, byTens, 6, 6⟩ := by
+  refine ⟨hLength, ⟨by simp [byTens]; omega, by simp [byTens]; omega⟩, fun x mx y my below => ?_⟩
+  have hx := hInts x mx
+  have hy := hInts y my
+  simp only [InInt64] at hx hy
+  simp only [byTens, tens, List.cons_append, List.nil_append]
+  data_chain
+
+/-- `record Card { suit:Text rank:Int }` -/
+private def cards : Decls := [⟨"Card", [⟨"pack", [("suit", .text), ("rank", .int)]⟩]⟩]
+
+/-- `[ locals { a b } { a Card.rank b Card.rank prim < } ]` -/
+private def byRank : Program :=
+  .cons .swap <| .cons (.prim (.node (.get 1) "Card" 0)) <| .cons .swap <|
+  .cons (.prim (.node (.get 1) "Card" 0)) <| .cons (.prim (.cmp .lt)) .empty
+
+private def rank : Literal → Int
+  | .node _ _ [_, .int rank] => rank
+  | _ => 0
+
+/-- `byRank` answers for the values that are cards, which is what the rules ask. -/
+example (dictionary : Dictionary) :
+    Tests cards dictionary (fun x => ∃ suit rank, x = .node "Card" 0 [.text suit, .int rank])
+      byRank (fun a b => decide (rank a < rank b)) 5 5 := by
+  rintro _ _ ⟨s, r, rfl⟩ ⟨t, q, rfl⟩ below
+  have fields : cards.fields? "Card" 0 = some [.text, .int] := rfl
+  simp only [byRank, rank, List.cons_append, List.nil_append]
+  data_chain
+
 /-! ## Planted faults -/
 
 /-- A `seq.skip` that leaves the first half again. -/
@@ -69,9 +108,6 @@ example : ¬ Sorted less [2, 1] [2, 2] := fun h => absurd (h.same.mem_iff (a := 
 -- `<=` is no order: of two equal numbers each would have to come first, and the sort would
 -- exchange them.
 example : ¬ Order fun a b : Int => decide (a ≤ b) := fun h => absurd (h.asymm 1 1 rfl) (by decide)
-
-/-- What `tens` says of two numbers. -/
-private def byTens (a b : Int) : Bool := decide (a / 10 < b / 10)
 
 -- A number twice, a pair in the wrong order, and two equal ones exchanged.
 example : ¬ Sorted byTens [12, 3] [3, 12, 12] := fun h => absurd h.same.length_eq (by decide)
