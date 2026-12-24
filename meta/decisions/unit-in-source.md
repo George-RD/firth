@@ -1,11 +1,16 @@
 ---
 id: dec.unit-in-source
 nodes: [firth.language.surface, firth.toolchain.elaborator, firth.toolchain.agent]
-status: proposed
+status: accepted
 related: [dec.source-type-names, dec.real-software-direction, dec.data-and-match-syntax, dec.generic-sequences]
 date: 2026-12-24
 ---
 # Source names the type `Unit` and writes its value `unit`
+
+Approved by the coordinating session
+(https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K) under
+`dec.real-software-direction`, 24 December 2026, after the independent review of
+d33d9aa.
 
 ## Context
 
@@ -100,5 +105,5 @@ reasoning, and in no Firth program.
 
 ## Status
 
-Proposed on 24 December 2026 by the implementing agent, on the coordinator's
-instruction.
+Proposed and accepted on 24 December 2026; written by the implementing agent on
+the coordinator's instruction.
