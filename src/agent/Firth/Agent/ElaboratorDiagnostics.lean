@@ -1645,6 +1645,9 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
   | "firth.type.quotation-input-mismatch", _, _ =>
       (s!"The quotation run by `{at_}`{inWord} does not accept the stack below it ({before}).",
         "Check what the quotation body consumes against the values available under it.")
+  | "firth.type.occurs-check", _, _ =>
+      (s!"The type of a value given to `{at_}`{inWord} would have to contain itself; the stack before it is {before}.",
+        "This happens where a quotation runs, or is given to a word, with a copy of itself below it: its type says what lies below it. Take the copy off that stack first, or make each quotation where it is used.")
   | "firth.name.unknown-word", _, _ =>
       (s!"`{at_}`{inWord} is not a defined word.",
         s!"Define it with `: {at_} (forall ρ; ρ in:Int^many -- ρ out:Int^many) ...;` or fix the spelling. Primitives are written with `prim`: {primitiveList}.")
@@ -1682,6 +1685,13 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
       (s!"`{at_}`{inWord} copies or drops a value that must be used exactly once.",
         "Linear values cannot be duplicated or dropped; pass them on instead.")
   | code, _, _ =>
+      if let some fault := diagnostic.twoStacks then
+        (s!"The quotation in the local `{fault.held}`{inWord} would need two stacks: " ++
+          (if fault.itself then
+            s!"it is used here with itself below it, kept there for its use at line {fault.line}."
+          else s!"its use here needs another than its use at line {fault.line}.") ++
+          " A quotation has one stack below what it takes, the same wherever it is used.",
+          s!"Make a quotation for each of the two uses: write the `[ ... ]` again where `{fault.held}` is used, or call again the word that returned it.") else
       let detail := match diagnostic.expected, diagnostic.actual with
         | some wanted, some found => s!" Expected {renderStack wanted}, found {renderStack found}."
         | _, _ => ""

@@ -97,6 +97,11 @@ structure Signature where
 structure EffectEnv where
   word : String → Option Signature := fun _ => none
   primitive : String → Option Signature := fun _ => none
+  /-- The locals to park, by the name that binds each: the quotation such a
+  local holds runs only on the stack its block's body runs on
+  (`boundSlots`). The pipeline names one here when the type checker found that
+  its uses would otherwise need two stacks. -/
+  parked : List LocatedName := []
 
 /-- Where erasure lost track of the stack: the higher-order atom that ran a
 quotation of unknown stack effect. -/
@@ -427,9 +432,20 @@ structure LintWarning where
   hides : Option HiddenWord := none
   deriving Repr, BEq
 
+/-- A local that may be used many times and that no declared type ties to the
+caller's stack, and the values the quotation it holds takes and leaves, where
+that is known exactly. -/
+structure HeldLocal where
+  binding : LocatedName
+  effect : Option (Nat × Nat)
+  deriving Repr, BEq
+
 structure ErasureResult where
   program : KernelProgram
   warnings : List LintWarning := []
+  /-- The locals the body binds, those of its quotations included, in the order
+  they were met. -/
+  held : List HeldLocal := []
   deriving Repr, BEq
 
 /-- What is known of a value that a quotation leaves: what `StackEntry` says
@@ -441,6 +457,7 @@ structure Carried where
   lost : Option LostTrack := none
   anchored : Bool := false
   leaves : List Carried := []
+  home : Option Nat := none
   deriving Repr, BEq
 
 structure Slot where
@@ -468,6 +485,8 @@ structure Slot where
   parameter : Option String := none
   /-- See `StackEntry.leaves`. -/
   leaves : List Carried := []
+  /-- See `StackEntry.home`. -/
+  home : Option Nat := none
   deriving Repr, BEq
 
 structure StackEntry where
@@ -501,6 +520,11 @@ structure StackEntry where
   /-- The declared name of the input this is, when it is a `^linear`
   quotation. Diagnostics only. -/
   parameter : Option String := none
+  /-- For an anchored quotation that is one only because a local holding it was
+  parked: how many quotations out from this body the body is whose stack it
+  runs on, 0 for this one. A quotation around that body need not run on its
+  own caller's stack for it. `none` for one that a declared type anchors. -/
+  home : Option Nat := none
   deriving Repr, BEq
 
 structure State where
@@ -518,6 +542,9 @@ structure State where
   /-- Set once an anchored quotation has run, or been passed to a word that
   runs it on its caller's stack: a quotation with this body is anchored. -/
   anchoredRan : Bool := false
+  /-- With `anchoredRan`: the farthest `StackEntry.home` of those run, when each
+  has one. One whose home is this body does not set `anchoredRan`. -/
+  ranHome : Option Nat := none
   /-- Whether this is the body of a quotation, tried with as many values below
   as it turns out to need: one that reaches for more is tried again. -/
   inQuotation : Bool := false
@@ -532,29 +559,53 @@ the local holds (effect, exactness and where it lost track). -/
 def slotEntry (slot : Slot) : StackEntry :=
   { slot := some slot, usage := slot.usage, effect := slot.effect, exact := slot.exact,
     lost := slot.lost, anchored := slot.anchored, parameter := slot.parameter
-    leaves := slot.leaves }
+    leaves := slot.leaves, home := slot.home }
 
 /-- What the entry says of its value. -/
 def StackEntry.carried (entry : StackEntry) : Carried :=
   { usage := entry.usage, effect := entry.effect, exact := entry.exact, lost := entry.lost
-    anchored := entry.anchored, leaves := entry.leaves }
+    anchored := entry.anchored, leaves := entry.leaves, home := entry.home }
 
 /-- The stack entry of a value a quotation leaves. -/
 def Carried.entry (value : Carried) : StackEntry :=
   { usage := value.usage, effect := value.effect, exact := value.exact, lost := value.lost
-    anchored := value.anchored, leaves := value.leaves }
+    anchored := value.anchored, leaves := value.leaves, home := value.home }
 
 /-- Whether one of `values`, or a value one of them leaves, is an anchored
 quotation. -/
 def holdsAnchored : List Carried → Bool
   | [] => false
-  | ⟨_, _, _, _, anchored, leaves⟩ :: rest => anchored || holdsAnchored leaves || holdsAnchored rest
+  | ⟨_, _, _, _, anchored, leaves, _⟩ :: rest => anchored || holdsAnchored leaves || holdsAnchored rest
+
+/-- The homes of the anchored quotations among `values` and the values they
+leave (`StackEntry.home`). -/
+def homesOf : List Carried → List (Option Nat)
+  | [] => []
+  | ⟨_, _, _, _, anchored, leaves, home⟩ :: rest =>
+      (if anchored then [home] else []) ++ homesOf leaves ++ homesOf rest
+
+/-- What is known of `values` once `move` has changed the homes of the
+anchored quotations among them and the values they leave. -/
+def rehome (move : Nat → Nat) : List Carried → List Carried
+  | [] => []
+  | ⟨usage, effect, exact, lost, anchored, leaves, home⟩ :: rest =>
+      ⟨usage, effect, exact, lost, anchored, rehome move leaves, home.map move⟩ :: rehome move rest
+
+/-- The home of what runs anchored quotations with these homes: the farthest,
+and `none` when one of them has none. -/
+def farthest : List (Option Nat) → Option Nat
+  | [] => some 0
+  | home :: rest => home.bind fun home => (farthest rest).map (max home)
+
+/-- Those of `homes` that are not the stack of the body at hand. -/
+def outside (homes : List (Option Nat)) : List (Option Nat) :=
+  homes.filter (· != some 0)
 
 /-- The most values that one of `values`, or a quotation one of them leaves,
 takes. -/
 def deepestTake : List Carried → Nat
   | [] => 0
-  | ⟨_, effect, _, _, _, leaves⟩ :: rest =>
+  | ⟨_, effect, _, _, _, leaves, _⟩ :: rest =>
       max (effect.elim 0 (·.1)) (max (deepestTake leaves) (deepestTake rest))
 
 /-- What a declared type says of the values it stands for, given their
@@ -742,6 +793,11 @@ private def branchLocals (stack : List StackEntry) (onTrue onFalse : Nat × Nat)
           | none => walk (needed - 1) rest
   walk (1 + max onTrue.1 onFalse.1) (stack.drop 2)
 
+/-- The home of a quotation made of those given, each with whether it is
+anchored. -/
+def joinHomes (parts : List (Bool × Option Nat)) : Option Nat :=
+  if parts.any (·.1) then farthest ((parts.filter (·.1)).map (·.2)) else none
+
 mutual
   /-- What is known of a value that two branches both leave: what they agree
   on. Two quotations with the same effect run alike. The result is anchored
@@ -749,11 +805,13 @@ mutual
   the caller's stack, the value does, and a mark too many costs only steps
   (`StackEntry.anchored`). The same holds of each quotation they leave. -/
   private def joinValues : Carried → Carried → Carried
-    | ⟨usage, effect, exact, _, anchored, leaves⟩, ⟨usage', effect', exact', _, anchored', leaves'⟩ =>
+    | ⟨usage, effect, exact, _, anchored, leaves, home⟩,
+        ⟨usage', effect', exact', _, anchored', leaves', home'⟩ =>
         let usage := if usage == .linear || usage' == .linear then .linear else .many
         if effect.isSome && effect == effect' && exact && exact' then
           { usage, effect, exact := true, anchored := anchored || anchored'
-            leaves := joinLeaves leaves leaves' }
+            leaves := joinLeaves leaves leaves'
+            home := joinHomes [(anchored, home), (anchored', home')] }
         else { usage }
 
   /-- `joinValues` of the values two quotations leave, top first, as far down
@@ -792,11 +850,18 @@ private def composeEffect : Option (Nat × Nat) → Option (Nat × Nat) → Opti
   | some (i₁, o₁), some (i₂, o₂) => some (i₁ + (i₂ - o₁), o₂ + (o₁ - i₂))
   | _, _ => none
 
-/-- Whether the atom `name` runs an anchored quotation. -/
-private def runsAnchored : String → List StackEntry → Bool
-  | "call", quotation :: _ | "dip", quotation :: _ => quotation.anchored
-  | "if", falseBranch :: trueBranch :: _ => falseBranch.anchored || trueBranch.anchored
-  | _, _ => false
+/-- The homes of the anchored quotations the atom `name` runs, but for those
+that run on the stack of the body at hand. -/
+private def runHomes (name : String) (stack : List StackEntry) : List (Option Nat) :=
+  let run : List StackEntry := match name, stack with
+    | "call", quotation :: _ | "dip", quotation :: _ => [quotation]
+    | "if", falseBranch :: trueBranch :: _ => [falseBranch, trueBranch]
+    | _, _ => []
+  outside ((run.filter (·.anchored)).map (·.home))
+
+/-- `State.ranHome` once quotations with these homes have run too. -/
+def State.homeAfter (state : State) (homes : List (Option Nat)) : Option Nat :=
+  joinHomes ((state.anchoredRan, state.ranHome) :: homes.map (true, ·))
 
 /-- What is known of the values the quotation `[ first second ]` leaves: the
 second's, and below them those of the first's that the second does not take. -/
@@ -814,7 +879,8 @@ private def composeMove : List StackEntry → Option (List StackEntry × Bool)
               exact := first.exact && second.exact,
               lost := first.lost <|> second.lost
               anchored := first.anchored || second.anchored
-              leaves := composeLeaves first second } :: rest, true)
+              leaves := composeLeaves first second
+              home := joinHomes [(first.anchored, first.home), (second.anchored, second.home)] } :: rest, true)
   | _ => none
 
 /-- The nearest value marked `id` sits `depth` places below the top; moving it
@@ -908,6 +974,11 @@ its own row, or one that leaves an anchored one there. -/
 def anchoredArgument (signature : Signature) (stack : List StackEntry) : Bool :=
   (rowArguments signature stack).any fun (_, entry, _) => entry.anchored || holdsAnchored entry.leaves
 
+/-- The homes of those quotations, but for the ones that run on the stack of
+the body at hand. -/
+def argumentHomes (signature : Signature) (stack : List StackEntry) : List (Option Nat) :=
+  outside (homesOf ((rowArguments signature stack).map fun (_, entry, _) => entry.carried))
+
 /-- Whether a word returns a quotation at its own row, or one that leaves
 such a quotation. -/
 def anchoredOutput (signature : Signature) : Bool :=
@@ -987,30 +1058,31 @@ private def operationShortfall (operation : String) (needed : Nat) (state : Stat
   { names := [], needed, present := state.stack.length
     hidden := (state.stack.filter hiddenEntry).length, tracked := !state.untracked, inBlock, operation }
 
-private def boundSlots (names : List LocatedName) (state : State) : List Slot :=
+/-- The locals a block binds on `state`. Each holds what is known of its
+value, and one in `marked` a quotation that is run only on the stack this body
+runs on. Which are marked is free: the type checker holds of the program
+made, and a mark only chooses the program. One anchored already stays as it
+is. -/
+private def boundSlots (marked : List String) (names : List LocatedName) (state : State) : List Slot :=
   let top := bindable names.length state.stack
   let slots : List Slot := (names.zip top.reverse).map (fun (name, entry) =>
+    let parked := !entry.anchored && marked.contains name.name
     { id := 0, name := name.name, usage := entry.usage, origin := name.span,
       family := state.nextId,
       restoredId := entry.slot.map (·.id), effect := entry.effect, exact := entry.exact,
-      lost := entry.lost, anchored := entry.anchored, parameter := entry.parameter
-      leaves := entry.leaves })
+      lost := entry.lost, anchored := entry.anchored || parked, parameter := entry.parameter
+      leaves := entry.leaves, home := if parked then some 0 else entry.home })
   slots.zip (List.range slots.length) |>.map (fun (slot, index) =>
     { slot with id := state.nextId + index })
 
 /-- A block names values where they sit, so binding emits no code. -/
-private def enteredLocalState (names : List LocatedName) (state : State) : State :=
-  let slots := boundSlots names state
+private def enteredLocalState (marked : List String) (names : List LocatedName) (state : State) : State :=
+  let slots := boundSlots marked names state
   let named := slots.reverse.map slotEntry
   { state with
     stack := nameInPlace named state.stack
     nextId := state.nextId + names.length
     scopes := (state.nextId, names.map (·.name)) :: state.scopes }
-
-private def localStack (names : List LocatedName) (state : State) : Except ErasureError (State × List Slot) :=
-  if (bindable names.length state.stack).length < names.length then
-    .error (.missingStackValue (names.head?.map (·.span) |>.getD emptySpan) (some (shortfall names state)))
-  else .ok (enteredLocalState names state, boundSlots names state)
 
 /-- When a block ends its names go out of scope. Whatever is left on the stack
 of its locals has been used (cleanup dropped the rest), so it becomes an
@@ -1361,12 +1433,15 @@ inductive AppliesSignature (name : String) (span : Span) (signature : Signature)
           lostAt := if state.untracked || !losesDepth signature state then state.lostAt
             else some { atom := name, span }
           inexact := state.inexact || !signature.rowPreserving
-          anchoredRan := state.anchoredRan || anchoredArgument signature state.stack ||
-            anchoredOutput signature }
+          anchoredRan := state.anchoredRan || !(argumentHomes signature state.stack).isEmpty ||
+            anchoredOutput signature
+          ranHome := if anchoredOutput signature then none
+            else state.homeAfter (argumentHomes signature state.stack) }
 
+/-- Binding, with any of the names marked (`boundSlots`). -/
 inductive BindsLocals (names : List LocatedName) (state : State) : State → List Slot → Prop where
-  | bind (enough : names.length ≤ (bindable names.length state.stack).length) :
-      BindsLocals names state (enteredLocalState names state) (boundSlots names state)
+  | bind {marked : List String} (enough : names.length ≤ (bindable names.length state.stack).length) :
+      BindsLocals names state (enteredLocalState marked names state) (boundSlots marked names state)
 
 inductive ResolvesSlot (name : String) (stack : List StackEntry) (slot : Slot) : Prop where
   | resolve {shadow : Slot}
@@ -1399,7 +1474,7 @@ code that reaches into it, grow with the number of uses. -/
 private def demandCopies (slot : Slot) (name : String) (count : Nat) (state : State) : List Slot :=
   List.range (if count > 1 then 1 else 0) |>.map (fun index =>
     Slot.mk (state.nextId + index) name slot.usage slot.origin none slot.family true true slot.effect
-      slot.exact slot.lost slot.anchored slot.parameter slot.leaves)
+      slot.exact slot.lost slot.anchored slot.parameter slot.leaves slot.home)
 
 /-- `dup` applied to the value `depth` places below the top, leaving the
 values above it where they are: `[dup]`, `[[dup] dip]`, `[[[dup] dip] dip]`... -/
@@ -1445,7 +1520,7 @@ inductive DemandCopiesRel (slot : Slot) (name : String) (count : Nat) (state : S
       DemandCopiesRel slot name count state
         (List.range (if count > 1 then 1 else 0) |>.map (fun index =>
           Slot.mk (state.nextId + index) name slot.usage slot.origin none slot.family true true slot.effect
-            slot.exact slot.lost slot.anchored slot.parameter slot.leaves))
+            slot.exact slot.lost slot.anchored slot.parameter slot.leaves slot.home))
 
 inductive DemandStateRel (slot : Slot) (state : State) (focused : List StackEntry)
     (copies : List Slot) : State → Prop where
@@ -1553,7 +1628,8 @@ inductive ErasesAtomTo : String → Span → State → KernelProgram → State �
           untracked := state.untracked || !exact
           lostAt := lostAfter state exact "dip" span
           inexact := state.inexact || runInexact "dip" state.stack
-          anchoredRan := state.anchoredRan || runsAnchored "dip" state.stack }
+          anchoredRan := state.anchoredRan || !(runHomes "dip" state.stack).isEmpty
+          ranHome := state.homeAfter (runHomes "dip" state.stack) }
   | call {span : Span} {state : State} {next : List StackEntry} {exact : Bool}
       (moved : callMove state.stack = some (next, exact)) :
       ErasesAtomTo "call" span state (atomList .call span)
@@ -1562,7 +1638,8 @@ inductive ErasesAtomTo : String → Span → State → KernelProgram → State �
           untracked := state.untracked || !exact
           lostAt := lostAfter state exact "call" span
           inexact := state.inexact || runInexact "call" state.stack
-          anchoredRan := state.anchoredRan || runsAnchored "call" state.stack }
+          anchoredRan := state.anchoredRan || !(runHomes "call" state.stack).isEmpty
+          ranHome := state.homeAfter (runHomes "call" state.stack) }
   | compose {span : Span} {state : State} {next : List StackEntry} {exact : Bool}
       (moved : composeMove state.stack = some (next, exact)) :
       ErasesAtomTo "compose" span state (composeProgram span state.stack)
@@ -1578,7 +1655,8 @@ inductive ErasesAtomTo : String → Span → State → KernelProgram → State �
           untracked := state.untracked || !exact
           lostAt := lostAfter state exact "if" span
           inexact := state.inexact || runInexact "if" state.stack
-          anchoredRan := state.anchoredRan || runsAnchored "if" state.stack }
+          anchoredRan := state.anchoredRan || !(runHomes "if" state.stack).isEmpty
+          ranHome := state.homeAfter (runHomes "if" state.stack) }
 
 private def NonWord : Item → Prop
   | .word _ _ => False
@@ -1704,16 +1782,21 @@ def closureSeeds (body : List Item) (span : Span) (stack : List StackEntry) : Li
   | [.locals names _ blockSpan], pushing :: _ =>
       if blockSpan == span && names.all (·.span == span) && pushing.exact &&
           pushing.effect == some (0, names.length) && pushing.leaves.length == names.length then
-        pushing.leaves.map Carried.entry
+        -- They run on the stacks they ran on, one body further out.
+        (rehome (· + 1) pushing.leaves).map Carried.entry
       else []
   | _, _ => []
 
 /-- What is known of a quotation whose body, erased on `seeds` values, ended
-in `final`. -/
+in `final`. One that leaves a quotation tied to the stack it runs on itself
+is anchored with it, so that both run on one stack. -/
 def quotationEntry (seeds : Nat) (final : State) : StackEntry :=
+  let left := final.stack.map (·.carried)
+  let tied := (homesOf left).contains (some 0)
   { usage := .many, effect := bodyEffect seeds final, exact := !final.inexact
-    lost := bodyLost final, anchored := final.anchoredRan
-    leaves := if final.untracked || final.inexact then [] else final.stack.map (·.carried) }
+    lost := bodyLost final, anchored := final.anchoredRan || tied
+    leaves := if final.untracked || final.inexact then [] else rehome (· - 1) left
+    home := joinHomes [(final.anchoredRan, final.ranHome.map (· - 1)), (tied, some 0)] }
 
 /-! ## `if` in place
 
@@ -1832,7 +1915,8 @@ def joinedState (state onTrue onFalse : State) (stack : List StackEntry) : State
   { state with
     stack, nextId := onFalse.nextId
     inexact := onTrue.inexact || onFalse.inexact
-    anchoredRan := onTrue.anchoredRan || onFalse.anchoredRan }
+    anchoredRan := onTrue.anchoredRan || onFalse.anchoredRan
+    ranHome := joinHomes [(onTrue.anchoredRan, onTrue.ranHome), (onFalse.anchoredRan, onFalse.ranHome)] }
 
 /-- Whether the stack after an `if` is not known: a branch ran a quotation of
 unknown effect, or one with a word that may change the depth ran and the two
@@ -2173,13 +2257,13 @@ private def applySignatureWithProof (name : String) (span : Span) (signature : S
     if mismatch : misusesInput signature state.stack = true then .error (.usageMismatch name span)
     else .ok ⟨_, .apply (Nat.le_of_not_gt short) clearEq (bool_eq_false_of_not_true mismatch)⟩
 
-private def bindLocalsWithProof (names : List LocatedName) (state : State) :
+private def bindLocalsWithProof (marked : List String) (names : List LocatedName) (state : State) :
     Except ErasureError (BindingRun names state) :=
   if short : (bindable names.length state.stack).length < names.length then
     .error (.missingStackValue (names.head?.map (·.span) |>.getD emptySpan) (some (shortfall names state)))
   else .ok {
-    entered := enteredLocalState names state
-    slots := boundSlots names state
+    entered := enteredLocalState marked names state
+    slots := boundSlots marked names state
     evidence := .bind (Nat.le_of_not_gt short) }
 
 private def resolveSlotWithProof (name : String) (span : Span) (stack : List StackEntry) :
@@ -2239,6 +2323,8 @@ private structure Tried where
   again : Std.HashMap (Nat × Nat) Nat := {}
   /-- How many `if`s were erased, each time one was: the work done. -/
   branches : Nat := 0
+  /-- `ErasureResult.held`, the last met first. -/
+  held : List HeldLocal := []
 
 /-- Erasure keeps what it learns about a quotation after an attempt around it
 fails: each attempt erases the quotations inside again, so without that the
@@ -2364,7 +2450,21 @@ private def cheaperApart {env : EffectEnv} {subject : ErasureSubject} {state : S
       after.any (demandCount slot.name · > 0), values)
   !apart.final.untracked && known apart == known inPlace &&
     apart.final.inexact == inPlace.final.inexact && apart.final.anchoredRan == inPlace.final.anchoredRan &&
+    apart.final.ranHome == inPlace.final.ranHome &&
     !costsNoMore branches inPlace.program apart.program
+
+/-- Those of `names` that `env` parks. -/
+private def parkedNames (env : EffectEnv) (names : List LocatedName) : List String :=
+  (names.filter env.parked.contains).map (·.name)
+
+/-- Keeps what a block binds for `ErasureResult.held`. A quotation's body may
+be erased more than once. -/
+private def noteHeld (names : List LocatedName) (slots : List Slot) : EraseM Unit :=
+  modify fun tried => { tried with
+    held := (names.zip slots).foldl (init := tried.held) fun held (binding, slot) =>
+      let local_ : HeldLocal := { binding, effect := if slot.exact then slot.effect else none }
+      let declared := slot.anchored && slot.home != some 0
+      if slot.usage == .linear || declared || held.contains local_ then held else local_ :: held }
 
 private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
     (subject : ErasureSubject) (state : State) :
@@ -2499,7 +2599,8 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
                          untracked := state.untracked || !exact
                          lostAt := lostAfter state exact "dip" span
                          inexact := state.inexact || runInexact "dip" state.stack
-                         anchoredRan := state.anchoredRan || runsAnchored "dip" state.stack }
+                         anchoredRan := state.anchoredRan || !(runHomes "dip" state.stack).isEmpty
+                         ranHome := state.homeAfter (runHomes "dip" state.stack) }
               evidence := .atom clearEq (.dip movedEq) }
           | none => throw (.effectUnderflow name span none (atomShortfall name state !visible.isEmpty))
         | "call" => match movedEq : callMove state.stack with
@@ -2510,7 +2611,8 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
                          untracked := state.untracked || !exact
                          lostAt := lostAfter state exact "call" span
                          inexact := state.inexact || runInexact "call" state.stack
-                         anchoredRan := state.anchoredRan || runsAnchored "call" state.stack }
+                         anchoredRan := state.anchoredRan || !(runHomes "call" state.stack).isEmpty
+                         ranHome := state.homeAfter (runHomes "call" state.stack) }
               evidence := .atom clearEq (.call movedEq) }
           | none => throw (.effectUnderflow name span none (atomShortfall name state !visible.isEmpty))
         | "compose" => match movedEq : composeMove state.stack with
@@ -2532,7 +2634,8 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
                            untracked := state.untracked || !exact
                            lostAt := lostAfter state exact "if" span
                            inexact := state.inexact || runInexact "if" state.stack
-                           anchoredRan := state.anchoredRan || runsAnchored "if" state.stack }
+                           anchoredRan := state.anchoredRan || !(runHomes "if" state.stack).isEmpty
+                           ranHome := state.homeAfter (runHomes "if" state.stack) }
                 evidence := .atom clearEq (.ifThenElse movedEq) }
             | none => throw (.effectUnderflow name span none (atomShortfall name state !visible.isEmpty))
         | _ => throw (.unsupportedAtom name span)))
@@ -2549,10 +2652,11 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
               evidence := .quotation closedEq bodyRun.evidence }
       | .locals names body span => match uniqueEq : duplicateName names with
         | some duplicate => throw (.duplicateLocal duplicate.name duplicate.span)
-        | none => match bindLocalsWithProof names state with
+        | none => match bindLocalsWithProof (parkedNames env names) names state with
           | .error error => throw error
           | .ok binding =>
             let nestedVisible := names.map (·.name) ++ visible
+            noteHeld names binding.slots >>= fun _ =>
             eraseSubjectWithProof depth env
                 (.localBody (liftCaptures nestedVisible body) binding.slots nestedVisible
                   (shadowAfter names span after))
@@ -2785,9 +2889,9 @@ private def eraseLocalBodyWithProof (depth : Nat) (env : EffectEnv) (items : Lis
   eraseSubjectWithProof depth env (.localBody items slots visible after) state
 
 private def eraseItems (env : EffectEnv) (items : List Item) (state : State)
-    (visible : List String) : Except ErasureError (KernelProgram × State) :=
-  ((eraseItemsWithProof (erasureDepth items) env items state visible).run.run {}).1.map
-    (fun run => (run.program, run.final))
+    (visible : List String) : Except ErasureError (KernelProgram × List HeldLocal) :=
+  let ran := (eraseItemsWithProof (erasureDepth items) env items state visible).run.run {}
+  ran.1.map (fun run => (run.program, ran.2.held.reverse))
 
 private def localDepthWarningsWithFuel (fuel : Nat) (items : List Item) : List LintWarning :=
   match fuel with
@@ -2824,8 +2928,8 @@ private def longestStructuralRun (items : List Item) : Nat :=
   (go (itemsFuel items) items 0 0).2
 
 def erase (env : EffectEnv) (effect : StackEffect) (body : List Item) : Except ErasureError ErasureResult :=
-  eraseItems env body (initialState effect) [] |>.map (fun (program, _) =>
-    { program,
+  eraseItems env body (initialState effect) [] |>.map (fun (program, held) =>
+    { program, held,
       warnings := localDepthWarnings body ++
         (if longestStructuralRun body > 4 then [{ code := "STACK_JUGGLE", span := effect.span }] else []) })
 

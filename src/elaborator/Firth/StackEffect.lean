@@ -214,6 +214,19 @@ inductive LinearLeft where
   | others
   deriving Repr, BEq
 
+/-- A local holding a quotation, two of whose uses need the quotation to run
+on two stacks: the pipeline checked that each would do with a quotation of its
+own (`twoStacks`). Diagnostics only. -/
+structure TwoStacks where
+  /-- The local's name. -/
+  held : String
+  /-- The line of the other use. -/
+  line : Nat
+  /-- Whether the quotation would run with itself below it, kept there for
+  that use, which comes later. -/
+  itself : Bool
+  deriving Repr, BEq
+
 structure Diagnostic where
   code : String
   primary : Span
@@ -273,6 +286,8 @@ structure Diagnostic where
   /-- For a type that is too large at a call of a generic word: the word that
   makes it, and the call in that word. -/
   typeMaker : Option (String × String) := none
+  /-- For `firth.type.quotation-two-stacks`: the local, and its other use. -/
+  twoStacks : Option TwoStacks := none
   deriving Repr, BEq, Nonempty
 
 structure TypedHole where
