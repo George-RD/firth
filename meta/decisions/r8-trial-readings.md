@@ -144,6 +144,11 @@ of tasks passed within two rounds, unless it says otherwise. The **ceiling** is
      once, in one pass. If a sample is found after that to be a void or a crash, its
      files decide: its hidden results are moved to a named file and reported, and its
      replacement is run and scored whatever they show.
+     Two things bring a second pass, each over every kept answer of both languages. One is a hidden result that
+     holds the message of the machine's memory limit ("7/8 of the memory that was free"). No result of that
+     scoring is used or named. The other is a runner that proves wrong about what an author wrote. It is fixed
+     in its own PR first. The report says how often a scoring was discarded, and why. The coordinating session
+     approved these two exceptions on 24 December 2026, before any author of the trial had started.
 7. **A freeze for the trial.** One commit of `main` fixes the language, the
    library, the public documents, the prompts and the author type until the last
    answer is scored. It is chosen before the pool's Firth arm runs, and that arm's

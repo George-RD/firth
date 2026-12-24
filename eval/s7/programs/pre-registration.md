@@ -1,9 +1,13 @@
 # Trial of whole programs: pre-registration
 
 Written before any author of this trial has started. It fixes what is run, what
-counts and how the answer is read. It is not changed after the first pool sample.
-Anything learnt later is reported beside it. If a point must change before the first scored
-sample, that is a dated addition at the end, which names what was known by then.
+counts and how the answer is read. After the first pool sample no sentence of it is changed.
+It only gets dated additions at the end: one for each later part of the trial, with its pins (see "Later parts"),
+and one for a point that must change before the first scored sample. Each names what was known by then.
+Anything else that is learnt later is reported beside it.
+
+This file and `dec.r8-trial-readings` were last changed on 24 December, after the kit of pool 1 was built and before any author had started. The
+kit neither hashes nor quotes a sentence that was changed then.
 
 The trial serves `todo.s7-real-software-tier` and the roadmap's rows R8 and S7. How
 the criteria are read was settled in `dec.r8-trial-readings`, and what is kept of a transcript in
@@ -60,10 +64,11 @@ that text, with its digest and the reason. Then nobody outside can check that an
 but **the checks can be repeated only on logs that are not published**. `dec.r8-kept-logs` makes this change to `dec.r8-trial-readings`. The key of the probe of
 23 December is not published. That run used a task of its own and is no part of the trial.
 
-Before the first scored sample this file gets one dated addition with the pins that do not exist
-yet: the freeze commit, both prompt prefixes, the hidden cases, bounds, references and lengths of the
-scored set, the plan of its samples, the result of the pools, and the head of the branch that holds
-the archives.
+**Later parts.** The table pins pool 1 in Python alone. Each later part, which is the Firth arm of the pools, pool 2 if there is one,
+and the scored run, gets a dated addition at the end of this file, committed before the first author of that part starts. It pins the commit of the
+language and its tools, the plan, the prompts, the first commit of the branch of that run and the commit in which its authors start. The addition of the scored run
+also pins the hidden cases, bounds, references and lengths of the scored set, the results of the pools, and the head of the branch that
+holds the archives.
 
 ## The question
 
@@ -75,8 +80,9 @@ is. S7 asks for the comparison.
 
 The scored set has twenty tasks, four in each of the five shapes that R6 names. Each has one
 specification for both languages, three to five visible cases that the author sees, and hidden cases
-written from the specification and never from a program. Several references are over 100 lines of
-Firth, and at least one is over 500, by `wc -l`. The pool has eight other tasks of the same
+written from the specification and never from a program. The hidden cases of the scored set are not written yet, and no reference in Firth
+exists for it before the freeze. Several of these references are to be over 100 lines of
+Firth, and at least one over 500, by `wc -l`. If none is over 500, R8 cannot be proposed from this run, and the report says so. The pool has eight other tasks of the same
 shapes. None of them is a scored task or a close relative of one.
 
 **How the scored specifications were made.** All of this was done before any subject model was given a task.
@@ -121,7 +127,7 @@ one answer file.
   150,000 characters and takes two reads.
 - **The Python prompt** also says how the program is started: Python 3.13, `-I`, the
   standard library only. It is about 15,000 characters.
-- **The working directory** holds the agent definitions, the prompts and one line that names the Lean
+- **The working directory** holds the agent definition, a settings file with one switch (see "The advisor"), the prompts and one line that names the Lean
   toolchain. `AGENTS.md` and `CLAUDE.md` are not there. Its path is `/home/user/firth`, so an author in
   either language can see that word.
 
@@ -157,7 +163,8 @@ two texts are excepted, each whole and in one kind of item alone. There is no th
 
 Any other item is ruled on: a fresh agent gets that one item, without the language, the answer or its
 results, and says whether the sample is kept. Identifiers and the task's name are replaced in what it gets. The reason is committed. One ruling covers the items that the sample had by then.
-A second ruling is given only for an item that came later, and takes the place of the first. **An item voids the sample if it says anything about a task, a case, an answer, another author or either language. The same item gets the same ruling in every sample of both languages.** An item that names another
+A second ruling is given only for an item that came later, and takes the place of the first. An item goes by its kind here, so a second, different item of
+the same kind is covered by the first ruling. That is a limit. **An item voids the sample if it says anything about a task, a case, an answer, another author or either language. The same item gets the same ruling in every sample of both languages.** An item that names another
 sample voids the sample without a ruling.
 
 **Known by its kind.** An item on the list is known by its kind and not by its text. Three are compared by digest with what the first author of the plan's session was shown:
@@ -182,7 +189,8 @@ at a time. No pass rule rests on a rate measured in them.
 3. An author whose visible cases all pass is told nothing. Nobody answers an author's
    question or remark.
 4. When the last author has handed back, every void and crash is ruled on and the list is committed.
-   Only then are the hidden cases run, and every kept answer is scored once, in one pass. If a sample is found after that to be a void or a
+   Only then are the hidden cases run, and every kept answer is scored once, in one pass. Two things alone bring a second pass, over every kept
+   answer: the memory rule, and a runner that proves wrong (both under "Voids, crashes and failures"). If a sample is found after that to be a void or a
    crash, its files decide: its hidden results are moved to a named file and reported, and its replacement is run and scored whatever they show.
 
 A program passes when every visible and every hidden case passes: standard output, standard error, exit
@@ -199,7 +207,7 @@ number of writes is recorded.
 ## Voids, crashes and failures
 
 - **Void:** a call that the audit flags, an item that names another sample, another model id, another effort than planned, a tool list
-  other than the three, a log without a list of the author's tools, whatever its result, a turn that another model or a tool of the server's took part in, another text sent to the author than the planned one, in either round, or a ruling
+  other than the three, a log without a list of the author's tools, whatever its result (a sample that is already a crash stays one), a turn that another model or a tool of the server's took part in, another text sent to the author than the planned one, in either round, or a ruling
   against the sample, in either language. An author that got another text is stopped if it still works, and no answer to that text is run. After another model, effort or tool list the run also stops until
   the cause is fixed. The effort is set before any answer. If the harness lowered it in long or loaded turns, that would reach Firth's
   longer runs more often, and the report shows it by language.
@@ -222,9 +230,11 @@ number of writes is recorded.
   a program meets stays its failure and becomes a todo.
 - **Memory.** Scoring starts only with at least 4 GiB of memory free. A program in Firth may take 1 GiB, or 7/8 of the free memory if that is less. If any
   hidden result holds the message of that second limit ("7/8 of the memory that was free"), no result of that scoring is used or named, and every kept answer of both
-  languages is scored again on a machine with memory free. This rule is fixed now, before any result.
+  languages is scored again on a machine with memory free. The commit of the language for any run in Firth is one that has this limit (`645a7b7` or later).
+  In such a run the rule covers the visible cases too. At least 4 GiB must be free before an answer is run, and a result with that message is never sent to an
+  author. The answer is run again with memory free. The report says how often a scoring was discarded, and why. This rule is fixed now, before any result.
 - If the runner itself proves wrong about what an author wrote, it is fixed in its own PR and every kept
-  answer of both languages is scored again.
+  answer of both languages is scored again. The report counts that as a discarded scoring too.
 - After three voids and crashes one after the other the session stops until the coordinating agent has ruled on the cause. That can be a usage limit or a fault of our own.
 - There is no stop on results.
 
@@ -235,6 +245,8 @@ The analysis derives every status again from the kept files and refuses a list t
 "Passed" here means within two rounds, over all samples of a pool. A pool is run once. A broken run is resumed in its plan, never begun again. A new container is started
 only if the old one cannot be reached.
 
+- **"Not decided" counts as a miss.** With withheld answers a pool can be cleared in one count and missed in the other. It is
+  then not cleared, and all that follows a miss follows.
 - **Pool 1 in Python** runs first, 24 samples. With **18 or fewer** passed, the scored
   specifications stay as they are.
 - With 19 or more they are made harder once, before any hidden case is written for them. Each task
@@ -336,6 +348,8 @@ line for these points and no others, and gives the reasons.
 - three sensitivity results, which never replace the headline: without the tasks of "A reading nobody
   listed", with a wrong error text forgiven, and without the hidden cases marked for 64-bit bounds, bytes
   that are not UTF-8 or text mode.
+
+Written beside it: how often a scoring was discarded and why, and whether a reference is over 500 lines.
 
 Two readers who work apart add, with their agreement: which refusals of Firth caught a real
 error, each with an input of the task on which the refused program would have gone wrong; and for each
