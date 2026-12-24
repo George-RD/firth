@@ -195,6 +195,125 @@ theorem bytesLt_asymm {a b} (h : bytesLt a b = true) : bytesLt b a = false := by
   | false => rfl
   | true => rw [← bytesLt_irrefl a, bytesLt_trans h h']
 
+/-! ## The declarations of a larger program -/
+
+/-- `larger` declares every type `smaller` declares, the same way. -/
+def DeclsExtend (larger smaller : Decls) : Prop :=
+  ∀ name decl, smaller.find name = some decl → larger.find name = some decl
+
+section DeclsExtend
+variable {larger smaller : Decls}
+
+/-- It is enough to look at the types `smaller` lists, which `decide` can do. -/
+theorem DeclsExtend.of_all
+    (h : smaller.all (fun decl => larger.find decl.name == smaller.find decl.name) = true) :
+    DeclsExtend larger smaller := by
+  intro name decl found
+  have hName : decl.name = name := by simpa using List.find?_some found
+  have := List.all_eq_true.mp h decl (List.mem_of_find?_eq_some found)
+  rw [hName, found] at this
+  exact LawfulBEq.eq_of_beq this
+
+theorem DeclsExtend.fields? (hExt : DeclsExtend larger smaller) {type : String} {case : Nat}
+    {types : List DataType} (h : smaller.fields? type case = some types) :
+    larger.fields? type case = some types := by
+  unfold Decls.fields? at h ⊢
+  split at h
+  · obtain ⟨decl, found, h⟩ := Option.bind_eq_some_iff.mp h
+    simp only [*, if_true, hExt _ _ found, Option.bind_some]
+  · cases h
+
+theorem DeclsExtend.caseCount (hExt : DeclsExtend larger smaller) {type : String} {case : Nat}
+    {types : List DataType} (h : smaller.fields? type case = some types) :
+    larger.caseCount type = smaller.caseCount type := by
+  unfold Decls.fields? at h
+  split at h
+  · obtain ⟨decl, found, h⟩ := Option.bind_eq_some_iff.mp h
+    simp only [Decls.caseCount, found, hExt _ _ found]
+  · cases h
+
+theorem DeclsExtend.declared (hExt : DeclsExtend larger smaller) :
+    ∀ {type : DataType}, type.declared smaller = true → type.declared larger = true
+  | .seq element, h => by
+    simp only [DataType.declared] at h ⊢
+    exact hExt.declared h
+  | .named name, h => by
+    simp only [DataType.declared, Option.isSome_iff_exists] at h ⊢
+    exact h.imp fun decl => hExt name decl
+  | .int, _ | .bool, _ | .text, _ | .unit, _ => rfl
+
+mutual
+theorem DeclsExtend.wellTyped (hExt : DeclsExtend larger smaller) :
+    ∀ literal : Literal, literal.wellTyped smaller = true → literal.wellTyped larger = true
+  | .seq element items, h => by
+    simp only [Literal.wellTyped, Bool.and_eq_true] at h ⊢
+    exact ⟨hExt.declared h.1, hExt.allTyped element items h.2⟩
+  | .node type case fields, h => by
+    unfold Literal.wellTyped at h ⊢
+    cases found : smaller.fields? type case with
+    | none => simp [found] at h
+    | some types =>
+      simp only [found] at h
+      simp only [hExt.fields? found]
+      exact hExt.fieldsTyped types fields h
+  | .int _, _ | .bool _, _ | .text _, _ | .unit, _ => by simp [Literal.wellTyped]
+
+theorem DeclsExtend.allTyped (hExt : DeclsExtend larger smaller) (type : DataType) :
+    ∀ items : List Literal, Literal.allTyped smaller type items = true →
+      Literal.allTyped larger type items = true
+  | [], _ => by simp [Literal.allTyped]
+  | item :: items, h => by
+    simp only [Literal.allTyped, Bool.and_eq_true] at h ⊢
+    exact ⟨⟨h.1.1, hExt.wellTyped item h.1.2⟩, hExt.allTyped type items h.2⟩
+
+theorem DeclsExtend.fieldsTyped (hExt : DeclsExtend larger smaller) :
+    ∀ (types : List DataType) (fields : List Literal),
+      Literal.fieldsTyped smaller types fields = true →
+        Literal.fieldsTyped larger types fields = true
+  | [], [], _ => by simp [Literal.fieldsTyped]
+  | [], _ :: _, h | _ :: _, [], h => by simp [Literal.fieldsTyped] at h
+  | type :: types, field :: fields, h => by
+    simp only [Literal.fieldsTyped, Bool.and_eq_true] at h ⊢
+    exact ⟨⟨h.1.1, hExt.wellTyped field h.1.2⟩, hExt.fieldsTyped types fields h.2⟩
+end
+
+/-- The registry of a program with more declarations has all the other's has. -/
+theorem DeclsExtend.gamma (hExt : DeclsExtend larger smaller) :
+    GammaExtends (standardGamma larger) (standardGamma smaller) where
+  literals literal h := by
+    by_cases typed : literal.wellTyped smaller = true
+    · simp [standardGamma, hExt.wellTyped literal typed]
+    · simp [standardGamma, typed] at h
+  primitives name spec h := by
+    have data : ∀ {key : PrimKey} {found}, dataPrim smaller key = some found →
+        dataPrim larger key = some found := by
+      intro key found h
+      cases key with
+      | eq type | seq op type | caseOf type =>
+        simp only [dataPrim, Option.ite_none_right_eq_some] at h ⊢
+        exact ⟨hExt.declared h.1, h.2⟩
+      | node op type case =>
+        simp only [dataPrim, nodePrim] at h ⊢
+        obtain ⟨types, fields, h⟩ := Option.bind_eq_some_iff.mp h
+        simpa [hExt.fields? fields, hExt.caseCount fields] using h
+      | _ => exact h
+    cases name with
+    | io op => exact h
+    | _ =>
+      simp only [standardGamma, standardPrimitive] at h ⊢
+      obtain ⟨found, hFound, rfl⟩ := Option.map_eq_some_iff.mp h
+      rw [data hFound]; rfl
+end DeclsExtend
+
+/-- A contract of an imported file's word holds in a program that has the file's words
+and types among its own. -/
+theorem WordContract.Holds.imported {contract : WordContract} {larger smaller : Decls}
+    {all own : Dictionary} {program : Program} (hTypes : DeclsExtend larger smaller)
+    (hWords : DictionaryExtends all own)
+    (h : contract.Holds (standardGamma smaller) own defaultCosts program) :
+    contract.Holds (standardGamma larger) all defaultCosts program :=
+  (h.extendGamma hTypes.gamma).extend hWords
+
 /-!
 ## Chains that branch
 

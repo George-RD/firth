@@ -305,13 +305,38 @@ end Factorial
 
 /-! ### The two-capture lowering, as erasure emits it
 
-`all-from` in `examples/programs/booleans.firth` closes `[ xs i prim
-seq-bool.at [ xs i 1 prim + all-from ] [ false ] if ]` over the locals `xs`
-and `i`, and the inner quotation over them again. Erasure
-(`closeQuotation`, `src/elaborator/Firth/Erasure.lean`) emits each as
-`x quote y quote compose [ locals { x y } { s } ] compose`, here
-`roll 2 quote roll 2 quote compose [ ... ] compose`: the second `quote` is
-typed at the frame `F·Seq Bool`, not at a row. -/
+Erasure (`closeQuotation`, `src/elaborator/Firth/Erasure.lean`) lowers a
+quotation that uses two locals `x` and `y` to
+`x quote y quote compose [ locals { x y } { ... } ] compose`: it quotes each
+local, composes the two, and composes the result with a quotation that finds
+both on the stack. The second `quote` is typed at the frame `F · x`, not at a
+row, which `AtomTyping.quote` allows since `dec.kernel-row-instantiation`.
+
+`all-from` in `examples/programs/booleans.firth` had this shape until the
+branches of an `if` ran in place (#302), and no exported program has it now.
+`closeTwo` is written out here so that the test does not depend on which
+programs do. -/
+
+/-- The lowering, for two locals under one value: `roll 2` reads each of them for
+the last time. In `all-from` the value was the condition of an `if`. -/
+def closeTwo (body : Program) : Program :=
+  .cons (.roll 2) (.cons .quote (.cons (.roll 2) (.cons .quote (.cons .compose
+    (.cons (.quotation body) (.cons .compose .empty))))))
+
+/-- It types at any stack and any types of the two locals, linear ones included:
+the closure is then linear. -/
+theorem closeTwo_typed {gamma : Gamma} {dictionary : Dictionary} {body : Program}
+    {frame output below : StackType} {x y top : ValueType}
+    (bodyTyped : ProgramTyping gamma dictionary body (.snoc (.snoc frame x) y) output) :
+    ProgramTyping gamma dictionary (closeTwo body) (.snoc (.snoc (.snoc below x) y) top)
+      (.snoc (.snoc below top) (.quotation frame output
+        (usageMeet (usageMeet (usageMeet .many x.usage) (usageMeet .many y.usage))
+          (programUsage body)))) :=
+  .cons (.roll rfl) (.cons (.quote (frame := frame)) (.cons (.roll rfl)
+    (.cons (.quote (frame := .snoc frame x)) (.cons .compose
+      (.cons (.quotation bodyTyped) (.cons .compose .empty))))))
+
+/-! ### Words that call each other: the dictionary of `booleans.firth` -/
 
 section Booleans
 open Firth.Exports.Programs.Booleans
@@ -366,6 +391,15 @@ theorem allFrom_step :
   have stop := allFrom_stop false
   exact .cons (.pick rfl rfl) (.cons (.pick rfl rfl) (.cons (.prim ⟨_, on _, rfl, rfl, rfl⟩)
     (.cons (.quotation recurse) (.cons (.quotation stop) (.cons .ifThenElse .empty)))))
+
+/-- `all-from` closed this branch over `xs` and `i`, above the condition it
+had computed, before #302. -/
+theorem allFrom_closed :
+    ProgramTyping int64Gamma booleansDictionary
+      (closeTwo (.cons .swap (.cons .swap (.cons (.lit (.int 1)) (.cons (.prim (.int .add))
+        (.cons (.word "all-from") .empty))))))
+      (.snoc (.snoc (.snoc ρ SB) I) B) (.snoc (.snoc ρ B) (.quotation ρ (.snoc ρ B) .many)) :=
+  closeTwo_typed allFrom_recurse
 
 theorem allFrom_typed :
     ProgramTyping int64Gamma booleansDictionary «all-from».body (.snoc (.snoc ρ SB) I) (.snoc ρ B) := by
@@ -595,6 +629,8 @@ end RowInstantiation
 #print axioms RowInstantiation.fiveOneQuoteCall_typed
 #print axioms RowInstantiation.factorialDictionary_wellTyped
 #print axioms RowInstantiation.factAcc_called_deeper_progress
+#print axioms RowInstantiation.closeTwo_typed
+#print axioms RowInstantiation.allFrom_closed
 #print axioms RowInstantiation.booleansDictionary_wellTyped
 #print axioms RowInstantiation.coreDictionary_wellTyped
 #print axioms RowInstantiation.minInt_call_is_instance
