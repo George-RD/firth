@@ -82,7 +82,8 @@ What works, and where to check it:
   tested, not proved (`todo.inventory-tool-proof`). The other four tools are tested
   only. Two contracts are about `map.get` and `map.put` of the standard library, for a
   map from `Text` to `Int`: a key that was put has its value and any other key what it
-  had. The sort is tested, not proved (`todo.standard-library`).
+  had. Two are about `text.lines` and `text.words`, which leave the lines and the words
+  of a text. The sort is tested, not proved (`todo.standard-library`).
 
 ## Verification and its limits
 
@@ -111,7 +112,7 @@ target theorem that carries its contract to the compiled image
 (`src/compiler/Firth/ContractTarget.lean`), for the kernel cost only and
 except where the target exceeds its 256-frame call-depth bound. The contracts
 of `allocate-batch`, the earlier allocator's word, of `batch.allocate`, and of
-`map.get` and `map.put` are carried to that model this way. For a
+`map.get`, `map.put`, `text.lines` and `text.words` are carried to that model this way. For a
 well-typed program, a run that holds the `World` is covered too, unless it
 quotes the `World` (`todo.compiler-linear-captures`): in source, a `World`
 named as a local and used inside a quotation run by `call` or `dip`, or an

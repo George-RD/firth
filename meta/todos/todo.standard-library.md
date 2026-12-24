@@ -25,7 +25,8 @@ Either the library's takes all six, as C's `isspace` does, or its comment says
 which it leaves out and why.
 
 `map.get` and `map.put` are proved and recorded (`src/proofs/Stdlib/Map.lean`): the
-map's lookup after insert, from the criterion about proofs. The sort is not.
+map's lookup after insert, from the criterion about proofs. So are `text.lines` and
+`text.words` (`src/proofs/Stdlib/Text.lean`). The sort is not.
 
 ## Acceptance criteria
 

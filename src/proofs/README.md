@@ -98,6 +98,12 @@ with the logarithm of the number of entries, because the tree stays balanced, wh
 proved too. The records are for `Int` values. For another instance the rules need two
 lookups, and a record needs a contract of its own.
 
+`Stdlib/Text.lean` proves `text.lines` and `text.words`: the parts they leave are the
+lines and the words of the text, and the cost grows with its length. White space is
+the four bytes that `bytes.space?` takes. `Stdlib/MapCheck.lean` and
+`Stdlib/TextCheck.lean` run the exported words on known values and refuse planted
+faults.
+
 `Programs/SumTo.lean` is the worked example: under `int64Gamma`, for every
 `n ≥ 0` whose sum is in i64 range, `sum-to` returns `1 + ... + n` at a cost of
 exactly `13·n + 10`, the figure `firth_run.py` reports as `kernel_cost`.
@@ -274,9 +280,9 @@ The record then lists that image: each word, its target name and its body
 digest, which the audit recomputes by lowering the exported program. A refused
 target theorem refuses the whole contract. For the records of `allocate-batch`
 in `Inventory.Allocator`, `examples/inventory/run_cases.py` checks that the image the
-VM runs is that one, with the record's types. For `batch.allocate`, `map.get` and
-`map.put` nothing does yet. The VM itself is tested against the target semantics, not
-proved (`specs/tcb-boundary.toml`).
+VM runs is that one, with the record's types. For `batch.allocate` and the words of the
+standard library nothing does yet. The VM itself is tested against the target
+semantics, not proved (`specs/tcb-boundary.toml`).
 
 The fixtures cover it too: `sumToTarget` is accepted with its expected image,
 and `targetOrTrue`, `targetFalseHypothesis`, `targetOtherWord` and
