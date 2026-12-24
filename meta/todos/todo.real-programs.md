@@ -30,9 +30,10 @@ the consumers that decide what the language and its library need.
      (the third item of `todo.language-text-values`; no proved contract is
      dropped, `dec.real-software-direction` section 10). This closes only when
      B1 to B15 of `dec.proofs-over-declared-types` are proved and recorded in
-     `src/proofs/records.json`. B1 to B14 are about `batch.firth`. B15, that each
-     `order` line printed has its own ID with its own quantity and reason, is
-     separate work with a PR of its own, and is needed too.
+     `src/proofs/records.json`. All fifteen are
+     (`src/proofs/Tools/`): B1 to B14 are about `batch.firth`, and B15, that each
+     `order` line printed has its own ID with its own quantity and reason, about
+     `main` of `inventory.firth`.
 - Each runs with `firth run` on the production executor and passes its cases
   under `firth test`, within stated input sizes. The reference and the
   production executor decide, and the other two must agree up to their limits
