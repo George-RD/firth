@@ -28,8 +28,10 @@ which it leaves out and why.
 
 `map.get` and `map.put` are proved and recorded (`src/proofs/Stdlib/Map.lean`): the
 map's lookup after insert, from the criterion about proofs. So are `text.lines` and
-`text.words` (`src/proofs/Stdlib/Text.lean`), and the sort: `seq.sort` leaves the same elements
-sorted, and is stable (`src/proofs/Stdlib/Sequence.lean`). That is the subset the
+`text.words` (`src/proofs/Stdlib/Text.lean`), `decimal.show` and `decimal.parse`
+(`src/proofs/Stdlib/Decimal.lean`), and the sort: `seq.sort` leaves the same elements
+sorted, and is stable (`src/proofs/Stdlib/Sequence.lean`; the record does not cover a test
+that calls a word of the importing program). That is the subset the
 criterion about proofs asks for at least.
 
 ## Acceptance criteria

@@ -111,8 +111,16 @@ the four bytes that `bytes.space?` takes.
 which neither has to come first keep their order. The bound on the cost allows
 `n · (log2 n + 1)` runs of the test. The record is for `Int` elements and any test that
 is an order, answers for the numbers of the sequence and uses nothing but its two arguments.
-`Stdlib/MapCheck.lean`, `Stdlib/TextCheck.lean` and `Stdlib/SequenceCheck.lean` run the
-exported words on known values and refuse planted faults.
+It is about `sequence.firth` compiled by itself, so it does not cover a test that calls a
+word of the importing program, such as `[ my.less ]`. The rule in `SortLogic.lean` holds for
+such a program, whose instance would need a record of its own.
+
+`Stdlib/Decimal.lean` proves `decimal.show` and `decimal.parse`. The first leaves the
+digits of any `Int`, with `-` before a negative one and no needless zero. The second
+reads every text that writes an `Int`, and tells a text that writes no number from one
+that writes a number no `Int` can hold. `parseOf_showOf` says that it reads back what the first wrote.
+`Stdlib/MapCheck.lean`, `Stdlib/TextCheck.lean`, `Stdlib/DecimalCheck.lean` and
+`Stdlib/SequenceCheck.lean` run the exported words on known values and refuse planted faults.
 
 `Programs/SumTo.lean` is the worked example: under `int64Gamma`, for every
 `n ≥ 0` whose sum is in i64 range, `sum-to` returns `1 + ... + n` at a cost of
