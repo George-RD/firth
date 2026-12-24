@@ -207,7 +207,8 @@ by hand) and `firth test examples/programs/cases.json` unless named.
 - Open: `firth` should read an answer in memory near its own size, which makes the
   limits of an answer in `firth run` and `firth test` (a share of the memory, measured
   and not derived) unnecessary. Now `validatePortableStack` (`Firth/Cli/Compare.lean`)
-  decodes each value and encodes it again to compare: `decodeTextJson`
+  decodes a text, and a sequence other than `Seq Int` and `Seq Bool`, and encodes it
+  again to compare: `decodeTextJson`
   (`Firth/Agent/JsonMembers.lean`) turns a text into an array of 8 bytes for each byte
   and then a list of more, `textJson` makes an array again, and `decodeDataAt` and
   `dataItemsJson` (`Firth/Agent/DataJson.lean`) build an array and lists of the items

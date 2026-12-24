@@ -1,11 +1,16 @@
 ---
 id: dec.run-memory-limit
 nodes: [firth.runtime.vm, firth.toolchain.agent]
-status: proposed
+status: accepted
 related: [dec.real-software-direction, dec.vm-system-calls, dec.firth-test-limits]
 date: 2026-12-23
 ---
 # Memory, and not a number of calls, limits an ordinary run
+
+Approved by the coordinating session
+(https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K) under
+`dec.real-software-direction`, 24 December 2026, after the independent review of
+9b01fbc.
 
 ## Context
 
