@@ -95,7 +95,8 @@ own ID with its own quantity and reason is not proved (`todo.inventory-tool-proo
 `Stdlib/Map.lean` proves `map.get` and `map.put` for maps from texts. Looking up a key
 that was put gives its value, and any other key what it gave before. The cost grows
 with the logarithm of the number of entries, because the tree stays balanced, which is
-proved too. The records are for `Int` values; another instance needs two lookups.
+proved too. The records are for `Int` values. For another instance the rules need two
+lookups, and a record needs a contract of its own.
 
 `Stdlib/Text.lean` proves `text.lines` and `text.words`: the parts they leave are the
 lines and the words of the text, and the cost grows with its length. White space is
@@ -279,10 +280,9 @@ The record then lists that image: each word, its target name and its body
 digest, which the audit recomputes by lowering the exported program. A refused
 target theorem refuses the whole contract. For the records of `allocate-batch`
 in `Inventory.Allocator`, `examples/inventory/run_cases.py` checks that the image the
-VM runs is that one, with the record's types. For `batch.allocate` and the library words
-nothing does yet.
-The VM itself is tested against the target semantics, not proved
-(`specs/tcb-boundary.toml`).
+VM runs is that one, with the record's types. For `batch.allocate` and the words of the
+standard library nothing does yet. The VM itself is tested against the target
+semantics, not proved (`specs/tcb-boundary.toml`).
 
 The fixtures cover it too: `sumToTarget` is accepted with its expected image,
 and `targetOrTrue`, `targetFalseHypothesis`, `targetOtherWord` and
