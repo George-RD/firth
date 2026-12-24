@@ -1,0 +1,13 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "Planted mistakes: count.cases.json has the right values for both. Each of these cases must fail.",
+  "source": "count.firth",
+  "cases": [
+    {"name": "a wrong width: the column of words is not padded", "fuel": 1000000,
+     "world": {"args": ["notes.txt", "ideas.txt"], "files": [{"name": "ideas.txt", "contents": "An idea with no newline at the end"}, {"name": "notes.txt", "contents": "Buy milk\nCall Zoë\n"}]},
+     "expect_world": {"stdout": "2 4 19 notes.txt\n1 8 34 ideas.txt\n3 12 53 total\n"}},
+    {"name": "a wrong count: a last line without a line feed is left out", "fuel": 1000000,
+     "world": {"args": ["-l"], "stdin": "a\nbcd"},
+     "expect_world": {"stdout": "1\n", "stdin_rest": ""}}
+  ]
+}
