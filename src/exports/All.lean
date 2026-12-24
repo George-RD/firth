@@ -16,6 +16,7 @@ import exports.Tools.InventoryBatch
 import exports.Stdlib.Core
 import exports.Stdlib.Sequence
 import exports.Stdlib.Text
+import exports.Stdlib.Decimal
 import exports.Stdlib.Map
 import exports.Fixtures.Pairs
 import exports.Fixtures.PairsClient
@@ -50,6 +51,7 @@ def all : List (String × String × Firth.Interpreter.Decls ×
   ("Stdlib.Core", "stdlib/core.firth", Firth.Exports.Stdlib.Core.types, Firth.Exports.Stdlib.Core.words),
   ("Stdlib.Sequence", "stdlib/sequence.firth", Firth.Exports.Stdlib.Sequence.types, Firth.Exports.Stdlib.Sequence.words),
   ("Stdlib.Text", "stdlib/text.firth", Firth.Exports.Stdlib.Text.types, Firth.Exports.Stdlib.Text.words),
+  ("Stdlib.Decimal", "stdlib/decimal.firth", Firth.Exports.Stdlib.Decimal.types, Firth.Exports.Stdlib.Decimal.words),
   ("Stdlib.Map", "stdlib/map.firth", Firth.Exports.Stdlib.Map.types, Firth.Exports.Stdlib.Map.words),
   ("Fixtures.Pairs", "src/prooftests/pairs.firth", Firth.Exports.Fixtures.Pairs.types, Firth.Exports.Fixtures.Pairs.words),
   ("Fixtures.PairsClient", "src/prooftests/pairs-client.firth", Firth.Exports.Fixtures.PairsClient.types, Firth.Exports.Fixtures.PairsClient.words)]
