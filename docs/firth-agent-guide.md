@@ -272,10 +272,16 @@ and a byte outside 0 to 255 trap with `primitive-fault`. A character literal
 byte, so `'a'` equals `"a" 0 prim text.at` but `'é'` (233) is not a byte of
 `"é"` (195 169).
 
-The guide's MVP profile permits source-visible `Int`, `Bool` and `Text` values,
+The guide's MVP profile permits source-visible `Int`, `Bool`, `Text` and `Unit` values,
 sequences, records and variants of them (sections 4.1 and 4.2), plus the linear `World` that the input and
 output primitives (`prim io.*`, section 8.3) take and give back. The companion
 manifest lists the part of it that the MVP corpus uses.
+
+`Unit` has one value, written `unit`. Use it where a type is needed and there is
+nothing to say: `Result Unit Text` for a check that only succeeds or fails
+(`unit Result.ok`), and `Map Text Unit` for a set (`unit map.put`). `unit`,
+`true` and `false` are literals, so no word, local, stack item, vocabulary, field
+or case of a variant may have one of these names.
 
 ## 3. Stack effects
 
@@ -345,9 +351,13 @@ after the `]`:
   values: `x c [ f ] [ [ locals { y } { y } ] ] if call`, not
   `x c [ f ] [ [ ] ] if call`. To run a quotation inside another one, name it:
   `[ x f call ] call`, not `x f [ call ] call`.
-- A returned quotation held in a local is checked for one stack. To run it
-  twice with another value below it the second time, pass it to a word that
-  declares it as an input: `1 q call 2 q call` is refused.
+- A quotation held in a local, whether written there or returned by a word, is
+  checked for the one stack it first runs on, and the local itself stays below
+  until its last use. So on each path run it, or give it to a word, only once.
+  With `q` from `[ 1 prim + ] locals { xs ys q }`, `xs q seq.map ys q seq.map`
+  is refused, and so are `1 q call 2 q call` and `1 q call q call`. Write the
+  quotation again at each use, or pass it to a word that declares it as an
+  input, which can use it many times.
 - `^linear` on an input quotation means that the body uses it exactly once on
   every path. Such a word takes any quotation, one that captured a linear
   value included. In `[ ... ] [ ... ] if` use it in both branches, or in
@@ -688,7 +698,7 @@ For each application:
 
 1. Write a source file containing only the syntax in this guide and primitive
 names permitted by the validated MVP Gamma profile (`Int`, `Bool`, `Text`,
-`Seq T`, the types the program declares, and `World^linear` for input and
+`Unit`, `Seq T`, the types the program declares, and `World^linear` for input and
 output).
 2. Declare every word's complete boundary effect before writing its body.
 3. Run the validated elaboration adapter. Its logical contract is

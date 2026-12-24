@@ -18,8 +18,16 @@ hint: A definition looks like `: name (forall ρ; ρ n:Int^many -- ρ r:Int^many
 
 `seq.drop` looks like a qualified name, so the message seems to be wrong, and
 the hint is about a definition where there is none. A call gives the same.
-`vocab seq { : drop ... }` gives ``Unexpected `drop`, expected `word name` ``.
-The standard library calls its word `seq.skip` for this reason.
+`vocab seq { : drop ... }` says that `drop` is a word of the language
+(`dec.unit-in-source`). The standard library calls its word `seq.skip` for this reason.
+
+Two more reports about such names mislead:
+
+- `record unit { a:Int }` and `record int { a:Int }` answer "Name it `Unit`" and
+  "Name it `Int`", and those names are refused too.
+- `unit`, `int` or `true` as a type inside parentheses (`a:Seq (Seq unit)`)
+  gives ``Unexpected `unit`, expected `)` `` with the shape of a definition,
+  and not the name of the type.
 
 ## Acceptance criteria
 
@@ -27,5 +35,7 @@ The standard library calls its word `seq.skip` for this reason.
   name, in a definition, an `export` and a call, with an exact expected message
   for each.
 - The hint asks for another name and shows no definition.
+- The hint for a type name never offers a name that is refused, and a type in
+  the wrong case is named inside parentheses as it is outside.
 - One test covers every reserved word, from the parser's own list, not from a
   copy.

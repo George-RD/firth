@@ -1,0 +1,4 @@
+\ `unit` is no number.
+: unit-plus
+  (forall ρ; ρ -- ρ n:Int)
+  unit 1 prim +;

@@ -657,6 +657,22 @@ def main : IO Unit := do
           if !digests.contains ("\"double\":" ++ digest.compress) then
             fail s!"compile: digest of double {digests} differs from alone {digest.compress}"
       | .error error => fail s!"compile alone: {error}"
+  -- An instance at `Unit` has its type in its name and, through the primitives
+  -- it uses, in its digest, which does not depend on the caller.
+  let generic := src "one.firth" "export one;\n: one (forall ρ T; ρ a:T -- ρ s:Seq T) prim seq.empty swap prim seq.push ;"
+  let digestsOf (outputs body : String) := do
+    let root := src "main.firth" ("import \"one.firth\";\n: main (forall ρ; ρ -- ρ " ++ outputs ++ ") " ++ body ++ " ;")
+    match ← compileWith root [generic] [generic] "main" with
+    | .ok response => member response "word_digests"
+    | .error error => fail s!"compile `{body}`: {error}"
+  let every ← digestsOf "a:Seq Unit b:Seq Int c:Seq (Seq Unit)" "unit one 1 one { unit } one"
+  let names := ["one[Unit]", "one[Int]", "one[Seq(Unit)]"]
+  let found := names.map fun name => (every.getObjValD name).compress
+  if found.contains "null" || found.eraseDups.length != names.length then
+    fail s!"compile: instances of `one` have digests {every.compress}"
+  let alone := (← digestsOf "a:Seq Unit" "unit one").getObjValD "one[Unit]"
+  if some alone.compress != found[0]? then
+    fail s!"compile: digest of one[Unit] {alone.compress} differs from {found}"
   let tampered := { lib with text := lib.text.replace "dup prim +" "dup prim *" }
   if (← compileWith (main₀ "2 double") [lib] [tampered] "main") matches .ok _ then
     fail "compile: accepted a source envelope whose imported file differs from the checked one"

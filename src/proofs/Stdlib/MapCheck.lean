@@ -63,6 +63,44 @@ private def costs (n : Nat) : Option (Nat × Nat) := do
 #guard costs 1 == some (55, 169)
 #guard [2, 3, 10, 100].all fun n => (costs n).any fun (cost, bound) => cost ≤ bound
 
+/-! ## Orders that `get-by` and `put-by` take
+
+The rules ask an order only about keys, so one that reads a field of a record and one that
+does checked arithmetic are covered. -/
+
+/-- `record Card { suit:Text rank:Int }` -/
+private def cards : Decls := [⟨"Card", [⟨"pack", [("suit", .text), ("rank", .int)]⟩]⟩]
+
+private def rank : Literal → Int
+  | .node _ _ [_, .int rank] => rank
+  | _ => 0
+
+/-- `[ locals { a b } { a Card.rank b Card.rank prim < } ]` -/
+example (dictionary : Dictionary) :
+    Compares cards dictionary (.cons .swap <| .cons (.prim (.node (.get 1) "Card" 0)) <|
+        .cons .swap <| .cons (.prim (.node (.get 1) "Card" 0)) <| .cons (.prim (.cmp .lt)) .empty)
+      (fun x => ∃ suit rank, x = .node "Card" 0 [.text suit, .int rank])
+      (fun a b => decide (rank a < rank b)) 5 5 := by
+  rintro _ _ ⟨s, r, rfl⟩ ⟨t, q, rfl⟩ below
+  have fields : cards.fields? "Card" 0 = some [.text, .int] := rfl
+  simp only [rank, List.cons_append, List.nil_append]
+  data_chain
+
+private def value : Literal → Int
+  | .int n => n
+  | _ => 0
+
+/-- `[ prim - 0 prim < ]`, for keys that differ by no more than an `Int` holds. -/
+example (dictionary : Dictionary) :
+    Compares [] dictionary (.cons (.prim (.int .sub)) <| .cons (.lit (.int 0)) <|
+        .cons (.prim (.cmp .lt)) .empty)
+      (fun x => ∃ n, x = .int n ∧ 0 ≤ n ∧ n ≤ 1000)
+      (fun a b => decide (value a < value b)) 3 3 := by
+  rintro _ _ ⟨m, rfl, hm⟩ ⟨n, rfl, hn⟩ below
+  simp only [value, List.cons_append, List.nil_append,
+    show (m < n) = (m - n < 0) from propext (by omega)]
+  data_chain
+
 /-! ## A planted fault -/
 
 /-- `map.balance` that does not turn. -/

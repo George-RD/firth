@@ -37,25 +37,37 @@ theorem place_le (p : UInt8 → Bool) {t : Bytes} {i : Nat} (h : i ≤ t.length)
   rw [List.length_drop] at this
   unfold place; omega
 
-/-- `text.place-where` in any program that has it. -/
+/-- `f` says whether `p` holds of each byte of `t` from `i` up to the first it holds of. -/
+def TestsFrom (decls : Decls) (dictionary : Dictionary) (f : Program) (p : UInt8 → Bool)
+    (t : Bytes) (i steps cost : Nat) : Prop :=
+  ∀ (k : Nat) b, i ≤ k → k ≤ place p t i → t[k]? = some b →
+    Callback (standardGamma decls) dictionary f [int b.toNat] [bool (p b)] steps cost
+
+theorem Tests.on {decls : Decls} {dictionary : Dictionary} {f : Program} {p : UInt8 → Bool}
+    {steps cost : Nat} (h : Tests decls dictionary f p steps cost) (t : Bytes) (i : Nat) :
+    TestsFrom decls dictionary f p t i steps cost := fun _ b _ _ _ => h b
+
+/-- `text.place-where` in any program that has it. The search stops at the first byte that
+`p` holds of, so the test need say nothing of the bytes after it. -/
 theorem place_where_rule {decls : Decls} {dictionary : Dictionary}
     (entry : dictionary "text.place-where" = Exports.Stdlib.Text.dictionary "text.place-where")
     {f : Program} {usage : Usage} {p : UInt8 → Bool} {steps cost : Nat}
-    (hf : Tests decls dictionary f p steps cost) {t : Bytes} (hLength : InInt64 t.length) :
-    ∀ (left i : Nat), i + left = t.length → ∀ below,
+    {t : Bytes} (hLength : InInt64 t.length) :
+    ∀ (left i : Nat), i + left = t.length →
+      TestsFrom decls dictionary f p t i steps cost → ∀ below,
       RunsWithin (standardGamma decls) dictionary defaultCosts «text.place-where».body
         (.quotation f usage :: int i :: text t :: below) (int (place p t i) :: below)
         (31 + steps + (34 + steps) * (place p t i - i))
         (28 + cost + (31 + cost) * (place p t i - i))
-  | 0, i, hi, below => by
+  | 0, i, hi, _, below => by
     have : place p t i = i := by
       have := place_le p (show i ≤ t.length by omega); omega
     rw [this, show i = t.length by omega]
     data_chain
-  | left + 1, i, hi, below => by
+  | left + 1, i, hi, hf, below => by
     have hLt : i < t.length := by omega
     have hItem : t[i]? = some t[i] := List.getElem?_eq_getElem hLt
-    have hOne := hf t[i]
+    have hOne := hf i t[i] (Nat.le_refl i) (place_le p (Nat.le_of_lt hLt)).1 hItem
     have hDrop := List.drop_eq_getElem_cons hLt
     cases hp : p t[i] with
     | true =>
@@ -66,7 +78,8 @@ theorem place_where_rule {decls : Decls} {dictionary : Dictionary}
     | false =>
       have next : place p t i = place p t (i + 1) := by
         simp only [place, hDrop, List.findIdx_cons, hp, cond_false]; omega
-      have later := place_where_rule entry (usage := usage) hf hLength left (i + 1) (by omega)
+      have later := place_where_rule entry (usage := usage) hLength left (i + 1) (by omega)
+        fun k b hk hp => hf k b (by omega) (by rw [next]; exact hp)
       have := (place_le p (show i + 1 ≤ t.length by omega)).1
       rw [← next] at later this
       rw [hp] at hOne
@@ -146,7 +159,7 @@ theorem split_from_rule (sep : UInt8) {t : Bytes} (hLength : InInt64 t.length) :
   have hp := place_le (· == sep) (show i ≤ t.length by omega)
   have hSplit := split_place (p := (· == sep)) (show i ≤ t.length by omega)
   have cut := fun {usage} below => place_where_rule (decls := types) (dictionary := dictionary) rfl
-    (usage := usage) (is_byte sep) hLength left i hi below
+    (usage := usage) hLength left i hi ((is_byte sep).on t i) below
   generalize place (· == sep) t i = stop at hp hSplit cut
   have later := fun (h : stop < t.length) => ih (t.length - (stop + 1)) (by omega) (stop + 1)
     (by omega) (parts ++ [(t.drop i).take (stop - i)]) below
@@ -401,7 +414,7 @@ theorem words_from_rule {t : Bytes} (hLength : InInt64 t.length) :
   have hs := place_le (!isSpace ·) hi'
   have skip := wordsOf_start hi'
   have start := fun {usage} => place_where_rule (decls := types) (dictionary := dictionary) rfl
-    (usage := usage) is_word hLength left i hi
+    (usage := usage) hLength left i hi (is_word.on t i)
   have atStart := place_holds (p := (!isSpace ·)) (t := t) (i := i)
   generalize place (!isSpace ·) t i = s at hs skip start atStart
   rw [skip]
@@ -410,7 +423,7 @@ theorem words_from_rule {t : Bytes} (hLength : InInt64 t.length) :
     have hp := place_le isSpace (Nat.le_of_lt h)
     obtain ⟨more, next⟩ := wordsOf_word h hWord
     have stop := fun {usage} => place_where_rule (decls := types) (dictionary := dictionary) rfl
-      (usage := usage) is_space hLength (t.length - s) s (by omega)
+      (usage := usage) hLength (t.length - s) s (by omega) (is_space.on t s)
     generalize place isSpace t s = e at hp more next stop
     have later := ih (t.length - e) (by omega) e (by omega)
       (parts ++ [(t.drop s).take (e - s)]) below

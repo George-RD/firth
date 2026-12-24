@@ -228,6 +228,7 @@ python3 tools/loop/firth_run.py run examples/programs/sequences.firth --entry su
 | --- | --- |
 | `options.firth` | `Option T`, `Result T E` and generic words on them, exported to other files |
 | `results.firth` | those types at several arguments, and a record with a type parameter |
+| `unit.firth` | `Unit`: a success with nothing to return, a map used as a set, and `unit` in a record, a case and sequences |
 | `updates.firth` | `R.update-f`: a field changed by a quotation, in a record inside a record too |
 | `orders.firth` | a sequence of records that each hold a sequence of records |
 | `sheet.firth` | a sequence of a variant whose payload can be a sequence |

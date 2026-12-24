@@ -69,7 +69,7 @@ CALLBACKS = {
 }
 
 
-# Source items: ("lit", n) ("prim", op) ("atom", name) ("ref", name)
+# Source items: ("lit", n), where `None` is `unit`, ("prim", op) ("atom", name) ("ref", name)
 # ("quot", items) ("locals", names, items)
 
 
@@ -159,6 +159,11 @@ class Constant:
     value: object
 
 
+# What `unit unit prim =` is taken to leave: the planted bug `unequal-units`
+# makes it false.
+UNITS_EQUAL = [True]
+
+
 class Stuck(Exception):
     """The direct interpreter cannot run the program (it is not generated)."""
 
@@ -209,6 +214,8 @@ def step(item: tuple, stack: list, env: dict) -> None:
         values = stack[len(stack) - len(names):]
         del stack[len(stack) - len(names):]
         run(item[2], stack, {**env, **dict(zip(names, values))})
+    elif kind == "prim" and item[1] == "=" and stack[-2:] == [None, None]:
+        stack[-2:] = UNITS_EQUAL  # `Unit` has one value
     elif kind == "prim":
         right, left = integer(pop(stack)), integer(pop(stack))
         stack.append({"+": left + right, "-": left - right, "*": left * right,
@@ -244,12 +251,16 @@ def step(item: tuple, stack: list, env: dict) -> None:
             raise Stuck(name)
 
 
+def literal(value) -> str:
+    return "unit" if value is None else str(value)
+
+
 def render(items: list) -> str:
     out = []
     for item in items:
         kind = item[0]
         if kind == "lit":
-            out.append(str(item[1]))
+            out.append(literal(item[1]))
         elif kind == "prim":
             out.append(f"prim {item[1]}")
         elif kind in ("atom", "ref", "word"):
@@ -360,6 +371,9 @@ class Generator:
             return None
         items += [("atom", "drop")] * (len(have) - kept)
         for kind in want[kept:]:
+            if kind == "Unit":
+                items.append(("lit", None))
+                continue
             items.append(("lit", self.rng.randint(-9, 9)))
             if kind == "Bool":
                 items += [("lit", self.rng.randint(-9, 9)), ("prim", "<")]
@@ -384,7 +398,7 @@ class Generator:
         """Same shape and effect, different literals."""
         out = []
         for item in items:
-            if item[0] == "lit":
+            if item[0] == "lit" and item[1] is not None:
                 out.append(("lit", self.rng.randint(-9, 9)))
             elif item[0] == "quot":
                 out.append(("quot", self.mutated(item[1])))
@@ -401,11 +415,13 @@ class Generator:
         values = [name for name in sorted(env)
                   if name not in self.callbacks and name != self.maker]
         if len(stack) < MAX_DEPTH:
-            options += ["lit"] + (["ref"] * 4 if values else [])
+            options += ["lit", "unit"] + (["ref"] * 4 if values else [])
             if self.callbacks:
                 options += ["callback"] * 5
         if usable >= 2 and ints[-1] and ints[-2]:
             options += ["arith", "compare"]
+        if usable >= 2 and stack[-1] is None and stack[-2] is None:
+            options += ["same", "same"]
         if usable:
             options += ["dup", "drop"] if len(stack) < MAX_DEPTH else ["drop"]
         if usable >= 2:
@@ -424,6 +440,10 @@ class Generator:
         rng = self.rng
         if pick == "lit":
             return [("lit", rng.randint(-9, 9))]
+        if pick == "unit":
+            return [("lit", None)]
+        if pick == "same":
+            return [("prim", "=")]
         if pick == "ref":
             return [("ref", rng.choice(values))]
         if pick == "callback":
@@ -590,7 +610,7 @@ def swapped_join(body: list, names: list) -> list:
 def branching_program(rng: random.Random, index: int, planted: str | None = None):
     """Like `program`, and whether the word may build closures."""
     arity = rng.randint(1, 4)
-    inputs = [rng.randint(-9, 9) for _ in range(arity)]
+    inputs = [random_input(rng) for _ in range(arity)]
     names = rng.sample(NAMES, arity)
     linear = "h" if rng.random() < 0.5 else None
     given = rng.choice(CALLBACKS[(1, 1)])
@@ -608,8 +628,8 @@ def branching_program(rng: random.Random, index: int, planted: str | None = None
     if None in types or any(isinstance(v, int) and abs(v) > 2**62 for v in stack):
         return None
     if planted:
-        items = [("locals", bound, swapped_join(body, names))]
-    takes = " ".join(f"i{n}:Int^many" for n in range(arity))
+        items = [("locals", bound, swapped_join(body, [n for n in names if env[n] is not None]))]
+    takes = " ".join(f"i{n}:{type_name(value)}^many" for n, value in enumerate(inputs))
     leaves = " ".join(f"o{n}:{kind}^many" for n, kind in enumerate(types))
     taken = f" h:{callback_type((1, 1))}^linear" if linear else ""
     source = (f": w{index}{'-body' if linear else ''}\n  (forall ρ; ρ {takes}{taken} -- ρ {leaves})\n"
@@ -619,7 +639,13 @@ def branching_program(rng: random.Random, index: int, planted: str | None = None
     return source, inputs, stack, items, plain
 
 
+def random_input(rng: random.Random) -> int | None:
+    return None if rng.random() < 0.15 else rng.randint(-9, 9)
+
+
 def type_name(value) -> str | None:
+    if value is None:
+        return "Unit"
     if isinstance(value, bool):
         return "Bool"
     if isinstance(value, int):
@@ -630,7 +656,7 @@ def type_name(value) -> str | None:
 def program(rng: random.Random, index: int,
             callbacks: bool = False, planted: str | None = None) -> tuple[str, list, list, list] | None:
     arity = rng.randint(1, 3)
-    inputs = [rng.randint(-9, 9) for _ in range(arity)]
+    inputs = [random_input(rng) for _ in range(arity)]
     names = rng.sample(NAMES, arity)
     stack = list(inputs)
     env = dict(zip(names, inputs))
@@ -652,7 +678,7 @@ def program(rng: random.Random, index: int,
     if None in types or any(isinstance(v, int) and v > 2**62 for v in stack):
         return None
     word = f"w{index}"
-    takes = " ".join(f"i{n}:Int^many" for n in range(arity))
+    takes = " ".join(f"i{n}:{type_name(value)}^many" for n, value in enumerate(inputs))
     leaves = " ".join(f"o{n}:{kind}^many" for n, kind in enumerate(types))
     taken = "".join(f" {name}:{callback_type(shape)}" for name, shape in shapes.items())
     taken += f" {maker}:{MAKER}" if maker else ""
@@ -683,15 +709,20 @@ def main(argv: list[str] | None = None) -> int:
                      help="give the generated words quotations to run")
     cli.add_argument("--branches", action="store_true",
                      help="generate words that are mostly `if`s using different locals")
-    cli.add_argument("--planted-bug", nargs="?", const="once", choices=[*sorted(PLANTED), "swapped-join"],
+    cli.add_argument("--planted-bug", nargs="?", const="once", choices=[*sorted(PLANTED), "swapped-join", "unequal-units"],
                      help="compile this helper (with --callbacks) or the code after an `if` (with "
-                          "--branches) wrongly and pass only if it is reported")
+                          "--branches) wrongly, or take two units to differ (with neither), and "
+                          "pass only if it is reported")
     cli.add_argument("--artifacts", type=Path, default=None,
                      help="directory to keep failing programs in")
     args = cli.parse_args(argv)
     if args.branches and args.callbacks:
         cli.error("--branches and --callbacks are two campaigns")
-    if args.planted_bug and not (args.branches if args.planted_bug == "swapped-join" else args.callbacks):
+    if args.planted_bug == "unequal-units":
+        if args.branches or args.callbacks:
+            cli.error("--planted-bug unequal-units is for the campaign with neither --callbacks nor --branches")
+        UNITS_EQUAL[:] = [False]
+    elif args.planted_bug and not (args.branches if args.planted_bug == "swapped-join" else args.callbacks):
         cli.error("--planted-bug needs --callbacks, or --branches for swapped-join")
     seeds = args.seed or [0]
     gate.build_toolchain()
@@ -730,7 +761,7 @@ def main(argv: list[str] | None = None) -> int:
                         print(f"ERROR {label}: {str(error)[:400]}\n{source}")
                         keep(args.artifacts, label, source, inputs, expected, str(error))
                     continue
-            actual = [value["literal"]["value"] for value in observation["stack"]]
+            actual = [value["literal"].get("value") for value in observation["stack"]]
             if actual != expected:
                 counts["mismatched"] += 1
                 print(f"MISMATCH {label}: inputs {inputs}, locals semantics {expected}, "

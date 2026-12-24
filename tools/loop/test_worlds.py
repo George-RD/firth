@@ -113,6 +113,10 @@ class OracleTests(unittest.TestCase):
                                  S("if-less", 64, body=(S("sub", 1),)), S("mod", 50))
         self.assertEqual((n, world.stdout), (12, b"xxx"))
 
+    def test_two_units_are_equal(self):
+        n, t, _ = self.after(S("suffix", s=b"a"), S("unit"))
+        self.assertEqual((n, t), (1, b"a"))
+
     def test_faults_and_exit_status(self):
         expected = case(S("out-text", s=b"before"), S("div", 0), S("out-text", s=b"after")).expected
         self.assertEqual((expected.status, expected.stack, expected.world.stdout), ("trap", (0, 0), b"before"))
