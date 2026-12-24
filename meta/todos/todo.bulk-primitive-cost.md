@@ -73,9 +73,9 @@ Two fixes close this, and each needs its own decision:
   its own. This changes the cost table of `Γ` and the cost of a kernel atom,
   so it needs an accepted decision and the cost agreement re-proved.
 - A memory limit that stops a run with a reported error rather than a crash,
-  on every executor. This covers both causes. The production executor's
-  limit options (`todo.vm-production-executor`) are where the VM gets one;
-  the conformance VM and the Lean runners have none.
+  on every executor. This covers both causes. On Linux the production executor has
+  one under `firth run`, `firth test` and `firth-vm exec` (`dec.run-memory-limit`);
+  the conformance executor and the Lean runners have none.
 
 ## Acceptance criteria
 
@@ -93,7 +93,7 @@ Two fixes close this, and each needs its own decision:
 - A run that would exceed the memory available stops with a reported
   error on every executor, not a host abort. The planted cases are a loop
   that doubles a text with `dup prim text.concat` and a chain of `dup
-  compose`, each at the default fuel.
+  compose`, each at the default fuel. Met for the production executor on Linux.
 - If it may not, the documentation that reports kernel cost (the VM target
   specification, `docs/getting-started.md` and any cost-bound claim) says
   that it counts steps, not bytes, and names this limit.

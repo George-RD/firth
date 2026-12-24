@@ -572,6 +572,34 @@ fn production_corpus() -> Vec<ProductionCase> {
         .traps("resource-fault")
         .at("main", 1),
     );
+    // Two literals with the same code are one origin, whatever they capture: each
+    // is pushed at pc 0 of a quotation that `main` calls, so the second faults.
+    let first = linear_quote(vec![push_capture(0)]);
+    let mut second = first.clone();
+    second.captures = vec![Value::PrimitiveValue {
+        tag: 1,
+        bytes: vec![9],
+    }];
+    let pushes = |inner: &Quotation| {
+        let push = |quotation| instruction(Op::PushQuote, Some(Operand::Quote(quotation)));
+        push(Quotation {
+            code: vec![push(inner.clone())],
+            captures: Vec::new(),
+            consumed: Vec::new(),
+        })
+    };
+    let call = || instruction(Op::Call, None);
+    cases.push(
+        raw_case(
+            "equal-linear-literals",
+            main_image(vec![pushes(&first), call(), pushes(&second), call()]),
+            vec![],
+            Vec::new(),
+        )
+        .traps("resource-fault")
+        .at("main", 0)
+        .leaving(vec![Value::Quotation(first)]),
+    );
     // `IF` with linear branches: true at pc 0, the two quotations at
     // pc 1 and 2, `IF` at pc 3.
     cases.push(
@@ -1100,7 +1128,7 @@ fn the_production_executor_agrees_with_the_conformance_executor_on_the_corpus() 
     // `deep 200` and the 2000-element sum are inside the conformance
     // executor's bounds; nothing in the corpus is compared one-sidedly.
     assert!(one_sided.is_empty(), "{one_sided:?}");
-    assert_eq!(corpus.len(), 353);
+    assert_eq!(corpus.len(), 354);
 }
 
 #[test]

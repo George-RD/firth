@@ -81,7 +81,8 @@ compares the reference with the production executor within the limits that
   (`dec.vm-host-interface`, `target-spec.md`). The `io-*` rows of `kernel.tsv`
   compare the VM with the reference on scripted worlds. Left open by it:
   - The real host reads a whole file, and the real standard input, into memory
-    with no limit of its own; `/dev/zero` ends in a host error or a kill.
+    with no limit of its own; `/dev/zero` ends at the memory limit of the run on
+    Linux (`dec.run-memory-limit`), and in a host error or a kill elsewhere.
   - A standard stream closed before the start is the null device, so what is
     written to it is lost and the status does not show it (`target-spec.md`,
     "Real host"). Telling needs code that runs before Rust's runtime, which

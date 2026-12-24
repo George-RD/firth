@@ -102,8 +102,7 @@ fn append_bytes(out: &mut Vec<u8>, bytes: &[u8]) -> Result<(), HostError> {
     if NO_MEMORY.with(core::cell::Cell::get) {
         return Err(HostError::Allocation);
     }
-    out.try_reserve(bytes.len())
-        .map_err(|_| HostError::Allocation)?;
+    reserve(out, bytes.len()).map_err(|_| HostError::Allocation)?;
     out.extend_from_slice(bytes);
     Ok(())
 }

@@ -45,6 +45,7 @@ include!("host.rs");
 include!("prim_key.rs");
 include!("declarations.rs");
 include!("data.rs");
+include!("memory.rs");
 #[cfg(feature = "std")]
 include!("host_real.rs");
 include!("fixtures.rs");

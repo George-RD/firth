@@ -258,7 +258,7 @@ def run_once(command: list, program: str, code: bytes, case: dict, tools: tuple[
     full = 16 * space.f_bfree < space.f_blocks or 16 * space.f_ffree < space.f_files
     limit = full or FILE_LIMIT in map(
         len, (stdout, stderr, *(f for f in files.values() if f is not None)))
-    out_of_memory = b"allocation-failure" in last if firth else last.startswith(b"MemoryError")
+    out_of_memory = b"memory-limit" in last if firth else last.startswith(b"MemoryError")
     fault = status is not None and (
         status < 0 or status >= (64 if firth else 129) or not firth and b"Traceback (most" in stderr)
     cause = (None if not differs else "output limit" if limit else "time" if status is None else
