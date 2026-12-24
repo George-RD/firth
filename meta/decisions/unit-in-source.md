@@ -34,11 +34,12 @@ source writes the value, that reason is gone.
 2. `unit` is its one value, a literal read as `true` and `false` are. It may
    stand in a sequence literal (`{ unit unit }`).
 3. `unit` is reserved as `true` and `false` are: no word, local, stack item,
-   field or case may have the name. `unit-price`, `units` and `core.units`
+   vocabulary, field or case may have the name. `unit-price`, `units` and `core.units`
    are names as before. A declaration of `unit` keeps the code it would have
    for `true` (`firth.syntax.invalid-name`, `invalid-stack-name`,
-   `firth.type.reserved-field-name`), and the report now says that the name is
-   a word of the language and what it means.
+   `firth.type.reserved-field-name`). For a word, local, vocabulary or stack
+   item the report now says that the name is a word of the language and what it
+   means; for a field or case it says the first already.
 4. `Unit match { unit ... }` is refused as `Bool match { true ... }` is
    (`firth.syntax.literal-arm`). There is nothing to choose, so the report
    says to `drop` it.
@@ -51,8 +52,11 @@ change.
 This amends `dec.source-type-names`: `Unit` joins its list. The check of that
 list, `runSourceTypeTests`, had a planted list with `Unit` that it had to
 reject; it is now a planted list without it, and `Bytes` stands for a type no
-program can make. A changed expected result, so this record is its authority
-(rule 2 of `AGENTS.md`).
+program can make. The type table of the same test gains `Unit`.
+`FirthStackEffectTest` and `FirthDataTest` had `Unit` as an example of an unknown
+type: the first now accepts it, and the second has `Void` in its place, whose
+report names `Unit`. These are changed expected results, so this record is
+their authority (rule 2 of `AGENTS.md`).
 
 ## The names it takes
 
@@ -66,10 +70,9 @@ git grep -nwE 'unit' 118f8e1 -- '*.firth'
 ```
 
 which also finds names that only contain it (`unit-at`) and a comment, and
-those need no change. The JSON files under `eval/s7` hold 7,592 distinct texts
-with Firth in them. A search for `unit` as a whole name outside comments and
-strings found it in nine, all prompts in English; the same search finds `true`
-in 1,557.
+those need no change. A search of the texts in the JSON files under `eval/s7`
+for `unit` as a whole name outside comments and strings found it in nine, all
+prompts in English, and in no Firth program.
 
 ## Rejected options
 

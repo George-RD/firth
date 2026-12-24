@@ -280,8 +280,8 @@ manifest lists the part of it that the MVP corpus uses.
 `Unit` has one value, written `unit`. Use it where a type is needed and there is
 nothing to say: `Result Unit Text` for a check that only succeeds or fails
 (`unit Result.ok`), and `Map Text Unit` for a set (`unit map.put`). `unit`,
-`true` and `false` are literals, so no word, local, field or stack item may have
-one of these names.
+`true` and `false` are literals, so no word, local, stack item, vocabulary, field
+or case of a variant may have one of these names.
 
 ## 3. Stack effects
 
