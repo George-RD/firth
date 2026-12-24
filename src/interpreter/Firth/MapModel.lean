@@ -8,7 +8,7 @@ and `put` as the library writes them, and what is true of them:
 * `put` changes the value of one key and no other (`get_put`), and keeps the keys in
   order (`ordered_put`);
 * `put` keeps the tree balanced (`balanced_put`), so a tree of `n` entries is at most
-  `2 · log2 (n + 1)` high (`height_le`).
+  `2 · log2 (n + 1) + 1` high (`height_le`).
 
 `Firth.MapLogic` proves that the words compute these functions.
 -/
