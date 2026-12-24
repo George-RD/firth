@@ -141,7 +141,7 @@ run     Checks and compiles the program and runs <word> on the Rust VM. What
         so interrupt a word that never ends. The VM, with every process it
         started that stays in its process group, is killed when it is done, when
         firth is interrupted, or once its answer or error output is larger than
-        1/240 of the memory that firth itself can still take, or 64 MiB where the
+        1/320 of the memory that firth itself can still take, or 64 MiB where the
         system does not say. It
         makes a temporary directory under $TMPDIR (else $TMP, $TEMP, /tmp)
         per run. run uses the VM's production executor, which keeps no trace,
@@ -598,14 +598,16 @@ private def runImage (options : Options) (file : String) : CliM UInt32 := do
   | some status => return status
   | none => stop exitRefused s!"{file} was not run: firth-vm ({vm}) refused it"
 
-/-- What `firth test` allows of memory for each byte of an answer. It is enough for
-long texts; an answer of many small values can take more (`memoryPerRunAnswerByte`). -/
+/-- What `firth test` allows of memory for each byte of an answer. Reading one long text
+was measured to take up to 59. An answer of many small values can take more, and so can a
+long text under a `ulimit` (`memoryPerRunAnswerByte`, `todo.firth-command`). -/
 def memoryPerAnswerByte : Nat := 60
 
-/-- The same for `firth run`. Reading an answer was measured to take up to 101 bytes
-for each byte of it (a `Seq (Seq Int)` of `[0]`). Under `ulimit -v` a `Seq Int` still
-ended `firth` at 1/200 of what was left, and none did at 1/220. -/
-def memoryPerRunAnswerByte : Nat := 240
+/-- The same for `firth run`. Reading an answer was measured to take up to 103 bytes
+for each byte of it (a `Seq (Seq Int)` of `[0]`). Under `ulimit -v` or `-d` the allocator
+also reserves space that it does not use: one long text still ended `firth` at 1/290 of
+what was left, and no answer tried did at 1/320. -/
+def memoryPerRunAnswerByte : Nat := 320
 
 /-- The most bytes an executor may answer with under `firth test`. `named` is the size of
 the files that the case names, once for each time it names them. A run that leaves the world the

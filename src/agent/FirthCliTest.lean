@@ -3104,9 +3104,9 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
     for (limit, entry, stack, fits) in [("-v 6000000", "held", "[18, 32]", none), ("-v 6000000", "held", "[18, 31]", none),
         ("-v 5200000", "held", "[18, 20]", none), ("-d 5200000", "held", "[18, 31]", none),
         ("-v 6000000", "held", "[1, 2]", some (two.utf8ByteSize, two)),
-        ("-v 5800000", "zeros", "[6600000]", none), ("-v 6000000", "nested", "[8000000]", none),
-        ("-v 6000000", "zeros", "[5500000]", some (11000004, "[[0,0,")),
-        ("-v 6000000", "nested", "[2700000]", some (10800004, "[[[0],[0],"))] do
+        ("-v 5600000", "held", "[20, 1]", none), ("-v 5800000", "zeros", "[6600000]", none), ("-v 6000000", "nested", "[8000000]", none),
+        ("-v 6000000", "zeros", "[4100000]", some (8200004, "[[0,0,")),
+        ("-v 6000000", "nested", "[2000000]", some (8000004, "[[[0],[0],"))] do
       let file := if entry == "held" then "copies" else "zeros"
       let ran ← IO.Process.output
         { cmd := "/bin/sh"
