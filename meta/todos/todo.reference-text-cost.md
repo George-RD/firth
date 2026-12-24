@@ -18,7 +18,8 @@ This does not stop the cases of the tools in `examples/tools/`: they are small, 
 for a field of 60,000 bytes in `csv`, which takes about 40 seconds. The larger inputs
 that their pages name under "Sizes" are for `firth run`, which uses only the VM. CI runs
 those of `count` so. It does not run the 20,000 rows of `csv`, the two documents of
-`json`, the three long inputs of `calc` or the four runs of `inventory`. They were run
+`json`, the three long inputs of `calc`, its input of 1 MiB with a line of 131,072
+bytes, 5,000 variables and 1,000 levels, or the four runs of `inventory`. They were run
 by hand.
 
 Measured on 22 December 2026 on a 4-core container that other work kept busy

@@ -56,13 +56,16 @@ Looked at on 24 December 2026, at b2f23c6. The pull request that sets row R6 of
   `examples/tools/`, with 336, 784, 349, 343 and 391 lines of Firth that are neither
   blank nor only a comment.
 - The specifications and main cases of `calc`, `csv`, `json` and `inventory` are of
-  5d067f6 (in #287), before any of the programs. Those four case files have not changed
-  since. Those of `count` are of 284af4a and 2aaa81f, before 3be153a, which adds the
-  program.
-- CI plants a wrong expected result for each program. A bug planted in a copy of each
-  program (`csv`: `;` for a `,`; `calc`, `json` and `count`: off by one; `inventory`:
-  `<` for `<=`) fails 27, 37, 62, 3 and 10 of its main cases, in the order `csv`,
-  `calc`, `json`, `count`, `inventory`. These are not in CI.
+  5d067f6 (in #287, kept in `refs/pull/287/head`), before any of the programs. Those
+  four case files have not changed since. Those of `count` are of 284af4a and
+  2aaa81f, before 3be153a, which adds the program.
+- CI plants a wrong expected result for each program, not a bug in one. One edit in a
+  copy of each program, and how many of its main cases then fail:
+  - `csv/csv.firth` line 75, `","` to `";"` (27 of 75);
+  - `calc/tokens.firth` line 54, `1 prim +` to `2 prim +` (37 of 52);
+  - `json/json.firth` line 115, `1 prim +` to `2 prim +` (62 of 121);
+  - `count/counts.firth` line 135, `9 13` to `9 12` (3 of 118);
+  - `inventory/batch.firth` line 119, `prim <=` to `prim <` (10 of 103).
 - B1 to B15 are in `src/proofs/records.json` (`todo.inventory-tool-proof` has the
   theorem of each).
 
