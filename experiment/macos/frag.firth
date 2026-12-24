@@ -1,0 +1,12 @@
+\ Two lists of short texts made in turn; one is dropped; then longer texts.
+: two (forall ρ; ρ a:Seq(Text) b:Seq(Text) n:Int^many -- ρ a:Seq(Text) b:Seq(Text))
+  locals { a b n }
+  { n 0 prim = [ a b ]
+    [ a "abcdefgh" "abcdefgh" prim text.concat prim seq.push
+      b "abcdefgh" "abcdefgh" prim text.concat prim seq.push n 1 prim - two ] if };
+: one (forall ρ; ρ a:Seq(Text) t:Text n:Int^many -- ρ a:Seq(Text))
+  locals { a t n }
+  { n 0 prim = [ a ] [ a t t prim text.concat prim seq.push t n 1 prim - one ] if };
+: main (w:World^linear -- w:World^linear)
+  prim seq.empty prim seq.empty 4000000 two drop
+  prim seq.empty "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz" 100000000 one drop drop ;

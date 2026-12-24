@@ -1,0 +1,2 @@
+: go (forall ρ; ρ n:Int^many -- ρ) dup 0 prim = [ drop ] [ 1 prim - dup quote drop go ] if ;
+: main (w:World^linear -- w:World^linear) 5000000 go ;

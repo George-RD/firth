@@ -1,0 +1,129 @@
+# An experiment on a branch, not for main: what works on macOS and what fails.
+name: macOS experiment
+
+on:
+  push:
+    branches: [claude/macos-job]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: macos-experiment
+  cancel-in-progress: true
+
+jobs:
+  memory:
+    name: Memory (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: The system
+        run: |
+          sw_vers; uname -a; sysctl hw.ncpu hw.memsize vm.swapusage; vm_stat; df -h .
+          /bin/sh --version | head -1; python3 --version; rustc --version
+          /bin/sh -c 'ulimit -a; ulimit -v 6000000; echo "ulimit -v: $?"' 2>&1
+          /bin/sh -c 'ulimit -d 6000000; echo "ulimit -d: $?"' 2>&1
+      - name: Probe
+        run: |
+          cc -O1 -Wall -o "$RUNNER_TEMP/probe" experiment/macos/probe.c
+          "$RUNNER_TEMP/probe"
+      - name: Build the VMs
+        run: |
+          vms="$RUNNER_TEMP/vms"; mkdir -p "$vms" "$RUNNER_TEMP/images"
+          (cd src/runtime/vm && cargo build --release --locked && cp target/release/firth-vm "$vms/base")
+          copy="$RUNNER_TEMP/copy/vm"; mkdir -p "$copy"
+          (cd src/runtime/vm && tar cf - --exclude ./target .) | tar xf - -C "$copy"
+          cp rust-toolchain.toml "$copy/"
+          python3 experiment/macos/patch.py "$copy"
+          cd "$copy"
+          PROTO_IMAGES="$RUNNER_TEMP/images" cargo test --release --test run_memory proto_images
+          build() { cargo build --release --features "$2" && cp target/release/firth-vm "$vms/$1"; }
+          build plain ""; build plain-good good; build atomic atomic
+          build most most; build most-good most,good; build most-raw most,raw
+          ls -l "$vms" "$RUNNER_TEMP/images"
+      - name: Experiment
+        run: python3 experiment/macos/run.py "$RUNNER_TEMP/vms" "$RUNNER_TEMP/images" "$RUNNER_TEMP/probe"
+
+  vm:
+    name: The VM's checks
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Clippy
+        continue-on-error: true
+        run: cd src/runtime/vm && cargo clippy --locked --all-targets -- -D warnings
+      - name: Tests
+        continue-on-error: true
+        run: cd src/runtime/vm && cargo test --locked --no-fail-fast
+      - name: Bench
+        continue-on-error: true
+        run: cd src/runtime/vm && cargo run --release --locked --example production_bench
+
+  firth:
+    name: The firth command
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install pinned Lean toolchain
+        uses: leanprover/lean-action@50fcf42d2e460296f1a34b402e990d1b24f8b596
+        with:
+          auto-config: 'false'
+          build: 'false'
+          test: 'false'
+          lint: 'false'
+          use-mathlib-cache: 'false'
+          use-github-cache: 'false'
+      - name: Build
+        run: |
+          (cd src/runtime/vm && cargo build --release --locked)
+          time lake build firth firthCliTest
+          du -sh .lake; df -h .
+      - name: Example cases
+        continue-on-error: true
+        timeout-minutes: 12
+        run: |
+          status=0
+          for cases in examples/programs/cases.json examples/programs/data.cases.json stdlib/*.cases.json examples/library/*.cases.json; do
+            SECONDS=0
+            .lake/build/bin/firth test --trace "$cases" > out.txt 2>&1 || { status=1; echo "FAILED $cases"; grep -v '^ok' out.txt | cut -c1-600 | head -40; }
+            echo "$cases: $(tail -1 out.txt | cut -c1-200) (${SECONDS} s)"
+          done
+          exit $status
+      - name: Runs
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          set -x
+          f=.lake/build/bin/firth
+          $f run examples/programs/factorial.firth --entry fact-acc --stack '[5]' || true
+          printf 'a b\nc\n' | $f run examples/io/wc.firth || true
+          $f build examples/io/wc.firth -o "$RUNNER_TEMP/wc.image" && printf 'a b\nc\n' | $f run "$RUNNER_TEMP/wc.image" || true
+      - name: firthCliTest
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          python3 experiment/macos/clitest.py
+          lake build firthCliTest
+          status=0
+          .lake/build/bin/firthCliTest > cli.txt 2>&1 || status=$?
+          grep -v '^ok' cli.txt | cut -c1-900 | head -400
+          grep -c '^ok' cli.txt
+          exit $status

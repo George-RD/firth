@@ -1,0 +1,2 @@
+: go (forall ρ; ρ t:Text n:Int^many -- ρ t:Text) dup 0 prim = [ drop ] [ 1 prim - swap dup dup prim text.concat drop swap go ] if ;
+: main (w:World^linear -- w:World^linear) "abcdefgh" 5000000 go drop ;

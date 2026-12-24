@@ -1,0 +1,11 @@
+[package]
+name = "counted"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+# How a block is charged: by default what glibc takes for it.
+good = [] # what malloc_good_size says
+raw = [] # the bytes asked for
+atomic = [] # an atomic add in place of a load and a store
+most = [] # remember the most that was held
