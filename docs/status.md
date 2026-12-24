@@ -88,9 +88,8 @@ run. The specification's typing and reduction rules, restated in
 and, under a well-typed dictionary, no run of the reference `Γ` from a well-typed
 configuration duplicates a linear value or consumes one twice
 (`standardGamma_run_linear`).
-The [roadmap](roadmap.md) still has goal S1 as reopened: its row describes an
-earlier, narrower judgement, and is to be updated in its own PR
-(`todo.kernel-typing-row-instantiation`). No theorem connects the checker to the
+Goal S1 in the [roadmap](roadmap.md) is met on this evidence, and its row lists
+the gaps that remain. No theorem connects the checker to the
 kernel's judgement: that a word it accepts is well typed is tested, not proved
 (`todo.kernel-checked-elaboration`). The program proofs above run over the reference
 interpreter, and `src/proofs/records.json` binds each one to the digests of
