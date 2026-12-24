@@ -25,7 +25,8 @@ on the stack until its last use. Each of these is refused, the first with
 ```
 
 The way out is to write the quotation again at each use, or to pass it to a word
-that declares it as an input, which may run it on any stack.
+that declares it as an input, which may run it more than once, with other values on
+the stack.
 
 ## Acceptance criteria
 
