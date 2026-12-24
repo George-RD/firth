@@ -39,6 +39,9 @@ from pathlib import Path
 # turn was put there by the harness.
 OURS = ("You are the author in a programming evaluation.",
         "The coordinator sent a message while you were working:\nFeedback round ")
+# The last words of both in the trial of whole programs, and what the harness puts after the second.
+# Anything else behind them is the harness's.
+DONE, TAIL = 'reply "done".', "\n\nAddress this before completing your current task."
 SAMPLE = re.compile(r"haiku-(?:firth|python)-([0-9]+)")
 # The harder tier's scored run names a sample by subject, language and number
 # (`sonnet-python-2`, `deepseek-firth-5`, `haiku-python-1`), so the same number
@@ -132,7 +135,7 @@ def use_arms(name: str) -> None:
 
 
 use_arms("run10")
-REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+REMINDER = re.compile(r"<system-reminder\b[^>]*>.*?(?:</system-reminder>|\Z)", re.S | re.I)
 
 
 def texts(msg: dict) -> list[str]:
@@ -149,12 +152,9 @@ def result_text(block: dict) -> str:
     return "\n".join(b.get("text", "") for b in c or [] if isinstance(b, dict))
 
 
-def own_result(msg: dict, mine: set[str]) -> bool:
+def own_result(b, mine: set[str]) -> bool:
     """A tool_result for one of this author's own tool calls."""
-    c = msg.get("content")
-    blocks = [b for b in c or [] if isinstance(b, dict)] if isinstance(c, list) else []
-    return bool(blocks) and all(b.get("type") == "tool_result" and b.get("tool_use_id") in mine
-                                for b in blocks)
+    return isinstance(b, dict) and b.get("type") == "tool_result" and b.get("tool_use_id") in mine
 
 
 def kind(ev: dict, text: str) -> str:
@@ -225,21 +225,30 @@ def scan(events: list[dict], sample: str | None, label: str | None = None,
                     mine.add(b.get("id"))
             continue
         if msg.get("role") == "user":
-            if own_result(msg, mine):
-                # The author fetched these, but the harness can add text inside
-                # a result (a <system-reminder> in a Read), so each reminder is
-                # listed as injected and the whole result is scanned too.
-                for b in msg["content"]:
-                    text = result_text(b)
-                    for r in REMINDER.findall(text):
-                        record(line_no, ev, "tool_result:system-reminder", r)
-                    found = crossing(text, sample, label, arm)
-                    if found or mentions(text, arm):
-                        record(line_no, ev, "tool_result", text)
+            c = msg.get("content")
+            blocks = [{"type": "text", "text": c}] if isinstance(c, str) else c if isinstance(c, list) else [c]
+            results = [b for b in blocks if own_result(b, mine)]
+            # The author fetched these, but the harness can add text inside
+            # a result (a <system-reminder> in a Read), so each reminder is
+            # listed as injected and the whole result is scanned too.
+            for b in results:
+                text = result_text(b)
+                for r in REMINDER.findall(text):
+                    record(line_no, ev, "tool_result:system-reminder", r)
+                found = crossing(text, sample, label, arm)
+                if found or mentions(text, arm):
+                    record(line_no, ev, "tool_result", text)
+            # Whatever else stands in the line, beside a result or a message of the eval session too.
+            rest, sent = [b for b in blocks if b not in results], False
+            said, others = [], [b for b in rest if not (isinstance(b, dict) and b.get("type") == "text")]
+            for text in (str(b.get("text")) for b in rest if b not in others):
+                if text.startswith(OURS):
+                    sent, text = True, text.partition(DONE)[2].removeprefix(TAIL)
+                said.append(text.strip() and text)
+            body = "\n".join([t for t in said if t] + ([json.dumps(others)] if others else []))
+            if not body and (results or sent):
                 continue
-            body = "\n".join(texts(msg)) or json.dumps(msg.get("content"))
-            if body.startswith(OURS):
-                continue
+            body = body or json.dumps(c)
         else:
             # A line of the harness's own is scanned whole: what it holds has no fixed place.
             body = json.dumps(ev.get("attachment") or ev.get("content") or ev)
@@ -490,8 +499,12 @@ def main() -> int:
         return 0
     events = [json.loads(l) for l in a.log.read_text().split("\n") if l.strip()]
     out = scan(events, a.sample, a.label, a.arm)
+    word = lambda t: t if t is None or isinstance(t, str) and re.fullmatch(r"[\w:.+-]{1,40}", t, re.A) else "(not a word)"
+    if a.no_excerpt:
+        out["compactions"] = [word(t) for t in out["compactions"]]
     for item in out["injected"] if a.no_excerpt else ():
         item.pop("excerpt", None)
+        item["at"] = word(item["at"])
         if not re.fullmatch(r"[\w:.-]{1,60}( [0-9]+)?", item["kind"], re.A):
             item["kind"] = "(not a word)"
     print(json.dumps(out, indent=1, ensure_ascii=False))

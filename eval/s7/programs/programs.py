@@ -54,11 +54,12 @@ from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[1] / "harder")]
 import harness  # noqa: E402
 import isolate  # noqa: E402
+from author_tools import ALLOWED  # noqa: E402
 from audit_subagent import errored  # noqa: E402
-from context_seen import OURS  # noqa: E402
+from context_seen import DONE, OURS, REMINDER  # noqa: E402
 
 SECONDS = 60
 MEMORY = 2**30  # of each process's own data
@@ -66,6 +67,7 @@ PROCESSES = 256
 FILE_LIMIT = 16 * 2**20
 TOTAL_LIMIT, FILES_LIMIT = 64 * 2**20, 1000  # of everything a program leaves in its directory
 PYTHON = (3, 13)  # what the prompt promises
+EFFORT = {"claude-sonnet-5-5": "medium"}  # as the pre-registration has it; the log of another model names none
 VOIDS_CLOSE = 3  # voids and crashes that close a cell
 STARTS = 3  # how often a start is tried
 KILLED = b"unshare: sigprocmask unblock failed: Invalid argument\n"  # what is left of a program killed from outside
@@ -520,6 +522,27 @@ def names_a_language(ev: dict, prompt: str) -> bool:
     return False
 
 
+def of_the_harness(ev: dict) -> dict:
+    """A line without the driver's own words, up to the last sentence of its message, and without what a tool gave back
+    outside of reminders. Of an author's line what stands beside its message and its calls."""
+    if ev.get("type") == "assistant":
+        return {k: v for k, v in ev.items() if k in ("cwd", "attachment", "rendered")}
+    msg, out = ev.get("message"), {k: v for k, v in ev.items() if k not in ("message", "toolUseResult")}
+    out["results"] = [r for t in strings(ev.get("toolUseResult") or []) for r in REMINDER.findall(t)]
+    if not isinstance(msg, dict):
+        return {**out, "message": msg}
+    content, kept = msg.get("content"), []
+    for b in content if isinstance(content, list) else [content]:
+        text = b.get("text") if isinstance(b, dict) and b.get("type") == "text" else b
+        if isinstance(text, str) and text.startswith(OURS) and DONE in text:
+            kept.append(text.partition(DONE)[2])
+        elif isinstance(b, dict) and b.get("type") == "tool_result":
+            kept += [{k: v for k, v in b.items() if k != "content"}, *(r for t in strings(b.get("content")) for r in REMINDER.findall(t))]
+        else:
+            kept.append(b)
+    return {**out, "message": {**msg, "content": kept}}
+
+
 def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[str, str]) -> dict:
     """What `context_seen.py` and the audit do not say about an author's raw log.
 
@@ -535,11 +558,13 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
     `servers`: how many connected servers' instructions the harness put in; they differ from
     day to day, and their names are the account's. What the harness put before the author and
     names a language of the trial is counted in `injected` with its kind, which no list of known
-    items may have. `advice_shown`: whether the author was shown ADVICE."""
+    items may have. `advice_shown`: whether the author was shown ADVICE.
+    `efforts`: those of the author's turns, None where a turn names none. `other_tools`:
+    whether a list of its tools was another than the three, or a tool was added."""
     rounds: list[dict] = []
     reads, shown, total = set(), set(), 0
     injected = dict.fromkeys(INJECTED, 0)
-    others, servers = set(), 0
+    others, servers, efforts, other_tools = set(), 0, set(), False
     tokens: dict[str, int] = {}
     events = [json.loads(line) for line in lines]
     failed = errored(events)
@@ -550,9 +575,17 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
         blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else [
             {"type": "text", "text": str(content or "")}]
         text = "\n".join(str(b.get("text", "")) for b in blocks if b.get("type") == "text")
+        item = ev.get("attachment") or {}
+        if names_a_language(of_the_harness(ev), prompt):
+            named = item.get("type") if item else ev.get("type")
+            named = named if re.fullmatch(r"[\w-]{1,40}", str(named)) else "other"
+            injected[NAMED + named] = 1 + injected.get(NAMED + named, 0)
         if ev.get("type") == "assistant":
             used = (msg.get("usage") or {}).get("output_tokens") or 0
             tokens[msg.get("id")] = max(used, tokens.get(msg.get("id"), 0))
+            if msg.get("model") != "<synthetic>":  # what the harness puts on its own error lines
+                effort = ev.get("effort")
+                efforts.add(effort if effort is None or re.fullmatch(r"[\w-]{1,40}", str(effort)) else "(not a word)")
             now = rounds[-1] if rounds else {}
             for b in blocks:
                 inp = b.get("input") or {}
@@ -566,15 +599,12 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
             elif now.get("ending") != "handed back":
                 now["ending"] = "API error" if api_error(ev, text) else "stopped"
             continue
-        item = ev.get("attachment") or {}
         if item.get("type") == "mcp_instructions_delta":
             servers += len(item.get("addedNames") or [])
-        # The driver's messages and the results of the author's calls are not the harness's.
-        ours = not item and (text.startswith(OURS) or any(b.get("type") == "tool_result" for b in blocks))
-        if not ours and names_a_language(ev, prompt):
-            named = item.get("type") if item else ev.get("type")
-            named = named if re.fullmatch(r"[\w-]{1,40}", str(named)) else "other"
-            injected[NAMED + named] = 1 + injected.get(NAMED + named, 0)
+        if item.get("type") == "prompt_snapshot" and "tools" in item:
+            other_tools |= sorted(str(t.get("name")) for t in item["tools"]) != sorted(ALLOWED)
+        if item.get("type") == "deferred_tools_delta":
+            other_tools |= bool(item.get("addedNames") or item.get("readdedNames"))
         if text.startswith(OURS):
             rounds.append({"ending": "stopped", "complete": False})
         for b in blocks:
@@ -594,6 +624,7 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
     crash = next((n for n, r in enumerate(rounds, 1) if r["ending"] == "API error" and not r["complete"]), None)
     return {"rounds": rounds, "crash": crash, "prompt_lines": [len(shown), total], "other_agents": sorted(others),
             "output_tokens": sum(tokens.values()), "servers": servers, "advice_shown": any(map(shown_advice, events)),
+            "efforts": sorted(efforts, key=str), "other_tools": other_tools,
             "injected": {k: n for k, n in injected.items() if n}}
 
 
@@ -670,15 +701,25 @@ def lost(here: Path, log: dict | None) -> int | None:
 
 
 def log_is_cut(here: Path) -> bool:
-    """Whether the sample's raw log has a line that is not JSON, by `cut-log.json` (`extract.py cut`). No check can read such
-    a log, so the sample is a crash in either round. That is found before the round's answer is run, and a file
-    beside the results of that round is refused, so that no result can bring it about."""
+    """Whether the sample's raw log has a line that is not JSON, by `cut-log.json` (`extract.py cut`): the round that the
+    log had come to, and two looks at least a minute apart that found the same line. No check can read such a log, so the
+    sample is a crash. The driver looks before it runs the round's answer, and here any sign that the round was run or its
+    log was read is refused, so that no result can bring the crash about."""
     if not (here / "cut-log.json").is_file():
         return False
-    said, first = read(here / "cut-log.json"), read(here / "results-1.json")
-    if not (type(said.get("line")) is int and said.get("raw", {}).get("sha256")) or (
-            first and first["passed"]) or (here / "results-2.json").exists():
-        raise SystemExit(f"{here}: cut-log.json needs the line and the log's digest, and no result of the round that it ended")
+    said, first, log = read(here / "cut-log.json"), read(here / "results-1.json"), read(here / "log.json")
+    try:
+        n, (one, two) = said["round"], said["looks"]
+        apart = datetime.fromisoformat(two["at"]) - datetime.fromisoformat(one["at"])
+        whole = (apart.total_seconds() >= 60 and one["line"] == two["line"] and type(two["line"]) is int and two["line"] > 0
+                 and all(re.fullmatch("[0-9a-f]{64}", look["raw"]["sha256"]) for look in (one, two)))
+        before = n == 1 and first is None or n == 2 and first is not None and first["passed"] is False
+        unread = log is None or len(log["rounds"]) < n
+    except (KeyError, TypeError, ValueError, AttributeError):
+        whole = before = unread = False
+    if not (whole and before and unread) or (here / "results-2.json").exists() or list(here.glob("hidden-*.json")):
+        raise SystemExit(f"{here}: cut-log.json needs its round, two looks a minute apart at the same line with the log's digest, "
+                         "and nothing that the round's answer or its log gave")
     return True
 
 
@@ -702,6 +743,10 @@ def derived(r: dict, here: Path, known: set[str]) -> tuple[str, str]:
         return "void", "audit"
     if models - {r["model"]}:
         return "void", "another model"
+    if log["other_tools"]:
+        return "void", "another tool list"
+    if set(log["efforts"]) - {EFFORT.get(r["model"])}:
+        return "void", "another effort"
     if seen["cross_sample"] or log["other_agents"]:
         return "void", "another sample in its context"
     if log["crash"]:

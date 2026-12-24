@@ -28,12 +28,13 @@ full_audit = audit_subagent.audit
 def audit(*args, **more) -> tuple[dict, list[str]]:
     log, bad = full_audit(*args, **more)
     for call in log["tool_calls"]:
-        call.update({k: extract.word(call[k]) for k in ("offset", "limit") if k in call})
+        call.update({k: extract.word(call[k]) for k in ("at", "offset", "limit") if k in call})
         if "input" in call and call["tool"] != "SubagentHandback":
             shown = f"{call['tool']}: {json.dumps(call['input'])[:200]}"
             call["tool"], call["input"] = extract.tool(call["tool"]), extract.digest(call["input"])
             bad[bad.index(shown)] = f"{call['tool']}: an input with the SHA-256 {call['input']['sha256']}"
     log["models"] = [extract.word(m) for m in log["models"]]
+    log.update({k: extract.word(log[k]) for k in ("started", "finished")})
     return log, bad
 
 

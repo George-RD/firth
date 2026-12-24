@@ -2,7 +2,7 @@
 """What is kept of an author's raw log, and a last look at everything that is to be pushed.
 
     extract.py make LOG.jsonl --dir DIR --cwd CWD --prompt P --sent FILE [--ruled FILE] [--no-text] [--show] > extract.json
-    extract.py cut LOG.jsonl > cut-log.json
+    extract.py cut LOG.jsonl [--first CUT.json] > cut-log.json
     extract.py check DIR [--prompts DIR] [--ruled FILE] [--show]
 
 A raw log is never archived: beside the author's work it holds ids of the account, the instructions of connected
@@ -12,24 +12,28 @@ servers and an index of private notes. Every check runs on the raw log, in the s
 - the messages that the driver sent, which FILE holds as a JSON list. A message in the log that is not exactly one of
   them is refused;
 - the author's texts and its hand-back; each allowed call with its input, and of any other call the name of a tool that is
-  no connector's, and the SHA-256 of its input; the numbered lines of a Read inside DIR, the author's own directory;
+  no connector's, and the SHA-256 of its input; of a Read inside DIR, the author's own directory, the numbered lines that a
+  file there or the author's own answer has;
 - model, effort, version of the harness, tokens and stop reasons, in their order. These are the harness's, so each is kept only
   if it has the form of a word;
 - whether the harness showed the author its one sentence that names Python (`programs.ADVICE`);
 - of every other line its type and the names of its keys, with a count. The author's thinking is one of these;
 - the SHA-256 and size of the raw log, what the check of the author's tools said, and the SHA-256 of each checker.
 
-`make` refuses when six words in a row of what the author wrote also stand in something that the harness put before it,
-and not in the prompt: the author may have repeated a private note. It gives their SHA-256, and with `--show` the
+`make` refuses when six words in a row of what the author wrote also stand anywhere else in the log, and not in the prompt
+or the driver's messages: the author may have repeated a private note. Everything that is not kept is searched, but for the
+author's thinking and the harness's second copy of its calls. It gives their SHA-256, and with `--show` the
 words. A paraphrase passes. With `--no-text` the
 author's words are left out and their SHA-256 stands in their place, for a sample whose text is withheld.
 
-`cut` says where a log has a line that is not JSON, and refuses a log that has none.
+`cut` says where a log has a line that is not JSON, how many messages of the driver it holds, and when it looked, and
+refuses a log that has none. With `--first`, the output of a look before, it gives both looks if they found the same.
 
 `check` refuses a directory with anything in it that looks like an identifier, a key or a private path, under up to four layers of
 escapes or under more than four, a file with a quoted `excerpt`, and any file that it cannot read. It changes nothing. It does not
 see base64, or a name. Without `--show` it gives a value's SHA-256 alone. A value that stands in the prompts passes, and so
 does one of the ruled FILE, which has a value, a tab and the reason on each line: an author's own text can look like an address.
+It does not see a telephone number, an address without a dot in its host, or an account's name in the address of a site either.
 """
 import argparse
 import collections
@@ -40,6 +44,7 @@ import posixpath
 import re
 import sys
 import unicodedata
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -47,14 +52,13 @@ S7 = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(S7), str(S7 / "harder"), str(S7 / "programs")]
 import audit_subagent  # noqa: E402
 import author_tools  # noqa: E402
-from context_seen import OURS  # noqa: E402
+from context_seen import OURS, TAIL  # noqa: E402
 from programs import shown_advice, strings  # noqa: E402
 
 CHECKERS = ("audit_subagent.py", "context_seen.py", "harness.py", "isolate.py", "harder/author_tools.py",
             "programs/audit.py", "programs/programs.py", "programs/extract.py")
-FRAME = ("The coordinator sent a message while you were working:\n", "\n\nAddress this before completing your current task.")
+FRAME = ("The coordinator sent a message while you were working:\n", TAIL)
 INPUTS = {"Read": ("file_path", "offset", "limit"), "Write": ("file_path", "content"), "SubagentHandback": ("message",)}
-REMINDER = re.compile(r"<system-reminder>.*?(?:</system-reminder>|\Z)", re.S)
 RUN = 6  # words in a row
 
 
@@ -74,7 +78,7 @@ def tool(name) -> str:
 
 
 def words(x) -> list[str]:
-    return re.findall(r"\w+", " ".join(strings(x)).lower())
+    return re.findall(r"[^\W_]+", " ".join(strings(x)).lower())
 
 
 def runs(x) -> set[tuple[str, ...]]:
@@ -92,6 +96,8 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
     raw = log.read_bytes()
     lines, left, calls, inside = [], collections.Counter(), 0, {}
     ours, theirs, due, advice = [], [], [s.strip() for s in sent], False
+    # What a Read in the author's own directory can show: the driver's files, and what the author wrote.
+    own_lines = {row for f in (Path(own).iterdir() if Path(own).is_dir() else ()) if f.is_file() for row in f.read_text(errors="replace").split("\n")}
 
     def leave(kind: str, x) -> None:
         left[f"{kind}: {', '.join(sorted(str(word(k)) for k in x)) if isinstance(x, dict) else type(x).__name__}"] += 1
@@ -104,12 +110,17 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
         msg = ev["message"] if isinstance(ev.get("message"), dict) else {}
         content, kind = msg.get("content"), word(ev.get("type"))
         blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content if isinstance(content, list) else []
+        # All that is not a block of a message, whatever its name, but for the harness's copy of the author's calls.
+        theirs += [{k: v for k, v in ev.items() if k != "message" and (k != "wireToolInputs" or kind != "assistant")},
+                   {k: v for k, v in msg.items() if k != "content"} if msg else ev.get("message"), content if not blocks else ""]
         kept = []
         for b in blocks:
             if not isinstance(b, dict):
                 leave(f"{kind}, block", b)
+                theirs.append(b)
             elif ev.get("isApiErrorMessage"):
                 kept.append({"API error": word(ev.get("error"))})
+                theirs.append(b)
             elif kind == "assistant" and b.get("type") == "text":
                 kept.append({"text": own_text(str(b.get("text")))})
             elif kind == "assistant" and b.get("type") == "tool_use":
@@ -120,14 +131,20 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
                     continue
                 if name == "Read" and posixpath.normpath(str(inp["file_path"])).startswith(own + "/"):
                     inside[b.get("id")] = calls
+                if name == "Write":
+                    own_lines.update(str(inp.get("content")).split("\n"))
                 kept.append({"call": calls, "tool": name, "input": {
                     k: own_text(str(inp[k])) if k in ("content", "message") else inp[k] if k == "file_path" else word(inp[k])
                     for k in INPUTS[name] if k in inp}, "other inputs": len(set(inp) - set(INPUTS[name]))})
             elif kind == "user" and b.get("type") == "tool_result" and b.get("tool_use_id") in inside:
                 got = b.get("content")
-                got = got if isinstance(got, str) else "\n".join(strings([x.get("text", "") for x in got or [] if isinstance(x, dict)]))
-                rows = [row for row in REMINDER.sub("", got).split("\n") if re.match(r" *[0-9]+\t", row)]
-                text = "\n".join(rows)
+                got = [got] if isinstance(got, str) else strings([x.get("text", "") if isinstance(x, dict) else x for x in got or []])
+                is_own = lambda row: (m := re.match(r" *[0-9]+\t", row)) and row[m.end():] in own_lines
+                rows = [row for t in got for row in t.split("\n")]
+                text = "\n".join(filter(is_own, rows))
+                theirs += [{k: v for k, v in b.items() if k != "content"}, b if not isinstance(b.get("content"), str) and any(
+                    not isinstance(x, dict) or x.get("type") != "text" or set(x) != {"type", "text"} for x in b.get("content") or []) else "",
+                    "\n".join(row for row in rows if not is_own(row))]
                 kept.append({"result of": inside[b["tool_use_id"]], "error": bool(b.get("is_error")), "content": digest(text) if no_text else text})
             elif kind == "user" and b.get("type") == "text" and str(b.get("text")).startswith(OURS):
                 text = b["text"].strip()
@@ -136,10 +153,8 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
                 kept.append({"message": due.pop(0)})
             else:
                 leave(f"{kind}, block {word(b.get('type'))}", b)
-                if kind == "user" and b.get("type") == "text":
-                    theirs.append(b.get("text"))
-                elif kind == "user" and b.get("type") == "tool_result":
-                    theirs.append(b.get("content"))
+                if kind != "assistant" or b.get("type") not in ("thinking", "redacted_thinking"):
+                    theirs.append(b)
         if kind == "assistant":
             kept = [{"model": word(msg.get("model")), "effort": word(ev.get("effort")), "stop": word(msg.get("stop_reason")),
                      "tokens": numbers(msg.get("usage")), "harness": word(ev.get("version"))}, *kept]
@@ -149,7 +164,6 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
             leave(kind, ev)
         if isinstance(ev.get("attachment"), dict):
             leave(f"attachment {word(ev['attachment'].get('type'))}", ev["attachment"])
-            theirs += [ev["attachment"], ev.get("rendered")]
             advice |= shown_advice(ev)
     if due:
         raise SystemExit(f"{len(due)} messages that the driver sent are not in the log")
@@ -168,14 +182,23 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
             "harness's advice that names Python was shown": advice, "lines": lines, "left out": dict(sorted(left.items()))}
 
 
-def cut(log: Path) -> dict:
-    raw = log.read_bytes()
+def cut(log: Path, before: dict | None = None) -> dict:
+    raw, at, sent = log.read_bytes(), None, 0
+    # A message of the driver as it stands in a line, which may be the one that is cut.
+    ours = re.compile("|".join(rf'"(?:content|text)": ?"{re.escape(json.dumps(o)[1:-1])}' for o in OURS).encode())
     for n, line in enumerate(raw.split(b"\n"), 1):
+        sent += b'"type":"assistant"' not in line.replace(b" ", b"") and bool(ours.search(line))
         try:
-            line.strip() and json.loads(line.decode())
+            line.strip() and json.loads(line.decode(), parse_int=len)
         except ValueError:
-            return {"line": n, "raw": {"sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)}}
-    raise SystemExit(f"every line of {log.name} can be read")
+            at = at or n
+    if at is None:
+        raise SystemExit(f"every line of {log.name} can be read")
+    look = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "line": at,
+            "raw": {"sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)}}
+    if before and (before["round"], before["looks"][0]["line"]) != (sent, at):
+        raise SystemExit(f"line {at} is cut after {sent} messages, and the look before found another")
+    return {"round": sent, "looks": [*(before["looks"] if before else ()), look]}
 
 
 # The last look. No pattern asks for a word's end or start: an identifier can follow the `n` of an escaped newline.
@@ -185,7 +208,8 @@ FOUND = {"UUID": re.compile(r"[0-9a-f]{8}[\s_:-]?(?:[0-9a-f]{4}[\s_:-]?){3}[0-9a
          "agent id": re.compile(r"a[0-9a-f]{16}", re.I),
          "key": re.compile(r"sk-(?:ant|proj|or|live|test|svcacct)-[\w-]{16,}|sk-[0-9A-Za-z]{20,}|gh[pousr]_[0-9A-Za-z]{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}|xox[a-z]-[\w-]{10,}"
                            r"|eyJ[\w-]{10,}\.eyJ[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY"),
-         "private path": re.compile(r"/(?:home|Users)/(?!user(?![\w.-]))[\w.-]+|/root/\.claude[\w./-]*|/claude-[0-9]+/s/[0-9]+|[A-Z]:\\+Users\\+\w+")}
+         "bearer token": re.compile(r"bearer\s+(?=[\w.~+/-]*[0-9])[\w.~+/=-]{8,}", re.I),
+         "private path": re.compile(r"/(?:home|Users)/(?!user(?![\w.-]))[\w.-]+|/home/user/(?!firth(?![\w.-]))[\w.-]+|/root/[\w./-]+|/claude-[0-9]+/s/[0-9]+|[A-Z]:\\+Users\\+\w+")}
 SHA256 = re.compile(r"(?<![0-9A-Za-z])[0-9a-f]{64}(?![0-9A-Za-z])")
 NOBODY = re.compile(r"(?:.*\.)?(?:example(?:\.(?:com|org|net))?|test|invalid|localhost)", re.I)  # RFC 2606
 ESCAPES = {"n": "\n", "r": "\r", "t": "\t", "b": " ", "f": " ", "/": "/", '"': '"', "\\": "\\"}
@@ -271,6 +295,7 @@ def main() -> int:
     one.add_argument("--prompt", type=Path, required=True)
     one.add_argument("--sent", type=Path, required=True)
     one.add_argument("--no-text", action="store_true")
+    torn.add_argument("--first", type=Path, help="the output of the look before")
     all_.add_argument("directory", type=Path)
     all_.add_argument("--prompts", type=Path)
     for c in (one, all_):
@@ -281,7 +306,7 @@ def main() -> int:
         bad = check(a.directory, a.prompts, a.ruled, a.show)
         print("".join(f"{line}\n" for line in bad), end="")
         return bool(bad)
-    print(json.dumps(cut(a.log) if a.cmd == "cut" else make(
+    print(json.dumps(cut(a.log, json.loads(a.first.read_text()) if a.first else None) if a.cmd == "cut" else make(
         a.log, posixpath.normpath(a.dir), a.cwd, a.prompt, json.loads(a.sent.read_text()), a.ruled, a.no_text, a.show), indent=1))
     return 0
 
