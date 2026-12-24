@@ -2123,7 +2123,7 @@ private def runSourceTypeTests : IO Unit := do
   let unitName := ": f ( unit:Int -- n:Int ) locals { unit } { unit 1 prim + } ;"
   expectReport "a stack item called unit" unitName "firth.syntax.invalid-stack-name"
     "`unit` is a word of the language, so nothing else can have that name."
-    "It is the one value of `Unit`. Rename it everywhere it appears, to a name the file does not already use." 1 7
+    "It is the one value of `Unit`. Rename it everywhere it appears, to a name the file does not already use. If its type was meant, as in `Seq Unit`, write `Unit`." 1 7
   expectReport "a local called unit" ": f ( n:Int -- n:Int ) locals { unit } { unit } ;" "firth.syntax.invalid-name"
     "`unit` is a word of the language, so nothing else can have that name." "It is the one value of `Unit`." 1 33
   expectReport "a word called unit" ": unit ( -- n:Int ) 1 ;" "firth.syntax.invalid-name"
@@ -2132,6 +2132,39 @@ private def runSourceTypeTests : IO Unit := do
     "`true` is a word of the language, so nothing else can have that name." "It is a value of `Bool`." 1 3
   expectReport "a word called if" ": if ( -- n:Int ) 1 ;" "firth.syntax.invalid-name"
     "`if` is a word of the language, so nothing else can have that name." "Rename it everywhere it appears" 1 3
+  expectReport "a vocabulary called unit" "vocab unit { : f ( -- n:Int ) 1 ; }" "firth.syntax.invalid-name"
+    "`unit` is a word of the language, so nothing else can have that name." "It is the one value of `Unit`." 1 7
+  -- The value written where its type belongs.
+  let notHere := "`unit` is the one value of `Unit`, and it cannot stand here."
+  expectReport "unit as the type of an input" ": f ( u:unit -- ) drop ;" "firth.syntax.invalid-name"
+    notHere "Where a type belongs, write `Unit`." 1 9
+  expectReport "unit as the type of a field" "record Pt { u:unit }\n: f ( -- ) ;" "firth.syntax.invalid-name"
+    notHere "Where a type belongs, write `Unit`." 1 15
+  expectReport "unit as a type argument" ": f ( a:Seq unit -- ) drop ;" "firth.syntax.invalid-stack-name"
+    "`unit` is a word of the language, so nothing else can have that name."
+    "If its type was meant, as in `Seq Unit`, write `Unit`." 1 13
+  expectReport "unit as a type argument in a field" "record Pt { a:Seq unit }\n: f ( -- ) ;"
+    "firth.syntax.field-without-type" "The field `unit` has no type."
+    "If the type was meant, write `Unit`, as in `a:Seq Unit`." 1 19
+  expectReport "unit as a type argument in a case" "variant Vt { b a:Seq unit }\n: f ( -- ) ;"
+    "firth.type.unknown-type" "`Seq` is not a type." "" 1 18
+  expectReport "a case called unit" "variant Vt { unit b }\n: f ( -- ) ;" "firth.type.reserved-field-name"
+    "`unit` cannot be the name of a case: it is a word of the language."
+    "Rename the case, for example to `unit-case`. If a type was meant, as in `a:Seq Unit`, write `Unit`." 1 14
+  -- Planted: the report the first of these had.
+  if (mismatch ("firth.syntax.invalid-name", "Unexpected `unit`, expected `qualified name`.",
+      "A definition looks like `: name (forall ρ; ρ n:Int^many -- ρ r:Int^many) body;`.", 1, 9)
+      "firth.syntax.invalid-name" notHere "Where a type belongs, write `Unit`." 1 9).isNone then
+    fail "source types: the old report of `unit` as a type passes the check"
+  expectReport "an input `Unit` with no name" ": f ( Unit -- ) drop ;" "firth.syntax.unnamed-stack-item"
+    "`Unit` here is a type with no name: every item in a stack effect is written `name:Type`."
+    "Give it a name, as in `name:Unit`." 1 7
+  expectReport "a sequence with two element types" ": f ( x:Seq Unit Unit -- ) drop ;" "firth.type.unknown-type"
+    "`Seq Unit Unit` in the stack effect of `f` is not a type: `Seq` takes one argument."
+    "Write the one type of its elements, as in `Seq Int`." 1 9
+  expectReport "a sequence of a unit and a Bool" ": f ( -- x:Seq Unit ) { unit true } ;" "firth.syntax.mixed-sequence"
+    "This element is of type `Bool`, and the ones before it are of type `Unit`."
+    "All elements of a sequence have one type." 1 30
   let (renamedCode, renamedMessage, _, _, _) := report (unitName.replace "unit" "price")
   unless renamedCode == "accepted" do
     fail s!"a stack item called unit: renamed, the program is refused: {renamedCode} {renamedMessage}"

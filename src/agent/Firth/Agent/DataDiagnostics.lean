@@ -165,7 +165,9 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
       let one := if wanted == "record" then "fields" else "cases"
       some_ s!"The {one} of a {wanted} are separated by spaces, not by {actual}." s!"Leave out each {actual}. {shapeOf wanted}"
   | "firth.syntax.field-without-type" =>
-      some_ s!"The field {actual} has no type." s!"Write `:` and its type straight after its name, as in `{written}:Int`. {recordShape}"
+      some_ s!"The field {actual} has no type." <| if written == "unit" then
+        s!"If the type was meant, write `Unit`, as in `a:Seq Unit`. No field can be called `unit`, which is a word of the language. {recordShape}"
+      else s!"Write `:` and its type straight after its name, as in `{written}:Int`. {recordShape}"
   | "firth.syntax.malformed-payload" =>
       if let [case_, type] := error.listed then
         some_ s!"The case `{case_}` already holds `{type}`, and {actual} is a second value for it."
@@ -209,6 +211,7 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
       some_ s!"{actual} cannot be the name of a {one}: {why}."
         (if ["true", "false"].contains written && wanted == "variant" then
           s!"{rename} A case that holds either is written with a payload, `bool:Bool`."
+        else if written == "unit" then s!"{rename} If a type was meant, as in `a:Seq Unit`, write `Unit`."
         else rename)
   | "firth.type.operation-clash" =>
       let other := error.listed.head?.getD "?"

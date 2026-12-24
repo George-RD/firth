@@ -300,12 +300,16 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
           "Write exactly one character between the quotes, and close the literal with `'`.")
     -- A name being given, not one being used (`qualified name`).
     | "firth.syntax.invalid-name" | "firth.syntax.invalid-stack-name" =>
-        if Firth.Elaborator.reservedWord written &&
+        if written == "unit" && error.expected == some "qualified name" then
+          ("`unit` is the one value of `Unit`, and it cannot stand here.", "Where a type belongs, write `Unit`.")
+        else if Firth.Elaborator.reservedWord written &&
             ["word name", "stack item"].contains (error.expected.getD "") then
           (s!"{actual} is a word of the language, so nothing else can have that name.",
             (if ["true", "false"].contains written then s!"It is a value of `Bool`. "
               else if written == "unit" then "It is the one value of `Unit`. " else "") ++
-              "Rename it everywhere it appears, to a name the file does not already use.")
+              "Rename it everywhere it appears, to a name the file does not already use." ++
+              (if written == "unit" && error.expected == some "stack item" then
+                " If its type was meant, as in `Seq Unit`, write `Unit`." else ""))
         else fallback
     | "firth.syntax.underscore-in-name" =>
         let written := error.actual.getD "This name"
