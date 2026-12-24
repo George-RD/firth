@@ -78,7 +78,12 @@ path compares its own total with the limits. `SeqLogic.lean` has the rule for a
 `fold` over a sequence, for every element type and every callback with a bound.
 `MapLogic.lean` has the rules for the search tree of `stdlib/map.firth`, for every
 type of key and value and every order of the keys, and `MapModel.lean` what is true
-of that tree.
+of that tree. `SortLogic.lean` and `SortModel.lean` are the same for `seq.sort` of
+`stdlib/sequence.firth`, for every type of element and every test that
+uses only the two elements it is given, answers for the elements of the sequence and is
+an order. An order is what `Order` in
+`SortModel.lean` says: if a comes before b then b does not come before a, and "does not
+come before" is transitive, so a partial order such as divisibility is not one.
 
 `Tools/Batch.lean` proves `batch.allocate`, the allocation word of
 `examples/tools/inventory/batch.firth`, with `DataLogic.lean` and `SeqLogic.lean`.
@@ -97,6 +102,25 @@ that was put gives its value, and any other key what it gave before. The cost gr
 with the logarithm of the number of entries, because the tree stays balanced, which is
 proved too. The records are for `Int` values. For another instance the rules need two
 lookups, and a record needs a contract of its own.
+
+`Stdlib/Text.lean` proves `text.lines` and `text.words`: the parts they leave are the
+lines and the words of the text, and the cost grows with its length. White space is
+the four bytes that `bytes.space?` takes.
+
+`Stdlib/Sequence.lean` proves `seq.sort`: the same elements, sorted, and two elements of
+which neither has to come first keep their order. The bound on the cost allows
+`n · (log2 n + 1)` runs of the test. The record is for `Int` elements and any test that
+is an order, answers for the numbers of the sequence and uses nothing but its two arguments.
+It is about `sequence.firth` compiled by itself, so it does not cover a test that calls a
+word of the importing program, such as `[ my.less ]`. The rule in `SortLogic.lean` holds for
+such a program, whose instance would need a record of its own.
+
+`Stdlib/Decimal.lean` proves `decimal.show` and `decimal.parse`. The first leaves the
+digits of any `Int`, with `-` before a negative one and no needless zero. The second
+reads every text that writes an `Int`, and tells a text that writes no number from one
+that writes a number no `Int` can hold. `parseOf_showOf` says that it reads back what the first wrote.
+`Stdlib/MapCheck.lean`, `Stdlib/TextCheck.lean`, `Stdlib/DecimalCheck.lean` and
+`Stdlib/SequenceCheck.lean` run the exported words on known values and refuse planted faults.
 
 `Programs/SumTo.lean` is the worked example: under `int64Gamma`, for every
 `n ≥ 0` whose sum is in i64 range, `sum-to` returns `1 + ... + n` at a cost of
@@ -274,9 +298,9 @@ The record then lists that image: each word, its target name and its body
 digest, which the audit recomputes by lowering the exported program. A refused
 target theorem refuses the whole contract. For the records of `allocate-batch`
 in `Inventory.Allocator`, `examples/inventory/run_cases.py` checks that the image the
-VM runs is that one, with the record's types. For `batch.allocate`, `map.get` and
-`map.put` nothing does yet. The VM itself is tested against the target semantics, not
-proved (`specs/tcb-boundary.toml`).
+VM runs is that one, with the record's types. For `batch.allocate` and the words of the
+standard library nothing does yet. The VM itself is tested against the target
+semantics, not proved (`specs/tcb-boundary.toml`).
 
 The fixtures cover it too: `sumToTarget` is accepted with its expected image,
 and `targetOrTrue`, `targetFalseHypothesis`, `targetOtherWord` and

@@ -10,12 +10,14 @@ A standard library written in Firth that real programs use
 (`dec.real-software-direction` section 1 R3, work order line 10; PRD S4).
 Today `stdlib/` has option, result, sequence, text, bytes, checked, decimal and
 map, each word with a comment and hand-written cases, and `core.firth` with
-four stack shuffles, an example and two proved words. One of the shuffles,
-`core.exchange-int`, has no case, and no word or program uses it: the Lean tests
-check its type and that it compiles to `swap`, and no result of it.
+four stack shuffles, an example and two proved words. The shuffles
+(`core.identity`, `core.duplicate-int`, `core.discard-int`, `core.exchange-int`) and
+`core.example` have no `firth test` case, and no program uses them. The Lean tests
+check their types and the kernel programs they become (an empty one, `dup`, `drop`,
+`swap`, and the example's own), and no result.
 
 Still open below: abs and clamp on integers, and, or and not as words (`prim =`
-compares two `Bool`), the proofs, and the programs that use the library:
+compares two `Bool`), and the programs that use the library:
 `calc`, `json`, `csv`, `inventory` and `count`, the tools in `examples/tools`, do.
 
 `bytes.space?`, and with it `text.words` and `text.trim`, takes four bytes for
@@ -25,7 +27,12 @@ Either the library's takes all six, as C's `isspace` does, or its comment says
 which it leaves out and why.
 
 `map.get` and `map.put` are proved and recorded (`src/proofs/Stdlib/Map.lean`): the
-map's lookup after insert, from the criterion about proofs. The sort is not.
+map's lookup after insert, from the criterion about proofs. So are `text.lines` and
+`text.words` (`src/proofs/Stdlib/Text.lean`), `decimal.show` and `decimal.parse`
+(`src/proofs/Stdlib/Decimal.lean`), and the sort: `seq.sort` leaves the same elements
+sorted, and is stable (`src/proofs/Stdlib/Sequence.lean`; the record does not cover a test
+that calls a word of the importing program). That is the subset the
+criterion about proofs asks for at least.
 
 ## Acceptance criteria
 

@@ -345,9 +345,13 @@ after the `]`:
   values: `x c [ f ] [ [ locals { y } { y } ] ] if call`, not
   `x c [ f ] [ [ ] ] if call`. To run a quotation inside another one, name it:
   `[ x f call ] call`, not `x f [ call ] call`.
-- A returned quotation held in a local is checked for one stack. To run it
-  twice with another value below it the second time, pass it to a word that
-  declares it as an input: `1 q call 2 q call` is refused.
+- A quotation held in a local, whether written there or returned by a word, is
+  checked for the one stack it first runs on, and the local itself stays below
+  until its last use. So on each path run it, or give it to a word, only once.
+  With `q` from `[ 1 prim + ] locals { xs ys q }`, `xs q seq.map ys q seq.map`
+  is refused, and so are `1 q call 2 q call` and `1 q call q call`. Write the
+  quotation again at each use, or pass it to a word that declares it as an
+  input, which can use it many times.
 - `^linear` on an input quotation means that the body uses it exactly once on
   every path. Such a word takes any quotation, one that captured a linear
   value included. In `[ ... ] [ ... ] if` use it in both branches, or in
