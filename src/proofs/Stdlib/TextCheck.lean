@@ -105,4 +105,52 @@ example : ¬ Words [97, 98] [[97], [98]] := by
     exact absurd (hGap b (by simp)) (by rw [← h.1]; decide)
 example : ¬ Words [97] [] := fun h => absurd (h 97 (by simp)) (by decide)
 
+/-! ## Tests with arithmetic
+
+`place_where_rule` asks a test only about the bytes from the start to the first that it holds
+of. `Tests` is for one that answers for every byte, as `[ 1 prim + 256 prim mod 0 prim = ]`
+does, which holds of the byte 255 alone. -/
+
+example (dictionary : Dictionary) :
+    Tests [] dictionary (.cons (.lit (.int 1)) <| .cons (.prim (.int .add)) <|
+        .cons (.lit (.int 256)) <| .cons (.prim (.int .mod)) <| .cons (.lit (.int 0)) <|
+        .cons (.prim (.eq .int)) .empty) (· == 255) 6 6 := by
+  intro b below
+  have small := b.toNat_lt
+  have same : (b == 255) = decide (((b.toNat : Int) + 1) % 256 = 0) := by
+    rw [Bool.eq_iff_iff]
+    simp only [beq_iff_eq, decide_eq_true_eq, ← UInt8.toNat_inj]
+    show b.toNat = 255 ↔ _
+    omega
+  simp only [List.cons_append, List.nil_append, same]
+  data_chain
+
+/-- `[ locals { b } { 100 b prim div 10 prim > } ]`, which faults on the byte 0, finds the
+byte 5 before it comes to the 0. -/
+private def overTen : Program :=
+  .cons (.lit (.int 100)) <| .cons .swap <| .cons (.prim (.int .div)) <|
+  .cons (.lit (.int 10)) <| .cons (.prim (.cmp .gt)) .empty
+
+private def overTenPlace (t : Bytes) : Option Int :=
+  let stack := [.quotation overTen .many, int 0, text t]
+  match run gamma dictionary defaultCosts 1000 { stack, program := «text.place-where».body } with
+  | .terminal ⟨[.literal (.int at_)], _⟩ _ _ => some at_
+  | _ => none
+
+#guard overTenPlace [50, 5, 0] == some 1
+#guard overTenPlace [50, 0, 5] == none
+
+example (dictionary : Dictionary) :
+    TestsFrom [] dictionary overTen (fun b => decide (100 / (b.toNat : Int) > 10))
+      [50, 5, 0] 0 5 5 := by
+  intro k b _ hk hb below
+  have : place (fun b => decide (100 / (b.toNat : Int) > 10)) [50, 5, 0] 0 = 1 := by decide
+  rw [this] at hk
+  match k, hk with
+  | 0, _ | 1, _ =>
+    cases hb
+    simp only [overTen, List.cons_append, List.nil_append, show UInt8.toNat 50 = 50 from rfl,
+      show UInt8.toNat 5 = 5 from rfl]
+    data_chain
+
 end Firth.Proofs.Stdlib.TextCheck

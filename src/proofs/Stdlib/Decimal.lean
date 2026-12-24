@@ -319,7 +319,7 @@ theorem to_end_rule {t : Bytes} (hLength : InInt64 t.length) {i : Nat} (hi : i �
       (70 + 50 * (t.length - i)) (70 + 50 * (t.length - i)) := by
   have hp := place_le (fun b => b < 48 || 57 < b) hi
   have start := fun {usage} => place_where_rule (decls := types) (dictionary := dictionary) rfl
-    (usage := usage) no_digit hLength (t.length - i) i (by omega)
+    (usage := usage) hLength (t.length - i) i (by omega) (no_digit.on t i)
   have answer : (decide ¬ Bad (t.drop i)) =
       decide ((i : Int) < t.length ∧ (place (fun b => b < 48 || 57 < b) t i : Int) = t.length) := by
     rw [decide_eq_decide]
