@@ -3113,13 +3113,21 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
     let telling := dir / "telling-vm.sh"
     IO.FS.writeFile telling s!"#!/bin/sh\nulimit -v >{shq given.toString}\nexec {shq (← findVm none)} \"$@\"\n"
     IO.setAccessRights telling { user := { read := true, write := true, execution := true } }
-    let _ ← expectRun counter "a word on a stack whose VM tells its limit" ["run", endless.replace "endless" "executors",
-      "--entry", "deep", "--stack", "[1]", "--vm", telling.toString] 0 (stdout := some "[1]\n")
-    let total := ((((← IO.FS.readFile "/proc/meminfo").splitOn "\n").findSome? fun line =>
-      if line.startsWith "MemTotal:" then (line.splitOn " ").findSome? (·.toNat?) else none).getD 0)
-    let limit ← IO.FS.readFile given
-    expectThat counter "the VM of a word on a stack may take 7/8 of the memory at most"
-      ((limit.trimAscii.toString.toNat?.map fun limit => limit > 0 && limit ≤ total * 7 / 8) == some true) s!"{limit} of {total}"
+    -- 7/8 and not all of what is free just before or after: 15/16 lies between, and
+    -- other programs may take or give memory meanwhile, so it is tried three times.
+    let mut kept := false
+    let mut seen := ""
+    for _ in [0, 1, 2] do
+      unless kept do
+        let before := (← Pipeline.availableMemory).getD 0
+        let _ ← expectRun counter "a word on a stack whose VM tells its limit" ["run",
+          "src/agent/cli-fixtures/executors.firth", "--entry", "deep", "--stack", "[1]", "--vm", telling.toString] 0
+          (stdout := some "[1]\n")
+        let free := max before ((← Pipeline.availableMemory).getD 0)
+        let limit := (← IO.FS.readFile given).trimAscii.toString
+        kept := (limit.toNat?.map fun limit => limit > 0 && limit * 1024 ≤ free * 15 / 16) == some true
+        seen := s!"{limit} KiB of {free} bytes"
+    expectThat counter "the VM of a word on a stack may take 7/8 of the free memory" kept seen
   for (free, space, data, bytes, told) in [(some 800, none, none, some 700, "7/8 of the memory that was free"),
       (some 800, some 701, some 702, some 700, "7/8 of the memory that was free"), (some 800, some 699, none, some 699, "`ulimit -v`"),
       (some 800, some 699, some 698, some 698, "`ulimit -d`"), (none, some 5, some 6, some 5, "`ulimit -v`"), (none, none, none, none, "")] do
