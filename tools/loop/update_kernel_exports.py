@@ -46,6 +46,9 @@ PLANT_TYPES_WORD = "item"
 # The planted lemma: the entry of `abs` with the body of `diff`.
 PLANT_ENTRY = ('dictionary "abs" = some { type := adapterWordType, body := «abs».body } :=',
                'dictionary "abs" = some { type := adapterWordType, body := «diff».body } :=')
+# The export's own entry of `diff`: without that word the planted lemma would be
+# refused for a name that does not exist, which shows nothing.
+PLANT_ENTRY_OTHER = 'dictionary "diff" = some { type := adapterWordType, body := «diff».body } :='
 MODULE = re.compile(r"^[A-Z][A-Za-z0-9_]*(\.[A-Z][A-Za-z0-9_]*)*$")
 
 
@@ -143,8 +146,9 @@ def planted_entry_refused(text: str) -> str | None:
     must refuse that lemma and nothing else, and accept `text` itself. Returns
     what went wrong, or None."""
     old, new = PLANT_ENTRY
-    if text.count(old) != 1:
-        return f"the planted lemma {old!r} does not occur once in {PLANT_MODULE}"
+    for lemma in (old, PLANT_ENTRY_OTHER):
+        if text.count(lemma) != 1:
+            return f"the lemma {lemma!r} does not occur once in {PLANT_MODULE}"
     unedited = compile_export(text)
     if unedited.returncode != 0:
         return f"Lean refused the export of {PLANT_MODULE}:\n{unedited.stdout}{unedited.stderr}"
