@@ -936,8 +936,7 @@ value-stack budgets of `vm-run` instead. The exit status is:
 For 64 to 74 one line on standard error says why; for a trap it is `firth:
 <code>[/<subcode>] at <word>@<pc>`, and at the memory limit `firth: memory-limit at
 <word>@<pc>: `, the usual cause, how much the run could have and how to change
-that. A control character in a name is escaped,
-and so are U+2028 and U+2029.
+that. A control character in a name is escaped, and so are U+2028 and U+2029.
 The line comes after everything the program wrote. The buffered output is
 handed over before the status is chosen, and failing to do so gives 141 or 74
 whatever else happened; if the run had failed already, 74 has a second line,

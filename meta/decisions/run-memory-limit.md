@@ -11,10 +11,10 @@ date: 2026-12-23
 
 Row R4 of `docs/roadmap.md` asks that an ordinary run have no fixed step or depth
 cap. `firth run` stopped at 2^20 frames and 2^22 stack values, and a word on a stack
-also at 100,000 steps unless `--fuel` gave more, up to 1,000,000, and at 60 seconds. The two counts were a safety net: an endless
-recursion ended at them within half a second. Text and quotations had no limit, so a
-program could still use up the machine, or end the VM with an abort that lost its
-buffered output.
+also at 100,000 steps unless `--fuel` gave more, up to 1,000,000, and at 60 seconds.
+The two counts were a safety net: an endless recursion ended at them within half a
+second. Text and quotations had no limit, so a program could still use up the
+machine, or end the VM with an abort that lost its buffered output.
 
 ## Decision
 

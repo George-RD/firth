@@ -25,7 +25,7 @@ fn out_of_memory_at(report: &ProductionReport) -> Option<usize> {
         ProductionStatus::Trap {
             error: VmError::AllocationFailure,
             location,
-        } => location.as_ref().map(|location| location.pc as usize),
+        } => location.as_ref().map(|location| location.pc),
         status => panic!("ended with {status:?}"),
     }
 }
