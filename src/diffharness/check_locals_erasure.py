@@ -159,6 +159,11 @@ class Constant:
     value: object
 
 
+# What `unit unit prim =` is taken to leave: the planted bug `unequal-units`
+# makes it false.
+UNITS_EQUAL = [True]
+
+
 class Stuck(Exception):
     """The direct interpreter cannot run the program (it is not generated)."""
 
@@ -210,7 +215,7 @@ def step(item: tuple, stack: list, env: dict) -> None:
         del stack[len(stack) - len(names):]
         run(item[2], stack, {**env, **dict(zip(names, values))})
     elif kind == "prim" and item[1] == "=" and stack[-2:] == [None, None]:
-        stack[-2:] = [True]  # `Unit` has one value
+        stack[-2:] = UNITS_EQUAL  # `Unit` has one value
     elif kind == "prim":
         right, left = integer(pop(stack)), integer(pop(stack))
         stack.append({"+": left + right, "-": left - right, "*": left * right,
@@ -704,15 +709,18 @@ def main(argv: list[str] | None = None) -> int:
                      help="give the generated words quotations to run")
     cli.add_argument("--branches", action="store_true",
                      help="generate words that are mostly `if`s using different locals")
-    cli.add_argument("--planted-bug", nargs="?", const="once", choices=[*sorted(PLANTED), "swapped-join"],
+    cli.add_argument("--planted-bug", nargs="?", const="once", choices=[*sorted(PLANTED), "swapped-join", "unequal-units"],
                      help="compile this helper (with --callbacks) or the code after an `if` (with "
-                          "--branches) wrongly and pass only if it is reported")
+                          "--branches) wrongly, or take two units to differ (in any campaign), and "
+                          "pass only if it is reported")
     cli.add_argument("--artifacts", type=Path, default=None,
                      help="directory to keep failing programs in")
     args = cli.parse_args(argv)
     if args.branches and args.callbacks:
         cli.error("--branches and --callbacks are two campaigns")
-    if args.planted_bug and not (args.branches if args.planted_bug == "swapped-join" else args.callbacks):
+    if args.planted_bug == "unequal-units":
+        UNITS_EQUAL[:] = [False]
+    elif args.planted_bug and not (args.branches if args.planted_bug == "swapped-join" else args.callbacks):
         cli.error("--planted-bug needs --callbacks, or --branches for swapped-join")
     seeds = args.seed or [0]
     gate.build_toolchain()

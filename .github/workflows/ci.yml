@@ -189,6 +189,7 @@ jobs:
       - name: Check that the comparison reports a planted bug
         run: |
           python3 src/diffharness/check_locals_erasure.py --branches --planted-bug swapped-join --seed 0 --cases 30
+          python3 src/diffharness/check_locals_erasure.py --planted-bug unequal-units --seed 0 --cases 100
           for helper in once later; do
             python3 src/diffharness/check_locals_erasure.py --callbacks --planted-bug "$helper" --seed 0 --cases 30
           done

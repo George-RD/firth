@@ -10,6 +10,7 @@ import dataclasses
 import json
 import os
 from pathlib import Path
+import random
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src/diffharness"))
+import check_locals_erasure as erasure
 import harness as h
 
 
@@ -577,6 +579,42 @@ class ProcessTests(unittest.TestCase):
             with self.subTest(output=output), self.assertRaises(h.AdapterError) as raised:
                 self.invoke(f"print({output!r})")
             self.assertEqual(raised.exception.kind, "adapter-protocol-error")
+
+
+class LocalsUnitTests(unittest.TestCase):
+    """What `check_locals_erasure.py` takes `unit` to mean and how it writes it."""
+
+    def compared(self) -> list:
+        stack = [None, None]
+        erasure.step(("prim", "="), stack, {})
+        return stack
+
+    def test_two_units_are_equal(self):
+        self.assertEqual(self.compared(), [True])
+
+    def test_the_planted_bug_makes_two_units_differ(self):
+        with patch.object(erasure, "UNITS_EQUAL", [False]):
+            self.assertEqual(self.compared(), [False])
+
+    def test_unit_is_written_as_the_literal(self):
+        self.assertEqual(erasure.render([("lit", None)]), "unit")
+
+    def test_the_ci_seeds_give_unit_inputs_literals_and_comparisons(self):
+        inputs = literals = comparisons = 0
+        for seed in range(3):
+            rng = random.Random(seed)
+            made = 0
+            while made < 100:
+                generated = erasure.program(rng, made, False, None)
+                if generated is None:
+                    continue
+                made += 1
+                source, given, *_ = generated
+                words = source.split()
+                inputs += None in given
+                literals += "unit" in words
+                comparisons += "unit unit prim =" in " ".join(words)
+        self.assertTrue(inputs and literals and comparisons, (inputs, literals, comparisons))
 
 
 class ExecutionTests(unittest.TestCase):
