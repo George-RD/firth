@@ -371,7 +371,7 @@ struct ProdQuote {
     range: u32,
     linear: bool,
     captured: Option<Rc<DynQuote>>,
-    value: alloc::sync::Arc<Quotation>,
+    value: SharedQuotation,
     /// For one that owns a linear capture, the first such literal with the same
     /// code, by its index in `quotes`: the same origin when it is pushed.
     origin: Option<u32>,
@@ -1125,7 +1125,7 @@ impl ProdCode {
             .iter()
             .map(|value| self.import(value.clone(), program))
             .collect();
-        let linear = program.value_usage(&Value::Quotation(quotation.clone())) == Usage::Linear;
+        let linear = program.value_usage(&Value::quotation(quotation.clone())) == Usage::Linear;
         let captured = (!captures.is_empty()).then(|| {
             Rc::new(DynQuote {
                 segments: self.segments_of(range, 0),
@@ -1142,7 +1142,7 @@ impl ProdCode {
             range,
             linear,
             captured,
-            value: alloc::sync::Arc::new(quotation),
+            value: quotation.into(),
             origin,
         });
         id
@@ -1155,7 +1155,7 @@ impl ProdCode {
             Value::PrimitiveValue { tag, bytes } => ProdSlot::Prim(Rc::new((tag, bytes))),
             Value::World => ProdSlot::World,
             Value::Quotation(quotation) => {
-                let id = self.quotation(quotation, program);
+                let id = self.quotation(quotation.into_quotation(), program);
                 self.push_quote(id).expect("memory to load a value")
             }
             // `validate_image` and `validate_initial_stack` have checked that
@@ -1186,8 +1186,66 @@ impl ProdCode {
         }
     }
 
-    /// The `Value` a slot stands for.
+    /// The `Value` a slot stands for. A quotation is made after the values it
+    /// captures, which wait on a stack of our own: they nest as deep as the run
+    /// made them.
     fn export(&self, slot: ProdSlot) -> Value {
+        struct Open {
+            code: Vec<Instruction>,
+            rest: alloc::vec::IntoIter<ProdSlot>,
+            captures: Vec<Value>,
+        }
+        let mut open: Vec<Open> = Vec::new();
+        let mut slot = slot;
+        loop {
+            let mut made = match slot {
+                ProdSlot::Dyn(quote) => {
+                    let mut quote = Rc::unwrap_or_clone(quote);
+                    let captures = core::mem::take(&mut quote.captures);
+                    open.push(Open {
+                        code: self.exported_code(&quote.segments),
+                        captures: Vec::with_capacity(captures.len()),
+                        rest: captures.into_iter(),
+                    });
+                    None
+                }
+                slot => Some(self.export_flat(slot)),
+            };
+            slot = loop {
+                let Some(top) = open.last_mut() else {
+                    // Without an open quotation, a value was made.
+                    return made.unwrap_or(Value::Unit);
+                };
+                top.captures.extend(made.take());
+                if let Some(next) = top.rest.next() {
+                    break next;
+                }
+                made = open.pop().map(|done| {
+                    Value::quotation(Quotation {
+                        consumed: vec![false; done.captures.len()],
+                        code: done.code,
+                        captures: done.captures,
+                    })
+                });
+            };
+        }
+    }
+
+    /// The code of a quotation in segments, as the conformance executor has it.
+    fn exported_code(&self, segments: &[Segment]) -> Vec<Instruction> {
+        let mut code = Vec::new();
+        for segment in segments {
+            let source = &self.ranges[segment.range as usize].source;
+            match rebase_captures(source, segment.base as usize) {
+                Ok(rebased) => code.extend(rebased),
+                Err(_) => code.extend(source.iter().cloned()),
+            }
+        }
+        code
+    }
+
+    /// `export` of a slot that is not a quotation made at run time.
+    fn export_flat(&self, slot: ProdSlot) -> Value {
         match slot {
             ProdSlot::Bytes(bytes) => Value::Bytes(Rc::unwrap_or_clone(bytes)),
             ProdSlot::Prim(value) => {
@@ -1195,9 +1253,10 @@ impl ProdCode {
                 Value::PrimitiveValue { tag, bytes }
             }
             ProdSlot::World => Value::World,
+            ProdSlot::Quote(id) => Value::Quotation(self.quotes[id as usize].value.clone()),
             // What a moved capture leaves behind in the conformance executor.
-            ProdSlot::Taken => Value::Bytes(Vec::new()),
-            ProdSlot::Quote(id) => Value::Quotation((*self.quotes[id as usize].value).clone()),
+            // `export` opens a `Dyn` itself.
+            ProdSlot::Taken | ProdSlot::Dyn(_) => Value::Bytes(Vec::new()),
             // An item of a sequence is data, so this is never the default.
             data @ (ProdSlot::Int(_)
             | ProdSlot::Bool(_)
@@ -1205,24 +1264,6 @@ impl ProdCode {
             | ProdSlot::Text(_)
             | ProdSlot::Seq(_)
             | ProdSlot::Node(_)) => unshare_data(data).unwrap_or(Value::Unit),
-            ProdSlot::Dyn(quote) => {
-                let mut quote = Rc::unwrap_or_clone(quote);
-                let captures = core::mem::take(&mut quote.captures);
-                let mut code = Vec::new();
-                for segment in &quote.segments {
-                    let source = &self.ranges[segment.range as usize].source;
-                    match rebase_captures(source, segment.base as usize) {
-                        Ok(rebased) => code.extend(rebased),
-                        Err(_) => code.extend(source.iter().cloned()),
-                    }
-                }
-                let consumed = vec![false; captures.len()];
-                Value::Quotation(Quotation {
-                    code,
-                    captures: captures.into_iter().map(|slot| self.export(slot)).collect(),
-                    consumed,
-                })
-            }
         }
     }
 }

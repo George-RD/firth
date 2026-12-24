@@ -39,7 +39,7 @@ fn step_push_quote(
     }
     machine
         .stack
-        .push(Slot::Value(Value::Quotation(quotation.clone())));
+        .push(Slot::Value(Value::quotation(quotation.clone())));
     Ok(())
 }
 
@@ -250,7 +250,7 @@ fn step_compose(machine: &mut Machine) -> Result<(), VmError> {
     let mut code = left.code;
     reserve_target(machine, &mut code, right.code.len())?;
     code.extend(rebase_captures(&right.code, offset)?);
-    machine.stack.push(Slot::Value(Value::Quotation(Quotation {
+    machine.stack.push(Slot::Value(Value::quotation(Quotation {
         code,
         captures,
         consumed,
@@ -261,7 +261,7 @@ fn step_compose(machine: &mut Machine) -> Result<(), VmError> {
 fn step_quote(machine: &mut Machine) -> Result<(), VmError> {
     reserve_stack(machine, 1)?;
     let value = slot_value(machine.stack.pop().ok_or(VmError::StackFault)?);
-    machine.stack.push(Slot::Value(Value::Quotation(Quotation {
+    machine.stack.push(Slot::Value(Value::quotation(Quotation {
         code: vec![Instruction {
             op: Op::PushCapture,
             operand: Some(Operand::Capture(0)),

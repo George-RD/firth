@@ -1045,27 +1045,20 @@ and a small allocation can end the process. Loading an image is not covered: a
 process that has too little for it is aborted. One that has less than about 20 MiB
 beside it ends its run at the first instruction, as above.
 
-These limits do not bound everything, and two kinds of run still end the
-process instead of stopping with a status:
+These limits do not bound everything. A report that writes its stack out
+(`vm-run`, `execute_production`) can still exhaust memory after the run has
+ended, which ends the process. `dup` of a 100,000-element sequence in a loop
+reaches `stack-limit` at about 72 MB resident (measured through
+`execute_production_program`), but the stack it stops with is 3.4 TB written
+out.
 
-- A report that writes its stack out (`vm-run`, `execute_production`) can
-  exhaust memory after the run has ended. `dup` of a 100,000-element sequence
-  in a loop reaches `stack-limit` at about 72 MB resident (measured through
-  `execute_production_program`), but the stack it stops with is 3.4 TB written
-  out.
-- Deeply nested values exhaust the native stack when they are written out.
-  Building, sharing and dropping a nested quotation does not use it, but
-  turning one into a `Value`, and dropping that, recurses over its nesting. So
-  `main: pushi:1 word:q; q: quote word:q` stops with `step-limit` after
-  1,000,000 steps through `execute_production_program` (measured, about 104 MB
-  resident), and through `execute_production` aborts with a native stack
-  overflow after 40,000 on the 8 MiB main thread (measured). In a release build the conformance executor finishes
-  the same input with `fuel-exhausted` at both budgets (measured; about
-  850 MB resident, and over a minute at 40,000); in a debug build it
-  overflows the native stack too (seen in review at fuel 30,000, after
-  43 s).
+How deep values nest does not matter to either executor. Nothing that builds,
+shares, compares, writes out or drops a quotation goes into its captures by
+native recursion, and `tests/deep_quotations.rs` does all of it at 300,000 deep on
+128 KiB of native stack. Quotations in code, and in an initial stack, are
+walked by recursion, at most `MAX_NESTING` deep.
 
-They are open in `meta/todos/todo.vm-production-executor.md`.
+The memory of a report is open in `meta/todos/todo.vm-production-executor.md`.
 
 For a run that reaches none of either executor's own bounds (the
 conformance executor's `MAX_CALL_DEPTH` and `MAX_FUEL`, the production
