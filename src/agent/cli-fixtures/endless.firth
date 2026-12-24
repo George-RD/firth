@@ -1,0 +1,6 @@
+\ An endless recursion that is no tail call: only the memory ends it.
+: levels (forall ρ; ρ n:Int^many -- ρ r:Int^many)
+  1 prim + levels 1 prim + ;
+
+: main (w:World^linear -- w:World^linear status:Int^many)
+  "before\n" prim io.write-out 0 levels ;

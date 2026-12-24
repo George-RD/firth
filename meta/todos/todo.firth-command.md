@@ -84,8 +84,8 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   a fault on stderr. The VM runs in its own process group under `/bin/sh`,
   reading and writing files, rather than pipes, in a directory made with
   `mktemp -d` under `$TMPDIR` (else `$TMP`, `$TEMP`, `/tmp`). The group is
-  killed with `SIGKILL` when the VM exits, under `run` after 60 seconds, or once its
-  answer or error output passes a limit; `firth` goes on once the group is
+  killed with `SIGKILL` when the VM exits, or once its
+  answer or error output is larger than the memory allows; `firth` goes on once the group is
   killed and its leader reaped. If `firth` is interrupted while the VM
   runs, a watcher in the group removes the directory and kills the group;
   interrupted just before the VM starts or just after the group is killed,
@@ -137,8 +137,7 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   that runs on a stack is refused (64). Planted bad files and outputs that must
   not be replaced are in `firthCliTest` (`builds`).
 - Met for `run`: `firth run` sends `"executor": "production"` with
-  `--fuel` as `limits.steps` (default 100,000, so a run is bounded in
-  steps), checks the production answer's shape (exactly the spec's members,
+  `--fuel` as `limits.steps` (without it no step limit), checks the production answer's shape (exactly the spec's members,
   `executor`, `status`, `stack`, `cost`, and the nulls, trap, location and
   limit each status allows), and exits 0, 70 for a trap or a limit, or 69
   for a malformed answer. Summing a 2,000-element sequence answers in 552
@@ -198,10 +197,26 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   reports a disagreement; `firth run` refuses it (69). The Python MVP gate
   still judges a truncated trace by 4096 events alone, so it labels a run of
   exactly 4096 steps as a prefix where `firth test` compares it in full.
-- Open: the VM has no memory limit (`target-spec.md`), so a run that builds
-  ever larger values ends with the system's out-of-memory kill rather than a
-  status. `firth` could cap the VM's address space in `vmScript` (`ulimit
-  -v`) so that such a run ends with 69; not done yet.
+- Met on Linux: a run that builds ever larger values ends at its memory limit with 70,
+  or with 69 under `firth test` (`dec.run-memory-limit`). Open elsewhere
+  (`todo.run-memory-limit-elsewhere`).
+- Open: under `firth test` with a `ulimit`, a case with a very large stack can end
+  `firth` with status 1 and `INTERNAL PANIC: out of memory`, not 69 (a `Seq Int` of
+  20 MB at `ulimit -v 6000000`). An answer may have 64 MiB there whatever `firth` has
+  left, and the reference runs in the same process.
+- Open: `firth` should read an answer in memory near its own size, which makes the
+  limits of an answer in `firth run` and `firth test` (a share of the memory, measured
+  and not derived) unnecessary. Now `validatePortableStack` (`Firth/Cli/Compare.lean`)
+  decodes a text, and a sequence other than `Seq Int` and `Seq Bool`, and encodes it
+  again to compare: `decodeTextJson`
+  (`Firth/Agent/JsonMembers.lean`) turns a text into an array of 8 bytes for each byte
+  and then a list of more, `textJson` makes an array again, and `decodeDataAt` and
+  `dataItemsJson` (`Firth/Agent/DataJson.lean`) build an array and lists of the items
+  of a sequence.
+- Open: a program that `--fuel` stops says only `firth: step-limit`, without the
+  number, the option or the place, where a word on a stack says the first two.
+- Open: an interrupted run loses the output that the VM still holds, up to 64 KiB.
+  `firth-vm exec` could hand it over on SIGINT and SIGTERM.
 - Open: `firth test --trace` needs memory that grows with trace events times
   (residual program plus stack size), quadratic in a body's length up to the
   4096-event cap, because each reference trace event carries the residual

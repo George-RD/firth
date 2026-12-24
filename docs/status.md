@@ -223,12 +223,14 @@ eval README.
   command does (`todo.first-class-data`, `todo.data-declarations-and-match`).
 - There is no network. A file is read or written whole. Source refinement
   annotations are rejected rather than checked.
-- `firth run` on a word that takes a stack stops at 100,000 steps unless `--fuel`
-  raises it, to at most 1,000,000: `sum-to` of 10,000 does not finish at the
-  default. A program that takes the `World` has no step limit.
-- Non-tail recursion stops at 2^20 frames under `firth run`, which says so
-  (`todo.vm-production-executor`). `firth test` goes as deep as a case's `fuel`
-  and the memory allow.
+- `firth run` has no limit of steps or time unless `--fuel` gives a number of steps,
+  so a loop that never ends runs until you interrupt it.
+- Memory limits a run: 7/8 of what is free when it starts, or less if `ulimit -v`
+  or `ulimit -d` says so. A recursion that never ends stops there with status 70, after it has taken
+  that memory. Several such runs at once can use up the machine. `firth test` stops a
+  case at its `fuel` too.
+- Where the system does not say how much memory is free (macOS), `firth run` stops
+  at 2^20 frames or 2^22 stack values (`todo.run-memory-limit-elsewhere`).
 - No package manager or language server. The standard library is small:
   [the agent guide's section 2](firth-agent-guide.md#2-lexical-rules-and-source-files)
   lists all of it.
