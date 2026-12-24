@@ -313,30 +313,30 @@ def dictionary : Dictionary
 /-! Each word's dictionary entry, which a proof unfolding a call to it needs. -/
 
 theorem «fact».entry :
-    dictionary "fact" = some { type := adapterWordType, body := «fact».body } := rfl
+    dictionary "fact" = some { type := adapterWordType, body := «fact».body } := (rfl)
 
 theorem «fib-loop».entry :
-    dictionary "fib-loop" = some { type := adapterWordType, body := «fib-loop».body } := rfl
+    dictionary "fib-loop" = some { type := adapterWordType, body := «fib-loop».body } := (rfl)
 
 theorem «fib».entry :
-    dictionary "fib" = some { type := adapterWordType, body := «fib».body } := rfl
+    dictionary "fib" = some { type := adapterWordType, body := «fib».body } := (rfl)
 
 theorem «allocate-partial».entry :
-    dictionary "allocate-partial" = some { type := adapterWordType, body := «allocate-partial».body } := rfl
+    dictionary "allocate-partial" = some { type := adapterWordType, body := «allocate-partial».body } := (rfl)
 
 theorem «sort3».entry :
-    dictionary "sort3" = some { type := adapterWordType, body := «sort3».body } := rfl
+    dictionary "sort3" = some { type := adapterWordType, body := «sort3».body } := (rfl)
 
 theorem «swap-below».entry :
-    dictionary "swap-below" = some { type := adapterWordType, body := «swap-below».body } := rfl
+    dictionary "swap-below" = some { type := adapterWordType, body := «swap-below».body } := (rfl)
 
 theorem «add2».entry :
-    dictionary "add2" = some { type := adapterWordType, body := «add2».body } := rfl
+    dictionary "add2" = some { type := adapterWordType, body := «add2».body } := (rfl)
 
 theorem «add-then-keep».entry :
-    dictionary "add-then-keep" = some { type := adapterWordType, body := «add-then-keep».body } := rfl
+    dictionary "add-then-keep" = some { type := adapterWordType, body := «add-then-keep».body } := (rfl)
 
 theorem «add-in-block».entry :
-    dictionary "add-in-block" = some { type := adapterWordType, body := «add-in-block».body } := rfl
+    dictionary "add-in-block" = some { type := adapterWordType, body := «add-in-block».body } := (rfl)
 
 end Firth.Exports.Programs.Locals

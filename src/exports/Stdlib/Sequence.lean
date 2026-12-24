@@ -827,63 +827,63 @@ def dictionary : Dictionary
 /-! Each word's dictionary entry, which a proof unfolding a call to it needs. -/
 
 theorem «seq.fold[Int,Int]».entry :
-    dictionary "seq.fold[Int,Int]" = some { type := adapterWordType, body := «seq.fold[Int,Int]».body } := rfl
+    dictionary "seq.fold[Int,Int]" = some { type := adapterWordType, body := «seq.fold[Int,Int]».body } := (rfl)
 
 theorem «seq.fold[Int,Seq(Int)]».entry :
-    dictionary "seq.fold[Int,Seq(Int)]" = some { type := adapterWordType, body := «seq.fold[Int,Seq(Int)]».body } := rfl
+    dictionary "seq.fold[Int,Seq(Int)]" = some { type := adapterWordType, body := «seq.fold[Int,Seq(Int)]».body } := (rfl)
 
 theorem «seq.fold-from..std!!sequence[Int,Int]».entry :
-    dictionary "seq.fold-from..std!!sequence[Int,Int]" = some { type := adapterWordType, body := «seq.fold-from..std!!sequence[Int,Int]».body } := rfl
+    dictionary "seq.fold-from..std!!sequence[Int,Int]" = some { type := adapterWordType, body := «seq.fold-from..std!!sequence[Int,Int]».body } := (rfl)
 
 theorem «seq.fold-from..std!!sequence[Int,Seq(Int)]».entry :
-    dictionary "seq.fold-from..std!!sequence[Int,Seq(Int)]" = some { type := adapterWordType, body := «seq.fold-from..std!!sequence[Int,Seq(Int)]».body } := rfl
+    dictionary "seq.fold-from..std!!sequence[Int,Seq(Int)]" = some { type := adapterWordType, body := «seq.fold-from..std!!sequence[Int,Seq(Int)]».body } := (rfl)
 
 theorem «seq.map[Int,Int]».entry :
-    dictionary "seq.map[Int,Int]" = some { type := adapterWordType, body := «seq.map[Int,Int]».body } := rfl
+    dictionary "seq.map[Int,Int]" = some { type := adapterWordType, body := «seq.map[Int,Int]».body } := (rfl)
 
 theorem «seq.filter[Int]».entry :
-    dictionary "seq.filter[Int]" = some { type := adapterWordType, body := «seq.filter[Int]».body } := rfl
+    dictionary "seq.filter[Int]" = some { type := adapterWordType, body := «seq.filter[Int]».body } := (rfl)
 
 theorem «seq.find[Int]».entry :
-    dictionary "seq.find[Int]" = some { type := adapterWordType, body := «seq.find[Int]».body } := rfl
+    dictionary "seq.find[Int]" = some { type := adapterWordType, body := «seq.find[Int]».body } := (rfl)
 
 theorem «seq.index-from..std!!sequence[Int]».entry :
-    dictionary "seq.index-from..std!!sequence[Int]" = some { type := adapterWordType, body := «seq.index-from..std!!sequence[Int]».body } := rfl
+    dictionary "seq.index-from..std!!sequence[Int]" = some { type := adapterWordType, body := «seq.index-from..std!!sequence[Int]».body } := (rfl)
 
 theorem «seq.range».entry :
-    dictionary "seq.range" = some { type := adapterWordType, body := «seq.range».body } := rfl
+    dictionary "seq.range" = some { type := adapterWordType, body := «seq.range».body } := (rfl)
 
 theorem «seq.push-range..std!!sequence».entry :
-    dictionary "seq.push-range..std!!sequence" = some { type := adapterWordType, body := «seq.push-range..std!!sequence».body } := rfl
+    dictionary "seq.push-range..std!!sequence" = some { type := adapterWordType, body := «seq.push-range..std!!sequence».body } := (rfl)
 
 theorem «seq.take[Int]».entry :
-    dictionary "seq.take[Int]" = some { type := adapterWordType, body := «seq.take[Int]».body } := rfl
+    dictionary "seq.take[Int]" = some { type := adapterWordType, body := «seq.take[Int]».body } := (rfl)
 
 theorem «seq.skip[Int]».entry :
-    dictionary "seq.skip[Int]" = some { type := adapterWordType, body := «seq.skip[Int]».body } := rfl
+    dictionary "seq.skip[Int]" = some { type := adapterWordType, body := «seq.skip[Int]».body } := (rfl)
 
 theorem «seq.cut..std!!sequence[Int]».entry :
-    dictionary "seq.cut..std!!sequence[Int]" = some { type := adapterWordType, body := «seq.cut..std!!sequence[Int]».body } := rfl
+    dictionary "seq.cut..std!!sequence[Int]" = some { type := adapterWordType, body := «seq.cut..std!!sequence[Int]».body } := (rfl)
 
 theorem «seq.sort[Int]».entry :
-    dictionary "seq.sort[Int]" = some { type := adapterWordType, body := «seq.sort[Int]».body } := rfl
+    dictionary "seq.sort[Int]" = some { type := adapterWordType, body := «seq.sort[Int]».body } := (rfl)
 
 theorem «seq.merge..std!!sequence[Int]».entry :
-    dictionary "seq.merge..std!!sequence[Int]" = some { type := adapterWordType, body := «seq.merge..std!!sequence[Int]».body } := rfl
+    dictionary "seq.merge..std!!sequence[Int]" = some { type := adapterWordType, body := «seq.merge..std!!sequence[Int]».body } := (rfl)
 
 theorem «seq.merge-from..std!!sequence[Int]».entry :
-    dictionary "seq.merge-from..std!!sequence[Int]" = some { type := adapterWordType, body := «seq.merge-from..std!!sequence[Int]».body } := rfl
+    dictionary "seq.merge-from..std!!sequence[Int]" = some { type := adapterWordType, body := «seq.merge-from..std!!sequence[Int]».body } := (rfl)
 
 theorem «seq.unread?..std!!sequence[Int]».entry :
-    dictionary "seq.unread?..std!!sequence[Int]" = some { type := adapterWordType, body := «seq.unread?..std!!sequence[Int]».body } := rfl
+    dictionary "seq.unread?..std!!sequence[Int]" = some { type := adapterWordType, body := «seq.unread?..std!!sequence[Int]».body } := (rfl)
 
 theorem «seq.next..std!!sequence[Int]».entry :
-    dictionary "seq.next..std!!sequence[Int]" = some { type := adapterWordType, body := «seq.next..std!!sequence[Int]».body } := rfl
+    dictionary "seq.next..std!!sequence[Int]" = some { type := adapterWordType, body := «seq.next..std!!sequence[Int]».body } := (rfl)
 
 theorem «seq.after-next..std!!sequence[Int]».entry :
-    dictionary "seq.after-next..std!!sequence[Int]" = some { type := adapterWordType, body := «seq.after-next..std!!sequence[Int]».body } := rfl
+    dictionary "seq.after-next..std!!sequence[Int]" = some { type := adapterWordType, body := «seq.after-next..std!!sequence[Int]».body } := (rfl)
 
 theorem «seq.rest..std!!sequence[Int]».entry :
-    dictionary "seq.rest..std!!sequence[Int]" = some { type := adapterWordType, body := «seq.rest..std!!sequence[Int]».body } := rfl
+    dictionary "seq.rest..std!!sequence[Int]" = some { type := adapterWordType, body := «seq.rest..std!!sequence[Int]».body } := (rfl)
 
 end Firth.Exports.Stdlib.Sequence
