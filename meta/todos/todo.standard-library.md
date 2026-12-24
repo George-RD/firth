@@ -26,7 +26,8 @@ which it leaves out and why.
 
 `map.get` and `map.put` are proved and recorded (`src/proofs/Stdlib/Map.lean`): the
 map's lookup after insert, from the criterion about proofs. So are `text.lines` and
-`text.words` (`src/proofs/Stdlib/Text.lean`). The sort is not.
+`text.words` (`src/proofs/Stdlib/Text.lean`), and the sort: `seq.sort` leaves the same elements
+sorted, and is stable (`src/proofs/Stdlib/Sequence.lean`).
 
 ## Acceptance criteria
 

@@ -78,7 +78,8 @@ path compares its own total with the limits. `SeqLogic.lean` has the rule for a
 `fold` over a sequence, for every element type and every callback with a bound.
 `MapLogic.lean` has the rules for the search tree of `stdlib/map.firth`, for every
 type of key and value and every order of the keys, and `MapModel.lean` what is true
-of that tree.
+of that tree. `SortLogic.lean` and `SortModel.lean` are the same for `seq.sort` of
+`stdlib/sequence.firth`, for every type of element and every test that is an order.
 
 `Tools/Batch.lean` proves `batch.allocate`, the allocation word of
 `examples/tools/inventory/batch.firth`, with `DataLogic.lean` and `SeqLogic.lean`.
@@ -100,9 +101,14 @@ lookups, and a record needs a contract of its own.
 
 `Stdlib/Text.lean` proves `text.lines` and `text.words`: the parts they leave are the
 lines and the words of the text, and the cost grows with its length. White space is
-the four bytes that `bytes.space?` takes. `Stdlib/MapCheck.lean` and
-`Stdlib/TextCheck.lean` run the exported words on known values and refuse planted
-faults.
+the four bytes that `bytes.space?` takes.
+
+`Stdlib/Sequence.lean` proves `seq.sort`: the same elements, sorted, and two elements of
+which neither has to come first keep their order. The bound on the cost allows
+`n · (log2 n + 1)` runs of the test. The record is for `Int` elements and any test that
+is an order.
+`Stdlib/MapCheck.lean`, `Stdlib/TextCheck.lean` and `Stdlib/SequenceCheck.lean` run the
+exported words on known values and refuse planted faults.
 
 `Programs/SumTo.lean` is the worked example: under `int64Gamma`, for every
 `n ≥ 0` whose sum is in i64 range, `sum-to` returns `1 + ... + n` at a cost of
