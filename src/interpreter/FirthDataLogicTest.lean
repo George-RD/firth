@@ -129,6 +129,12 @@ example (p q : Literal) (hp : p.dataType = .named "Point") (rest : List Literal)
   have h : (q :: rest ++ [p])[0]? = some q := rfl
   data_chain
 
+-- With a place that is a number, `data_chain` computes the element there.
+example (a b : List UInt8) (rest : List (List UInt8)) :
+    RunsWithin gamma none_ defaultCosts (.cons (.lit (.int 1)) <| prim (.seq .at .text))
+      [.literal (.seq .text ((a :: b :: rest).map .text))] [.literal (.text b)] 2 2 := by
+  data_chain
+
 -- `seq.at` counts from 0, and has no run at the length.
 example : ¬ RunsWithin gamma none_ defaultCosts (prim (.seq .at (.named "Point")))
     [int 1, .literal (.seq (.named "Point") [point 1 2, point 3 4])] [.literal (point 1 2)] 1 1 := by

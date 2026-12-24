@@ -13,6 +13,7 @@ import exports.Programs.SumTo
 import exports.Inventory.Allocator
 import exports.Inventory.AllOrNothing
 import exports.Tools.InventoryBatch
+import exports.Tools.Inventory
 import exports.Stdlib.Core
 import exports.Stdlib.Sequence
 import exports.Stdlib.Text
@@ -48,6 +49,7 @@ def all : List (String × String × Firth.Interpreter.Decls ×
   ("Inventory.Allocator", "examples/inventory/allocator.firth", Firth.Exports.Inventory.Allocator.types, Firth.Exports.Inventory.Allocator.words),
   ("Inventory.AllOrNothing", "examples/inventory/policy-change/all-or-nothing.firth", Firth.Exports.Inventory.AllOrNothing.types, Firth.Exports.Inventory.AllOrNothing.words),
   ("Tools.InventoryBatch", "examples/tools/inventory/batch.firth", Firth.Exports.Tools.InventoryBatch.types, Firth.Exports.Tools.InventoryBatch.words),
+  ("Tools.Inventory", "examples/tools/inventory/inventory.firth", Firth.Exports.Tools.Inventory.types, Firth.Exports.Tools.Inventory.words),
   ("Stdlib.Core", "stdlib/core.firth", Firth.Exports.Stdlib.Core.types, Firth.Exports.Stdlib.Core.words),
   ("Stdlib.Sequence", "stdlib/sequence.firth", Firth.Exports.Stdlib.Sequence.types, Firth.Exports.Stdlib.Sequence.words),
   ("Stdlib.Text", "stdlib/text.firth", Firth.Exports.Stdlib.Text.types, Firth.Exports.Stdlib.Text.words),
