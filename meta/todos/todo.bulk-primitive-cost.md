@@ -31,6 +31,11 @@ long for each level, so it cannot judge a case at depth 60. Written out, the tre
 depth 20 is 60 MB and takes `firth run` 24 s, and that of depth 30 is a tool failure
 (`output-too-large`). Measured on 24 December 2026 on a busy container.
 
+`firth test` also takes about four times as long for twice the length of a sequence
+built by pushes: 2.9 s at 10,000 elements, 11.9 s at 20,000 and 40.7 s at 40,000. The
+reviewer of row R1 measured this on the same day, on a busy container. Which executor
+is slow was not found out.
+
 Fuel does not bound memory. `dup compose` doubles a quotation's code in two
 steps: the VM's `step_compose` copies the right code after the left, and the
 reference builds `p ++ q`. The captures are joined the same way, and a
