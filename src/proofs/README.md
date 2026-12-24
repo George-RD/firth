@@ -80,7 +80,8 @@ path compares its own total with the limits. `SeqLogic.lean` has the rule for a
 type of key and value and every order of the keys, and `MapModel.lean` what is true
 of that tree. `SortLogic.lean` and `SortModel.lean` are the same for `seq.sort` of
 `stdlib/sequence.firth`, for every type of element and every test that
-answers for the elements of the sequence and is an order. An order is what `Order` in
+uses only the two elements it is given, answers for the elements of the sequence and is
+an order. An order is what `Order` in
 `SortModel.lean` says: if a comes before b then b does not come before a, and "does not
 come before" is transitive, so a partial order such as divisibility is not one.
 

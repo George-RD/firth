@@ -83,9 +83,9 @@ What works, and where to check it:
   only. Two contracts are about `map.get` and `map.put` of the standard library, for a
   map from `Text` to `Int`: a key that was put has its value and any other key what it
   had. Two are about `text.lines` and `text.words`, which leave the lines and the words
-  of a text. One is about `seq.sort` for integers: for any test that answers for the
-  integers of the sequence and is an order, it leaves the same integers in that order, and
-  it is stable. `core.min-int` and
+  of a text. One is about `seq.sort` for integers: for any test that uses only the two
+  integers it is given, answers for the integers of the sequence and is an order, it
+  leaves the same integers in that order, and it is stable. `core.min-int` and
   `core.max-int` have contracts too. The other words of the library have none of their
   own, and are tested (`todo.standard-library`).
 
