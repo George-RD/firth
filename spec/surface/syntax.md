@@ -827,6 +827,28 @@ selected like any other use; when the quotation runs it pushes them and binds
 them again, so `s` is erased as the body of an ordinary block, and the
 constant prefix has the known effect `(0, 2)`.
 
+A quotation in a local has one type, and so one stack below what it takes
+(`spec/types/type-system.md` section 2.2), while two uses of the local can lie
+above different values. A word is erased as above first, and that is its
+program when the checker accepts it. Where the checker refuses it, locals that
+hold a `many` quotation of known effect are *parked* until it is accepted or no
+more help (`dec.quotation-in-locals`): the one that gets the check furthest,
+the one bound last among equals, and all of them together where none helps
+alone. Every use of a parked local runs its quotation on the stack below all
+that the body around the local's block took or made: in a word, its row. The
+values above that, other than the ones the quotation takes, are moved away
+first and back after, as for a quotation the word declares as an input. So
+`[ 1 prim + ] locals { x q } { x q call q call }` erases to
+
+    [ 1 ; prim + ] ; swap ; pick 1 ; roll 2 ; [ call ] ; dip ; call
+
+in which the first `call` runs without the second copy of the quotation below
+it. A quotation that uses a parked local of the body around it runs on that
+same stack; one whose own body holds the block does not. A word whose uses of
+one local need two stacks even so, such as one that runs a quotation and then
+returns it to run on any stack, is refused
+(`firth.type.quotation-two-stacks`).
+
 The two quotation literals written just before an `if` are not closed over
 anything (`dec.if-in-place`). In `c [ a ] [ b ] if` the condition is brought
 above the locals, and each branch is erased against the symbolic stack `S` that

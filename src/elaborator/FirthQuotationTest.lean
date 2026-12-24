@@ -169,6 +169,10 @@ private def runRefusalTests : IO Unit := do
           ("firth.type.quotation-two-stacks", some "q", [])),
         (": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) [ 1 prim + ] locals { x q } { x q call true [ q ] [ q ] if } ;",
           ("firth.type.quotation-two-stacks", some "q", [])),
+        -- With another local that a quotation of its own at one use would make
+        -- lie above another stack.
+        (": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) [ 1 prim + ] [ 2 prim + ] locals { x q p } { x q call p call p call q } ;",
+          ("firth.type.quotation-two-stacks", some "q", [])),
         -- Three uses, two of which agree: the local is still the reason.
         (": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) [ 1 prim + ] locals { x q } { x q call q call q } ;",
           ("firth.type.quotation-two-stacks", some "q", [])),
@@ -176,6 +180,9 @@ private def runRefusalTests : IO Unit := do
         -- gives an `Int`, the second a `Text`.
         (": a (forall ρ; ρ x:Int t:Text -- ρ) [ dup drop drop ] locals { x t q } { x q call t q call } ;",
           ("firth.type.quotation-input-mismatch", none, [])),
+        -- One that needs an `Int` below its input, where a `Bool` lies.
+        (": a (forall ρ; ρ k:Bool v:Int -- ρ k:Bool v:Int) [ [ 1 prim + ] dip ] locals { k v q } { k v q apply q apply } ;",
+          ("firth.type.callback-mismatch", some "f", [])),
         -- One that captured a linear quotation is not copied, however its
         -- uses would be run.
         (": a (forall ρ; ρ x:Int g:[ x:Int -- y:Int ]^linear -- ρ r:Int) locals { x g } { [ g call ] locals { q } { x q call q call } } ;",
@@ -478,6 +485,8 @@ private def runReuseTests : IO Unit := do
         (one, "[ 1 prim + ] locals { x q } { 10 x q apply q apply prim - }", [int 9, int 5], [int 9, int 3]),
         -- Under `dip`, below the 100: 5 + 1, then + 1, and 100 - 7 - 1.
         (one, "[ 1 prim + ] locals { x q } { x 100 q dip locals { h } { q call h swap prim - 1 prim - } }", [int 9, int 5], [int 9, int 92]),
+        -- One that swaps its input with the one below it, twice: 10 - 5.
+        ("ρ x:Int y:Int -- ρ r:Int", "[ locals { k v } { v k } ] locals { x y q } { x y q apply q apply prim - }", [int 9, int 10, int 5], [int 9, int 5]),
         -- Two locals, each used twice: ((5 + 1) * 2 + 1) * 2.
         (one, "[ 1 prim + ] [ 2 prim * ] locals { x q r } { x q call r call q call r call }", [int 9, int 5], [int 9, int 26]),
         -- One that runs another, and both used again: (5 + 1) * 2 = 12,

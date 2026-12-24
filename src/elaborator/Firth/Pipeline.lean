@@ -522,6 +522,7 @@ private def twoStacks (env : EffectEnv) (typing : Env) (word : WordDefinition) (
     (check : Env → ErasureResult → Except StackEffect.Diagnostic α)
     (diagnostic : StackEffect.Diagnostic) : Option StackEffect.Diagnostic :=
   let reached := (PipelineDiagnostic.stackEffect diagnostic).reached word
+  let all := (held.filter (·.effect.isSome)).map (·.binding)
   held.findSome? fun held => do
     let (takes, leaves) ← held.effect
     let uses := usesOf held.binding false word.body
@@ -533,10 +534,12 @@ private def twoStacks (env : EffectEnv) (typing : Env) (word : WordDefinition) (
       if name == renewName then some (signatureOfEffect renew.effect) else env.word name }
     let typing := { typing with word := fun name =>
       if name == renewName then some scheme else typing.word name }
+    -- Another quotation at a use can make other locals need parking.
     let past (spans : List Span) : Bool :=
-      match erase env word.effect (renewedAt spans word.body) with
-      | .error _ => false
-      | .ok erased => getsPast word diagnostic (check typing erased)
+      [env.parked, all].any fun parked =>
+        match erase { env with parked } word.effect (renewedAt spans word.body) with
+        | .error _ => false
+        | .ok erased => getsPast word diagnostic (check typing erased)
     -- One use, or the last ones together, such as one in each branch of an `if`.
     let last := (List.range (near.length - 1)).map fun count => near.take (count + 1)
     let here ← (near.dropLast.map ([·]) ++ last).find? past

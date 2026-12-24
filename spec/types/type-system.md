@@ -502,6 +502,7 @@ signature-provenance diagnostics are delegated to their own contracts.
 | --- | --- |
 | `firth.type.stack-mismatch` | stack entries or base types cannot unify |
 | `firth.type.occurs-check` | a row or value variable would contain itself |
+| `firth.type.quotation-two-stacks` | two uses of a local need the quotation it holds to run on two stacks (`dec.quotation-in-locals`) |
 | `firth.linearity.usage-mismatch` | an operation needs `many` but receives `linear` |
 | `firth.linearity.literal-not-many` | a literal declares a linear sort |
 | `firth.linearity.invalid-quotation-usage` | stored quotation ownership is inconsistent |

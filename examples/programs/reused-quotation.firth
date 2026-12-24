@@ -54,3 +54,11 @@ variant Option T { some:T none }
 : wrapped (forall ρ; ρ n:Int -- ρ a:Int b:Int c:Int d:Int)
   8 pair locals { a b } { a arms b arms };
 : empty (forall ρ; ρ -- ρ a:Int b:Int) Option.none arms;
+
+\ One that works on the value below the one it takes.
+record Pt { x:Int name:Text }
+: moved (forall ρ; ρ k:Int x:Int name:Text -- ρ k:Int x:Int)
+  Pt.pack locals { k p } { [ [ 1 prim + ] dip ] locals { q } { k p q Pt.update-x q Pt.update-x } } Pt.x;
+: apply (forall ρ; ρ v:Int f:[ v:Int -- v:Int ] -- ρ v:Int) call;
+: moved-by-word (forall ρ; ρ k:Int v:Int -- ρ k:Int v:Int)
+  [ [ 1 prim + ] dip ] locals { k v q } { k v q apply q apply };

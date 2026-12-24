@@ -157,6 +157,8 @@
     {"source": "reused-quotation.firth", "entry": "doubled", "stack": [5], "expect": [13]},
     {"source": "reused-quotation.firth", "entry": "wrapped", "stack": [3], "expect": [6, 4, 6, 9]},
     {"source": "reused-quotation.firth", "entry": "empty", "stack": [], "expect": [6, 2]},
+    {"source": "reused-quotation.firth", "entry": "moved", "stack": [5, 7, "a"], "expect": [7, 7]},
+    {"source": "reused-quotation.firth", "entry": "moved-by-word", "stack": [5, 7], "expect": [7, 7]},
     {"source": "refused/call-unknown-effect.firth", "entry": "call-unknown-effect", "stack": [100, 5, 3], "expect_error": "firth.elaboration.untracked-local"},
     {"source": "refused/dip-unknown-effect.firth", "entry": "dip-unknown-effect", "stack": [5, 3], "expect_error": "firth.elaboration.untracked-local"},
     {"source": "refused/closed-effect-value-below.firth", "entry": "value-below", "stack": [5, 7], "expect_error": "firth.type.word-input-mismatch"},
