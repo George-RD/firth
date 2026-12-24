@@ -41,26 +41,39 @@ were worked out by hand.
 
 ## What is proved
 
-**Nothing in this directory is proved. It is tested.** The proofs in
-`src/proofs/Inventory/` are about `examples/inventory/allocator.firth`, which
-takes each ID as four integers. This program does not call it.
-`src/proofs/records.json` has no record for any word here.
+**`batch.allocate` is proved. The rest of the program is tested.** The proof is
+about its kernel code under the reference interpreter, and the compiled image under
+the Lean model of the target, unless a run goes past 256 call frames. It has two
+records in `src/proofs/records.json`:
 
-`SPEC.md` asks for those contracts to be carried over to this program. It lands
-before that proof, as `dec.proofs-over-declared-types`, "The order of the
-inventory proof", allows. All of B1 to B15 there is open: B1 to B14 are about
-`batch.firth`, and B15 about the lines that `inventory.firth` prints. A draft of
-the proof exists for an earlier version of `batch.firth`, and counts as evidence
-for nothing (`todo.inventory-tool-proof`).
+- For any stock, any quantities and IDs of any bytes, with as many IDs as
+  quantities and fewer than 2^63 of them, the word leaves what `SPEC.md` says: a
+  refusal that names the first error, or one grant for each order, in order, each
+  decided on the stock that the earlier orders left.
+- On ID strings, that is what `hostSpec` states, the contract of
+  `examples/inventory/allocator.firth`. A repeated ID is refused exactly when the
+  batch is in range and two of the strings are equal. No encoding is in between, and
+  the old condition on the characters and length of an ID is gone.
 
-For the proof `SPEC.md` sets a bound of `165 + 202n + 163n(n-1)/2` for `n` orders.
+Not proved: `inventory.firth`, `reading.firth` and `problem.firth`, so also not that
+each `order` line printed has its own ID with its own quantity and reason (B15 in
+`dec.proofs-over-declared-types`, `todo.inventory-tool-proof`). Nor that kernel code
+means what its source says, or that the Rust VM runs an image as the Lean model does;
+both are tested.
+
+Both records are about `batch.firth` compiled by itself, with its 8 declared types.
+`inventory.firth` compiles the same body of `batch.allocate` in a program with 33
+types. That the contracts hold there too is not proved.
+
+The proved bound on the kernel cost of `n` orders is `88 + 108n + 37(n-1) +
+14n(n-1)/2`, with 0 for `37(n-1)` when there are none. It is reached exactly at every
+size in the table. `SPEC.md` asks for one no higher than `165 + 202n + 163n(n-1)/2`.
 That was the proved bound of `allocate-batch`, the word in `allocator.firth`, on
-the day the page was written. Every size measured is under it. The proved bound
-of `allocate-batch` is lower now, `89 + 101n + 130n(n-1)/2` (`dec.if-in-place`):
+the day the page was written. It is lower now, `89 + 101n + 130n(n-1)/2` (`dec.if-in-place`):
 `batch.allocate` is above that bound by 6 for one order, and under it at every
-other size measured.
+other size in the table.
 
-| Orders | `batch.allocate`, measured | Bound in `SPEC.md` | `allocate-batch`, measured | Its bound now |
+| Orders | `batch.allocate`, measured and proved | Bound in `SPEC.md` | `allocate-batch`, measured | Its bound now |
 | --- | --- | --- | --- | --- |
 | 0 | 88 | 165 | 89 | 89 |
 | 1 | 196 | 367 | 165 | 190 |
@@ -73,8 +86,7 @@ Each figure is the highest kernel cost of six batches: stock for all, for part o
 the first order and none, under each policy. `allocate-batch` has two, for IDs that
 differ only in the first of their four encoded parts and for IDs that differ only
 in the last. So the new word costs more for one order, something between the two
-figures for two and three, and less for ten and for 64. **These costs are measured. No bound is proved
-for `batch.allocate`.**
+figures for two and three, and less for ten and for 64.
 
 ## Measured times
 

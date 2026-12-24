@@ -16,38 +16,29 @@ reason.
 
 ## State
 
-Nothing about the tool is proved. `batch.allocate` passes the 30 cases of
-`specs/inventory-allocation-cases.json` that reach the allocation word, with their
-frozen results (`batch.cases.json`).
+B1 to B14 are proved and recorded in `src/proofs/records.json`, in two records about
+`batch.allocate`, one on IDs of any bytes and one on ID strings. B1 to B8 are lemmas
+under the two records, which bind the digests of their words. **B15 is open.**
 
-It takes the stock, a `Policy`, a `Seq Text` of IDs and a `Seq Int` of
-quantities, and leaves a `Result Allocation Refusal`: records and variants where
-`allocate-batch` has numbers, and a refusal that also says which order is to
-blame. It calls the library's `seq.fold`.
+| | Where, in `src/proofs/Tools/` |
+| --- | --- |
+| B1 to B3, the grants | `grant_rule`, `grant_next` and `grant_all` in `Batch.lean` |
+| B4 to B8, the refusal | `order_refusal`, `range_refusal`, `place_of`, `repeat_refusal` and `refusal_rule` in `Batch.lean` |
+| B9, the word returns what `SPEC.md` says | `allocate` and `allocate_contract` in `Batch.lean`, over `batch` in `BatchSpec.lean` |
+| B10, that is what `hostSpec` states | `allocate_strings_contract` and `view_batch_hostSpec` in `BatchHost.lean` |
+| B11, code 2 means `HasDuplicate ids` | `code_two_iff` in `BatchSpec.lean`, `hasDuplicate_utf8` in `BatchHost.lean`; in the `property` of both contracts |
+| B12, one grant for each ID, in order | `batch_ok` in `BatchSpec.lean`; in the `property` of both contracts |
+| B13, the target, unless a run goes past 256 call frames | `allocate_target` and `allocate_strings_target` in `BatchTarget.lean` |
+| B14, the cost | `batchCost_le` in `Batch.lean`; in the `property` of both contracts |
 
-Its cost is measured, not proved. Every size measured is under the bound of
-B14, which `allocate-batch` had on the day `SPEC.md` was written: 196
-against 367 for one order, 37,555 against 341,701 for 64. The proved bound of
-`allocate-batch` is lower now (`89 + 101n + 130n(n-1)/2`, `dec.if-in-place`):
-`batch.allocate` is above it by 6 for one order, and under it at the other sizes.
-Measured, `allocate-batch` costs 165 for one order, 294 or 363 for two, 504 or 711
-for three and 3,514 or 6,619 for ten, by where the IDs differ; `batch.allocate`
-costs 196, 355, 528 and 2,131. The table is in
-`examples/tools/inventory/README.md`.
+The proved bound is `88 + 108n + 37(n-1) + 14n(n-1)/2`, which runs reach exactly at 0,
+1, 2, 3, 10 and 64 orders (`BatchCheck.lean`).
 
-The program landed before its proof, as `dec.proofs-over-declared-types`, "The
-order of the inventory proof", allows. A program that declares types can be
-exported and have proof records since #317. The program logic that the proof
-uses, for declared data and `seq.fold`, is on `claude/library-logic`, which is
-a PR of its own.
-
-A draft over a stand-in for the export is on `claude/library-proofs` at
-`ff9b320`. It was written before such an export was possible. Its `Batch.lean`
-says that its theorems "are not recorded and count as evidence for nothing yet".
-It is of `batch.firth` at `952f998`. Since then `batch.refusal` has changed and
-`batch.repeat-refusal` has replaced `batch.repeat-from`. Those parts, and what
-rests on them up to `batch.allocate`, have to be proved again, and the whole
-bound to the real export. B15 is not in the draft.
+What is left is B15. It is about `inventory.firth`, which calls `batch.allocate`
+once for each product and prints the grants: words outside `batch.firth`, over the
+`World`. Nothing about those words is proved. B15 also needs the contract of
+`batch.allocate` over the types and words of `inventory.firth`; the recorded one is
+over those of `batch.firth` alone.
 
 ## Acceptance criteria
 

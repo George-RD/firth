@@ -13,6 +13,7 @@
   {"source": "examples/programs/sum-to.firth", "module": "Programs.SumTo"},
   {"source": "examples/inventory/allocator.firth", "module": "Inventory.Allocator"},
   {"source": "examples/inventory/policy-change/all-or-nothing.firth", "module": "Inventory.AllOrNothing"},
+  {"source": "examples/tools/inventory/batch.firth", "module": "Tools.InventoryBatch"},
   {"source": "stdlib/core.firth", "module": "Stdlib.Core"},
   {"source": "src/prooftests/pairs.firth", "module": "Fixtures.Pairs", "instances": ["first[Int]", "first[Text]"]},
   {"source": "src/prooftests/pairs-client.firth", "module": "Fixtures.PairsClient"}
