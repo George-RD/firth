@@ -105,4 +105,23 @@ example : ¬ Words [97, 98] [[97], [98]] := by
     exact absurd (hGap b (by simp)) (by rw [← h.1]; decide)
 example : ¬ Words [97] [] := fun h => absurd (h 97 (by simp)) (by decide)
 
+/-! ## A test with arithmetic
+
+`place_where_rule` asks a test about every byte, which is every `Int` that the word can give
+it. `[ 1 prim + 256 prim mod 0 prim = ]` holds of the byte 255 alone. -/
+
+example (dictionary : Dictionary) :
+    Tests [] dictionary (.cons (.lit (.int 1)) <| .cons (.prim (.int .add)) <|
+        .cons (.lit (.int 256)) <| .cons (.prim (.int .mod)) <| .cons (.lit (.int 0)) <|
+        .cons (.prim (.eq .int)) .empty) (· == 255) 6 6 := by
+  intro b below
+  have small := b.toNat_lt
+  have same : (b == 255) = decide (((b.toNat : Int) + 1) % 256 = 0) := by
+    rw [Bool.eq_iff_iff]
+    simp only [beq_iff_eq, decide_eq_true_eq, ← UInt8.toNat_inj]
+    show b.toNat = 255 ↔ _
+    omega
+  simp only [List.cons_append, List.nil_append, same]
+  data_chain
+
 end Firth.Proofs.Stdlib.TextCheck
