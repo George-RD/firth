@@ -1432,7 +1432,7 @@ private def callbackExplanation (inWord at_ : String) (fault : CallbackFault) : 
         s!"Pass the linear value on the stack to a quotation that takes it and leaves it, or use a word that declares its quotation `^linear`.")
   | .elsewhere =>
       (s!"`{at_}`{inWord} runs {name} on another stack than the one that the quotation it is given runs on.",
-        s!"A quotation held in a local or returned by a word is checked for the one stack it first runs on. Write it again where it is given, or make this code a word that takes the quotation as an input and runs it as often as it needs.")
+        s!"A quotation has one stack below what it takes, the same wherever it is used. Write it again where it is given, or make this code a word that takes the quotation as an input and runs it as often as it needs.")
 
 open Firth.Elaborator.StackEffect in
 /-- The message and hint for a call of a generic word at a type it cannot be
@@ -1547,7 +1547,7 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
         | some (depth, want, got) =>
             match unwrittenRow diagnostic.implicitRows want got with
             | some row =>
-                (base, s!"{capitalize (ordinalFromTop depth)} is a quotation that runs only on the stack {row}, because it runs a quotation this word was given, but its declared type names no row, so it says that the quotation runs on any stack. Write the row first on both sides of that type, as in `[ {row} x:Int -- {row} y:Int ]`.")
+                (base, s!"{capitalize (ordinalFromTop depth)} is a quotation that runs only on the stack {row}, because it runs a quotation this word was given, or was itself run there, but its declared type names no row, so it says that the quotation runs on any stack. Write the row first on both sides of that type, as in `[ {row} x:Int -- {row} y:Int ]`.")
             | none =>
             (base, s!"{capitalize (ordinalFromTop depth)} is {renderType got} but the signature says {renderType want}. Convert it or change the declared output type.")
         | none => (base, "The stack shapes differ; compare the declared output with the body's result value by value.")
@@ -1646,8 +1646,11 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
       (s!"The quotation run by `{at_}`{inWord} does not accept the stack below it ({before}).",
         "Check what the quotation body consumes against the values available under it.")
   | "firth.type.occurs-check", _, _ =>
-      (s!"The type of a value given to `{at_}`{inWord} would have to contain itself; the stack before it is {before}.",
-        "This happens where a quotation runs, or is given to a word, with a copy of itself below it: its type says what lies below it. Take the copy off that stack first, or make each quotation where it is used.")
+      (s!"The type of a value given to `{at_}`{inWord} would have to contain itself; the stack before it is {before}." ++
+          (match diagnostic.expected, diagnostic.actual with
+            | some wanted, some found => s!" Expected {renderStack wanted}, found {renderStack found}."
+            | _, _ => ""),
+        "The type of a quotation says what lies below the values it takes, so one quotation cannot run on two different stacks, nor on one that holds a copy of itself. Make a quotation for each use, or give it to a word that takes it as an input and may run it as often as it needs, as in `: twice (forall ρ; ρ x:Int q:[ x:Int -- y:Int ] -- ρ y:Int) ...;`.")
   | "firth.name.unknown-word", _, _ =>
       (s!"`{at_}`{inWord} is not a defined word.",
         s!"Define it with `: {at_} (forall ρ; ρ in:Int^many -- ρ out:Int^many) ...;` or fix the spelling. Primitives are written with `prim`: {primitiveList}.")
@@ -1686,12 +1689,12 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
         "Linear values cannot be duplicated or dropped; pass them on instead.")
   | code, _, _ =>
       if let some fault := diagnostic.twoStacks then
+        let start := fault.other.start
+        let other := s!"line {start.line}" ++
+          (if start.line == diagnostic.primary.start.line then s!", column {start.column}" else "")
         (s!"The quotation in the local `{fault.held}`{inWord} would need two stacks: " ++
-          (if fault.itself then
-            s!"it is used here with itself below it, kept there for its use at line {fault.line}."
-          else s!"its use here needs another than its use at line {fault.line}.") ++
-          " A quotation has one stack below what it takes, the same wherever it is used.",
-          s!"Make a quotation for each of the two uses: write the `[ ... ]` again where `{fault.held}` is used, or call again the word that returned it.") else
+          s!"its use here needs another than its use at {other}. A quotation has one stack below what it takes, the same wherever it is used.",
+          s!"Make a quotation for each of the two uses: write the `[ ... ]` again in place of one `{fault.held}`, or run again there the word or the `if` that left it.") else
       let detail := match diagnostic.expected, diagnostic.actual with
         | some wanted, some found => s!" Expected {renderStack wanted}, found {renderStack found}."
         | _, _ => ""

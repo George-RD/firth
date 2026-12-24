@@ -220,11 +220,8 @@ own (`twoStacks`). Diagnostics only. -/
 structure TwoStacks where
   /-- The local's name. -/
   held : String
-  /-- The line of the other use. -/
-  line : Nat
-  /-- Whether the quotation would run with itself below it, kept there for
-  that use, which comes later. -/
-  itself : Bool
+  /-- Where the other use is. -/
+  other : Span
   deriving Repr, BEq
 
 structure Diagnostic where

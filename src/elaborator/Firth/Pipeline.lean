@@ -514,45 +514,43 @@ private partial def renewedAt (spans : List Span) (items : List Item) : List Ite
 
 /-- The report for a word refused with `diagnostic`, when it is refused
 because two uses of a local need the quotation it holds to run on two stacks.
-That is checked, not guessed: with a quotation of its own at the one use,
-checking gets past the report; and so it does with one at each use before it
-but the other, and not with the other left as it is too. Where no earlier use
-is at odds with this one, the type that would contain itself is that of the
-quotation left on the stack for a later use. -/
+That is checked, not guessed: with a quotation of its own at the one use, or
+at each of the last ones, checking gets past the report; and so it does with
+one at each of the uses before, of which as few are kept as can be. Only a
+quotation of known effect is looked at. -/
 private def twoStacks (env : EffectEnv) (typing : Env) (word : WordDefinition) (held : List HeldLocal)
     (check : Env → ErasureResult → Except StackEffect.Diagnostic α)
     (diagnostic : StackEffect.Diagnostic) : Option StackEffect.Diagnostic :=
-  let itself := diagnostic.code == "firth.type.occurs-check"
   let reached := (PipelineDiagnostic.stackEffect diagnostic).reached word
-  held.findSome? fun held =>
+  held.findSome? fun held => do
+    let (takes, leaves) ← held.effect
     let uses := usesOf held.binding false word.body
-    if uses.length < 2 then none else
     let near := (uses.filter (·.start.offset < reached)).reverse
-    -- What a quotation of unknown effect takes is looked for among a few.
-    let effects := match held.effect with
-      | some effect => [effect]
-      | none => if itself then (List.range 4).flatMap fun takes => (List.range 4).map (takes, ·) else []
-    effects.findSome? fun (takes, leaves) => do
-      let renew ← renewWord takes leaves
-      let scheme ← (schemeOfEffect renew.effect).toOption
-      let env := { env with word := fun name =>
-        if name == renewName then some (signatureOfEffect renew.effect) else env.word name }
-      let typing := { typing with word := fun name =>
-        if name == renewName then some scheme else typing.word name }
-      let past (spans : List Span) : Bool :=
-        match erase env word.effect (renewedAt spans word.body) with
-        | .error _ => false
-        | .ok erased => getsPast word diagnostic (check typing erased)
-      let here ← near.find? fun span => past [span]
-      let earlier := near.filter (·.start.offset < here.start.offset)
-      let other ← if !earlier.isEmpty && past earlier then
-          (earlier.find? fun span => !past (earlier.filter (· != span))).map (·, false)
-        else if itself then (uses.find? (·.start.offset > here.start.offset)).map (·, true)
-        else none
-      pure { diagnostic with
-        code := "firth.type.quotation-two-stacks", primary := here
-        subject := some held.binding.name, word := some word.name
-        twoStacks := some { held := held.binding.name, line := other.1.start.line, itself := other.2 } }
+    if near.length < 2 then none else
+    let renew ← renewWord takes leaves
+    let scheme ← (schemeOfEffect renew.effect).toOption
+    let env := { env with word := fun name =>
+      if name == renewName then some (signatureOfEffect renew.effect) else env.word name }
+    let typing := { typing with word := fun name =>
+      if name == renewName then some scheme else typing.word name }
+    let past (spans : List Span) : Bool :=
+      match erase env word.effect (renewedAt spans word.body) with
+      | .error _ => false
+      | .ok erased => getsPast word diagnostic (check typing erased)
+    -- One use, or the last ones together, such as one in each branch of an `if`.
+    let last := (List.range (near.length - 1)).map fun count => near.take (count + 1)
+    let here ← (near.dropLast.map ([·]) ++ last).find? past
+    let first ← here.getLast?
+    let earlier := near.filter (·.start.offset < first.start.offset)
+    if earlier.isEmpty || !past earlier then none else
+    -- The uses before it that are enough, as few as can be.
+    let other ← (earlier.foldl (init := earlier) fun kept span =>
+      let fewer := kept.filter (· != span)
+      if !fewer.isEmpty && past fewer then fewer else kept).head?
+    pure { diagnostic with
+      code := "firth.type.quotation-two-stacks", primary := first
+      subject := some held.binding.name, word := some word.name
+      twoStacks := some { held := held.binding.name, other } }
 
 /-- The first error erasure or the type checker finds in `word` among
 `words`, as it is found: `none` when the word is accepted. The other words are
