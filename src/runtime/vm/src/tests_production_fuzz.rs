@@ -779,7 +779,7 @@ fn fuzz_structured(seed: u64, cases: u64, mutant: Option<ProductionMutant>) -> (
         // Now and then the initial stack holds a quotation over a linear one.
         let nested = g.rng.chance(5);
         if nested {
-            stack.push(Value::Quotation(nested_linear(vec![push_capture(0)])));
+            stack.push(Value::quotation(nested_linear(vec![push_capture(0)])));
             st.push(T::X);
         }
         let mut main = g.body(&mut st, &mut Vec::new(), 0, len);

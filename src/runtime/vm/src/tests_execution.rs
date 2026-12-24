@@ -38,7 +38,7 @@ fn kernel_execution_accepts_many_dup_and_quotations() {
     );
     assert_eq!(
         execute(&test_image(vec![capture])),
-        Ok(vec![Value::Quotation(Quotation {
+        Ok(vec![Value::quotation(Quotation {
             code: vec![],
             captures: vec![Value::Int(1)],
             consumed: vec![false]
@@ -65,7 +65,7 @@ fn kernel_execution_accepts_many_dup_and_quotations() {
     );
     assert_eq!(
         execute(&test_image(vec![nested])),
-        Ok(vec![Value::Quotation(Quotation {
+        Ok(vec![Value::quotation(Quotation {
             code: vec![instruction(
                 Op::PushQuote,
                 Some(Operand::Quote(Quotation {
@@ -87,7 +87,7 @@ fn kernel_execution_accepts_many_dup_and_quotations() {
         "main",
         vec![instruction(
             Op::PushLiteral,
-            Some(Operand::Literal(Value::Quotation(Quotation {
+            Some(Operand::Literal(Value::quotation(Quotation {
                 code: vec![],
                 captures: vec![Value::Int(3)],
                 consumed: vec![false],

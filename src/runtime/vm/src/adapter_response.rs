@@ -371,15 +371,7 @@ fn operand_value_json(value: &Value, rendering: &Rendering<'_>) -> Json {
             (String::from("kind"), Json::Str(String::from("bytes"))),
             (String::from("value"), Json::Str(render_hex(bytes))),
         ]),
-        Value::Quotation(quotation) => Json::Object(vec![
-            (String::from("kind"), Json::Str(String::from("quotation"))),
-            (String::from("code"), code_json(&quotation.code, rendering)),
-            (
-                String::from("captures"),
-                capture_slots_json(&quotation.captures, &quotation.consumed, rendering),
-            ),
-            (String::from("consumed"), consumed_json(&quotation.consumed)),
-        ]),
+        Value::Quotation(quotation) => quotation_json(quotation, rendering),
         Value::PrimitiveValue { tag, bytes } => Json::Object(vec![
             (String::from("kind"), Json::Str(String::from("primitive"))),
             (String::from("tag"), Json::Int(*tag as i64)),
@@ -393,6 +385,82 @@ fn operand_value_json(value: &Value, rendering: &Rendering<'_>) -> Json {
             )])
         }
     }
+}
+
+/// A quotation in the request grammar, written out at once, since it can be too
+/// deep to build. The caller has taken `least_bytes` for it from `rendering`.
+fn quotation_json(quotation: &Quotation, rendering: &Rendering<'_>) -> Json {
+    /// A quotation that is being written: how many of its instructions and
+    /// captures have been, and what ends it.
+    struct Open<'a> {
+        quotation: &'a Quotation,
+        written: usize,
+        end: &'static str,
+    }
+    const START: &str = r#"{"kind":"quotation","code":["#;
+    let mut out = String::from(START);
+    let mut open = vec![Open {
+        quotation,
+        written: 0,
+        end: "}",
+    }];
+    while let Some(top) = open.last_mut() {
+        let quotation = top.quotation;
+        let code = quotation.code.len();
+        let index = top.written;
+        top.written += 1;
+        if index == code {
+            out.push_str(r#"],"captures":["#);
+        } else if index != 0 && index < code + quotation.captures.len() {
+            out.push(',');
+        }
+        let inside = if let Some(instruction) = quotation.code.get(index) {
+            if let (Op::PushQuote, Some(Operand::Quote(inside))) =
+                (instruction.op, instruction.operand.as_ref())
+            {
+                // `{"op":"if"}`, and `least_bytes` of the quotation.
+                if !rendering.take(11 + 14) {
+                    return Json::Null;
+                }
+                out.push_str(r#"{"op":"push-quote","quotation":"#);
+                Some((inside, "}}"))
+            } else {
+                write_json(&mut out, &instruction_json(instruction, rendering));
+                None
+            }
+        } else if let Some(value) = quotation.captures.get(index - code) {
+            if quotation.consumed.get(index - code) == Some(&true) {
+                out.push_str(r#"{"kind":"consumed"}"#);
+                None
+            } else if let Value::Quotation(inside) = value {
+                if !rendering.take(least_bytes(value)) {
+                    return Json::Null;
+                }
+                Some((&**inside, "}"))
+            } else {
+                write_json(&mut out, &operand_value_json(value, rendering));
+                None
+            }
+        } else {
+            out.push_str(r#"],"consumed":"#);
+            write_json(&mut out, &consumed_json(&quotation.consumed));
+            out.push_str(top.end);
+            open.pop();
+            None
+        };
+        if rendering.left.get().is_none() {
+            return Json::Null;
+        }
+        if let Some((quotation, end)) = inside {
+            out.push_str(START);
+            open.push(Open {
+                quotation,
+                written: 0,
+                end,
+            });
+        }
+    }
+    Json::Raw(out)
 }
 
 /// Capture slots in the request grammar, with a consumed slot labelled
@@ -440,7 +508,12 @@ fn instruction_json(instruction: &Instruction, rendering: &Rendering<'_>) -> Jso
             op("push-quote"),
             (
                 String::from("quotation"),
-                operand_value_json(&Value::Quotation(quotation.clone()), rendering),
+                // `least_bytes` of a quotation.
+                if rendering.take(14) {
+                    quotation_json(quotation, rendering)
+                } else {
+                    Json::Null
+                },
             ),
         ]),
         (Op::PushCapture, Some(Operand::Capture(index))) => Json::Object(vec![

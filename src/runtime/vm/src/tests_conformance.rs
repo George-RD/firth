@@ -275,8 +275,8 @@ fn target_quotation_allocations_are_recoverable() {
         consumed: vec![],
     };
     let initial = vec![
-        Value::Quotation(quotation.clone()),
-        Value::Quotation(quotation),
+        Value::quotation(quotation.clone()),
+        Value::quotation(quotation),
     ];
     let image = test_image(vec![word("main", vec![instruction(Op::Compose, None)])]);
     let ExecutionOutcome::Trap(trap) = execute_diagnostic_with_stack_budget(
@@ -362,7 +362,7 @@ fn a_world_in_an_image_or_an_initial_stack_is_refused() {
     };
     assert_eq!(trap.error, VmError::WorldValue);
 
-    let nested = Value::Quotation(Quotation {
+    let nested = Value::quotation(Quotation {
         code: vec![],
         captures: vec![Value::World, Value::World],
         consumed: vec![false, false],
@@ -390,7 +390,7 @@ fn a_world_in_an_image_or_an_initial_stack_is_refused() {
         Err(VmError::WorldValue)
     );
 
-    let nested_single = Value::Quotation(Quotation {
+    let nested_single = Value::quotation(Quotation {
         code: vec![],
         captures: vec![Value::World],
         consumed: vec![false],

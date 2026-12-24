@@ -17,7 +17,9 @@ memory and exits non-zero if any checked-in file differs, is missing, or is an
 export no manifest entry produces. It also re-exports a copy of one source
 with a planted edit and fails unless that word's exported body changes, and a
 copy of another with two fields of one type exchanged, which must change the
-exported types and no word, so the check is shown to see both changes.
+exported types and no word, so the check is shown to see both changes. Last, it
+has Lean compile one export as it is, which must pass, and with the `entry`
+lemma of one word stating the body of another, which must be refused there.
 """
 from __future__ import annotations
 
@@ -41,6 +43,12 @@ PLANT_EDIT = ("{ n 0 prim < ", "{ n 1 prim < ")
 PLANT_TYPES_SOURCE = "src/prooftests/pairs.firth"
 PLANT_TYPES_EDIT = ("{ price:Int count:Int }", "{ count:Int price:Int }")
 PLANT_TYPES_WORD = "item"
+# The planted lemma: the entry of `abs` with the body of `diff`.
+PLANT_ENTRY = ('dictionary "abs" = some { type := adapterWordType, body := «abs».body } :=',
+               'dictionary "abs" = some { type := adapterWordType, body := «diff».body } :=')
+# The export's own entry of `diff`: without that word the planted lemma would be
+# refused for a name that does not exist, which shows nothing.
+PLANT_ENTRY_OTHER = 'dictionary "diff" = some { type := adapterWordType, body := «diff».body } :='
 MODULE = re.compile(r"^[A-Z][A-Za-z0-9_]*(\.[A-Z][A-Za-z0-9_]*)*$")
 
 
@@ -125,6 +133,35 @@ def planted_edit_detected() -> bool:
     return word_block(edited, PLANT_WORD) != word_block(unedited, PLANT_WORD)
 
 
+def compile_export(text: str) -> subprocess.CompletedProcess[str]:
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch) / "Planted.lean"
+        path.write_text(text, encoding="utf-8")
+        return subprocess.run(["lake", "env", "lean", str(path)], cwd=ROOT,
+                              capture_output=True, text=True, check=False)
+
+
+def planted_entry_refused(text: str) -> str | None:
+    """Compile the export `text` of PLANT_MODULE with PLANT_ENTRY applied. Lean
+    must refuse that lemma and nothing else, and accept `text` itself. Returns
+    what went wrong, or None."""
+    old, new = PLANT_ENTRY
+    for lemma in (old, PLANT_ENTRY_OTHER):
+        if text.count(lemma) != 1:
+            return f"the lemma {lemma!r} does not occur once in {PLANT_MODULE}"
+    unedited = compile_export(text)
+    if unedited.returncode != 0:
+        return f"Lean refused the export of {PLANT_MODULE}:\n{unedited.stdout}{unedited.stderr}"
+    planted = compile_export(text.replace(old, new))
+    lines = {int(line) for line in re.findall(r"Planted\.lean:(\d+):\d+: error", planted.stdout)}
+    # The lemma's name is on the line before `old`; its proof is on that of `old`.
+    at = text[:text.index(old)].count("\n") + 1
+    if planted.returncode == 0 or not lines or not lines <= {at - 1, at}:
+        return (f"Lean did not refuse an entry of {PLANT_WORD} with another word's body, "
+                f"and that alone:\n{planted.stdout}{planted.stderr}")
+    return None
+
+
 def aggregate(pairs: list[tuple[str, str]]) -> str:
     imports = "\n".join(f"import exports.{module}" for _, module in pairs)
     rows = ",\n".join(
@@ -180,6 +217,10 @@ def main() -> int:
         if not planted_types_edit_detected():
             print(f"exchanging two fields in {PLANT_TYPES_SOURCE} did not change its exported "
                   f"types alone", file=sys.stderr)
+            return 1
+        problem = planted_entry_refused(wanted[module_path(PLANT_MODULE)])
+        if problem is not None:
+            print(problem, file=sys.stderr)
             return 1
         print(f"kernel exports match their sources ({len(pairs)} modules)")
         return 0

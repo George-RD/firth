@@ -452,7 +452,7 @@ fn quotations_nested_in_a_linear_literal_are_counted() {
             tag: LINEAR_TAG,
             bytes: Vec::new(),
         };
-        (0..28).fold(linear, |inside, _| Value::Quotation(around(vec![inside])))
+        (0..28).fold(linear, |inside, _| Value::quotation(around(vec![inside])))
     };
     let mut code = vec![push_quote(around((0..40).map(|_| chain()).collect()))];
     let more = format!("pushi:1{}", " quote".repeat(300));

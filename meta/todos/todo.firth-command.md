@@ -215,6 +215,12 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   and then a list of more, `textJson` makes an array again, and `decodeDataAt` and
   `dataItemsJson` (`Firth/Agent/DataJson.lean`) build an array and lists of the items
   of a sequence.
+- Open: `firth` reads an answer by native recursion over its nesting, as Lean's own
+  `Json.parse` does, on the 1 GiB of stack that Lean gives a program. Made-up answers
+  with quotations nested 1,600,000 deep, and nodes 3,000,000 deep, were read; nodes
+  6,000,000 deep ended `firth` with a stack overflow (24 December 2026). `firth run`
+  lets an answer hold that much only with about 50 GB of memory free, and `firth test`
+  with about 10 GB.
 - Open: a program that `--fuel` stops says only `firth: step-limit`, without the
   number, the option or the place, where a word on a stack says the first two.
 - Open: an interrupted run loses the output that the VM still holds, up to 64 KiB.

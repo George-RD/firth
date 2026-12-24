@@ -540,36 +540,36 @@ def dictionary : Dictionary
 /-! Each word's dictionary entry, which a proof unfolding a call to it needs. -/
 
 theorem «quantities-in-range-from..examples!inventory!allocator».entry :
-    dictionary "quantities-in-range-from..examples!inventory!allocator" = some { type := adapterWordType, body := «quantities-in-range-from..examples!inventory!allocator».body } := rfl
+    dictionary "quantities-in-range-from..examples!inventory!allocator" = some { type := adapterWordType, body := «quantities-in-range-from..examples!inventory!allocator».body } := (rfl)
 
 theorem «in-range..examples!inventory!allocator».entry :
-    dictionary "in-range..examples!inventory!allocator" = some { type := adapterWordType, body := «in-range..examples!inventory!allocator».body } := rfl
+    dictionary "in-range..examples!inventory!allocator" = some { type := adapterWordType, body := «in-range..examples!inventory!allocator».body } := (rfl)
 
 theorem «distance..examples!inventory!allocator».entry :
-    dictionary "distance..examples!inventory!allocator" = some { type := adapterWordType, body := «distance..examples!inventory!allocator».body } := rfl
+    dictionary "distance..examples!inventory!allocator" = some { type := adapterWordType, body := «distance..examples!inventory!allocator».body } := (rfl)
 
 theorem «part-distance..examples!inventory!allocator».entry :
-    dictionary "part-distance..examples!inventory!allocator" = some { type := adapterWordType, body := «part-distance..examples!inventory!allocator».body } := rfl
+    dictionary "part-distance..examples!inventory!allocator" = some { type := adapterWordType, body := «part-distance..examples!inventory!allocator».body } := (rfl)
 
 theorem «same-id..examples!inventory!allocator».entry :
-    dictionary "same-id..examples!inventory!allocator" = some { type := adapterWordType, body := «same-id..examples!inventory!allocator».body } := rfl
+    dictionary "same-id..examples!inventory!allocator" = some { type := adapterWordType, body := «same-id..examples!inventory!allocator».body } := (rfl)
 
 theorem «repeat-from..examples!inventory!allocator».entry :
-    dictionary "repeat-from..examples!inventory!allocator" = some { type := adapterWordType, body := «repeat-from..examples!inventory!allocator».body } := rfl
+    dictionary "repeat-from..examples!inventory!allocator" = some { type := adapterWordType, body := «repeat-from..examples!inventory!allocator».body } := (rfl)
 
 theorem «has-repeat..examples!inventory!allocator».entry :
-    dictionary "has-repeat..examples!inventory!allocator" = some { type := adapterWordType, body := «has-repeat..examples!inventory!allocator».body } := rfl
+    dictionary "has-repeat..examples!inventory!allocator" = some { type := adapterWordType, body := «has-repeat..examples!inventory!allocator».body } := (rfl)
 
 theorem «allocate-one..examples!inventory!allocator».entry :
-    dictionary "allocate-one..examples!inventory!allocator" = some { type := adapterWordType, body := «allocate-one..examples!inventory!allocator».body } := rfl
+    dictionary "allocate-one..examples!inventory!allocator" = some { type := adapterWordType, body := «allocate-one..examples!inventory!allocator».body } := (rfl)
 
 theorem «allocate-from..examples!inventory!allocator».entry :
-    dictionary "allocate-from..examples!inventory!allocator" = some { type := adapterWordType, body := «allocate-from..examples!inventory!allocator».body } := rfl
+    dictionary "allocate-from..examples!inventory!allocator" = some { type := adapterWordType, body := «allocate-from..examples!inventory!allocator».body } := (rfl)
 
 theorem «allocate-batch».entry :
-    dictionary "allocate-batch" = some { type := adapterWordType, body := «allocate-batch».body } := rfl
+    dictionary "allocate-batch" = some { type := adapterWordType, body := «allocate-batch».body } := (rfl)
 
 theorem «reserve».entry :
-    dictionary "reserve" = some { type := adapterWordType, body := «reserve».body } := rfl
+    dictionary "reserve" = some { type := adapterWordType, body := «reserve».body } := (rfl)
 
 end Firth.Exports.Inventory.AllOrNothing

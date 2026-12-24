@@ -71,7 +71,7 @@ fn quotation_values_round_trip_through_the_request_grammar() {
             0,
         )
         .expect("the reported body is a request value"),
-        Value::Quotation(Quotation {
+        Value::quotation(Quotation {
             code: capture_body,
             captures: vec![Value::Int(42)],
             consumed: vec![false],
@@ -98,7 +98,7 @@ fn quotation_values_round_trip_through_the_request_grammar() {
             0,
         )
         .expect("request value"),
-        Value::Quotation(sent)
+        Value::quotation(sent)
     );
 }
 
@@ -607,4 +607,63 @@ fn a_run_past_the_trace_limit_reports_every_step() {
         "{}",
         &rendered[rendered.len() - 400..]
     );
+}
+
+/// Written by hand from `target-spec.md`: code beside captures, a quotation in
+/// each, a slot that was consumed, and more than one of everything that is
+/// separated by a comma.
+#[test]
+fn a_quotation_in_a_quotation_is_written_out_whole() {
+    let pushes = |quotation: Quotation| instruction(Op::PushQuote, Some(Operand::Quote(quotation)));
+    let empty = Quotation {
+        code: vec![],
+        captures: vec![],
+        consumed: vec![],
+    };
+    let literal = Quotation {
+        code: vec![push_int(5), instruction(Op::Dup, None)],
+        captures: vec![Value::Bool(true), Value::Bytes(vec![0xab])],
+        consumed: vec![false, false],
+    };
+    let inner = Quotation {
+        code: vec![pushes(literal), pushes(empty.clone())],
+        captures: vec![
+            Value::text(b"a\"b".to_vec()),
+            Value::World,
+            Value::quotation(empty),
+        ],
+        consumed: vec![false, true, false],
+    };
+    let outer = Value::quotation(Quotation {
+        code: vec![instruction(Op::PushCapture, Some(Operand::Capture(1)))],
+        captures: vec![Value::quotation(inner), Value::Int(-3)],
+        consumed: vec![false, false],
+    });
+    let registry = default_registry();
+    let within = |limit| {
+        let rendering = Rendering::new(&registry, &NO_TYPES, limit);
+        let written = render_json(&operand_value_json(&outer, &rendering));
+        rendering.left.get().map(|_| written)
+    };
+    let expected = concat!(
+        r#"{"kind":"quotation","code":[{"op":"push-capture","index":1}],"captures":["#,
+        r#"{"kind":"quotation","code":["#,
+        r#"{"op":"push-quote","quotation":{"kind":"quotation","code":["#,
+        r#"{"op":"push-literal","literal":{"kind":"int","value":5}},{"op":"dup"}],"#,
+        r#""captures":[{"kind":"bool","value":true},{"kind":"bytes","value":"ab"}],"#,
+        r#""consumed":[false,false]}},"#,
+        r#"{"op":"push-quote","quotation":{"kind":"quotation","code":[],"captures":[],"consumed":[]}}"#,
+        r#"],"captures":[{"kind":"literal","literal":{"type":"text","value":"a\"b"}},"#,
+        r#"{"kind":"consumed"},"#,
+        r#"{"kind":"quotation","code":[],"captures":[],"consumed":[]}],"#,
+        r#""consumed":[false,true,false]},"#,
+        r#"{"kind":"int","value":-3}],"consumed":[false,false]}"#,
+    );
+    assert_eq!(within(MAX_RESPONSE_BYTES).as_deref(), Some(expected));
+    // What is taken from the limit: 14 for each of the ten values but the
+    // consumed one, 2 more for the two digits, 11 for each of the five
+    // instructions, and the five bytes of the text with its quotes and escape.
+    let taken = 14 * 10 + 2 + 11 * 5 + 6;
+    assert_eq!(within(taken).as_deref(), Some(expected));
+    assert_eq!(within(taken - 1), None);
 }
