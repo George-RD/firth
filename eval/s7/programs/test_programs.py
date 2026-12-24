@@ -542,10 +542,13 @@ def logs(tmp: Path) -> None:
     got = [look(start, turn(words, line={"advisorModel": m}), hand)["advisor"] for m in (None, "claude-n-2", "Jo's model")]
     check(got == [[], ["claude-n-2"], ["(no model's name)"]], "an advisor on offer is named, if it is a model's name", got)
     # A turn is open until the author ends it.
+    got = look(start, turn(words, line={"version": "2.1.358"}), turn(words, line={"version": "Jo's"}), hand)["harness"]
+    check(got == ["(no version)", "2.1.358"], "the versions of the harness", got)
     ended = lambda reason: turn(words, stop_reason=reason)
     for what, evs, want in (
             ("a call without its result", [start, turn(words, stop_reason="tool_use")], True), ("a result with nothing after it", [start, *read], True),
             ("a message of the driver with nothing after it", [start, ended("end_turn"), again], True), ("the first message", [start], True), ("a line without a reason", [start, ended(None)], True),
+            ("a pause of the server's", [start, ended("pause_turn")], True), ("the harness's word to go on after the limit", [start, ended("max_tokens"), said("user", context_seen.LIMIT)], True),
             ("an end of the turn", [start, ended("end_turn")], False), ("a turn that ran out", [start, ended("max_tokens")], False),
             ("an API error", [start, *read, api], False), ("a hand-back", [start, hand], False),
             ("a hand-back and its result", [start, {**hand, "message": {**hand["message"], "stop_reason": "tool_use"}},
@@ -682,7 +685,7 @@ def analysis(tmp: Path) -> None:
         here.mkdir(parents=True, exist_ok=True)
         (here / "log.json").write_text(json.dumps({
             "rounds": [{"ending": "handed back", "complete": True}] * rounds, "crash": crash, "prompt_lines": lines,
-            "other_agents": [], "output_tokens": tokens, "advice_shown": lines != [9, 10], "efforts": [None], "other_tools": False, "other_source": False, "open": False, "advisor": [], "shown": SHOWN, "injected": {}}))
+            "other_agents": [], "output_tokens": tokens, "advice_shown": lines != [9, 10], "efforts": [None], "other_tools": False, "other_source": False, "open": False, "advisor": [], "harness": ["2.1"], "shown": SHOWN, "injected": {}}))
         (here / "context-seen.json").write_text(json.dumps({"injected": [
             {"kind": "attachment:date", "chars": 5}, {"kind": "other", "chars": 183}], "cross_sample": []}))
         (here / "transcript.json").write_text(json.dumps({
@@ -818,9 +821,47 @@ def analysis(tmp: Path) -> None:
     check("Ruling: r8-001, attachment:news: kept. a notice of the harness about itself" in text_, "the report has the ruling", text_)
     scan.write_text(text)
     (kept / "r8-001/ruling.json").unlink()
+    # An answer that is withheld is not scored: every result stands twice, and a verdict needs both to agree.
+    here, aside_ = kept / "r8-001", tmp / "withheld-aside"
+    shutil.copytree(here, aside_)
+    for name in ("answer-1.md", "solutions-1.json", "hidden-1.json"):
+        (here / name).unlink(missing_ok=True)
+    (here / "withheld.json").write_text("{}")
+    (here / "results-1.json").write_text(json.dumps({**json.loads((here / "results-1.json").read_text()), "refused": True, "said": {"sha256": "0"}}))
+    for pool in (False, True):
+        text_ = run(pool=pool)
+        ways = text_.split("## Counted as ")
+        check(len(ways) == 3 and "withheld: r8-001. Every result stands here twice." in ways[0] and ("Both give the same answer: " in ways[0]) != pool, "a report with a withheld answer has two parts", text_)
+        rates = [re.search(r"\| firth \| (\d) of 4 \| (\d) of 4 \| (.*?) \|", w).groups() for w in ways[1:]]
+        check([int(a) - int(b) for a, b in zip(rates[0][:2], rates[1][:2])] == [1, 1] and rates[0][2] == rates[1][2],
+              "once with it as passed and once as failed, and no case of it is counted", rates)
+        check("withheld 1" not in text_, "nor among the causes", text_)
+    told_r, log_r = (here / "results-1.json").read_text(), (here / "log.json").read_text()
+    (here / "results-1.json").write_text(json.dumps({**json.loads(told_r), "passed": False}))
+    (here / "results-2.json").write_text(told_r)
+    (here / "log.json").write_text(json.dumps({**json.loads(log_r), "rounds": json.loads(log_r)["rounds"] * 2}))
+    rates = [re.search(r"\| firth \| (\d) of 4 \| (\d) of 4", w).groups() for w in run().split("## Counted as ")[1:]]
+    check([int(a) - int(b) for a, b in zip(*rates)] == [0, 1], "a first answer that is known to have failed stays so", rates)
+    (here / "results-1.json").write_text(told_r)
+    (here / "results-2.json").unlink()
+    (here / "log.json").write_text(log_r)
+    real = analyse.answer
+    try:
+        analyse.answer = lambda v, missed: f"for {v['firth']}"
+        check("Both give the same answer: no, so the verdict is: not decided." in run(), "two answers that differ decide nothing")
+        analyse.answer = lambda v, missed: "the same"
+        check("Both give the same answer: yes." in run(), "two that agree do")
+    finally:
+        analyse.answer = real
+    shutil.copy(aside_ / "hidden-1.json", here)
+    refused_for("a withheld answer with a score", "withheld and has a score", run)
+    shutil.rmtree(here)
+    aside_.rename(here)
     offered = kept / "r8-001/log.json"
     text = offered.read_text()
     offered.write_text(json.dumps({**json.loads(text), "advisor": ["claude-n-2"]}))
+    check([l for l in run().splitlines() if l.startswith(("- versions", "- system"))] == [
+        "- versions of the harness: 2.1 4", "- system prompts, by the start of their digest: a 4"] * 2, "and the harness's versions and its prompts", run())
     check([l for l in run().splitlines() if l.startswith("- advisor")] == [
         "- advisor on offer and not asked: claude-n-2 1", "- advisor on offer and not asked: none"], "the report counts an advisor on offer, by language")
     offered.write_text(text)
@@ -984,8 +1025,40 @@ def analysis(tmp: Path) -> None:
     dead.write_text(json.dumps({**shot, "round": True}))
     refused_for("an author killed in a round that is no number", "killed.json needs", run)
     (here / "results-1.json").write_text(results)
-    (here / "log.json").write_text(one_round)
     dead.unlink()
+    # The same without the file: an open turn without a whole answer settles nothing. A whole answer would count.
+    (here / "log.json").write_text(json.dumps(of_two))
+    refused_for("a sample whose log stops in an open turn, without killed.json", "and there is no killed.json", run)
+    (here / "log.json").write_text(json.dumps({**of_two, "open": False}))
+    (here / "solutions-2.json").write_text((here / "solutions-1.json").read_text())
+    refused_for("the same turn ended by its author, in a plan that calls it a crash", "kept by its files", run)
+    (here / "log.json").write_text(json.dumps(whole_))
+    refused_for("an open turn with a whole answer, in the same plan", "kept by its files", run)
+    (here / "solutions-2.json").unlink()
+    (here / "log.json").write_text(one_round)
+    # The same sample, whose author got another text than the planned one.
+    wrong_text, plan_ = here / "other-message.json", (tmp / "plan.tsv").read_text()
+    (tmp / "plan.tsv").write_text(plan_.replace("r8-005\tt2\tfirth\tm\ts2\tcrash", "r8-005\tt2\tfirth\tm\ts2\tvoid"))
+    sent_ = {"round": 2, "at": "2026-01-01T01:00:00Z", "reason": "a word was changed"}
+    wrong_text.write_text(json.dumps(sent_))
+    said_void = lambda: check("another message than the planned one 1" in run().split("firth:\n")[1].split("python:\n")[0], "another text than the planned one is a void")
+    said_void()
+    for what, name, data in (
+            ("results of that round", "results-2.json", {"passed": False}), ("a hidden result", "hidden-1.json", {"passed": False}),
+            ("a first answer that passed", "results-1.json", {**changed_, "passed": True}), ("no reason", "other-message.json", {**sent_, "reason": " "}),
+            ("round 1 beside a first result", "other-message.json", {**sent_, "round": 1}), ("no round", "other-message.json", {"reason": "x"})):
+        before_ = (here / name).read_text() if (here / name).is_file() else None
+        (here / name).write_text(json.dumps(data))
+        refused_for(f"another text beside {what}", "other-message.json needs", run)
+        (here / name).unlink() if before_ is None else (here / name).write_text(before_)
+    (here / "results-1.json").unlink()
+    refused_for("another text in round 2 without a first result", "other-message.json needs", run)
+    for n in (1, True):
+        wrong_text.write_text(json.dumps({**sent_, "round": n}))
+        said_void() if n is not True else refused_for("another text in a round that is no number", "other-message.json needs", run)
+    (here / "results-1.json").write_text(results)
+    (tmp / "plan.tsv").write_text(plan_)
+    wrong_text.unlink()
     gone.write_text(json.dumps(said_))
     here, with_five = kept / "r8-012", (tmp / "plan.tsv").read_text()
     here.mkdir()
@@ -1146,7 +1219,7 @@ def analysis(tmp: Path) -> None:
 def sample_files(here: Path, rounds: int, flagged=()) -> None:
     """What the audit, the context scan and the log reader keep, for `score`."""
     for name, data in (("log", {"rounds": [{"ending": "handed back", "complete": True}] * rounds, "crash": None,
-                                "other_agents": [], "advice_shown": False, "efforts": [None], "other_tools": False, "other_source": False, "open": False, "advisor": [], "shown": SHOWN, "injected": {}}),
+                                "other_agents": [], "advice_shown": False, "efforts": [None], "other_tools": False, "other_source": False, "open": False, "advisor": [], "harness": ["2.1"], "shown": SHOWN, "injected": {}}),
                        ("context-seen", {"injected": [], "cross_sample": []}),
                        ("transcript", {"models": ["m"], "flagged": list(flagged)})):
         (here / f"{name}.json").write_text(json.dumps(data))
@@ -1621,6 +1694,16 @@ def scoring(chain, tmp: Path) -> None:
     check(read("r8-001/agree.json")[0]["verdict"] == "passed", "the passing answer goes through `firth test`")
     first = (samples / "r8-004/hidden-1.json").read_text()
     check(json.loads(first) == read("r8-004/hidden-2.json"), "a second round without a new program keeps the first result")
+    # An answer whose text is withheld is named and not scored. One whose file is missing stops the scoring.
+    r2 = samples / "r8-002"
+    old, sol = (r2 / "hidden-1.json").read_text(), (r2 / "solutions-1.json").read_text()
+    [(r2 / name).unlink() for name in ("hidden-1.json", "solutions-1.json")]
+    refused_for("scoring a kept sample without its solutions file", "it is not known what the author wrote", score)
+    (r2 / "withheld.json").write_text("{}")
+    check(score() == "r8-002 not scored: what its author wrote is withheld\n" and not (r2 / "hidden-1.json").exists(), "a withheld answer is not scored as a failure")
+    (r2 / "withheld.json").unlink()
+    (r2 / "solutions-1.json").write_text(sol)
+    (r2 / "hidden-1.json").write_text(old)
     (samples / "r8-002/hidden-1.json").unlink()
     check([l.split(":")[0] for l in score().splitlines()] == ["r8-002 answer 1"]
           and (samples / "r8-004/hidden-1.json").read_text() == first,

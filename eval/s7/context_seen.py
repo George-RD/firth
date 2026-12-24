@@ -135,6 +135,10 @@ def use_arms(name: str) -> None:
 
 
 use_arms("run10")
+# What the harness tells an author whose output was cut, word for word, and what it writes when a turn is broken off.
+LIMIT = ("Output token limit hit. Resume directly \u2014 no apology, no recap of what you were doing. Pick up mid-thought if that is "
+         "where the cut happened. Break remaining work into smaller pieces.")
+FIXED = {LIMIT: "output-limit", "[Request interrupted by user]": "interrupted"}
 REMINDER = re.compile(r"<system-reminder\b[^>]*>.*?(?:</system-reminder>|\Z)", re.S | re.I)
 
 
@@ -170,7 +174,7 @@ def kind(ev: dict, text: str) -> str:
         return "system-reminder"
     if text.startswith("This session is being continued"):
         return "compaction"
-    return "other"
+    return FIXED.get(text.strip(), "other")
 
 
 def crossing(body: str, sample: str | None, label: str | None, arm: str | None) -> dict:
@@ -328,6 +332,9 @@ def self_test() -> None:
         assert [n for i in got for n in i.get("labels", [])] == labels, (text, got)
     assert clean["injected"] == [] and clean["cross_sample"] == [], clean
     assert clean["compactions"] == [], clean
+    # The harness's two fixed texts have a name, and with a word more they have none (planted).
+    for text, name in ((LIMIT, "output-limit"), ("[Request interrupted by user]", "interrupted"), (LIMIT + " Sort first.", "other")):
+        assert kind({"type": "user", "message": {"content": text}}, text) == name, text
     squeezed = base + [{"type": "user", "timestamp": "t3",
                         "message": {"role": "user", "content": COMPACTED + " that ran out of context."}}]
     assert scan(squeezed, "haiku-firth-3")["compactions"] == ["t3"]

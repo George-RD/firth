@@ -12,7 +12,7 @@ Proposed on 24 December 2026, before any subject model has been given a task of 
 retained", which point 2 of `dec.r8-trial-readings` reads as kept on record with the transcripts.
 `todo.s7-real-software-tier` asks for transcripts too. For this trial a transcript means the extracts and the output of the checks that
 are described here, and not the raw logs. It also amends point 6 of
-`dec.r8-trial-readings`: it adds two causes of a crash (points 6 and 8 below), three of a void (point 9) and
+`dec.r8-trial-readings`: it adds two causes of a crash (points 6 and 8 below), four of a void (point 9) and
 two texts that are no notice (point 7), and limits "a raw log that survives is read again" to
 its session (point 5).
 
@@ -53,11 +53,9 @@ forms of them in review, and no pattern finds a private sentence.
 4. **A refusal costs the push and never the score.** The driver waits, and the coordinating session rules in
    the same session. If the value is harmless, it is archived with the reason and the push goes on. A message of the driver
    that was changed between its opening words and `reply "done".` is found only here, and is never harmless. If the value is
-   private, the text is withheld, and its digest and the reason are archived. The answer is still scored: the authors' session
-   then does the whole scoring step from its own files, after its DONE and after the set is pushed, with the same script and
-   hidden cases, run once. Nobody outside can check that score again. If that session is gone, the sample is reported as not
-   scored, and the result is given twice, with it as a pass and as a fail. This is worked out by hand from the two cases, since
-   the analysis stops on a kept sample without hidden results. If the two differ on the verdict, the verdict is "not decided".
+   private, the text is withheld, and its digest and the reason are archived. The sample
+   keeps its status, and its answer is not scored, by anyone. Every result is then given twice, with that sample as passed and as
+   failed. A pool is cleared, and the verdict given, only if both agree. If they differ, it is "not decided".
 5. **"A raw log that survives is read again" holds inside its session.** Once the
    container is gone, the archived output of the checks and the extract decide.
 6. **A log with a cut line.** No check can read a log in which a line is not whole JSON. When a round is over, the driver copies the
@@ -86,7 +84,9 @@ forms of them in review, and no pattern finds a private sentence.
    the answer in the files is complete, the round goes on as usual. If the answer is not complete, the sample is a crash of that
    round. `killed.json` keeps the round, both looks with the log's digest, and the reason that the coordinating session gave. The
    analysis refuses it unless the log's record shows the open turn and no complete answer. An author that ended its own turn is
-   never such a case. `lost.json` is for a lost container alone.
+   never such a case, whoever rules: a crash needs the open turn in the log. It also refuses to keep a sample whose log stops in such a
+   turn without a complete answer and without `killed.json`. A first round that was left open and went on to a second is not found this
+   way. It shows only in the extract's stop reasons. `lost.json` is for a lost container alone.
 9. **Another tool list or another effort than planned is a void**, like another model, in either language. `programs.py` derives it
    from the log's record. The effort stands in the agent definition before any answer does, so it should not follow from
    a result. If the harness lowered it in long or loaded turns, that would reach Firth's authors more often. The report gives voids by
@@ -96,9 +96,13 @@ forms of them in review, and no pattern finds a private sentence.
      model. The author decides whether to ask, and may do so more often on a hard task, so this void can follow from how hard the
      work was. The report gives it by language and says so. An advisor on offer that was not asked is no void, and the report
      counts it by language.
+   - Another text sent to the author than the planned one, in either round, is a void too. The author is stopped if it still works, and no
+     answer to that text is run. `other-message.json` keeps the round and the reason, and the analysis refuses it beside a result of that round.
+     The driver's script refuses it when the log shows the planned texts and nothing else.
    - The system prompt, the list of tools with their descriptions, and the item that names the model must be those that the
      session's first author was shown, by their digests. Another one is an item to rule on. So is a compaction, always: a model
-     writes it, and the log does not say which. A log without a list of tools is refused.
+     writes it, and the log does not say which. A log without a list of tools is refused, unless the sample is a void or a
+     crash already.
 
 ## What a reader can check, and what must be taken on trust
 
@@ -111,7 +115,7 @@ forms of them in review, and no pattern finds a private sentence.
 
 ## Consequences
 
-- Every answer can be scored again from the archives alone, except one that was withheld. The statuses can be derived
+- Every answer that was scored can be scored again from the archives alone. The statuses can be derived
   again from the checks' output. The checks cannot be repeated by a reader, because
   the logs are not published. The report says so as a limit, with the table above.
 - The digest shows which log a check read only to somebody who has that log.
@@ -126,7 +130,7 @@ forms of them in review, and no pattern finds a private sentence.
   reminder's tag beside the rows of a read, or behind the sentence that a `Write` gives back, is not found, and neither is a picture or a document there.
 - A cut log or a killed author in the second round reaches only a sample whose first answer failed, and replaces it.
   `dec.r8-trial-readings` named two such causes; these are two more. That favours the language that fails more first answers, if either.
-  The report gives crashes by round and language.
+  The report gives crashes by round and language. Another text sent as feedback is a void that reaches only such samples as well.
 
 ## Alternatives rejected
 

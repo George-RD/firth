@@ -17,7 +17,9 @@ that are known, one kind for each line, with its length when the kind is `other`
 sample with another item needs `ruling.json`, with the status `kept` or `void` and the
 reason. A sample whose feedback could not be delivered has `undelivered-2.json` (see
 `programs.undelivered`) and is a crash, as is one with `lost.json` (`programs.lost`),
-whose container was lost. When a sample was scored and its files make it a void after all, its
+whose container was lost, or with `killed.json` or `cut-log.json`. One with
+`other-message.json` is a void. A kept sample with `withheld.json` is not scored, and every
+result is given twice, with it as passed and as failed. When a sample was scored and its files make it a void after all, its
 `hidden-N.json` is moved to `late-hidden-N.json`, which the report names. A kept sample
 also has `answer-N.md`, `solutions-N.json`, `results-N.json` and
 `hidden-N.json` (`programs.py score`); Firth samples may have `agree.json`. A run with one
@@ -150,8 +152,9 @@ def expected(manifest: Path) -> dict[str, dict[str, str]]:
     return {task: files for task, files in out.items() if HIDDEN in files}
 
 
-def load(plan: list[dict], kept: Path, cases: dict[str, dict[str, str]]) -> list[dict]:
-    """The kept samples of a plan that is settled. CASES are the hashes of `expected`."""
+def load(plan: list[dict], kept: Path, cases: dict[str, dict[str, str]], withheld: bool | None = None) -> list[dict]:
+    """The kept samples of a plan that is settled. CASES are the hashes of `expected`. A sample whose answer is
+    withheld was not scored, and its last answer counts as passed or failed as WITHHELD says."""
     out, tools = [], {}
     for r in plan:
         here = kept / r["sample"]
@@ -163,7 +166,14 @@ def load(plan: list[dict], kept: Path, cases: dict[str, dict[str, str]]) -> list
              "results": [read(here / f"results-{n}.json") for n in (1, 2)],
              "sources": [(read(here / f"solutions-{n}.json") or {}).get(r["task"]) for n in (1, 2)],
              "transcript": read(here / "transcript.json"), "log": read(here / "log.json"),
-             "agree": read(here / "agree.json")}
+             "agree": read(here / "agree.json"), "withheld": (here / "withheld.json").is_file()}
+        if s["withheld"]:
+            if s["hidden"] or withheld is None:
+                raise SystemExit(f"{here}: an answer that is withheld and has a score")
+            told = lambda ok, visible: {"cases": [{"name": "withheld", "ok": ok, "visible": visible, "cause": "withheld", "differs": [], "got": None}]}
+            s["hidden"] = [told(False, True), told(withheld, False)] if s["results"][1] else [told(withheld, False)]
+            out.append(s)
+            continue
         for n in (1, 2):
             written = (here / f"answer-{n}.md").is_file() or f"answer-{n}.md" in s["transcript"]["answer_writes"]
             if written and not (here / f"solutions-{n}.json").is_file():
@@ -286,13 +296,21 @@ def reports(plan: Path, kept: Path, manifest: Path, known: Path, models: list[st
            "Judged as a pool: no cell closes and the languages are not compared." if pool else "Judged as a scored run."]
     for model in models:
         mine = [r for r in rows if r["model"] == model]
-        say += ["", f"# {model}", "", report(mine, kept, cases, per_cell, pool, headroom_missed, ruled_out)]
+        gone = [r["sample"] for r in mine if r["status"] == "kept" and (kept / r["sample"] / "withheld.json").is_file()]
+        both = [report(mine, kept, cases, per_cell, pool, headroom_missed, ruled_out, way) for way in ((True, False) if gone else (None,))]
+        say += ["", f"# {model}", ""]
+        if gone:
+            same = len({tuple(l for l in text.splitlines() if l.startswith("Answer:")) for text in both}) == 1
+            say += [f"Not scored, since what the author wrote is withheld: {', '.join(gone)}. Every result stands here twice.",
+                    *([] if pool else [f"Both give the same answer: {'yes' if same else 'no, so the verdict is: not decided'}."]),
+                    "", "## Counted as passed", "", both[0], "", "## Counted as failed", ""]
+        say.append(both[-1])
     return "\n".join(say) + "\n"
 
 
 def report(plan: list[dict], kept: Path, hashes: dict, per_cell: int, pool: bool, headroom_missed: bool,
-           ruled_out: set[str]) -> str:
-    samples, closed = load(plan, kept, hashes), closed_cells(plan, per_cell, pool)
+           ruled_out: set[str], withheld: bool | None = None) -> str:
+    samples, closed = load(plan, kept, hashes, withheld), closed_cells(plan, per_cell, pool)
     out = {task for task, _ in closed}
     if unknown := ruled_out - {r["task"] for r in plan}:
         raise SystemExit(f"--ruled-out names no task of the plan: {', '.join(sorted(unknown))}")
@@ -302,7 +320,7 @@ def report(plan: list[dict], kept: Path, hashes: dict, per_cell: int, pool: bool
            "| --- | --- | --- | --- |"]
     for lang in langs:
         mine = [s for s in samples if s["lang"] == lang]
-        cases = [c for s in mine for c in s["hidden"][-1]["cases"] if not c["visible"]]
+        cases = [c for s in mine for c in s["hidden"][-1]["cases"] if not c["visible"] and not s["withheld"]]
         say.append(f"| {lang} | {sum(passed(s, 1) for s in mine)} of {len(mine)} | "
                    f"{sum(passed(s, 2) for s in mine)} of {len(mine)} | {sum(c['ok'] for c in cases)} of {len(cases)} |")
     losses = ("Voids and crashes, and cells closed by three of them: " + "; ".join(
@@ -340,7 +358,7 @@ def report(plan: list[dict], kept: Path, hashes: dict, per_cell: int, pool: bool
         say.append("The voids and crashes of the two languages differ by 2 or more.")
     for lang in langs:
         mine = [s for s in samples if s["lang"] == lang]
-        failed = [(s, [c for c in s["hidden"][-1]["cases"] if not c["ok"]]) for s in mine]
+        failed = [(s, [c for c in s["hidden"][-1]["cases"] if not c["ok"]]) for s in mine if not s["withheld"]]
         sort = [("silent" if any(kind(c) == "silent" for c in cs) else "loud" if any(kind(c) == "loud" for c in cs)
                  else "only the error text") for _, cs in failed if cs]
         lines = [s["log"]["prompt_lines"] for s in mine if s["log"]]
@@ -353,6 +371,8 @@ def report(plan: list[dict], kept: Path, hashes: dict, per_cell: int, pool: bool
                 f"- programs run again after a tool failure or a kill: {len(again)}"
                 + "".join(f"; {sample} {name}: {why}" for sample, name, why in again),
                 f"- voids and crashes: {tally(lost[lang])}",
+                f"- versions of the harness: {tally(v for s in samples if s['lang'] == lang and s['log'] for v in s['log']['harness'])}",
+                f"- system prompts, by the start of their digest: {tally(v[:8] for s in samples if s['lang'] == lang and s['log'] for v in s['log']['shown']['system prompt'])}",
                 f"- advisor on offer and not asked: {tally(m for s in samples if s['lang'] == lang and s['log'] for m in s['log']['advisor'])}",
                 f"- causes, failed cases of the last answer: {tally(c['cause'] for _, cs in failed for c in cs)}",
                 f"- failed samples by worst case: {tally(sort)}; failed cases: "
@@ -373,7 +393,7 @@ def report(plan: list[dict], kept: Path, hashes: dict, per_cell: int, pool: bool
     say += ["", f"Output tokens: {sum(log['output_tokens'] for log in logs)}, "
                 f"from the logs of {len(logs)} of {len(plan)} samples"]
     if "firth" in langs:
-        refusals = [(s["sample"], n, r) for s in samples if s["lang"] == "firth"
+        refusals = [(s["sample"], n, r) for s in samples if s["lang"] == "firth" and not s["withheld"]
                     for n, r in enumerate(s["results"], 1) if r and r["refused"]]
         codes = collections.Counter(c for _, _, r in refusals
                                     for c in re.findall(r"^\s*code: (firth\.\S+)", r["said"], re.M))

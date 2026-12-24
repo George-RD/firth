@@ -60,7 +60,7 @@ import harness  # noqa: E402
 import isolate  # noqa: E402
 from author_tools import ALLOWED  # noqa: E402
 from audit_subagent import errored  # noqa: E402
-from context_seen import DONE, OURS, REMINDER  # noqa: E402
+from context_seen import DONE, LIMIT, OURS, REMINDER  # noqa: E402
 
 SECONDS = 60
 MEMORY = 2**30  # of each process's own data
@@ -488,6 +488,7 @@ def api_error(ev: dict, text: str) -> bool:
 
 
 NAMED = "a language is named: "
+OPEN = (None, "tool_use", "pause_turn")  # the stop reasons after which the author's turn goes on
 BLOCKS = ("text", "thinking", "redacted_thinking", "tool_use")
 
 
@@ -592,13 +593,13 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
     whether a list of its tools was another than the three, or a tool was added. `other_source`:
     whether another model or a tool of the server's took part in a turn. `advisor`: the models that the
     harness had on offer as an advisor. `shown`: the SHA-256 of each system prompt, list of tools and
-    `model` item, by which the authors of a session are compared."""
+    `model` item, by which the authors of a session are compared. `harness`: its versions."""
     rounds: list[dict] = []
     reads, shown, total = set(), set(), 0
     injected = dict.fromkeys(INJECTED, 0)
     others, servers, efforts, other_tools = set(), 0, set(), False
     open_, source, advisor, shown_by = False, False, set(), {"system prompt": set(), "list of tools": set(), "model item": set()}
-    sha = lambda x: hashlib.sha256(json.dumps(x, sort_keys=True).encode()).hexdigest()
+    sha, versions = lambda x: hashlib.sha256(json.dumps(x, sort_keys=True).encode()).hexdigest(), set()
     tokens: dict[str, int] = {}
     events = [json.loads(line) for line in lines]
     failed = errored(events)
@@ -622,7 +623,8 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
                 efforts.add(effort if effort is None or re.fullmatch(r"[\w-]{1,40}", str(effort)) else "(not a word)")
                 source |= other_source(ev)
                 advisor.add(model_name(ev.get("advisorModel")))
-            open_ = not ev.get("isApiErrorMessage") and msg.get("stop_reason") in (None, "tool_use")
+                versions.add(v if re.fullmatch(r"[0-9.]{1,20}", v := str(ev.get("version"))) else "(no version)")
+            open_ = not ev.get("isApiErrorMessage") and msg.get("stop_reason") in OPEN
             now = rounds[-1] if rounds else {}
             for b in blocks:
                 inp = b.get("input") or {}
@@ -649,6 +651,7 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
             other_tools |= any(item.get(k) for k in ("addedNames", "readdedNames", "surfacedNames", "loadedNames"))
         if text.startswith(OURS):
             rounds.append({"ending": "stopped", "complete": False})
+        if text.startswith(OURS) or text.strip() == LIMIT:
             open_ = True
         for b in blocks:
             if b.get("type") == "tool_result" and b.get("tool_use_id") in reads:
@@ -669,7 +672,7 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
             "output_tokens": sum(tokens.values()), "servers": servers, "advice_shown": any(map(shown_advice, events)),
             "efforts": sorted(efforts, key=str), "other_tools": other_tools, "other_source": source,
             "open": bool(rounds) and open_ and rounds[-1]["ending"] != "handed back",
-            "advisor": sorted(advisor - {None}), "shown": {k: sorted(v) for k, v in shown_by.items()},
+            "advisor": sorted(advisor - {None}), "harness": sorted(versions), "shown": {k: sorted(v) for k, v in shown_by.items()},
             "injected": {k: n for k, n in injected.items() if n}}
 
 
@@ -798,6 +801,19 @@ def killed(here: Path, log: dict) -> int | None:
     return n
 
 
+def misled(here: Path) -> bool:
+    """Whether the driver sent another text than the planned one, by `other-message.json`: the round, the time and the
+    reason. The answer to such a text is never run, so any result of that round is refused."""
+    if (said := read(here / "other-message.json")) is None:
+        return False
+    first, n = read(here / "results-1.json"), said.get("round")
+    before = n == 1 and first is None or n == 2 and first is not None and first["passed"] is False
+    if not before or type(n) is not int or not str(said.get("reason") or "").strip() or (here / "results-2.json").exists() or list(
+            here.glob("hidden-*.json")):
+        raise SystemExit(f"{here}: other-message.json needs its round and a reason, and no result of that round")
+    return True
+
+
 def first_shown(rows: list[dict], kept: Path) -> dict:
     """What the harness showed the first author of each session and model, by its log's record."""
     out = {}
@@ -805,6 +821,12 @@ def first_shown(rows: list[dict], kept: Path) -> dict:
         if (log := read(kept / r["sample"] / "log.json")) and log["shown"]["list of tools"]:
             out.setdefault((r["session"], r["model"]), log["shown"])
     return out
+
+
+def another_context(r: dict, log: dict, first_seen: dict) -> set[str]:
+    """What the harness showed this author and not the first one of its session, each as an item to rule on."""
+    return {f"another {k} than the session's first author" for k, v in first_seen.get((r["session"], r["model"]), {}).items()
+            if set(log["shown"][k]) - set(v)}
 
 
 def derived(r: dict, here: Path, known: set[str], first_seen: dict) -> tuple[str, str]:
@@ -818,6 +840,8 @@ def derived(r: dict, here: Path, known: set[str], first_seen: dict) -> tuple[str
         return "crash", "container lost in round 1"
     if n := log_is_cut(here):
         return "crash", f"a cut line in its log in round {n}"
+    if misled(here):
+        return "void", "another message than the planned one"
     if not (transcript and seen and log):
         raise SystemExit(f"{here}: no transcript.json, context-seen.json or log.json")
     if not log["rounds"]:
@@ -844,12 +868,14 @@ def derived(r: dict, here: Path, known: set[str], first_seen: dict) -> tuple[str
         return "crash", "feedback not delivered in round 2"
     if gone:
         return "crash", "container lost in round 2"
+    if log["open"] and not log["rounds"][-1]["complete"]:
+        raise SystemExit(f"{here}: its log stops in an open turn without a whole answer, and there is no killed.json")
     if not models:
         return "void", "no model in its transcript"
     if not log["shown"]["list of tools"]:
         raise SystemExit(f"{here}: no list of the author's tools in its log")
     items = {i["kind"] + (f" {i['chars']}" if i["kind"] == "other" else "") for i in seen["injected"]}
-    items |= {f"another {k} than the session's first author" for k, v in first_seen[r["session"], r["model"]].items() if set(log["shown"][k]) - set(v)}
+    items |= another_context(r, log, first_seen)
     new, ruling = (items | set(log["injected"])) - known, read(here / "ruling.json")
     if bool(new) != bool(ruling):
         raise SystemExit(f"{here}: " + (f"an item that is not known and no ruling: {', '.join(sorted(new))}" if new
@@ -957,7 +983,8 @@ def score(plan: Path, kept: Path, tasks: Path, known: Path, chain: Toolchain, jo
     """Every kept answer on every case, once: a result that is there already stays when the
     same things made it, and stops scoring when others did. Nothing runs before the whole
     plan agrees with the files and every open cell has its samples. A second round without a
-    new program keeps the first result. To score a whole run again with a mended scorer, move
+    new program keeps the first result. A sample whose answer is withheld is named and
+    not scored. To score a whole run again with a mended scorer, move
     all its `hidden-N.json` to a named directory outside the samples and commit that first."""
     rows, todo = read_plan(plan), []
     settled(rows, kept, read_known(known))
@@ -967,6 +994,11 @@ def score(plan: Path, kept: Path, tasks: Path, known: Path, chain: Toolchain, jo
     for r in rows:
         for n in (1, 2) if r["status"] == "kept" else ():
             here, task = kept / r["sample"], tasks / r["task"]
+            if (here / "withheld.json").is_file():
+                n == 1 and print(f"{here.name} not scored: what its author wrote is withheld")
+                continue
+            if n == 1 and not (here / "solutions-1.json").is_file():
+                raise SystemExit(f"{here}: no solutions-1.json, so it is not known what the author wrote")
             if n == 2 and not (here / "solutions-2.json").is_file():
                 continue
             source = (read(here / f"solutions-{n}.json") or {}).get(r["task"])
