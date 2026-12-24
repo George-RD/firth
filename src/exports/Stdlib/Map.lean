@@ -762,45 +762,45 @@ def dictionary : Dictionary
 /-! Each word's dictionary entry, which a proof unfolding a call to it needs. -/
 
 theorem «seq.range».entry :
-    dictionary "seq.range" = some { type := adapterWordType, body := «seq.range».body } := rfl
+    dictionary "seq.range" = some { type := adapterWordType, body := «seq.range».body } := (rfl)
 
 theorem «seq.push-range..std!!sequence».entry :
-    dictionary "seq.push-range..std!!sequence" = some { type := adapterWordType, body := «seq.push-range..std!!sequence».body } := rfl
+    dictionary "seq.push-range..std!!sequence" = some { type := adapterWordType, body := «seq.push-range..std!!sequence».body } := (rfl)
 
 theorem «map.get[Int]».entry :
-    dictionary "map.get[Int]" = some { type := adapterWordType, body := «map.get[Int]».body } := rfl
+    dictionary "map.get[Int]" = some { type := adapterWordType, body := «map.get[Int]».body } := (rfl)
 
 theorem «map.put[Int]».entry :
-    dictionary "map.put[Int]" = some { type := adapterWordType, body := «map.put[Int]».body } := rfl
+    dictionary "map.put[Int]" = some { type := adapterWordType, body := «map.put[Int]».body } := (rfl)
 
 theorem «map.get-by[Text,Int]».entry :
-    dictionary "map.get-by[Text,Int]" = some { type := adapterWordType, body := «map.get-by[Text,Int]».body } := rfl
+    dictionary "map.get-by[Text,Int]" = some { type := adapterWordType, body := «map.get-by[Text,Int]».body } := (rfl)
 
 theorem «map.put-by[Text,Int]».entry :
-    dictionary "map.put-by[Text,Int]" = some { type := adapterWordType, body := «map.put-by[Text,Int]».body } := rfl
+    dictionary "map.put-by[Text,Int]" = some { type := adapterWordType, body := «map.put-by[Text,Int]».body } := (rfl)
 
 theorem «map.height..std!!map[Text,Int]».entry :
-    dictionary "map.height..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.height..std!!map[Text,Int]».body } := rfl
+    dictionary "map.height..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.height..std!!map[Text,Int]».body } := (rfl)
 
 theorem «map.taller?..std!!map[Text,Int]».entry :
-    dictionary "map.taller?..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.taller?..std!!map[Text,Int]».body } := rfl
+    dictionary "map.taller?..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.taller?..std!!map[Text,Int]».body } := (rfl)
 
 theorem «map.join..std!!map[Text,Int]».entry :
-    dictionary "map.join..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.join..std!!map[Text,Int]».body } := rfl
+    dictionary "map.join..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.join..std!!map[Text,Int]».body } := (rfl)
 
 theorem «map.balance..std!!map[Text,Int]».entry :
-    dictionary "map.balance..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.balance..std!!map[Text,Int]».body } := rfl
+    dictionary "map.balance..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.balance..std!!map[Text,Int]».body } := (rfl)
 
 theorem «map.turn-right..std!!map[Text,Int]».entry :
-    dictionary "map.turn-right..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.turn-right..std!!map[Text,Int]».body } := rfl
+    dictionary "map.turn-right..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.turn-right..std!!map[Text,Int]».body } := (rfl)
 
 theorem «map.turn-left..std!!map[Text,Int]».entry :
-    dictionary "map.turn-left..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.turn-left..std!!map[Text,Int]».body } := rfl
+    dictionary "map.turn-left..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.turn-left..std!!map[Text,Int]».body } := (rfl)
 
 theorem «map.lean-left..std!!map[Text,Int]».entry :
-    dictionary "map.lean-left..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.lean-left..std!!map[Text,Int]».body } := rfl
+    dictionary "map.lean-left..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.lean-left..std!!map[Text,Int]».body } := (rfl)
 
 theorem «map.lean-right..std!!map[Text,Int]».entry :
-    dictionary "map.lean-right..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.lean-right..std!!map[Text,Int]».body } := rfl
+    dictionary "map.lean-right..std!!map[Text,Int]" = some { type := adapterWordType, body := «map.lean-right..std!!map[Text,Int]».body } := (rfl)
 
 end Firth.Exports.Stdlib.Map

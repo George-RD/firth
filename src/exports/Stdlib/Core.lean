@@ -182,24 +182,24 @@ def dictionary : Dictionary
 /-! Each word's dictionary entry, which a proof unfolding a call to it needs. -/
 
 theorem «core.identity».entry :
-    dictionary "core.identity" = some { type := adapterWordType, body := «core.identity».body } := rfl
+    dictionary "core.identity" = some { type := adapterWordType, body := «core.identity».body } := (rfl)
 
 theorem «core.duplicate-int».entry :
-    dictionary "core.duplicate-int" = some { type := adapterWordType, body := «core.duplicate-int».body } := rfl
+    dictionary "core.duplicate-int" = some { type := adapterWordType, body := «core.duplicate-int».body } := (rfl)
 
 theorem «core.discard-int».entry :
-    dictionary "core.discard-int" = some { type := adapterWordType, body := «core.discard-int».body } := rfl
+    dictionary "core.discard-int" = some { type := adapterWordType, body := «core.discard-int».body } := (rfl)
 
 theorem «core.exchange-int».entry :
-    dictionary "core.exchange-int" = some { type := adapterWordType, body := «core.exchange-int».body } := rfl
+    dictionary "core.exchange-int" = some { type := adapterWordType, body := «core.exchange-int».body } := (rfl)
 
 theorem «core.example».entry :
-    dictionary "core.example" = some { type := adapterWordType, body := «core.example».body } := rfl
+    dictionary "core.example" = some { type := adapterWordType, body := «core.example».body } := (rfl)
 
 theorem «core.min-int».entry :
-    dictionary "core.min-int" = some { type := adapterWordType, body := «core.min-int».body } := rfl
+    dictionary "core.min-int" = some { type := adapterWordType, body := «core.min-int».body } := (rfl)
 
 theorem «core.max-int».entry :
-    dictionary "core.max-int" = some { type := adapterWordType, body := «core.max-int».body } := rfl
+    dictionary "core.max-int" = some { type := adapterWordType, body := «core.max-int».body } := (rfl)
 
 end Firth.Exports.Stdlib.Core

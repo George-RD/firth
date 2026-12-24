@@ -177,18 +177,18 @@ def dictionary : Dictionary
 /-! Each word's dictionary entry, which a proof unfolding a call to it needs. -/
 
 theorem «in-range».entry :
-    dictionary "in-range" = some { type := adapterWordType, body := «in-range».body } := rfl
+    dictionary "in-range" = some { type := adapterWordType, body := «in-range».body } := (rfl)
 
 theorem «outside».entry :
-    dictionary "outside" = some { type := adapterWordType, body := «outside».body } := rfl
+    dictionary "outside" = some { type := adapterWordType, body := «outside».body } := (rfl)
 
 theorem «xor».entry :
-    dictionary "xor" = some { type := adapterWordType, body := «xor».body } := rfl
+    dictionary "xor" = some { type := adapterWordType, body := «xor».body } := (rfl)
 
 theorem «all-from».entry :
-    dictionary "all-from" = some { type := adapterWordType, body := «all-from».body } := rfl
+    dictionary "all-from" = some { type := adapterWordType, body := «all-from».body } := (rfl)
 
 theorem «all».entry :
-    dictionary "all" = some { type := adapterWordType, body := «all».body } := rfl
+    dictionary "all" = some { type := adapterWordType, body := «all».body } := (rfl)
 
 end Firth.Exports.Programs.Booleans
