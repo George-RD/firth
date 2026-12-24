@@ -1125,93 +1125,93 @@ def dictionary : Dictionary
 /-! Each word's dictionary entry, which a proof unfolding a call to it needs. -/
 
 theorem «fold[@Line,Int]».entry :
-    dictionary "fold[@Line,Int]" = some { type := adapterWordType, body := «fold[@Line,Int]».body } := rfl
+    dictionary "fold[@Line,Int]" = some { type := adapterWordType, body := «fold[@Line,Int]».body } := (rfl)
 
 theorem «fold[@Order,Int]».entry :
-    dictionary "fold[@Order,Int]" = some { type := adapterWordType, body := «fold[@Order,Int]».body } := rfl
+    dictionary "fold[@Order,Int]" = some { type := adapterWordType, body := «fold[@Order,Int]».body } := (rfl)
 
 theorem «fold[@Order,Seq(Int)]».entry :
-    dictionary "fold[@Order,Seq(Int)]" = some { type := adapterWordType, body := «fold[@Order,Seq(Int)]».body } := rfl
+    dictionary "fold[@Order,Seq(Int)]" = some { type := adapterWordType, body := «fold[@Order,Seq(Int)]».body } := (rfl)
 
 theorem «fold[@Order,Seq(@Order)]».entry :
-    dictionary "fold[@Order,Seq(@Order)]" = some { type := adapterWordType, body := «fold[@Order,Seq(@Order)]».body } := rfl
+    dictionary "fold[@Order,Seq(@Order)]" = some { type := adapterWordType, body := «fold[@Order,Seq(@Order)]».body } := (rfl)
 
 theorem «fold[@Order,@Option(@Order)]».entry :
-    dictionary "fold[@Order,@Option(@Order)]" = some { type := adapterWordType, body := «fold[@Order,@Option(@Order)]».body } := rfl
+    dictionary "fold[@Order,@Option(@Order)]" = some { type := adapterWordType, body := «fold[@Order,@Option(@Order)]».body } := (rfl)
 
 theorem «fold[@Line,@Option(@Line)]».entry :
-    dictionary "fold[@Line,@Option(@Line)]" = some { type := adapterWordType, body := «fold[@Line,@Option(@Line)]».body } := rfl
+    dictionary "fold[@Line,@Option(@Line)]" = some { type := adapterWordType, body := «fold[@Line,@Option(@Line)]».body } := (rfl)
 
 theorem «fold-from..examples!programs!generic-seqs[@Line,Int]».entry :
-    dictionary "fold-from..examples!programs!generic-seqs[@Line,Int]" = some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[@Line,Int]».body } := rfl
+    dictionary "fold-from..examples!programs!generic-seqs[@Line,Int]" = some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[@Line,Int]».body } := (rfl)
 
 theorem «fold-from..examples!programs!generic-seqs[@Order,Int]».entry :
-    dictionary "fold-from..examples!programs!generic-seqs[@Order,Int]" = some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[@Order,Int]».body } := rfl
+    dictionary "fold-from..examples!programs!generic-seqs[@Order,Int]" = some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[@Order,Int]».body } := (rfl)
 
 theorem «fold-from..examples!programs!generic-seqs[@Order,Seq(Int)]».entry :
-    dictionary "fold-from..examples!programs!generic-seqs[@Order,Seq(Int)]" = some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[@Order,Seq(Int)]».body } := rfl
+    dictionary "fold-from..examples!programs!generic-seqs[@Order,Seq(Int)]" = some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[@Order,Seq(Int)]».body } := (rfl)
 
 theorem «fold-from..examples!programs!generic-seqs[@Order,Seq(@Order)]».entry :
-    dictionary "fold-from..examples!programs!generic-seqs[@Order,Seq(@Order)]" = some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[@Order,Seq(@Order)]».body } := rfl
+    dictionary "fold-from..examples!programs!generic-seqs[@Order,Seq(@Order)]" = some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[@Order,Seq(@Order)]».body } := (rfl)
 
 theorem «fold-from..examples!programs!generic-seqs[@Order,@Option(@Order)]».entry :
-    dictionary "fold-from..examples!programs!generic-seqs[@Order,@Option(@Order)]" = some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[@Order,@Option(@Order)]».body } := rfl
+    dictionary "fold-from..examples!programs!generic-seqs[@Order,@Option(@Order)]" = some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[@Order,@Option(@Order)]».body } := (rfl)
 
 theorem «fold-from..examples!programs!generic-seqs[@Line,@Option(@Line)]».entry :
-    dictionary "fold-from..examples!programs!generic-seqs[@Line,@Option(@Line)]" = some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[@Line,@Option(@Line)]».body } := rfl
+    dictionary "fold-from..examples!programs!generic-seqs[@Line,@Option(@Line)]" = some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[@Line,@Option(@Line)]».body } := (rfl)
 
 theorem «map[@Order,Int]».entry :
-    dictionary "map[@Order,Int]" = some { type := adapterWordType, body := «map[@Order,Int]».body } := rfl
+    dictionary "map[@Order,Int]" = some { type := adapterWordType, body := «map[@Order,Int]».body } := (rfl)
 
 theorem «filter[@Order]».entry :
-    dictionary "filter[@Order]" = some { type := adapterWordType, body := «filter[@Order]».body } := rfl
+    dictionary "filter[@Order]" = some { type := adapterWordType, body := «filter[@Order]».body } := (rfl)
 
 theorem «find[@Order]».entry :
-    dictionary "find[@Order]" = some { type := adapterWordType, body := «find[@Order]».body } := rfl
+    dictionary "find[@Order]" = some { type := adapterWordType, body := «find[@Order]».body } := (rfl)
 
 theorem «find[@Line]».entry :
-    dictionary "find[@Line]" = some { type := adapterWordType, body := «find[@Line]».body } := rfl
+    dictionary "find[@Line]" = some { type := adapterWordType, body := «find[@Line]».body } := (rfl)
 
 theorem «line-total».entry :
-    dictionary "line-total" = some { type := adapterWordType, body := «line-total».body } := rfl
+    dictionary "line-total" = some { type := adapterWordType, body := «line-total».body } := (rfl)
 
 theorem «order-total».entry :
-    dictionary "order-total" = some { type := adapterWordType, body := «order-total».body } := rfl
+    dictionary "order-total" = some { type := adapterWordType, body := «order-total».body } := (rfl)
 
 theorem «sample».entry :
-    dictionary "sample" = some { type := adapterWordType, body := «sample».body } := rfl
+    dictionary "sample" = some { type := adapterWordType, body := «sample».body } := (rfl)
 
 theorem «totals».entry :
-    dictionary "totals" = some { type := adapterWordType, body := «totals».body } := rfl
+    dictionary "totals" = some { type := adapterWordType, body := «totals».body } := (rfl)
 
 theorem «unpaid».entry :
-    dictionary "unpaid" = some { type := adapterWordType, body := «unpaid».body } := rfl
+    dictionary "unpaid" = some { type := adapterWordType, body := «unpaid».body } := (rfl)
 
 theorem «owed».entry :
-    dictionary "owed" = some { type := adapterWordType, body := «owed».body } := rfl
+    dictionary "owed" = some { type := adapterWordType, body := «owed».body } := (rfl)
 
 theorem «add-line».entry :
-    dictionary "add-line" = some { type := adapterWordType, body := «add-line».body } := rfl
+    dictionary "add-line" = some { type := adapterWordType, body := «add-line».body } := (rfl)
 
 theorem «line-counts».entry :
-    dictionary "line-counts" = some { type := adapterWordType, body := «line-counts».body } := rfl
+    dictionary "line-counts" = some { type := adapterWordType, body := «line-counts».body } := (rfl)
 
 theorem «find-order».entry :
-    dictionary "find-order" = some { type := adapterWordType, body := «find-order».body } := rfl
+    dictionary "find-order" = some { type := adapterWordType, body := «find-order».body } := (rfl)
 
 theorem «has-line».entry :
-    dictionary "has-line" = some { type := adapterWordType, body := «has-line».body } := rfl
+    dictionary "has-line" = some { type := adapterWordType, body := «has-line».body } := (rfl)
 
 theorem «sample-totals».entry :
-    dictionary "sample-totals" = some { type := adapterWordType, body := «sample-totals».body } := rfl
+    dictionary "sample-totals" = some { type := adapterWordType, body := «sample-totals».body } := (rfl)
 
 theorem «sample-owed».entry :
-    dictionary "sample-owed" = some { type := adapterWordType, body := «sample-owed».body } := rfl
+    dictionary "sample-owed" = some { type := adapterWordType, body := «sample-owed».body } := (rfl)
 
 theorem «capped».entry :
-    dictionary "capped" = some { type := adapterWordType, body := «capped».body } := rfl
+    dictionary "capped" = some { type := adapterWordType, body := «capped».body } := (rfl)
 
 theorem «last-item».entry :
-    dictionary "last-item" = some { type := adapterWordType, body := «last-item».body } := rfl
+    dictionary "last-item" = some { type := adapterWordType, body := «last-item».body } := (rfl)
 
 end Firth.Exports.Programs.Orders

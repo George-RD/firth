@@ -711,51 +711,51 @@ def dictionary : Dictionary
 /-! Each word's dictionary entry, which a proof unfolding a call to it needs. -/
 
 theorem «seq.fold[Int,@Allocation]».entry :
-    dictionary "seq.fold[Int,@Allocation]" = some { type := adapterWordType, body := «seq.fold[Int,@Allocation]».body } := rfl
+    dictionary "seq.fold[Int,@Allocation]" = some { type := adapterWordType, body := «seq.fold[Int,@Allocation]».body } := (rfl)
 
 theorem «seq.fold-from..std!!sequence[Int,@Allocation]».entry :
-    dictionary "seq.fold-from..std!!sequence[Int,@Allocation]" = some { type := adapterWordType, body := «seq.fold-from..std!!sequence[Int,@Allocation]».body } := rfl
+    dictionary "seq.fold-from..std!!sequence[Int,@Allocation]" = some { type := adapterWordType, body := «seq.fold-from..std!!sequence[Int,@Allocation]».body } := (rfl)
 
 theorem «seq.range».entry :
-    dictionary "seq.range" = some { type := adapterWordType, body := «seq.range».body } := rfl
+    dictionary "seq.range" = some { type := adapterWordType, body := «seq.range».body } := (rfl)
 
 theorem «seq.push-range..std!!sequence».entry :
-    dictionary "seq.push-range..std!!sequence" = some { type := adapterWordType, body := «seq.push-range..std!!sequence».body } := rfl
+    dictionary "seq.push-range..std!!sequence" = some { type := adapterWordType, body := «seq.push-range..std!!sequence».body } := (rfl)
 
 theorem «batch.allocate».entry :
-    dictionary "batch.allocate" = some { type := adapterWordType, body := «batch.allocate».body } := rfl
+    dictionary "batch.allocate" = some { type := adapterWordType, body := «batch.allocate».body } := (rfl)
 
 theorem «batch.most-orders..examples!tools!inventory!batch».entry :
-    dictionary "batch.most-orders..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.most-orders..examples!tools!inventory!batch».body } := rfl
+    dictionary "batch.most-orders..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.most-orders..examples!tools!inventory!batch».body } := (rfl)
 
 theorem «batch.most-units..examples!tools!inventory!batch».entry :
-    dictionary "batch.most-units..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.most-units..examples!tools!inventory!batch».body } := rfl
+    dictionary "batch.most-units..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.most-units..examples!tools!inventory!batch».body } := (rfl)
 
 theorem «batch.refusal..examples!tools!inventory!batch».entry :
-    dictionary "batch.refusal..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.refusal..examples!tools!inventory!batch».body } := rfl
+    dictionary "batch.refusal..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.refusal..examples!tools!inventory!batch».body } := (rfl)
 
 theorem «batch.range-refusal..examples!tools!inventory!batch».entry :
-    dictionary "batch.range-refusal..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.range-refusal..examples!tools!inventory!batch».body } := rfl
+    dictionary "batch.range-refusal..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.range-refusal..examples!tools!inventory!batch».body } := (rfl)
 
 theorem «batch.order-refusal..examples!tools!inventory!batch».entry :
-    dictionary "batch.order-refusal..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.order-refusal..examples!tools!inventory!batch».body } := rfl
+    dictionary "batch.order-refusal..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.order-refusal..examples!tools!inventory!batch».body } := (rfl)
 
 theorem «batch.orderable?..examples!tools!inventory!batch».entry :
-    dictionary "batch.orderable?..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.orderable?..examples!tools!inventory!batch».body } := rfl
+    dictionary "batch.orderable?..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.orderable?..examples!tools!inventory!batch».body } := (rfl)
 
 theorem «batch.repeat-refusal..examples!tools!inventory!batch».entry :
-    dictionary "batch.repeat-refusal..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.repeat-refusal..examples!tools!inventory!batch».body } := rfl
+    dictionary "batch.repeat-refusal..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.repeat-refusal..examples!tools!inventory!batch».body } := (rfl)
 
 theorem «batch.place-of..examples!tools!inventory!batch».entry :
-    dictionary "batch.place-of..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.place-of..examples!tools!inventory!batch».body } := rfl
+    dictionary "batch.place-of..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.place-of..examples!tools!inventory!batch».body } := (rfl)
 
 theorem «batch.grant-all..examples!tools!inventory!batch».entry :
-    dictionary "batch.grant-all..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.grant-all..examples!tools!inventory!batch».body } := rfl
+    dictionary "batch.grant-all..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.grant-all..examples!tools!inventory!batch».body } := (rfl)
 
 theorem «batch.grant-next..examples!tools!inventory!batch».entry :
-    dictionary "batch.grant-next..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.grant-next..examples!tools!inventory!batch».body } := rfl
+    dictionary "batch.grant-next..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.grant-next..examples!tools!inventory!batch».body } := (rfl)
 
 theorem «batch.grant..examples!tools!inventory!batch».entry :
-    dictionary "batch.grant..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.grant..examples!tools!inventory!batch».body } := rfl
+    dictionary "batch.grant..examples!tools!inventory!batch" = some { type := adapterWordType, body := «batch.grant..examples!tools!inventory!batch».body } := (rfl)
 
 end Firth.Exports.Tools.InventoryBatch

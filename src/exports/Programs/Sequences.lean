@@ -332,39 +332,39 @@ def dictionary : Dictionary
 /-! Each word's dictionary entry, which a proof unfolding a call to it needs. -/
 
 theorem «sum-from».entry :
-    dictionary "sum-from" = some { type := adapterWordType, body := «sum-from».body } := rfl
+    dictionary "sum-from" = some { type := adapterWordType, body := «sum-from».body } := (rfl)
 
 theorem «sum».entry :
-    dictionary "sum" = some { type := adapterWordType, body := «sum».body } := rfl
+    dictionary "sum" = some { type := adapterWordType, body := «sum».body } := (rfl)
 
 theorem «range-from».entry :
-    dictionary "range-from" = some { type := adapterWordType, body := «range-from».body } := rfl
+    dictionary "range-from" = some { type := adapterWordType, body := «range-from».body } := (rfl)
 
 theorem «range».entry :
-    dictionary "range" = some { type := adapterWordType, body := «range».body } := rfl
+    dictionary "range" = some { type := adapterWordType, body := «range».body } := (rfl)
 
 theorem «count-from».entry :
-    dictionary "count-from" = some { type := adapterWordType, body := «count-from».body } := rfl
+    dictionary "count-from" = some { type := adapterWordType, body := «count-from».body } := (rfl)
 
 theorem «count».entry :
-    dictionary "count" = some { type := adapterWordType, body := «count».body } := rfl
+    dictionary "count" = some { type := adapterWordType, body := «count».body } := (rfl)
 
 theorem «literal-sum».entry :
-    dictionary "literal-sum" = some { type := adapterWordType, body := «literal-sum».body } := rfl
+    dictionary "literal-sum" = some { type := adapterWordType, body := «literal-sum».body } := (rfl)
 
 theorem «literal-mask».entry :
-    dictionary "literal-mask" = some { type := adapterWordType, body := «literal-mask».body } := rfl
+    dictionary "literal-mask" = some { type := adapterWordType, body := «literal-mask».body } := (rfl)
 
 theorem «third».entry :
-    dictionary "third" = some { type := adapterWordType, body := «third».body } := rfl
+    dictionary "third" = some { type := adapterWordType, body := «third».body } := (rfl)
 
 theorem «element».entry :
-    dictionary "element" = some { type := adapterWordType, body := «element».body } := rfl
+    dictionary "element" = some { type := adapterWordType, body := «element».body } := (rfl)
 
 theorem «flag».entry :
-    dictionary "flag" = some { type := adapterWordType, body := «flag».body } := rfl
+    dictionary "flag" = some { type := adapterWordType, body := «flag».body } := (rfl)
 
 theorem «clear-flag».entry :
-    dictionary "clear-flag" = some { type := adapterWordType, body := «clear-flag».body } := rfl
+    dictionary "clear-flag" = some { type := adapterWordType, body := «clear-flag».body } := (rfl)
 
 end Firth.Exports.Programs.Sequences

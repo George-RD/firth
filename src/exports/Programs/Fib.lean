@@ -96,9 +96,9 @@ def dictionary : Dictionary
 /-! Each word's dictionary entry, which a proof unfolding a call to it needs. -/
 
 theorem «fib».entry :
-    dictionary "fib" = some { type := adapterWordType, body := «fib».body } := rfl
+    dictionary "fib" = some { type := adapterWordType, body := «fib».body } := (rfl)
 
 theorem «fib-loop».entry :
-    dictionary "fib-loop" = some { type := adapterWordType, body := «fib-loop».body } := rfl
+    dictionary "fib-loop" = some { type := adapterWordType, body := «fib-loop».body } := (rfl)
 
 end Firth.Exports.Programs.Fib

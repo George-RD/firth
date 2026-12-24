@@ -265,8 +265,10 @@ def erasedType : String := {quote word.erasedType}
 end {ident}
 "]
     dictionary := dictionary ++ [s!"  | {quote word.name} => some \{ type := adapterWordType, body := {ident}.body }"]
+    -- `(rfl)` and not `rfl`, which would have Lean check the lemma once more for
+    -- `dsimp`. No proof needs that, and it is slow with many words.
     entries := entries ++ [s!"theorem {ident}.entry :
-    dictionary {quote word.name} = some \{ type := adapterWordType, body := {ident}.body } := rfl
+    dictionary {quote word.name} = some \{ type := adapterWordType, body := {ident}.body } := (rfl)
 "]
     listed := listed ++ [s!"  ({quote word.name}, {ident}.body, {ident}.bodyDigest, {ident}.erasedType)"]
   -- A search by name through the declarations is slow to repeat in a proof, so

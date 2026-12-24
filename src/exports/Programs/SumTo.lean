@@ -89,9 +89,9 @@ def dictionary : Dictionary
 /-! Each word's dictionary entry, which a proof unfolding a call to it needs. -/
 
 theorem «sum-to».entry :
-    dictionary "sum-to" = some { type := adapterWordType, body := «sum-to».body } := rfl
+    dictionary "sum-to" = some { type := adapterWordType, body := «sum-to».body } := (rfl)
 
 theorem «sum-acc».entry :
-    dictionary "sum-acc" = some { type := adapterWordType, body := «sum-acc».body } := rfl
+    dictionary "sum-acc" = some { type := adapterWordType, body := «sum-acc».body } := (rfl)
 
 end Firth.Exports.Programs.SumTo

@@ -89,9 +89,9 @@ def dictionary : Dictionary
 /-! Each word's dictionary entry, which a proof unfolding a call to it needs. -/
 
 theorem «item».entry :
-    dictionary "item" = some { type := adapterWordType, body := «item».body } := rfl
+    dictionary "item" = some { type := adapterWordType, body := «item».body } := (rfl)
 
 theorem «free».entry :
-    dictionary "free" = some { type := adapterWordType, body := «free».body } := rfl
+    dictionary "free" = some { type := adapterWordType, body := «free».body } := (rfl)
 
 end Firth.Exports.Fixtures.PairsClient
