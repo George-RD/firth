@@ -400,35 +400,55 @@ pub fn render_json(value: &Json) -> String {
 }
 
 fn write_json(out: &mut String, value: &Json) {
-    match value {
-        Json::Null => out.push_str("null"),
-        Json::Bool(true) => out.push_str("true"),
-        Json::Bool(false) => out.push_str("false"),
-        Json::Int(number) => out.push_str(&number.to_string()),
-        Json::Str(text) => write_json_string(out, text),
-        Json::Raw(text) => out.push_str(text),
-        Json::Array(items) => {
-            out.push('[');
-            for (index, item) in items.iter().enumerate() {
-                if index != 0 {
-                    out.push(',');
-                }
-                write_json(out, item);
+    /// What is still to come of an array or an object that is being written.
+    enum Rest<'a> {
+        Items(core::slice::Iter<'a, Json>),
+        Members(core::slice::Iter<'a, (String, Json)>),
+    }
+    let mut open: Vec<(Rest<'_>, bool)> = Vec::new();
+    let mut value = value;
+    loop {
+        match value {
+            Json::Null => out.push_str("null"),
+            Json::Bool(true) => out.push_str("true"),
+            Json::Bool(false) => out.push_str("false"),
+            Json::Int(number) => out.push_str(&number.to_string()),
+            Json::Str(text) => write_json_string(out, text),
+            Json::Raw(text) => out.push_str(text),
+            Json::Array(items) => {
+                out.push('[');
+                open.push((Rest::Items(items.iter()), true));
             }
-            out.push(']');
+            Json::Object(members) => {
+                out.push('{');
+                open.push((Rest::Members(members.iter()), true));
+            }
         }
-        Json::Object(members) => {
-            out.push('{');
-            for (index, (name, item)) in members.iter().enumerate() {
-                if index != 0 {
-                    out.push(',');
+        value = loop {
+            let Some((rest, first)) = open.last_mut() else {
+                return;
+            };
+            let (next, end) = match rest {
+                Rest::Items(items) => (items.next().map(|item| (None, item)), ']'),
+                Rest::Members(members) => {
+                    let next = members.next().map(|(name, item)| (Some(name), item));
+                    (next, '}')
                 }
+            };
+            let Some((name, item)) = next else {
+                out.push(end);
+                open.pop();
+                continue;
+            };
+            if !core::mem::take(first) {
+                out.push(',');
+            }
+            if let Some(name) = name {
                 write_json_string(out, name);
                 out.push(':');
-                write_json(out, item);
             }
-            out.push('}');
-        }
+            break item;
+        };
     }
 }
 

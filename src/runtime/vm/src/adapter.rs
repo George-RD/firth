@@ -219,7 +219,7 @@ fn adapter_operand_value(
             let text = string(member(value, context, "value")?, context)?;
             Ok(Value::Bytes(adapter_hex(&text, context)?))
         }
-        "quotation" => Ok(Value::Quotation(adapter_quotation(
+        "quotation" => Ok(Value::quotation(adapter_quotation(
             value, types, context, depth,
         )?)),
         "literal" => {
