@@ -821,7 +821,7 @@ def analysis(tmp: Path) -> None:
     check("Ruling: r8-001, attachment:news: kept. a notice of the harness about itself" in text_, "the report has the ruling", text_)
     scan.write_text(text)
     (kept / "r8-001/ruling.json").unlink()
-    # An answer that is withheld is not scored: every result stands twice, and a verdict needs both to agree.
+    # An answer that is withheld is not scored: every result stands twice, and a verdict needs every way to count them to agree.
     here, aside_ = kept / "r8-001", tmp / "withheld-aside"
     shutil.copytree(here, aside_)
     for name in ("answer-1.md", "solutions-1.json", "hidden-1.json"):
@@ -831,7 +831,7 @@ def analysis(tmp: Path) -> None:
     for pool in (False, True):
         text_ = run(pool=pool)
         ways = text_.split("## Counted as ")
-        check(len(ways) == 3 and "withheld: r8-001. Every result stands here twice." in ways[0] and ("Both give the same answer: " in ways[0]) != pool, "a report with a withheld answer has two parts", text_)
+        check(len(ways) == 3 and "withheld: r8-001. Every result stands here twice." in ways[0] and ("Every way to count them gives the same answer: " in ways[0]) != pool, "a report with a withheld answer has two parts", text_)
         rates = [re.search(r"\| firth \| (\d) of 4 \| (\d) of 4 \| (.*?) \|", w).groups() for w in ways[1:]]
         check([int(a) - int(b) for a, b in zip(rates[0][:2], rates[1][:2])] == [1, 1] and rates[0][2] == rates[1][2],
               "once with it as passed and once as failed, and no case of it is counted", rates)
@@ -842,15 +842,43 @@ def analysis(tmp: Path) -> None:
     (here / "log.json").write_text(json.dumps({**json.loads(log_r), "rounds": json.loads(log_r)["rounds"] * 2}))
     rates = [re.search(r"\| firth \| (\d) of 4 \| (\d) of 4", w).groups() for w in run().split("## Counted as ")[1:]]
     check([int(a) - int(b) for a, b in zip(*rates)] == [0, 1], "a first answer that is known to have failed stays so", rates)
-    (here / "results-1.json").write_text(told_r)
+    (here / "results-2.json").write_text(json.dumps({**json.loads(told_r), "passed": False}))
+    both_failed = lambda: [re.search(r"\| firth \| (\d) of 4 \| (\d) of 4", w).groups() for w in run().split("## Counted as ")[1:]]
+    check(both_failed() == [("1", "1"), ("1", "1")], "a second answer that failed a visible case has failed in both", both_failed())
     (here / "results-2.json").unlink()
+    check(both_failed() == [("1", "1"), ("1", "1")], "a failed first answer without a second has failed in both", both_failed())
+    (here / "results-1.json").write_text(told_r)
     (here / "log.json").write_text(log_r)
     real = analyse.answer
     try:
         analyse.answer = lambda v, missed: f"for {v['firth']}"
-        check("Both give the same answer: no, so the verdict is: not decided." in run(), "two answers that differ decide nothing")
+        check("Every way to count them gives the same answer: no, so the verdict is: not decided." in run(), "two answers that differ decide nothing")
         analyse.answer = lambda v, missed: "the same"
-        check("Both give the same answer: yes." in run(), "two that agree do")
+        check("Every way to count them gives the same answer: yes." in run(), "two that agree do")
+        # One in each language: both counts as a whole have the same difference, and only a mixed one has another.
+        other, other_aside = kept / "r8-004", tmp / "other-aside"
+        shutil.copytree(other, other_aside)
+        (other / "solutions-1.json").unlink()
+        (other / "hidden-1.json").unlink()
+        (other / "withheld.json").write_text("{}")
+        analyse.answer = lambda v, missed: f"by {v['firth'] - v['python']}"
+        text_ = run()
+        check(len(set(re.findall("^Answer: by .*", text_, re.M))) == 1 and "gives the same answer: no, so the verdict is: not decided." in text_,
+              "a mixed count that differs decides nothing", text_)
+        # Each more doubles the ways. Above the limit nothing is decided, and only the two counts are made.
+        analyse.answer, most, calls, real_report = lambda v, missed: "the same", analyse.MOST_WITHHELD, [], analyse.report
+        analyse.report = lambda *a: calls.append(a[-1]) or real_report(*a)
+        check(most == 10, "ten are the most")
+        for analyse.MOST_WITHHELD, want, n in ((2, "Every way to count them gives the same answer: yes.", 4), (1, "More than 1 are withheld, so the verdict is: not decided.", 2)):
+            calls.clear()
+            check(want in run() and len(calls) == n, f"two withheld where {analyse.MOST_WITHHELD} are the most", calls)
+        calls.clear()
+        analyse.MOST_WITHHELD = most
+        run(pool=True)
+        check(calls == [{"r8-001", "r8-004"}, set()], "a pool needs the two counts alone", calls)
+        analyse.report = real_report
+        shutil.rmtree(other)
+        other_aside.rename(other)
     finally:
         analyse.answer = real
     shutil.copy(aside_ / "hidden-1.json", here)

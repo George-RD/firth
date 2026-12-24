@@ -14,7 +14,7 @@ retained", which point 2 of `dec.r8-trial-readings` reads as kept on record with
 are described here, and not the raw logs. It also amends point 6 of
 `dec.r8-trial-readings`: it adds two causes of a crash (points 6 and 8 below), four of a void (point 9) and
 two texts that are no notice (point 7), and limits "a raw log that survives is read again" to
-its session (point 5).
+its session (point 5), and it lets the verdict be "not decided" when an answer is withheld (point 4).
 
 ## Context
 
@@ -52,10 +52,12 @@ forms of them in review, and no pattern finds a private sentence.
      nobody outside can check that an archive has the SHA-256 that its commit names.
 4. **A refusal costs the push and never the score.** The driver waits, and the coordinating session rules in
    the same session. If the value is harmless, it is archived with the reason and the push goes on. A message of the driver
-   that was changed between its opening words and `reply "done".` is found only here, and is never harmless. If the value is
+   that was changed between its opening words and `reply "done".` is never harmless. Found before the round's answer is run, it is the void
+   of point 9. Found later, the sample keeps its status and the report names it. If the value is
    private, the text is withheld, and its digest and the reason are archived. The sample
-   keeps its status, and its answer is not scored, by anyone. Every result is then given twice, with that sample as passed and as
-   failed. A pool is cleared, and the verdict given, only if both agree. If they differ, it is "not decided".
+   keeps its status, and its answer is not scored, by anyone. Every result is then given twice, with all such samples as passed and as
+   failed. An answer that is known to have failed a visible case counts as failed in both. A pool is cleared only if both agree. The
+   verdict is given only if every way to count these samples gives the same answer. If not, or if there are more than ten, it is "not decided".
 5. **"A raw log that survives is read again" holds inside its session.** Once the
    container is gone, the archived output of the checks and the extract decide.
 6. **A log with a cut line.** No check can read a log in which a line is not whole JSON. When a round is over, the driver copies the
@@ -112,6 +114,7 @@ forms of them in review, and no pattern finds a private sentence.
 | that the last write is the answer that was scored | that no other author's id was in the log |
 | the text of both messages that the driver sent | the list of the author's tools |
 | tokens, and every result | which lines of the prompt were read |
+| | that a sample voided for another message was sent one |
 
 ## Consequences
 

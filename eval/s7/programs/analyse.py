@@ -18,8 +18,9 @@ sample with another item needs `ruling.json`, with the status `kept` or `void` a
 reason. A sample whose feedback could not be delivered has `undelivered-2.json` (see
 `programs.undelivered`) and is a crash, as is one with `lost.json` (`programs.lost`),
 whose container was lost, or with `killed.json` or `cut-log.json`. One with
-`other-message.json` is a void. A kept sample with `withheld.json` is not scored, and every
-result is given twice, with it as passed and as failed. When a sample was scored and its files make it a void after all, its
+`other-message.json` is a void. A kept sample with `withheld.json` is not scored. Every
+result is then given twice, with all such samples as passed and as failed, and the verdict only if
+every way to count them gives the same answer. When a sample was scored and its files make it a void after all, its
 `hidden-N.json` is moved to `late-hidden-N.json`, which the report names. A kept sample
 also has `answer-N.md`, `solutions-N.json`, `results-N.json` and
 `hidden-N.json` (`programs.py score`); Firth samples may have `agree.json`. A run with one
@@ -47,6 +48,7 @@ import re
 import sys
 from datetime import datetime
 from fractions import Fraction
+from itertools import combinations
 from math import comb, lcm
 from pathlib import Path
 
@@ -57,6 +59,7 @@ GAP = Fraction(1, 6)
 CEILING, HEADROOM, FLOOR = Fraction(11, 12), Fraction(5, 6), Fraction(1, 12)
 BOOT, SEED = 10_000, 0
 TASKS_OUT = 2
+MOST_WITHHELD = 10  # each more doubles the ways to count them
 MARKS = ("int64", "bytes", "text-mode")
 STACK_EFFECTS = {"firth.type." + n for n in (
     "stack-underflow", "stack-mismatch", "branch-mismatch", "declared-effect-mismatch")}
@@ -152,9 +155,9 @@ def expected(manifest: Path) -> dict[str, dict[str, str]]:
     return {task: files for task, files in out.items() if HIDDEN in files}
 
 
-def load(plan: list[dict], kept: Path, cases: dict[str, dict[str, str]], withheld: bool | None = None) -> list[dict]:
+def load(plan: list[dict], kept: Path, cases: dict[str, dict[str, str]], withheld: set[str] | None = None) -> list[dict]:
     """The kept samples of a plan that is settled. CASES are the hashes of `expected`. A sample whose answer is
-    withheld was not scored, and its last answer counts as passed or failed as WITHHELD says."""
+    withheld was not scored. It counts as passed if WITHHELD names it, but an answer that failed a visible case has failed."""
     out, tools = [], {}
     for r in plan:
         here = kept / r["sample"]
@@ -170,8 +173,8 @@ def load(plan: list[dict], kept: Path, cases: dict[str, dict[str, str]], withhel
         if s["withheld"]:
             if s["hidden"] or withheld is None:
                 raise SystemExit(f"{here}: an answer that is withheld and has a score")
-            told = lambda ok, visible: {"cases": [{"name": "withheld", "ok": ok, "visible": visible, "cause": "withheld", "differs": [], "got": None}]}
-            s["hidden"] = [told(False, True), told(withheld, False)] if s["results"][1] else [told(withheld, False)]
+            s["hidden"] = [{"cases": [{"name": "withheld", "ok": got["passed"] and r["sample"] in withheld, "visible": not got["passed"],
+                                       "cause": "withheld", "differs": [], "got": None}]} for got in s["results"] if got]
             out.append(s)
             continue
         for n in (1, 2):
@@ -297,19 +300,25 @@ def reports(plan: Path, kept: Path, manifest: Path, known: Path, models: list[st
     for model in models:
         mine = [r for r in rows if r["model"] == model]
         gone = [r["sample"] for r in mine if r["status"] == "kept" and (kept / r["sample"] / "withheld.json").is_file()]
-        both = [report(mine, kept, cases, per_cell, pool, headroom_missed, ruled_out, way) for way in ((True, False) if gone else (None,))]
+        ways = [None]
+        if gone:  # all passed, all failed, and for a verdict each way between. More passes never clear a pool.
+            ways = [set(gone), set()]
+            if not pool and len(gone) <= MOST_WITHHELD:
+                ways[1:1] = [set(way) for n in range(1, len(gone)) for way in combinations(gone, n)]
+        both = [report(mine, kept, cases, per_cell, pool, headroom_missed, ruled_out, way) for way in ways]
         say += ["", f"# {model}", ""]
         if gone:
             same = len({tuple(l for l in text.splitlines() if l.startswith("Answer:")) for text in both}) == 1
             say += [f"Not scored, since what the author wrote is withheld: {', '.join(gone)}. Every result stands here twice.",
-                    *([] if pool else [f"Both give the same answer: {'yes' if same else 'no, so the verdict is: not decided'}."]),
+                    *([] if pool else [f"More than {MOST_WITHHELD} are withheld, so the verdict is: not decided."] if len(gone) > MOST_WITHHELD else
+                      [f"Every way to count them gives the same answer: {'yes' if same else 'no, so the verdict is: not decided'}."]),
                     "", "## Counted as passed", "", both[0], "", "## Counted as failed", ""]
         say.append(both[-1])
     return "\n".join(say) + "\n"
 
 
 def report(plan: list[dict], kept: Path, hashes: dict, per_cell: int, pool: bool, headroom_missed: bool,
-           ruled_out: set[str], withheld: bool | None = None) -> str:
+           ruled_out: set[str], withheld: set[str] | None = None) -> str:
     samples, closed = load(plan, kept, hashes, withheld), closed_cells(plan, per_cell, pool)
     out = {task for task, _ in closed}
     if unknown := ruled_out - {r["task"] for r in plan}:

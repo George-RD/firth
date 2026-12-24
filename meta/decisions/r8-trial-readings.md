@@ -16,7 +16,7 @@ no subject model had been given a task of this trial.
 round depend on a failed first answer as the two in the table do, and four of a void, and
 limits "a raw log that survives is read again" in point 6 to the session that ran the author. It makes an item that names
 a language one that is always ruled on, and excepts two texts: "Run any Python that reads them with `-I`." in the harness's `environment` item, and the path of the
-author's own prompt in its notice that a file was cut.
+author's own prompt in its notice that a file was cut. An answer whose text is withheld is not scored, and the verdict can then be "not decided".
 
 ## Context
 
