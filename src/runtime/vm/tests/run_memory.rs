@@ -456,7 +456,7 @@ fn quotations_nested_in_a_linear_literal_are_counted() {
     };
     let mut code = vec![push_quote(around((0..40).map(|_| chain()).collect()))];
     let more = format!("pushi:1{}", " quote".repeat(300));
-    code.extend(decoded(&[("more", &more)]).remove(0).code);
+    code.extend(decoded(&[("main", &more)]).remove(0).code);
     let image = scratch.image_with(Declarations::default(), repeated(code));
     for step in 0..42 {
         let kibibytes = 70_000 + step * 3_100;

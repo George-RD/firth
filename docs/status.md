@@ -220,7 +220,7 @@ eval README.
 - `firth run` has no limit of steps or time unless `--fuel` gives a number of steps,
   so a loop that never ends runs until you interrupt it.
 - Memory limits a run: 7/8 of what is free when it starts, or less if `ulimit -v`
-  says so. A recursion that never ends stops there with status 70, after it has taken
+  or `ulimit -d` says so. A recursion that never ends stops there with status 70, after it has taken
   that memory. Several such runs at once can use up the machine. `firth test` stops a
   case at its `fuel` too.
 - Where the system does not say how much memory is free (macOS), `firth run` stops

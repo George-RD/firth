@@ -147,7 +147,7 @@ mod linux {
     }
 
     /// What a group leaves, from the texts of its three files. `None` for a
-    /// group without a limit.
+    /// group without a limit; one whose limit or use cannot be read is left out too.
     fn group(max: &str, used: &str, stat: &str, cached: &[&str]) -> Option<u64> {
         let max: u64 = max.trim().parse().ok()?;
         let used: u64 = used.trim().parse().ok()?;

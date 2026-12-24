@@ -537,9 +537,10 @@ values instead, and the memory is not limited.
 
 A run that reaches a limit exits 70 and names it. On a stack, `firth` shows the
 stack before the step that would have passed the limit, unless the limit was
-memory; an answer larger than 1/60 of the memory that is free or allowed (64 MiB
-where the system does not say) is a tool failure (69), and so is a final stack that needs more memory to print than the
-run had. `test` uses it too, with the three other executors ("Saved
+memory; an answer larger than 1/240 of the memory that `firth` itself can still take
+(what is free, or what is left of its own `ulimit` if that is less; 64 MiB where the
+system does not say) is a tool failure (69), and so is a final stack that needs more
+memory to print than the run had. `test` uses it too, with the three other executors ("Saved
 regression tests"). Each case's `fuel` (0 to 1,000,000,000, default 100,000) is
 its step budget; the conformance executor and the target semantics get at most
 1,000,000 of it. `test` sets no limit of frames or stack values on the production

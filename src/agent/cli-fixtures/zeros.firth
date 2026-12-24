@@ -1,0 +1,13 @@
+\ Answers of many small values: `n` zeros, at most 2^23, take 2 bytes each in the
+\ answer, or 4 as sequences of their own, and many times that in `firth`.
+: double (forall ρ; ρ s:Seq Int k:Int^many -- ρ r:Seq Int)
+  dup 0 prim = [ drop ] [ 1 prim - swap dup prim seq.concat swap double ] if ;
+
+: zeros (forall ρ; ρ n:Int^many -- ρ r:Seq Int)
+  [ { 0 } 23 double 0 ] dip prim seq.slice ;
+
+: double-nested (forall ρ; ρ s:Seq (Seq Int) k:Int^many -- ρ r:Seq (Seq Int))
+  dup 0 prim = [ drop ] [ 1 prim - swap dup prim seq.concat swap double-nested ] if ;
+
+: nested (forall ρ; ρ n:Int^many -- ρ r:Seq (Seq Int))
+  [ { { 0 } } 23 double-nested 0 ] dip prim seq.slice ;

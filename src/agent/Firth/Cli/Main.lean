@@ -141,15 +141,15 @@ run     Checks and compiles the program and runs <word> on the Rust VM. What
         so interrupt a word that never ends. The VM, with every process it
         started that stays in its process group, is killed when it is done, when
         firth is interrupted, or once its answer or error output is larger than
-        the memory allows (1/60 of what is free or allowed, or 64 MiB where the
-        system does not say). It
+        1/240 of the memory that firth itself can still take, or 64 MiB where the
+        system does not say. It
         makes a temporary directory under $TMPDIR (else $TMP, $TEMP, /tmp)
         per run. run uses the VM's production executor, which keeps no trace,
         so its answer does not grow with the number of steps. Its limits:
         --fuel, and memory. A run may take 7/8 of the memory that is free when
-        it starts, or what `ulimit -v` allows if that is less (`firth` itself
-        needs 4.5 GiB of it, and of `ulimit -d`). One that needs more, such as an endless recursion,
-        exits 70 and says so. This is so for one run at a time: several at once
+        it starts, or what `ulimit -v` or `ulimit -d` allows if that is less
+        (`firth` itself needs 4.5 GiB of either). One that needs more, such as
+        an endless recursion, exits 70 and says so. This is so for one run at a time: several at once
         can use up the machine. So where nobody watches, give --fuel: a run that
         it stops writes out what the program wrote, and an interrupt loses up to
         64 KiB of it. Where the
@@ -598,9 +598,14 @@ private def runImage (options : Options) (file : String) : CliM UInt32 := do
   | some status => return status
   | none => stop exitRefused s!"{file} was not run: firth-vm ({vm}) refused it"
 
-/-- The most memory, in bytes, that reading an answer was measured to take for each
-byte of it. -/
+/-- What `firth test` allows of memory for each byte of an answer. It is enough for
+long texts; an answer of many small values can take more (`memoryPerRunAnswerByte`). -/
 def memoryPerAnswerByte : Nat := 60
+
+/-- The same for `firth run`. Reading an answer was measured to take up to 101 bytes
+for each byte of it (a `Seq (Seq Int)` of `[0]`). Under `ulimit -v` a `Seq Int` still
+ended `firth` at 1/200 of what was left, and none did at 1/220. -/
+def memoryPerRunAnswerByte : Nat := 240
 
 /-- The most bytes an executor may answer with under `firth test`. `named` is the size of
 the files that the case names, once for each time it names them. A run that leaves the world the
@@ -668,7 +673,7 @@ def run (options : Options) : CliM UInt32 := do
   -- `firth` reads the answer, so what it has left itself bounds that.
   let left ← tool remainingMemory
   let observation ← tool (runVm vm request "run"
-    (outputLimit := (left.map (· / memoryPerAnswerByte)).getD vmOutputLimit) (memory := memory) (memoryEnds := true))
+    (outputLimit := (left.map (· / memoryPerRunAnswerByte)).getD vmOutputLimit) (memory := memory) (memoryEnds := true))
   tool (expectProduction observation)
   let decls ← tool (IO.ofExcept (declaredTypes elaboration))
   let finalStack := (member observation "stack").getD (.arr #[])

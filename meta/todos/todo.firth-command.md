@@ -200,6 +200,10 @@ by hand) and `firth test examples/programs/cases.json` unless named.
 - Met on Linux: a run that builds ever larger values ends at its memory limit with 70,
   or with 69 under `firth test` (`dec.run-memory-limit`). Open elsewhere
   (`todo.run-memory-limit-elsewhere`).
+- Open: under `firth test` with a `ulimit`, a case with a very large stack can end
+  `firth` with status 1 and `INTERNAL PANIC: out of memory`, not 69 (a `Seq Int` of
+  20 MB at `ulimit -v 6000000`). An answer may have 64 MiB there whatever `firth` has
+  left, and the reference runs in the same process.
 - Open: a program that `--fuel` stops says only `firth: step-limit`, without the
   number, the option or the place, where a word on a stack says the first two.
 - Open: an interrupted run loses the output that the VM still holds, up to 64 KiB.

@@ -35,7 +35,11 @@ machine, or end the VM with an abort that lost its buffered output.
    needs more memory to print than the run had is a tool failure (69). An image too
    large for the memory ends the VM before the program starts, with Rust's own
    message. With `--vm` or `$FIRTH_VM` the message for a word on a stack gives neither
-   the size nor how to change it, since that VM may have a limit of its own.
+   the size nor how to change it, since that VM may have a limit of its own. Apart from
+   the run's own memory, an answer of a word on a stack larger than 1/240 of the memory
+   that `firth` itself can still take is a tool failure (69), since `firth` needs many
+   times the size of an answer to read it; where the system does not say how much
+   memory is free, the limit is 64 MiB.
 4. No small allocation, which Rust cannot let fail, meets the end of the memory: each
    one whose size a program chooses during the run can fail and is counted, and after
    32,768 steps or 7 MiB counted the VM checks that 16 MiB can still be had
@@ -46,7 +50,9 @@ machine, or end the VM with an abort that lost its buffered output.
    limited. So R4's "no fixed depth cap" holds on Linux only
    (`todo.run-memory-limit-elsewhere`).
 6. `vm-run` keeps the two counts by default for its other callers. In `firth test` a
-   case that memory ends stays a tool failure (`dec.firth-test-limits`).
+   case that memory ends stays a tool failure (`dec.firth-test-limits`). `firth test`
+   now counts control groups of version 1 and the limits of `ulimit -v` and `-d` too,
+   which amends point 3 of `dec.firth-test-limits`.
 
 ## Consequences
 

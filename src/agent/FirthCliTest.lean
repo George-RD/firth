@@ -3098,14 +3098,22 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
     -- `firth` holds an answer in what it has left of its own limits, most of which the
     -- stacks of its threads take: 32 texts of 2 MiB are refused, and 31, which are just
     -- under 64 MiB.
-    for (limit, stack, fits) in [("-v 6000000", "[18, 32]", false), ("-v 6000000", "[18, 31]", false),
-        ("-v 5200000", "[18, 20]", false), ("-d 5200000", "[18, 31]", false), ("-v 6000000", "[1, 2]", true)] do
+    -- An answer of many small values takes the most memory for its size. What fits is
+    -- given by its size and its start.
+    let two := "[[\"abcdefghabcdefgh\",\"abcdefghabcdefgh\"]]\n"
+    for (limit, entry, stack, fits) in [("-v 6000000", "held", "[18, 32]", none), ("-v 6000000", "held", "[18, 31]", none),
+        ("-v 5200000", "held", "[18, 20]", none), ("-d 5200000", "held", "[18, 31]", none),
+        ("-v 6000000", "held", "[1, 2]", some (two.utf8ByteSize, two)),
+        ("-v 5800000", "zeros", "[6600000]", none), ("-v 6000000", "nested", "[8000000]", none),
+        ("-v 6000000", "zeros", "[5500000]", some (11000004, "[[0,0,")),
+        ("-v 6000000", "nested", "[2700000]", some (10800004, "[[[0],[0],"))] do
+      let file := if entry == "held" then "copies" else "zeros"
       let ran ← IO.Process.output
         { cmd := "/bin/sh"
           cwd := some root
-          args := #["-c", s!"ulimit {limit}; exec .lake/build/bin/firth run src/agent/cli-fixtures/copies.firth --entry held --stack '{stack}'"] }
-      expectThat counter s!"an answer of {stack} with `ulimit {limit}`" (if fits then
-          ran.exitCode == 0 && ran.stdout == "[[\"abcdefghabcdefgh\",\"abcdefghabcdefgh\"]]\n"
+          args := #["-c", s!"ulimit {limit}; exec .lake/build/bin/firth run src/agent/cli-fixtures/{file}.firth --entry {entry} --stack '{stack}'"] }
+      expectThat counter s!"an answer of `{entry}` on {stack} with `ulimit {limit}`" (if let some (size, start) := fits then
+          ran.exitCode == 0 && ran.stdout.utf8ByteSize == size && ran.stdout.startsWith start
         else ran.exitCode == 69 && ran.stdout.isEmpty && (ran.stderr.splitOn "larger than").length == 2)
         s!"{ran.exitCode} {ran.stdout.take 100} {ran.stderr.take 500}"
     -- A word on a stack gets the limit too: the VM's own, as the VM finds it.

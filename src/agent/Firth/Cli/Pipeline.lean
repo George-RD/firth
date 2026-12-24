@@ -776,7 +776,7 @@ def groupPaths (groups : String) : String × String :=
 
 /-- The bytes a control group still allows, from the texts of its limit, its use and
 its `memory.stat`, whose lines `cached` count as free. `none` for a group without a
-limit. -/
+limit; one whose limit or use cannot be read is left out too. -/
 def groupAvailable (max used stat : String) (cached : List String) : Option Nat := do
   let max ← max.trimAscii.toString.toNat?
   let used ← used.trimAscii.toString.toNat?
