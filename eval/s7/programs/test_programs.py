@@ -1267,6 +1267,10 @@ def extracted(tmp: Path) -> None:
                        capture_output=True, text=True)
     check(p.stdout.startswith("{") and len(json.loads(p.stdout)["flagged"]) == 3 and sha({"command": f"echo {secret}"}) in p.stdout
           and "moving" not in p.stdout + p.stderr and "Clinic" not in p.stdout + p.stderr, "the audit keeps the tool and a digest too", (p.stdout + p.stderr)[-700:])
+    error = {**said("assistant", [{"type": "text", "text": "API Error"}]), "isApiErrorMessage": True}
+    error["message"]["model"] = "<synthetic>"  # what the harness puts on its own error lines, by which `derived` knows them
+    kept_ = programs_audit.audit([base[0], error], prompt, own, own, 1, "python", last_write=True)[0]["models"]
+    check(kept_ == ["<synthetic>"], "and the name that the harness gives its own error lines", kept_)
     # The quoted text of an item that names another sample.
     raw.write_text(json.dumps({"type": "attachment", "attachment": {"type": "x"}, "rendered": f"{secret} r8-002/answer-1.md"}) + "\n")
     p = [subprocess.run([sys.executable, "-B", HERE.parent / "context_seen.py", raw, "--sample", "r8-001", *o], capture_output=True, text=True).stdout
