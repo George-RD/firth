@@ -87,6 +87,7 @@ What works, and where to check it:
   and every text that writes one is read. One is about `seq.sort` for integers: for any
   test that uses only the two integers it is given, answers for the integers of the
   sequence and is an order, it leaves the same integers in that order, and it is stable.
+  Its record does not cover a test that calls a word of the importing program.
   `core.min-int` and `core.max-int` have contracts too. The other words of the library have none of their
   own, and are tested (`todo.standard-library`).
 

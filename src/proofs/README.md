@@ -111,6 +111,9 @@ the four bytes that `bytes.space?` takes.
 which neither has to come first keep their order. The bound on the cost allows
 `n · (log2 n + 1)` runs of the test. The record is for `Int` elements and any test that
 is an order, answers for the numbers of the sequence and uses nothing but its two arguments.
+It is about `sequence.firth` compiled by itself, so it does not cover a test that calls a
+word of the importing program, such as `[ my.less ]`. The rule in `SortLogic.lean` holds for
+such a program, whose instance would need a record of its own.
 
 `Stdlib/Decimal.lean` proves `decimal.show` and `decimal.parse`. The first leaves the
 digits of any `Int`, with `-` before a negative one and no needless zero. The second
