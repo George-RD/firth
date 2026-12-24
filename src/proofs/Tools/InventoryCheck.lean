@@ -86,6 +86,34 @@ example : ¬ Printed mixed [int 1, .world mixed] := refuses (by decide +kernel)
 example : ¬ Printed unknown [int 0, .world (after unknown "remaining bolt 1\n")] :=
   refuses (by decide +kernel)
 
+/-- The IDs of two orders exchanged, each line keeping its quantity and reason. -/
+private def otherIds : String :=
+  "order B bolt 4 fulfilled\norder A nut 3 fulfilled\norder A bolt 1 partial\n" ++
+  "order C nut 0 out-of-stock\nremaining bolt 0\nremaining nut 0\nremaining nail 0\n"
+example : ¬ Printed mixed [int 0, .world (after mixed otherIds)] := refuses (by decide +kernel)
+
+/-- What `Printed` says of the parts of the world other than the output. -/
+private theorem parts {before after : World.State} {status : Int}
+    (h : Printed before [int status, .world after]) :
+    after.files = before.files ∧
+      (status = 0 → after.stdin = [] ∧ after.stderr = before.stderr) ∧
+      (status ≠ 0 → after.stdout = before.stdout) := by
+  obtain ⟨_, _, same, files, ok, refused⟩ := h
+  cases same
+  exact ⟨files, fun h => ⟨(ok h).1, (ok h).2.1⟩, fun h => (refused h).1⟩
+
+-- The right output, but with a file changed, text on standard error, or input left.
+example : ¬ Printed mixed [int 0, .world { after mixed mixedOut with files := [] }] :=
+  fun h => absurd (parts h).1 (by decide +kernel)
+example : ¬ Printed mixed [int 0, .world { after mixed mixedOut with
+    stderr := .ofBytes (bytes "warning\n") }] :=
+  fun h => absurd ((parts h).2.1 rfl).2 (by decide +kernel)
+example : ¬ Printed mixed [int 0, .world { after mixed mixedOut with stdin := [65] }] :=
+  fun h => absurd ((parts h).2.1 rfl).1 (by decide +kernel)
+-- A right refusal that has printed something.
+example : ¬ Printed unknown [int 1, .world (after unknown "remaining bolt 1\n")] :=
+  fun h => absurd ((parts h).2.2 (by decide)) (by decide +kernel)
+
 /-! ## A planted fault -/
 
 /-- `drop Policy.partial Option.some` -/

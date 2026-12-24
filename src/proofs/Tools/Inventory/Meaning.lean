@@ -903,8 +903,8 @@ theorem policyNamed_iff {word : Bytes} {wholeOnly : Bool} : policyNamed word = s
 theorem bytes_append (output : World.Output) (bytes : Bytes) :
     (output ++ bytes).bytes = output.bytes ++ bytes := by simp
 
-/-- **`main` prints what SPEC.md says**: the status and the world that `mainOf` gives are
-such as `Printed` allows. -/
+/-- **What `main` writes to standard output is what SPEC.md says**: the status and the world
+that `mainOf` gives are such as `Printed` allows. -/
 theorem mainOf_printed (world : World.State) :
     Printed world [int (mainOf world).1, .world (mainOf world).2] := by
   refine ⟨_, _, rfl, ?_⟩

@@ -79,9 +79,10 @@ What works, and where to check it:
   Two more contracts are about `batch.allocate`, the allocation word of the newer
   tool in `examples/tools/inventory/`, which takes the order IDs as text. They are
   about `batch.firth` compiled by itself. One is about `main` of the whole tool: with
-  status 0 it has printed the one output that its page gives for the input, and with any
-  other nothing, for an input that has no output. Which error it then reports is tested,
-  not proved. The other four tools are tested only.
+  status 0 it has written to standard output the one output that its page gives for the
+  input, and with any other status it has written nothing there, and the input has no
+  output. Which error it then reports is tested, not proved. The other four tools are
+  tested only.
   Two contracts are about `map.get` and `map.put` of the standard library, for a
   map from `Text` to `Int`: a key that was put has its value and any other key what it
   had. Two are about `text.lines` and `text.words`, which leave the lines and the words

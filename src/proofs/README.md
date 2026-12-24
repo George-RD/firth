@@ -320,9 +320,9 @@ The record then lists that image: each word, its target name and its body
 digest, which the audit recomputes by lowering the exported program. A refused
 target theorem refuses the whole contract. For the records of `allocate-batch`
 in `Inventory.Allocator`, `examples/inventory/run_cases.py` checks that the image the
-VM runs is that one, with the record's types. For `batch.allocate` and the words of the
-standard library nothing does yet. The VM itself is tested against the target
-semantics, not proved (`specs/tcb-boundary.toml`).
+VM runs is that one, with the record's types. For `batch.allocate`, `main` of
+the `inventory` tool and the words of the standard library nothing does yet. The VM
+itself is tested against the target semantics, not proved (`specs/tcb-boundary.toml`).
 
 The fixtures cover it too: `sumToTarget` is accepted with its expected image,
 and `targetOrTrue`, `targetFalseHypothesis`, `targetOtherWord` and

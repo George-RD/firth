@@ -86,7 +86,7 @@ jobs:
   language:
     name: Lean, Rust and source-to-execution gates
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
