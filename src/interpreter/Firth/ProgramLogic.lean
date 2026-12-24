@@ -1048,6 +1048,63 @@ theorem WordContract.Holds.extend {contract : WordContract} {program : Program}
 end Extension
 
 /-!
+## A larger registry
+
+A program that imports a file declares the file's types and its own, so its registry
+gives more literals a type and has more primitives. A run under the smaller registry
+is the same run under the larger one, if that keeps all the smaller one has.
+-/
+
+/-- `larger` types every literal `smaller` types, and has each of its primitives. -/
+structure GammaExtends (larger smaller : Gamma) : Prop where
+  literals : ∀ literal, (smaller.literalType literal).isSome → (larger.literalType literal).isSome
+  primitives : ∀ name spec, smaller.primitive name = some spec → larger.primitive name = some spec
+
+section GammaExtension
+variable {larger smaller : Gamma} {dictionary : Dictionary} {costs : CostTable}
+
+theorem step_of_gammaExtends (hExt : GammaExtends larger smaller) {start next : Config}
+    {cost : Nat} (h : step smaller dictionary costs start = .stepped next cost) :
+    step larger dictionary costs start = .stepped next cost := by
+  rcases start with ⟨stack, _ | ⟨atom, rest⟩⟩
+  · simp [step] at h
+  · cases atom with
+    | lit literal =>
+        by_cases hType : (smaller.literalType literal).isSome
+        · simpa [step, hType, hExt.literals literal hType] using h
+        · simp [step, hType] at h
+    | prim name =>
+        cases hName : smaller.primitive name with
+        | none => simp [step, hName] at h
+        | some spec => simpa [step, hName, hExt.primitives name spec hName] using h
+    | _ => exact h
+
+theorem Reaches.extendGamma (hExt : GammaExtends larger smaller) {start finish : Config}
+    {steps cost : Nat} (h : Reaches smaller dictionary costs start finish steps cost) :
+    Reaches larger dictionary costs start finish steps cost := by
+  rcases h with ⟨trace, rfl, rfl⟩
+  induction trace with
+  | nil config => exact Reaches.refl config
+  | cons stepCost stepProof _ ih =>
+      simpa [traceLength, traceCost] using Reaches.head (step_of_gammaExtends hExt stepProof) ih
+
+theorem RunsWithin.extendGamma (hExt : GammaExtends larger smaller) {program : Program}
+    {before after : Stack} {maxSteps maxCost : Nat}
+    (h : RunsWithin smaller dictionary costs program before after maxSteps maxCost) :
+    RunsWithin larger dictionary costs program before after maxSteps maxCost := by
+  rcases h with ⟨steps, cost, h, hs, hc⟩
+  exact ⟨steps, cost, fun rest => (h rest).extendGamma hExt, hs, hc⟩
+
+/-- A contract that holds under one registry holds under any that extends it. -/
+theorem WordContract.Holds.extendGamma {contract : WordContract} {program : Program}
+    (hExt : GammaExtends larger smaller)
+    (h : contract.Holds smaller dictionary costs program) :
+    contract.Holds larger dictionary costs program :=
+  fun args tail hpre => (h args tail hpre).extendGamma hExt
+
+end GammaExtension
+
+/-!
 ## Straight-line chains
 
 `runs_chain` proves a `Runs` goal for a straight-line program by applying one

@@ -503,4 +503,50 @@ example : stuckDictionary "from" ≠
 #guard outcome stuckDictionary (Fold.fold "from")
   [.quotation minus .many, int 0, .literal (.intSeq [1, 2, 3])] 1000 == none
 
+/-! ## A program with more types -/
+
+/-- `types` with a type before them and one after, as in a program that imports. -/
+def moreTypes : Decls :=
+  { name := "Line", cases := [{ name := "pack", fields := [("from", .named "Point")] }] } ::
+    types ++ [{ name := "Empty", cases := [{ name := "empty", fields := [] }] }]
+
+/-- `types` with another `Point`: one name, and other fields. -/
+def otherTypes : Decls := types.map fun decl =>
+  if decl.name = "Point" then
+    { decl with cases := [{ name := "pack", fields := [("x", .int), ("y", .bool)] }] }
+  else decl
+
+theorem more_types : DeclsExtend moreTypes types := .of_all (by decide)
+
+/-- A word from two numbers to a point. -/
+def pointContract : WordContract where
+  Args := Int × Int
+  pre _ := True
+  input a := [int a.2, int a.1]
+  output a := [.literal (point a.1 a.2)]
+  steps _ := 1
+  cost _ := 1
+  witness := ⟨(0, 0), trivial⟩
+
+theorem point_contract :
+    pointContract.Holds gamma none_ defaultCosts (prim (.node .make "Point" 0)) := by
+  intro a below _
+  simp only [pointContract, List.cons_append, List.nil_append]
+  data_chain
+
+-- It holds in the larger program, under any words of its own.
+example : pointContract.Holds (standardGamma moreTypes) sumDictionary defaultCosts
+    (prim (.node .make "Point" 0)) :=
+  point_contract.imported more_types (by intro name entry h; cases h)
+
+-- Another type under the same name is no extension, and the word faults there.
+example : ¬ DeclsExtend otherTypes types := fun h => by
+  have := h "Point" _ rfl
+  revert this; decide
+
+example : ¬ pointContract.Holds (standardGamma otherTypes) none_ defaultCosts
+    (prim (.node .make "Point" 0)) := fun h => by
+  obtain ⟨_, _, h, _⟩ := refute (h (1, 2) [] trivial) (result := none) rfl
+  cases h
+
 end Firth.DataLogicTest

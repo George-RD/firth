@@ -1020,24 +1020,32 @@ exactly, evidence id included. Coverage, digests and statement are never read
 from the report. Prints `{"words": [...]}` in the form of the report's own
 `words` for each report in turn. The reports share one import, which is what takes
 long, so a report can lose a record that it has alone: the later of two modules
-that declare one name is refused, whichever reports they are from. -/
+that declare one name is refused, whichever reports they are from. An audit depends on
+the contract and the import alone, so a contract that several records name is audited
+once, and each of those records is compared with the result. -/
 def status (root : Name) (paths : List String) : IO UInt32 := do
-  let mut reports : List (List (Contract × String)) := []
+  let mut reports : List (List (String × Contract × String)) := []
   for path in paths do
     let parsed := Json.parse (← IO.FS.readFile path) >>= fun json => do
       let records ← json.getObjValAs? (Array Json) "records"
       records.toList.mapM fun record => do
         let fields := contractFields.filterMap fun key =>
           (record.getObjVal? key).toOption.map (key, ·)
-        pure (← decodeContract root (Json.mkObj fields), record.compress)
+        let named := Json.mkObj fields
+        pure (named.compress, ← decodeContract root named, record.compress)
     match parsed with
     | .ok recorded => reports := reports ++ [recorded]
     | .error message => IO.eprintln s!"{path}: {message}"; return 1
-  let loaded ← importFor (← presentModules (reports.flatten.map (·.1)))
+  let loaded ← importFor (← presentModules (reports.flatten.map (·.2.1)))
+  let mut audited : Std.HashMap String (Except String ProofRecord) := {}
   for recorded in reports do
     let mut current : List ProofRecord := []
-    for (contract, text) in recorded do
-      if let .ok record ← auditFrom loaded contract then
+    for (named, contract, text) in recorded do
+      let result ← match audited[named]? with
+        | some result => pure result
+        | none => auditFrom loaded contract
+      audited := audited.insert named result
+      if let .ok record := result then
         if (Json.parse (recordJson record)).toOption.map (·.compress) == some text then
           current := current ++ [record]
     IO.print s!"\{\"words\": [\n{statusJson current}]}\n"
