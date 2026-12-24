@@ -671,9 +671,10 @@ The trusted implementation should therefore remain dependency-minimal and
 reviewable: bounded LEB128 decoding, explicit bounds checks, no dynamic code
 generation, no host I/O outside the host a run is given, and no unsafe code unless a separately
 reviewed implementation need is recorded. The system calls for access control
-lists, and the rename that gives a new file its name only where no file has it,
+lists, the rename that gives a new file its name only where no file has it,
+and `getrlimit` and `setrlimit` for the memory limit of a run,
 which Rust's standard library lacks, come from one crate, `rustix`
-(`dec.vm-system-calls`); a build without `std` has no dependency. The VM may be built `no_std` with
+(`dec.vm-system-calls`, `dec.run-memory-limit`); a build without `std` has no dependency. The VM may be built `no_std` with
 an injected allocator and host adapters supplied only at the embedding layer;
 the core must not require an operating system. Runtime and emitted artefacts
 use the project's MIT/Apache-2.0 dual-licensing posture.
@@ -1040,9 +1041,9 @@ and an empty stack in its report. `src/runtime/vm/src/memory.rs` says how it sta
 clear of the allocations that cannot fail and end the process: every one whose size
 the program chooses can fail and is counted, and after 32,768 steps or 7 MiB counted
 the run checks that 16 MiB can still be had. Without `std` there is no such check,
-and a small allocation can end the process. Loading an image is not covered, so a
-process needs about 20 MiB and what its image takes to start a run, and with less
-it is aborted.
+and a small allocation can end the process. Loading an image is not covered: a
+process that has too little for it is aborted. One that has less than about 20 MiB
+beside it ends its run at the first instruction, as above.
 
 These limits do not bound everything, and two kinds of run still end the
 process instead of stopping with a status:

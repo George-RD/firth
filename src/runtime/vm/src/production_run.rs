@@ -748,7 +748,6 @@ impl ProdMachine<'_, '_> {
         let below = self.reach(1)?;
         self.ensure_quotation(below, VmError::TypeFault)?;
         self.ensure_quotation(below + 1, VmError::TypeFault)?;
-        self.charge(1, true);
         let (right, left) = (self.pop(), self.pop());
         let literal = |slot: &ProdSlot| match slot {
             ProdSlot::Quote(id) => Some(*id),
@@ -764,6 +763,7 @@ impl ProdMachine<'_, '_> {
             }
             return Err(self.trap(error));
         }
+        self.charge(1, true);
         self.stack.push(ProdSlot::Dyn(left));
         Ok(())
     }

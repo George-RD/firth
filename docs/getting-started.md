@@ -525,18 +525,20 @@ each `--fuel` or a limit of its own.
 At the memory limit what a program wrote before stays written, and a file that it
 wrote is whole.
 `(ulimit -v 6000000; firth run ...)` gives a run six million KiB. The limit is on
-address space, which is a little more than the memory used. `firth` itself, though
-not the VM, takes about 4.5 GiB of address space that it does not use, so for less
-than that limit the memory of the process with a control group
+address space. A run can end at it with only about half of that in use, since a stack
+or a sequence that grows is copied to a larger place first. `firth` itself, though
+not the VM, takes about 4.5 GiB of address space that it does not use, and `ulimit -d`
+counts it too, so for less than that limit the memory of the process with a control group
 (`systemd-run --scope -p MemoryMax=1G firth run ...`), or give `--vm` a script that
-sets `ulimit -v` and starts the VM. Where the system does
+sets `ulimit -v` and starts the VM (the message for a word on a stack then does not
+say how much the run could have). Where the system does
 not say how much memory is free (macOS), a run stops at 2^20 frames or 2^22 stack
 values instead, and the memory is not limited.
 
 A run that reaches a limit exits 70 and names it. On a stack, `firth` shows the
 stack before the step that would have passed the limit, unless the limit was
-memory; an answer larger than 1/60 of the free memory, and than 64 MiB, is a
-tool failure (69), and so is a final stack that needs more memory to print than the
+memory; an answer larger than 1/60 of the memory that is free or allowed (64 MiB
+where the system does not say) is a tool failure (69), and so is a final stack that needs more memory to print than the
 run had. `test` uses it too, with the three other executors ("Saved
 regression tests"). Each case's `fuel` (0 to 1,000,000,000, default 100,000) is
 its step budget; the conformance executor and the target semantics get at most

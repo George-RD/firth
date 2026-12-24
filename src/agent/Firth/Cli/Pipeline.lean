@@ -756,11 +756,11 @@ structure GroupVersion where
   cached : List String
 
 def groupV1 : GroupVersion :=
-  { root := "/sys/fs/cgroup/memory", max := "memory.limit_in_bytes", used := "memory.usage_in_bytes",
+  { root := "sys/fs/cgroup/memory", max := "memory.limit_in_bytes", used := "memory.usage_in_bytes",
     cached := ["total_inactive_file", "total_active_file"] }
 
 def groupV2 : GroupVersion :=
-  { root := "/sys/fs/cgroup", max := "memory.max", used := "memory.current",
+  { root := "sys/fs/cgroup", max := "memory.max", used := "memory.current",
     cached := ["inactive_file", "active_file", "slab_reclaimable"] }
 
 /-- The paths of a process's group in version 1, for memory, and in version 2, from
@@ -815,14 +815,15 @@ private def ownLimits : IO (Option Nat × Option Nat) := do
 /-- The memory that is free: the least of what the machine and
 each control group around this process have left. In a container the path of a group
 may not exist under the mount; the container's own group is then at the mount
-itself. `none` where the system does not say, as on macOS. -/
-private def freeMemory : IO (Option Nat) := do
-  let mut left := [(← readText "/proc/meminfo").bind meminfoAvailable]
-  let (first, second) := groupPaths ((← readText "/proc/self/cgroup").getD "")
+itself. `none` where the system does not say, as on macOS. `system` is the root of the
+file system, or of a test's own. -/
+def freeMemory (system : System.FilePath := "/") : IO (Option Nat) := do
+  let mut left := [(← readText (system / "proc" / "meminfo")).bind meminfoAvailable]
+  let (first, second) := groupPaths ((← readText (system / "proc" / "self" / "cgroup")).getD "")
   for (version, path) in [(groupV1, first), (groupV2, second)] do
     let mut parts := path.splitOn "/"
     repeat
-      let dir := parts.foldl (init := version.root) fun dir part => if part.isEmpty then dir else dir / part
+      let dir := parts.foldl (init := system / version.root) fun dir part => if part.isEmpty then dir else dir / part
       if let some max ← readText (dir / version.max) then
         left := groupAvailable max ((← readText (dir / version.used)).getD "0")
           ((← readText (dir / "memory.stat")).getD "") version.cached :: left
@@ -844,10 +845,15 @@ def remainingMemory : IO (Option Nat) := do
   let status := (← readText "/proc/self/status").getD ""
   pure (least [← freeMemory, space.map (· - statusBytes "VmSize" status), data.map (· - statusBytes "VmData" status)])
 
-/-- What a run that needed more memory than it could have is told, after the place.
+/-- What a run that needed more memory than it could have (`limit`, from `runMemory`) is
+told, after the place. A VM that the user `named` can be a script that sets another
+limit, so then nothing is said about it.
 `explained` in `src/runtime/vm/src/memory_limit.rs` says the same for a program. -/
-def memoryLimitText (limit : Option String) : String :=
-  "a recursion that never ends is a usual cause, or a value that only grows" ++ (limit.map ("; " ++ ·)).getD ""
+def memoryLimitText (named : Bool) (limit : Option (Nat × String)) : String :=
+  "a recursion that never ends is a usual cause, or a value that only grows" ++
+    match named, limit with
+    | false, some (_, told) => "; " ++ told
+    | _, _ => ""
 
 /-- The memory of a run without a case's `fuel`: what is free less an eighth, which
 is for others while it lasts, or the limit of address `space` or of `data` that this

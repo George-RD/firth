@@ -9,7 +9,9 @@
 //    What a dropped value needs is not: it is given back at once, and a drop
 //    does without it where there is none (`queue_dropped`).
 // 2. The others take at most `SMALL_PER_STEP` bytes in one step: a boxed value,
-//    or a quotation built by `QUOTE` with its two short lists.
+//    or a quotation built by `QUOTE` with its two short lists. A linear literal
+//    can hold many quotations, one in the other, and each that a push copies
+//    is counted with that many bytes (`unshared`).
 //
 // Between two checks there are at most `STEPS_BETWEEN` steps, and less than
 // `COUNTED_BETWEEN` bytes are counted without a check. Together they fit in

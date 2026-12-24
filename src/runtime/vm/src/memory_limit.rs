@@ -67,7 +67,7 @@ pub fn limit() -> Option<Limit> {
     use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
     let had = getrlimit(Resource::As);
     let limit = lowest(
-        linux::free(),
+        linux::free(std::path::Path::new("/")),
         had.current,
         getrlimit(Resource::Data).current,
     )?;
@@ -114,13 +114,13 @@ mod linux {
 
     const VERSIONS: [Version; 2] = [
         Version {
-            root: "/sys/fs/cgroup/memory",
+            root: "sys/fs/cgroup/memory",
             max: "memory.limit_in_bytes",
             used: "memory.usage_in_bytes",
             cached: &["total_inactive_file", "total_active_file"],
         },
         Version {
-            root: "/sys/fs/cgroup",
+            root: "sys/fs/cgroup",
             max: "memory.max",
             used: "memory.current",
             cached: &["inactive_file", "active_file", "slab_reclaimable"],
@@ -162,16 +162,17 @@ mod linux {
 
     /// The least of what the machine and each control group around this process
     /// have left. In a container the path of a group may not exist under the
-    /// mount; the container's own group is then at the mount itself.
-    pub fn free() -> Option<u64> {
+    /// mount; the container's own group is then at the mount itself. `system` is
+    /// the root of the file system, or of a test's own.
+    pub fn free(system: &Path) -> Option<u64> {
         let read = |path: &Path| std::fs::read_to_string(path).ok();
-        let machine = read(Path::new("/proc/meminfo")).and_then(|text| meminfo(&text));
-        let groups = read(Path::new("/proc/self/cgroup")).unwrap_or_default();
+        let machine = read(&system.join("proc/meminfo")).and_then(|text| meminfo(&text));
+        let groups = read(&system.join("proc/self/cgroup")).unwrap_or_default();
         let left = VERSIONS
             .iter()
             .zip(paths(&groups))
             .filter_map(|(version, own)| {
-                let root = Path::new(version.root);
+                let root = &system.join(version.root);
                 root.join(own)
                     .ancestors()
                     .take_while(|path| path.starts_with(root))
@@ -189,7 +190,7 @@ mod linux {
 
     #[cfg(test)]
     mod tests {
-        use super::{VERSIONS, group, meminfo, paths};
+        use super::{VERSIONS, free, group, meminfo, paths};
 
         #[test]
         fn free_memory_is_read_as_the_kernel_writes_it() {
@@ -218,6 +219,19 @@ mod linux {
             assert_eq!(group("1000\n", "700\n", stat, first.cached), Some(600));
             assert_eq!(group("1000\n", "1200\n", "", second.cached), Some(0));
             assert_eq!(group("max\n", "700\n", "", second.cached), None);
+        }
+
+        /// `firthCliTest` reads the same two trees.
+        #[test]
+        fn free_memory_is_the_least_that_the_machine_and_its_groups_leave() {
+            let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/memory");
+            // The outer of two groups of version 2 leaves the least: 500,000,000
+            // less 400,000,000 in use, of which 61,000,000 can be given back.
+            assert_eq!(free(&fixtures.join("nested")), Some(161_000_000));
+            // In version 1, and the path of the group is not under the mount:
+            // 300,000,000 less 200,000,000, of which 50,000,000 are cached.
+            assert_eq!(free(&fixtures.join("container")), Some(150_000_000));
+            assert_eq!(free(&fixtures.join("none")), None);
         }
 
         #[test]

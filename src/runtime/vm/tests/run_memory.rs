@@ -386,6 +386,29 @@ fn a_large_list_in_a_value_is_freed_with_little_memory() {
     assert_eq!(output.status.code(), Some(70));
 }
 
+/// Writes the first argument, and then runs `code` 4,096 times in one word.
+fn repeated(code: Vec<Instruction>) -> Vec<WordEntry> {
+    let mut words = decoded(&[
+        ("main", "pushi:0 prim:io.arg drop prim:io.write-out"),
+        ("more", "dup compose dup compose dup compose dup compose"),
+    ]);
+    let more = words.pop().expect("more").code;
+    let main = &mut words[0].code;
+    main.push(push_quote(Quotation {
+        code,
+        captures: Vec::new(),
+        consumed: Vec::new(),
+    }));
+    for _ in 0..3 {
+        main.extend(more.iter().cloned());
+    }
+    main.push(Instruction {
+        op: Op::Call,
+        operand: None,
+    });
+    words
+}
+
 /// A literal that owns a linear value, pushed 4,096 times, each at another place
 /// of one long quotation. What the run notes of each does not grow with its code.
 /// No source gives such an image, but the VM runs any that is well formed.
@@ -403,24 +426,7 @@ fn a_linear_literal_is_not_encoded_at_each_push() {
         }],
         consumed: vec![false],
     };
-    let mut words = decoded(&[
-        ("main", "pushi:0 prim:io.arg drop prim:io.write-out"),
-        ("more", "dup compose dup compose dup compose dup compose"),
-    ]);
-    let more = words.pop().expect("more").code;
-    let main = &mut words[0].code;
-    main.push(push_quote(Quotation {
-        code: vec![push_quote(literal)],
-        captures: Vec::new(),
-        consumed: Vec::new(),
-    }));
-    for _ in 0..3 {
-        main.extend(more.iter().cloned());
-    }
-    main.push(Instruction {
-        op: Op::Call,
-        operand: None,
-    });
+    let words = repeated(vec![push_quote(literal)]);
     let image = scratch.image_with(Declarations::default(), words);
     let output = run(&image, 60_000, &["abc"]);
     let said = String::from_utf8_lossy(&output.stderr);
@@ -428,6 +434,35 @@ fn a_linear_literal_is_not_encoded_at_each_push() {
     // ended and left them on the stack.
     assert_eq!(output.stdout, b"abc", "{said}");
     assert_eq!(said, "firth: resource-fault\n");
+}
+
+/// A literal of 40 chains of 28 quotations, each around a linear value, pushed
+/// again and again with 300 more quotations between. Each push copies all of them,
+/// in one step.
+#[test]
+fn quotations_nested_in_a_linear_literal_are_counted() {
+    let scratch = Scratch::new("chains");
+    let around = |captures: Vec<Value>| Quotation {
+        code: Vec::new(),
+        consumed: vec![false; captures.len()],
+        captures,
+    };
+    let chain = || {
+        let linear = Value::PrimitiveValue {
+            tag: LINEAR_TAG,
+            bytes: Vec::new(),
+        };
+        (0..28).fold(linear, |inside, _| Value::Quotation(around(vec![inside])))
+    };
+    let mut code = vec![push_quote(around((0..40).map(|_| chain()).collect()))];
+    let more = format!("pushi:1{}", " quote".repeat(300));
+    code.extend(decoded(&[("more", &more)]).remove(0).code);
+    let image = scratch.image_with(Declarations::default(), repeated(code));
+    for step in 0..42 {
+        let kibibytes = 70_000 + step * 3_100;
+        let output = run(&image, kibibytes, &["abc"]);
+        ended_by_memory(&output, "-v", kibibytes, "chains");
+    }
 }
 
 /// What a program did before it ran out of memory stays done: the file it wrote

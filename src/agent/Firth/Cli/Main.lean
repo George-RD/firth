@@ -141,13 +141,14 @@ run     Checks and compiles the program and runs <word> on the Rust VM. What
         so interrupt a word that never ends. The VM, with every process it
         started that stays in its process group, is killed when it is done, when
         firth is interrupted, or once its answer or error output is larger than
-        the memory allows (64 MiB, or more where the system says how much is free). It
+        the memory allows (1/60 of what is free or allowed, or 64 MiB where the
+        system does not say). It
         makes a temporary directory under $TMPDIR (else $TMP, $TEMP, /tmp)
         per run. run uses the VM's production executor, which keeps no trace,
         so its answer does not grow with the number of steps. Its limits:
         --fuel, and memory. A run may take 7/8 of the memory that is free when
         it starts, or what `ulimit -v` allows if that is less (`firth` itself
-        needs 4.5 GiB of it). One that needs more, such as an endless recursion,
+        needs 4.5 GiB of it, and of `ulimit -d`). One that needs more, such as an endless recursion,
         exits 70 and says so. This is so for one run at a time: several at once
         can use up the machine. So where nobody watches, give --fuel: a run that
         it stops writes out what the program wrote, and an interrupt loses up to
@@ -217,8 +218,9 @@ Exit status:
       a case, no temporary directory could be made, an executor's answer was
       malformed, a run the comparison cannot judge, or an internal
       error
-  70  run: the program trapped, reached a limit (the --fuel step limit, or
-      its memory) or returned a status outside 0 to 63
+  70  run: the program trapped, reached a limit (the --fuel step limit, its
+      memory, or, on macOS, the VM's frames or stack values) or returned a
+      status outside 0 to 63
   74  run: a host error: standard input, output or error failed under a
       program
   141 a write to standard output failed because it was closed (for example,
@@ -600,8 +602,8 @@ private def runImage (options : Options) (file : String) : CliM UInt32 := do
 byte of it. -/
 def memoryPerAnswerByte : Nat := 60
 
-/-- The most bytes an executor may answer with. `named` is 0 for `firth run`, and for a case the size of the files that
-the case names, once for each time it names them. A run that leaves the world the
+/-- The most bytes an executor may answer with under `firth test`. `named` is the size of
+the files that the case names, once for each time it names them. A run that leaves the world the
 case expects leaves no more than `named` in it, beside what the case file holds itself.
 JSON takes at most 6 bytes for each, and the reference shows the world twice. So no
 such run is stopped here once `loadFiles` has let its case through. Where a budget
@@ -663,8 +665,10 @@ def run (options : Options) : CliM UInt32 := do
   let limit ← tool availableRunMemory
   let memory := limit.map (·.1)
   let request := vmProductionRequest compiled stack fuel "run" (depth := memory.map fun _ => unlimited)
+  -- `firth` reads the answer, so what it has left itself bounds that.
+  let left ← tool remainingMemory
   let observation ← tool (runVm vm request "run"
-    (outputLimit := largestAnswer 0 (← tool remainingMemory)) (memory := memory) (memoryEnds := true))
+    (outputLimit := (left.map (· / memoryPerAnswerByte)).getD vmOutputLimit) (memory := memory) (memoryEnds := true))
   tool (expectProduction observation)
   let decls ← tool (IO.ofExcept (declaredTypes elaboration))
   let finalStack := (member observation "stack").getD (.arr #[])
@@ -685,9 +689,8 @@ def run (options : Options) : CliM UInt32 := do
             pure (← (← member at' "word") |> asStr?, ← (← member at' "pc") |> asInt?)) with
           | some (word, pc) => s!" at {shownWord elaboration word}@{pc}"
           | none => ""
-        -- A VM that the user names can be a script that sets another limit.
         let named := options.vm.isSome || (← IO.getEnv "FIRTH_VM").isSome
-        warn s!"{loaded.display loaded.main.path}: `{entry}` reached its memory limit{place}: {memoryLimitText (if named then none else limit.map (·.2))}"
+        warn s!"{loaded.display loaded.main.path}: `{entry}` reached its memory limit{place}: {memoryLimitText named limit}"
         return exitTrapped
       -- `expectProduction` has checked the fault name or the limit; each
       -- value is checked as a portable value, a quotation apart, which is
@@ -867,7 +870,7 @@ def loadFiles (case : Cases.Case) (memory : Option Nat) : IO (Except String (Cas
       need := need + bytes.size * memoryPerByte (bytes.validateUTF8)
     if let some memory := memory then
       if memory < need then
-        return .error s!"the case names files of {size} bytes or more, and judging it may take up to {mebibytes need} of memory, where this machine has {mebibytes memory} free; nothing was run"
+        return .error s!"the case names files of {size} bytes or more, and judging it may take up to {mebibytes need} of memory, where {mebibytes memory} is free or allowed; nothing was run"
   let case ← case.withFiles fun path => pure ((read.lookup path).getD .empty)
   pure (.ok (case, size))
 

@@ -415,6 +415,8 @@ fn unshared(slot: &ProdSlot) -> Result<ProdSlot, VmError> {
             for (slot, own) in quote.captures.iter().zip(&mut copy.captures) {
                 *own = unshared(slot)?;
             }
+            // One step can copy many of these boxes, one in the other.
+            memory_counted(SMALL_PER_STEP)?;
             ProdSlot::Dyn(Rc::new(copy))
         }
         slot => slot.clone(),

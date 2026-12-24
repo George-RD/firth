@@ -31,10 +31,11 @@ machine, or end the VM with an abort that lost its buffered output.
 3. A run that needs more ends as a limit, with status 70 and a message that names the
    limit, its size and how to change it. What the program wrote before is written
    out. A file is replaced by a rename, so one is whole, old or new. A fault and the
-   program's own status are as before. Two cases differ. A final stack of a word that
+   program's own status are as before. Three cases differ. A final stack of a word that
    needs more memory to print than the run had is a tool failure (69). An image too
    large for the memory ends the VM before the program starts, with Rust's own
-   message.
+   message. With `--vm` or `$FIRTH_VM` the message for a word on a stack gives neither
+   the size nor how to change it, since that VM may have a limit of its own.
 4. No small allocation, which Rust cannot let fail, meets the end of the memory: each
    one whose size a program chooses during the run can fail and is counted, and after
    32,768 steps or 7 MiB counted the VM checks that 16 MiB can still be had
@@ -51,15 +52,15 @@ machine, or end the VM with an abort that lost its buffered output.
 
 - An endless recursion takes longer to end, and takes real memory: 16 seconds and
   8.2 GB on a busy container with 16 GB, of which it could have 12.5 GiB, where it
-  took under half a second.
+  took under half a second. Both numbers grow with the machine.
 - The limit is on address space. A run may be stopped with some memory left, since a
   vector that grows doubles.
 - Memory that others take after the start is not seen beyond the eighth.
 - `firth` itself takes about 4.5 GiB of address space, for the stacks of Lean's
-  threads, so `ulimit -v` below that ends it at its start. The VM alone needs about
+  threads, so `ulimit -v` or `ulimit -d` below that ends it at its start. The VM alone needs about
   20 MiB and what its image takes; a control group limits both.
 - Runs that start together are each promised 7/8 of the same memory, so two endless
-  recursions can together use up the machine. The system then kills one: status 137,
+  recursions can together use up the machine. The system then kills a process, usually one of the runs: status 137,
   no message, and buffered output is lost. Whoever runs programs unattended or side by
   side gives `--fuel` or a limit for each.
 - An endless loop that is interrupted loses output not yet handed over, up to 64 KiB.
@@ -70,6 +71,9 @@ machine, or end the VM with an abort that lost its buffered output.
 
 - **A larger constant.** One line, but the same wall further on, against R4's words,
   and no protection on a machine smaller than the constant assumes.
+- **A smaller share, such as 1/4.** It is safer when several runs go on at once, but
+  it only moves the number of runs that is too many, and a program that needs more
+  would stop on a machine that has the memory, which is what R4 forbids.
 - **`ulimit` in the shell script of `firth` alone.** No system call in the VM, but
   `firth-vm exec` by itself would have no limit.
 - **A count of bytes in the VM.** It would work on every system, but it misses
