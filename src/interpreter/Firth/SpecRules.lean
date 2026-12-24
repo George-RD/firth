@@ -5,9 +5,8 @@ import Firth.SpecTyping
 `SpecAtomRule`, `SpecProgramRule`, `SpecValueRule` and `SpecStackRule` are the
 typing rules of `files/firth-kernel-spec-draft.md` §4, and `SpecStep` the
 reduction rules of its §5, transcribed from the text one constructor for each
-rule. They use the syntax, `Γ`, `D` and the operations the text names (row
-substitution, concatenation, `C(p)`, the meet of usages), and no mechanised
-judgement. The theorems say that they are the mechanised judgements:
+rule. They use no mechanised judgement. The theorems say that they are the
+mechanised judgements:
 
 - `specProgramRule_iff`, `specAtomRule_iff` and `specValueRule_iff`: they type
   what `ProgramTyping`, `AtomTyping` and `ValueTyping` type;
@@ -16,8 +15,22 @@ judgement. The theorems say that they are the mechanised judgements:
 - `specStep_iff`: the reduction rules are `HasSuccessor`, that is `step` without
   its cost, for every configuration, typed or not.
 
-So a change to a mechanised rule that departs from the text does not build.
-The last part states obligations 1 to 3 of §6 for the transcribed rules.
+So a change to a mechanised rule that departs from this transcription does not
+build. The equality does not check the definitions both sides share, nor the
+transcription itself: those are checked by reading. Shared are
+
+- the syntax of atoms, programs, values and types, `Config`, `Gamma` and
+  `Dictionary`;
+- `Program.append` (the text's `p ; q`), `StackType.pushAll` and row
+  substitution (`StackType.subst`);
+- `usage(τ)` (`ValueType.usage`), `usage(v)` (`quotationUsage`), `C(p)`
+  (`Program.captures`) and the meet of usages (`usageMeet`, `usageMeetAll`);
+- a primitive's signature and `δ_π`: the fields `inputs`, `outputs`, `run` and
+  `faults` of `PrimitiveSpec`, with `PrimitiveSpec.input`, `.output` and `.delta`.
+
+The last part states obligations 1 to 3 of §6 for the transcribed rules, and
+that §4's condition on primitives gives the premise they take
+(`specPrims_wellFormed`).
 `src/interpreter/FirthSpecRulesTest.lean` has rules with one mistake each, and
 proves that they are not the mechanised ones.
 
@@ -48,7 +61,10 @@ mutual
 
   /-- §4, `Γ;D ⊢ a : Σ₁ → Σ₂` for one atom. -/
   inductive SpecAtomRule (Γ : Gamma) (D : Dictionary) : Atom → StackType → StackType → Prop where
-    /-- §4 (LIT): `lit c : Σ → Σ · ι^many` when `c : ι^many ∈ Γ`. -/
+    /-- §4 (LIT): `lit c : Σ → Σ · ι^many` when `c : ι^many ∈ Γ`. `Γ.literalType`
+    gives a constant a base type and no usage, which is always `many`, so a `Γ`
+    that types a constant as `World`, which is linear, is outside the
+    specification. -/
     | LIT {c ι S} : Γ.literalType c = some ι → SpecAtomRule Γ D (.lit c) S (.snoc S (.base ι .many))
     /-- §4 (PUSH): `push v : Σ → Σ · τ` when `Γ;D ⊢ᵥ v : τ`. -/
     | PUSH {v τ S} : SpecValueRule Γ D v τ → SpecAtomRule Γ D (.push v) S (.snoc S τ)
@@ -370,6 +386,43 @@ def SpecTypedAt (Γ : Gamma) (D : Dictionary) (c : Config) (S : StackType) : Pro
 /-- §4's dictionary well-formedness. -/
 def SpecDictionaryRule (Γ : Gamma) (D : Dictionary) : Prop :=
   ∀ w entry, D w = some entry → SpecProgramRule Γ D entry.body entry.type.input entry.type.output
+
+/-- §4's primitive-signature well-formedness, as far as obligations 2 and 3 use
+it: at every instance of its input shape, `δ_π` gives a stack of the same
+instance of its output shape, and it has a result there unless `π` is declared
+partial. The text's condition on ownership is not a premise of either. -/
+def SpecPrimitiveRule (Γ : Gamma) (D : Dictionary) : Prop :=
+  ∀ π spec (σ : RowSubst) V, Γ.primitive π = some spec → SpecStackRule Γ D V (spec.input.subst σ) →
+    (∀ V', spec.delta V = some V' → SpecStackRule Γ D V' (spec.output.subst σ)) ∧
+    (spec.faults = false → ∃ V', spec.delta V = some V')
+
+theorem bottomRow_of_stackTyping {Γ D V S} (h : StackTyping Γ D V S) : bottomRow S = "ρ" := by
+  induction V generalizing S with
+  | nil => cases h; rfl
+  | cons v V ih => cases h with | cons _ t => simpa [bottomRow] using ih t
+
+theorem SpecStackTyping.toBase {Γ D V S} (h : SpecStackTyping Γ D V S) (base : bottomRow S = "ρ") :
+    StackTyping Γ D V S := by
+  induction h with
+  | empty r => cases base; exact .empty
+  | cons v _ ih => exact .cons v (ih base)
+
+theorem bottomRow_pushAll_subst (σ : RowSubst) (types : List ValueType) :
+    bottomRow ((StackType.pushAll (.row "ρ") types).subst σ) = bottomRow (σ "ρ") := by
+  induction types with
+  | nil => rfl
+  | cons _ _ ih => simpa [StackType.pushAll, StackType.subst, bottomRow] using ih
+
+/-- §4's condition on primitives gives the premise `PrimitivesWellFormed`, which
+is stated with the mechanised stack typing, where an empty stack has the row `ρ`
+only. So the theorems that take it hold of every `Γ` that meets the text's. -/
+theorem specPrims_wellFormed {Γ D} (h : SpecPrimitiveRule Γ D) : PrimitivesWellFormed Γ D := by
+  refine ⟨fun π spec σ V V' found typed ran => ?_, fun π spec σ V found total typed =>
+    (h π spec σ V found (specStackRule_iff.mpr typed.toSpec)).2 total⟩
+  have out := (h π spec σ V found (specStackRule_iff.mpr typed.toSpec)).1 V' ran
+  refine (specStackRule_iff.mp out).toBase ?_
+  exact (bottomRow_pushAll_subst σ spec.outputs).trans
+    ((bottomRow_pushAll_subst σ spec.inputs).symm.trans (bottomRow_of_stackTyping typed))
 
 /-- §6 obligation 1: every configuration has at most one successor. -/
 theorem specStep_deterministic {Γ D c c₁ c₂} (h₁ : SpecStep Γ D c c₁) (h₂ : SpecStep Γ D c c₂) : c₁ = c₂ :=

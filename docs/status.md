@@ -80,11 +80,13 @@ What works, and where to check it:
 
 Lean mechanises the core kernel metatheory, including determinism, preservation
 and progress. Preservation and progress are proved for well-typed configurations
-as the specification states them (`spec_preservation` and `spec_progress` in
+under a well-typed dictionary, as the specification states them
+(`spec_preservation` and `spec_progress` in
 `src/interpreter/Firth/SpecTyping.lean`); a primitive declared partial may stop a
 run. The specification's typing and reduction rules, restated in
 `src/interpreter/Firth/SpecRules.lean`, are proved equal to the mechanised ones,
-and no run from a well-typed configuration uses a linear value twice
+and, under a well-typed dictionary, no run of the reference `Γ` from a well-typed
+configuration duplicates a linear value or consumes one twice
 (`standardGamma_run_linear`).
 The [roadmap](roadmap.md) still has goal S1 as reopened: its row describes an
 earlier, narrower judgement, and is to be updated in its own PR

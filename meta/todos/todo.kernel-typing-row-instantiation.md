@@ -154,16 +154,19 @@ The review of that PR found two more points, which the same PR closes
 Added on 24 December 2026, in one PR:
 
 - `src/interpreter/Firth/SpecRules.lean` transcribes the rules of §4 and §5 from
-  the specification and proves them equal to the mechanised ones
-  (`specProgramRule_iff`, `specStackRule_iff`, `specStep_iff`). Until then that
-  the program and reduction rules agree rested on reading. Four wrong rules are
-  proved to disagree in `FirthSpecRulesTest.lean`.
+  the specification and proves the transcription equal to the mechanised rules
+  (`specProgramRule_iff`, `specStackRule_iff`, `specStep_iff`). What rests on
+  reading is now the transcription and the definitions both sides share, which
+  the header of the file names. Four wrong rules are proved to disagree in
+  `FirthSpecRulesTest.lean`. `specPrims_wellFormed` proves that §4's condition on
+  primitives gives the premise `PrimitivesWellFormed`.
 - The Lean test of the third criterion, a quotation that captures two locals,
   had been lost: since #302 the branches of an `if` build no closure, and
   `all-from`, which was the test, holds no `quote`. `closeTwo_typed` and
   `allFrom_closed` (`FirthTypingTest.lean`) type that shape on its own.
 - `standardGamma_run_linear` (`Linearity.lean`) states linearity (§6 obligations 4
-  and 5) of any run from a well-typed start. The theorem before it took a tagging
+  and 5) of any run of the reference `Γ` from a well-typed start under a
+  well-typed dictionary. The theorem before it took a tagging
   of the start and of the dictionary as premises, shown for examples only.
 
 The S1 row is what is left.

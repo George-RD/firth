@@ -126,6 +126,7 @@ end SpecRulesTest
 #print axioms specValueRule_iff
 #print axioms specStackRule_iff
 #print axioms specStep_iff
+#print axioms specPrims_wellFormed
 #print axioms specStep_deterministic
 #print axioms specStep_preservation
 #print axioms specStep_progress

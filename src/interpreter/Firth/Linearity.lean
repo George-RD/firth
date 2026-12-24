@@ -3295,6 +3295,14 @@ Nothing is assumed about tags. Such a run is the erasure of a tagged run, in whi
 * if it terminates with one linear value left, a `World` (`world` is its tag),
   every other one was consumed and that one was not.
 
+No primitive of the reference `Γ` consumes a `World` (`standardPolicy`), and in a
+typed configuration every linear value is a `World` or a quotation that holds
+one. So the second item holds only of runs that never held a linear value, and
+what the third counts as consumed are the quotations built on the way. A typed
+run can also end in neither case, with the `World` inside a quotation or with
+two `World`s it started with; §6 calls that a linearity failure, and only the
+first item speaks of it.
+
 That no step discards a linear value silently is in the steps of
 `InstrumentedStep`: `drop` takes a value with no tag. -/
 theorem standardGamma_run_linear {decls : Decls} {dictionary : Dictionary} {costs : CostTable}
