@@ -32,13 +32,14 @@ case-sensitive.
     escape       = "\\" , ( "\\" | '"' | "n" | "r" | "t" ) ;
 
 Implementations may accept Unicode aliases in tooling, but canonical source uses
-the grammar above. `true` and `false` are reserved Boolean literals;
+the grammar above. `true` and `false` are reserved Boolean literals, and
+`unit` is the reserved literal of `Unit`, its one value (`dec.unit-in-source`);
 `many`, `linear`, `forall`, `vocab`, `use`, `import`, `export`, `locals`,
 `prim`, and kernel atom names are reserved in their syntactic positions. A
 word name may not be a keyword or kernel atom, `pick` and `roll` included,
 although source does not spell those two directly: named locals erase to them.
 
-An integer, character, string, or Boolean token elaborates to `lit c`, with
+An integer, character, string, Boolean or `unit` token elaborates to `lit c`, with
 its type looked up in Γ. Literals must have a `many` base type. A declaration
 or primitive that would give a literal a linear type is rejected; nested
 literals inside quotations are checked recursively. A linear resource can enter
@@ -48,7 +49,7 @@ a replayable literal.
 A sequence literal, such as `{ 1 2 3 }`, `{ "a" "b" }` or `{ { 1 } { 2 3 } }`,
 elaborates to one `lit c` whose value is the whole sequence. Its type is `Seq T`,
 where every element is a literal of type `T`: an integer or a character (`Int`),
-a Boolean, a string (`Text`) or a sequence literal. An element that is no literal
+a Boolean, a string (`Text`), `unit` or a sequence literal. An element that is no literal
 is refused (`firth.syntax.invalid-sequence-element`), and so is the first of
 another type than those before it (`firth.syntax.mixed-sequence`). A record or a
 variant has no literal. `{ }` within another literal takes its type from the
@@ -454,13 +455,13 @@ The operations are exported with their type. A word, a vocabulary or a type
 may not have the key of an operation (`firth.name.duplicate-canonical`).
 
 A field or case is named like a word, and may not be a keyword or kernel atom,
-`true` and `false` included, nor `pack`, `unpack` or `seq`, and a field may not
+`true`, `false` and `unit` included, nor `pack`, `unpack` or `seq`, and a field may not
 start with `set-` (`firth.type.reserved-field-name`). Two members that would
 give the type one operation twice are refused, both named: a case `c` beside a
 case `is-c`, and a field `f` beside a field `set-f` or `update-f`
 (`firth.type.operation-clash`).
 
-**Fields.** A field or payload is data: `Int`, `Bool`, `Text`, a declared type
+**Fields.** A field or payload is data: `Int`, `Bool`, `Text`, `Unit`, a declared type
 with its arguments, a type parameter of the declaration, or a sequence of any of
 these. It is no `World` or quotation, and
 takes no usage and no refinement. A type may contain itself, directly or
@@ -548,12 +549,13 @@ call has to choose data for its `T`. Section 3.3 of
 `spec/types/type-system.md` says what a word with type variables means.
 
 A stack effect may declare only the types a program can make a value of:
-`Int`, `Bool`, `Text`, a declared type with its arguments, a sequence of any of
+`Int`, `Bool`, `Text`, `Unit`, a declared type with its arguments, a sequence of any of
 these or of another sequence, the effect type `World`, which the `io`
 primitives take and give back, and quotation types over these and over the
 word's type variables. A stack effect naming anything else, `Seq` with no
 element type, or the target spellings `SeqInt` and `SeqBool`, is refused with
-`firth.type.unknown-type` at that type (`dec.source-type-names`). So are
+`firth.type.unknown-type` at that type (`dec.source-type-names`,
+`dec.unit-in-source`). So are
 `Seq World` and a sequence of quotations, since a sequence holds data. `Seq
 (Int)` is `Seq Int`.
 

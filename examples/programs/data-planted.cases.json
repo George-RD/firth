@@ -8,6 +8,8 @@
     {"source": "results.firth", "entry": "divide", "stack": [7, 2], "expect": [{"error": {"value": 3}}]},
     {"source": "data-quotations.firth", "entry": "without", "stack": [5, {"some": {"value": 6}}], "expect": [6]},
     {"source": "trees.firth", "entry": "number-tree", "stack": [[2, 1]], "expect": [{"fork": {"value": {"left": {"leaf": {}}, "value": 2, "right": {"fork": {"value": {"left": {"leaf": {}}, "value": 1, "right": {"leaf": {}}}}}}}}]},
-    {"source": "results.firth", "entry": "divide", "stack": [7, 0], "expect_trap": "primitive-fault"}
+    {"source": "results.firth", "entry": "divide", "stack": [7, 0], "expect_trap": "primitive-fault"},
+    {"source": "unit.firth", "entry": "signal", "stack": [2], "expect": [{"several": {"value": [null, null]}}]},
+    {"source": "unit.firth", "entry": "check-stock", "stack": [5, 3], "expect": [{"error": {"value": ""}}]}
   ]
 }

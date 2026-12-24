@@ -29,8 +29,8 @@ and you get `[5050]`. It is also proved correct in Lean for every `n` of at leas
 
 What works, and where to check it:
 
-- **Values.** Signed 64-bit `Int`, `Bool`, `Unit`, `Text`, and sequences of any
-  type of data. The primitives are `prim +`, `-`, `*`, `div` and `mod`
+- **Values.** Signed 64-bit `Int`, `Bool`, `Unit` (its one value is `unit`),
+  `Text`, and sequences of any type of data. The primitives are `prim +`, `-`, `*`, `div` and `mod`
   (Euclidean; a zero divisor traps), the comparisons `<`, `<=`, `>`, `>=`
   and `=`, and `and`, `or` and `not`. A result outside 64 bits traps.
   Sequences have `empty`, `len`, `at`, `push`, `set`, `slice` and `concat`. The
@@ -48,6 +48,8 @@ What works, and where to check it:
 - **Data.** `record` and `variant` declarations, with type parameters and
   recursion, `match` with an arm for every case, and sequences of any type of
   data (`examples/programs/expression.firth`, `examples/programs/orders.firth`).
+  A `Result Unit Text` is a success with nothing to return, and a `Map Text Unit`
+  a set (`examples/programs/unit.firth`).
 - **Input and output.** A program takes the `World` and gives it back, and
   reads and writes standard streams, arguments and whole files
   (`examples/io/`, `examples/tools/`).
@@ -60,9 +62,9 @@ What works, and where to check it:
   syntax error still stops the file there, and a word that calls one with
   an invalid signature is reported as unchecked
   ([the guide's section on diagnostics](firth-agent-guide.md#6-deterministic-diagnostics)).
-- **Example programs.** `firth test examples/programs/cases.json` runs 357 cases
+- **Example programs.** `firth test examples/programs/cases.json` runs 375 cases
   of the small programs, including sort, sieve, gcd, Fibonacci and factorial:
-  290 expected values, 32 expected traps, and 35 programs that the checker must
+  304 expected values, 33 expected traps, and 38 programs that the checker must
   refuse. The five tools under `examples/tools/` (`calc`, `json`, `csv`,
   `inventory` and `count`) read input and write output, each with a specification
   and its own cases. The earlier inventory allocator (`examples/inventory/`) passes all
@@ -87,7 +89,10 @@ What works, and where to check it:
   and every text that writes one is read. One is about `seq.sort` for integers: for any
   test that uses only the two integers it is given, answers for the integers of the
   sequence and is an order, it leaves the same integers in that order, and it is stable.
-  Its record does not cover a test that calls a word of the importing program.
+  Four are about `seq.fold`, `seq.map`, `seq.filter` and `seq.find` for integers and any
+  quotation that does, within some bound and with its arguments alone, what a function
+  says of the elements. These five records do not cover a test or a quotation that calls
+  a word of the importing program.
   `core.min-int` and `core.max-int` have contracts too. The other words of the library have none of their
   own, and are tested (`todo.standard-library`).
 
@@ -118,8 +123,9 @@ target theorem that carries its contract to the compiled image
 (`src/compiler/Firth/ContractTarget.lean`), for the kernel cost only and
 except where the target exceeds its 256-frame call-depth bound. The contracts
 of `allocate-batch`, the earlier allocator's word, of `batch.allocate`, and of
-`map.get`, `map.put`, `text.lines`, `text.words`, `decimal.show`, `decimal.parse`
-and `seq.sort` are carried to that model this way. For a
+`map.get`, `map.put`, `text.lines`, `text.words`, `decimal.show`, `decimal.parse`,
+`seq.fold`, `seq.map`, `seq.filter`, `seq.find` and `seq.sort` are carried to that model
+this way. For a
 well-typed program, a run that holds the `World` is covered too, unless it
 quotes the `World` (`todo.compiler-linear-captures`): in source, a `World`
 named as a local and used inside a quotation run by `call` or `dip`, or an
@@ -217,12 +223,14 @@ eval README.
   command does (`todo.first-class-data`, `todo.data-declarations-and-match`).
 - There is no network. A file is read or written whole. Source refinement
   annotations are rejected rather than checked.
-- `firth run` on a word that takes a stack stops at 100,000 steps unless `--fuel`
-  raises it, to at most 1,000,000: `sum-to` of 10,000 does not finish at the
-  default. A program that takes the `World` has no step limit.
-- Non-tail recursion stops at 2^20 frames under `firth run`, which says so
-  (`todo.vm-production-executor`). `firth test` goes as deep as a case's `fuel`
-  and the memory allow.
+- `firth run` has no limit of steps or time unless `--fuel` gives a number of steps,
+  so a loop that never ends runs until you interrupt it.
+- Memory limits a run: 7/8 of what is free when it starts, or less if `ulimit -v`
+  or `ulimit -d` says so. A recursion that never ends stops there with status 70, after it has taken
+  that memory. Several such runs at once can use up the machine. `firth test` stops a
+  case at its `fuel` too.
+- Where the system does not say how much memory is free (macOS), `firth run` stops
+  at 2^20 frames or 2^22 stack values (`todo.run-memory-limit-elsewhere`).
 - No package manager or language server. The standard library is small:
   [the agent guide's section 2](firth-agent-guide.md#2-lexical-rules-and-source-files)
   lists all of it.

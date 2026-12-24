@@ -32,7 +32,11 @@ map's lookup after insert, from the criterion about proofs. So are `text.lines` 
 (`src/proofs/Stdlib/Decimal.lean`), and the sort: `seq.sort` leaves the same elements
 sorted, and is stable (`src/proofs/Stdlib/Sequence.lean`; the record does not cover a test
 that calls a word of the importing program). That is the subset the
-criterion about proofs asks for at least.
+criterion about proofs asks for at least. `seq.fold`, `seq.map`, `seq.filter` and
+`seq.find` are proved too, for integers and any quotation that does, within some bound
+and with its arguments alone, what a function says of the elements (for `seq.find`, up to
+the first one wanted), and that calls no word of the importing program
+(`src/proofs/Stdlib/SequenceWords.lean`).
 
 ## Acceptance criteria
 

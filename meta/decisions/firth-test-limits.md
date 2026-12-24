@@ -48,7 +48,8 @@ and only up to 2^20 frames and 60 seconds, which are limits of the VM or of
      executor has no memory for is not judged.
    - Memory is `MemAvailable` and what the control groups of version 2 leave.
      Swap is not counted. A limit of a control group of version 1 is not seen, and
-     there the system can still kill `firth` or the VM.
+     there the system can still kill `firth` or the VM (until `dec.run-memory-limit`,
+     which sees it, and what `ulimit -v` and `ulimit -d` set).
    - `fuel` is at most 1,000,000,000 steps, about nine minutes of the two
      executors that decide (52 seconds measured for 100,000,000 steps of a loop, at
      f674cfa on a busy container).
@@ -78,7 +79,7 @@ and only up to 2^20 frames and 60 seconds, which are limits of the VM or of
   estimate of point 2 fits the memory of the machine, except one that faults with a
   stack over the limit of an answer.
 - A VM that hangs is no longer stopped after 60 seconds under `firth test`.
-  `firth run` on a stack still stops it.
+  `firth run` on a stack still stops it (until `dec.run-memory-limit`).
 - The `vm-run` default limits stay for every other caller.
 
 ## Alternatives rejected

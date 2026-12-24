@@ -8,8 +8,11 @@ the Lean target semantics (`firthTargetRun`'s model) and the Lean reference
 interpreter (`dec.firth-test-executors`).
 
 `decide` compares how the four ended, and is what every case is judged by.
-`classify` compares all but the production executor step by step, for
-`firth test --trace`. `classify` reproduces, on the same JSON observations, what the Python gate compares
+`classify` also compares the traces of two of them step by step, for
+`firth test --trace`: the reference interpreter's and the conformance
+executor's (`compareTraces`). The production executor and the target semantics
+keep no trace; the target semantics is compared on its result, trap and costs
+(`compareTargetSemantics`), as without `--trace`. `classify` reproduces, on the same JSON observations, what the Python gate compares
 (`tools/loop/mvp_agent_gate.py`): `compare_target_semantics` for the VM
 against the target semantics, and `compare` with `compare_traces` and
 `without_faulting_step` for the reference against the VM. The checks, their

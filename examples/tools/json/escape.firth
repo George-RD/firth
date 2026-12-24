@@ -28,28 +28,28 @@ vocab escape {
         some { b } [ b utf8.encode at 2 prim + Read.pack Result.ok ]
         none [
           source at unit-at Option match {
-            some { unit } [ source at unit read-unit ]
+            some { code } [ source at code read-unit ]
             none [ at "invalid escape" Fault.pack Result.error ]
           } ]
       } };
 
   \ Reads the character of which the escape at `at` gives the UTF-16 code unit
-  \ `unit`. A high surrogate needs a low one in the escape after it.
+  \ `code`. A high surrogate needs a low one in the escape after it.
   : read-unit
-    (forall ρ; ρ source:Text at:Int unit:Int
+    (forall ρ; ρ source:Text at:Int code:Int
       -- ρ character:Result (Read Text) Fault)
-    locals { source at unit }
-    { unit surrogate? prim not
-      [ unit utf8.encode at 6 prim + Read.pack Result.ok ]
-      [ unit high?
-        [ source at 6 prim + unit-at [ unit swap pair ] option.and-then ]
+    locals { source at code }
+    { code surrogate? prim not
+      [ code utf8.encode at 6 prim + Read.pack Result.ok ]
+      [ code high?
+        [ source at 6 prim + unit-at [ code swap pair ] option.and-then ]
         [ Option.none ] if
         [ utf8.encode at 12 prim + Read.pack ] option.map
         at "unpaired surrogate" Fault.pack result.from-option ] if };
 
-  : surrogate? (forall ρ; ρ unit:Int -- ρ r:Bool) 55296 57343 bytes.between?;
-  : high? (forall ρ; ρ unit:Int -- ρ r:Bool) 55296 56319 bytes.between?;
-  : low? (forall ρ; ρ unit:Int -- ρ r:Bool) 56320 57343 bytes.between?;
+  : surrogate? (forall ρ; ρ code:Int -- ρ r:Bool) 55296 57343 bytes.between?;
+  : high? (forall ρ; ρ code:Int -- ρ r:Bool) 55296 56319 bytes.between?;
+  : low? (forall ρ; ρ code:Int -- ρ r:Bool) 56320 57343 bytes.between?;
 
   \ The character of two surrogates, if the second is a low one.
   : pair
@@ -62,7 +62,7 @@ vocab escape {
 
   \ The number in the `\u` escape at `at`, if there is a complete one.
   : unit-at
-    (forall ρ; ρ source:Text at:Int -- ρ unit:Option Int)
+    (forall ρ; ρ source:Text at:Int -- ρ code:Option Int)
     locals { source at }
     { source at reader.byte-at '\' prim =
       source at 1 prim + reader.byte-at 'u' prim = prim and

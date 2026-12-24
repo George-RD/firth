@@ -11,4 +11,5 @@ import Firth.ProgramLogic
 import Firth.DataLogic
 import Firth.SeqLogic
 import Firth.MapLogic
+import Firth.SequenceLogic
 import Firth.SortLogic

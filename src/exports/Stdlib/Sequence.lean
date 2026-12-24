@@ -29,6 +29,9 @@ def importedSources : List (String × String) := [
 
 /-- The types the program declares, in the order an image has them. -/
 def types : Decls := [
+  { name := "Option(Int)", cases := [
+    { name := "some", fields := [("value", .int)] },
+    { name := "none", fields := [] }] },
   { name := "seq.Unread..std!!sequence(Int)", cases := [
     { name := "pack", fields := [("items", (.seq .int)), ("at", .int)] }] }]
 
@@ -38,8 +41,333 @@ abbrev gamma : Gamma := standardGamma types
 
 /-! The fields of each case, which a proof about a primitive on it needs. -/
 
+theorem «Option(Int)».fields_0 :
+    types.fields? "Option(Int)" 0 = some [.int] := rfl
+
+theorem «Option(Int)».fields_1 :
+    types.fields? "Option(Int)" 1 = some [] := rfl
+
 theorem «seq.Unread..std!!sequence(Int)».fields_0 :
     types.fields? "seq.Unread..std!!sequence(Int)" 0 = some [(.seq .int), .int] := rfl
+
+namespace «seq.fold[Int,Int]»
+
+/-- The erased kernel program of `seq.fold[Int,Int]`. -/
+def body : Program :=
+  .cons (.roll 2) <|
+  .cons (.lit (.int 0)) <|
+  .cons (.roll 3) <|
+  .cons (.roll 3) <|
+  .cons (.word "seq.fold-from..std!!sequence[Int,Int]") <|
+  .empty
+
+/-- The image's `body_digest` for `seq.fold[Int,Int]`: SHA-256 of `body` lowered to
+target code, hex encoded. -/
+def bodyDigest : String := "03959087efb1e5847118b42af30cf06b238bfe4b9e7d821bda8ca732a82f47cc"
+
+/-- The erased word type the image records for `seq.fold[Int,Int]`. -/
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many,v2:[ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many]^many--ρ,v0:Int^many)"
+
+end «seq.fold[Int,Int]»
+
+namespace «seq.fold[Int,Seq(Int)]»
+
+/-- The erased kernel program of `seq.fold[Int,Seq(Int)]`. -/
+def body : Program :=
+  .cons (.roll 2) <|
+  .cons (.lit (.int 0)) <|
+  .cons (.roll 3) <|
+  .cons (.roll 3) <|
+  .cons (.word "seq.fold-from..std!!sequence[Int,Seq(Int)]") <|
+  .empty
+
+/-- The image's `body_digest` for `seq.fold[Int,Seq(Int)]`: SHA-256 of `body` lowered to
+target code, hex encoded. -/
+def bodyDigest : String := "dcc1cd6bd821637dbdda80389fd7d3f6f9077fbc88f7ee5ece53aef98c855949"
+
+/-- The erased word type the image records for `seq.fold[Int,Seq(Int)]`. -/
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Seq(Int)^many,v2:[ρ,v0:Seq(Int)^many,v1:Int^many--ρ,v0:Seq(Int)^many]^many--ρ,v0:Seq(Int)^many)"
+
+end «seq.fold[Int,Seq(Int)]»
+
+namespace «seq.fold-from..std!!sequence[Int,Int]»
+
+/-- The erased kernel program of `seq.fold-from..std!!sequence[Int,Int]`. -/
+def body : Program :=
+  .cons (.pick 2) <|
+  .cons (.pick 4) <|
+  .cons (.prim (.seq .len .int)) <|
+  .cons (.prim (.cmp .lt)) <|
+  .cons (.quotation (
+    .cons (.pick 3) <|
+    .cons (.pick 3) <|
+    .cons (.lit (.int 1)) <|
+    .cons (.prim (.int .add)) <|
+    .cons (.roll 3) <|
+    .cons (.roll 5) <|
+    .cons (.roll 5) <|
+    .cons (.prim (.seq .at .int)) <|
+    .cons (.pick 4) <|
+    .cons (.roll 5) <|
+    .cons (.roll 5) <|
+    .cons (.roll 5) <|
+    .cons (.quotation (
+      .cons (.quotation (
+        .cons (.quotation (
+          .cons .call <|
+          .empty)) <|
+        .cons .dip <|
+        .empty)) <|
+      .cons .dip <|
+      .empty)) <|
+    .cons .dip <|
+    .cons (.roll 3) <|
+    .cons (.roll 3) <|
+    .cons (.word "seq.fold-from..std!!sequence[Int,Int]") <|
+    .empty)) <|
+  .cons (.quotation (
+    .cons .drop <|
+    .cons .swap <|
+    .cons .drop <|
+    .cons .swap <|
+    .cons .drop <|
+    .empty)) <|
+  .cons .ifThenElse <|
+  .empty
+
+/-- The image's `body_digest` for `seq.fold-from..std!!sequence[Int,Int]`: SHA-256 of `body` lowered to
+target code, hex encoded. -/
+def bodyDigest : String := "e2532a60f91b3fd543ad7e0c38a7fb98293aafb72ab7386c873f9a0367cd8f58"
+
+/-- The erased word type the image records for `seq.fold-from..std!!sequence[Int,Int]`. -/
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many,v2:Int^many,v3:[ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many]^many--ρ,v0:Int^many)"
+
+end «seq.fold-from..std!!sequence[Int,Int]»
+
+namespace «seq.fold-from..std!!sequence[Int,Seq(Int)]»
+
+/-- The erased kernel program of `seq.fold-from..std!!sequence[Int,Seq(Int)]`. -/
+def body : Program :=
+  .cons (.pick 2) <|
+  .cons (.pick 4) <|
+  .cons (.prim (.seq .len .int)) <|
+  .cons (.prim (.cmp .lt)) <|
+  .cons (.quotation (
+    .cons (.pick 3) <|
+    .cons (.pick 3) <|
+    .cons (.lit (.int 1)) <|
+    .cons (.prim (.int .add)) <|
+    .cons (.roll 3) <|
+    .cons (.roll 5) <|
+    .cons (.roll 5) <|
+    .cons (.prim (.seq .at .int)) <|
+    .cons (.pick 4) <|
+    .cons (.roll 5) <|
+    .cons (.roll 5) <|
+    .cons (.roll 5) <|
+    .cons (.quotation (
+      .cons (.quotation (
+        .cons (.quotation (
+          .cons .call <|
+          .empty)) <|
+        .cons .dip <|
+        .empty)) <|
+      .cons .dip <|
+      .empty)) <|
+    .cons .dip <|
+    .cons (.roll 3) <|
+    .cons (.roll 3) <|
+    .cons (.word "seq.fold-from..std!!sequence[Int,Seq(Int)]") <|
+    .empty)) <|
+  .cons (.quotation (
+    .cons .drop <|
+    .cons .swap <|
+    .cons .drop <|
+    .cons .swap <|
+    .cons .drop <|
+    .empty)) <|
+  .cons .ifThenElse <|
+  .empty
+
+/-- The image's `body_digest` for `seq.fold-from..std!!sequence[Int,Seq(Int)]`: SHA-256 of `body` lowered to
+target code, hex encoded. -/
+def bodyDigest : String := "369e927740181df643109678ba18329ac3b6c0d5bb471607df5503f94c2c1117"
+
+/-- The erased word type the image records for `seq.fold-from..std!!sequence[Int,Seq(Int)]`. -/
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many,v2:Seq(Int)^many,v3:[ρ,v0:Seq(Int)^many,v1:Int^many--ρ,v0:Seq(Int)^many]^many--ρ,v0:Seq(Int)^many)"
+
+end «seq.fold-from..std!!sequence[Int,Seq(Int)]»
+
+namespace «seq.map[Int,Int]»
+
+/-- The erased kernel program of `seq.map[Int,Int]`. -/
+def body : Program :=
+  .cons .swap <|
+  .cons (.prim (.seq .empty .int)) <|
+  .cons (.roll 2) <|
+  .cons .quote <|
+  .cons (.quotation (
+    .cons (.roll 2) <|
+    .cons (.quotation (
+      .cons .call <|
+      .empty)) <|
+    .cons .dip <|
+    .cons .swap <|
+    .cons (.prim (.seq .push .int)) <|
+    .empty)) <|
+  .cons .compose <|
+  .cons (.word "seq.fold[Int,Seq(Int)]") <|
+  .empty
+
+/-- The image's `body_digest` for `seq.map[Int,Int]`: SHA-256 of `body` lowered to
+target code, hex encoded. -/
+def bodyDigest : String := "bfda4bb4a814f47e6564a3ca076b4c57f6f4350ddc4debbdf18e2810cb10e553"
+
+/-- The erased word type the image records for `seq.map[Int,Int]`. -/
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:[ρ,v0:Int^many--ρ,v0:Int^many]^many--ρ,v0:Seq(Int)^many)"
+
+end «seq.map[Int,Int]»
+
+namespace «seq.filter[Int]»
+
+/-- The erased kernel program of `seq.filter[Int]`. -/
+def body : Program :=
+  .cons .swap <|
+  .cons (.prim (.seq .empty .int)) <|
+  .cons (.roll 2) <|
+  .cons .quote <|
+  .cons (.quotation (
+    .cons (.pick 1) <|
+    .cons .swap <|
+    .cons (.roll 3) <|
+    .cons (.roll 3) <|
+    .cons (.quotation (
+      .cons (.quotation (
+        .cons .call <|
+        .empty)) <|
+      .cons .dip <|
+      .empty)) <|
+    .cons .dip <|
+    .cons (.roll 2) <|
+    .cons (.quotation (
+      .cons .swap <|
+      .cons .swap <|
+      .cons (.prim (.seq .push .int)) <|
+      .empty)) <|
+    .cons (.quotation (
+      .cons .drop <|
+      .empty)) <|
+    .cons .ifThenElse <|
+    .empty)) <|
+  .cons .compose <|
+  .cons (.word "seq.fold[Int,Seq(Int)]") <|
+  .empty
+
+/-- The image's `body_digest` for `seq.filter[Int]`: SHA-256 of `body` lowered to
+target code, hex encoded. -/
+def bodyDigest : String := "4c339db6043a26d607c39af751413e0a936a62dc2431e4b078f76e82e11abf94"
+
+/-- The erased word type the image records for `seq.filter[Int]`. -/
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:[ρ,v0:Int^many--ρ,v0:Bool^many]^many--ρ,v0:Seq(Int)^many)"
+
+end «seq.filter[Int]»
+
+namespace «seq.find[Int]»
+
+/-- The erased kernel program of `seq.find[Int]`. -/
+def body : Program :=
+  .cons (.pick 1) <|
+  .cons (.lit (.int 0)) <|
+  .cons (.roll 2) <|
+  .cons (.roll 3) <|
+  .cons (.quotation (
+    .cons (.word "seq.index-from..std!!sequence[Int]") <|
+    .empty)) <|
+  .cons .dip <|
+  .cons (.pick 1) <|
+  .cons (.pick 1) <|
+  .cons (.prim (.seq .len .int)) <|
+  .cons (.prim (.cmp .lt)) <|
+  .cons (.quotation (
+    .cons .swap <|
+    .cons (.prim (.seq .at .int)) <|
+    .cons (.prim (.node .make "Option(Int)" 0)) <|
+    .empty)) <|
+  .cons (.quotation (
+    .cons .drop <|
+    .cons .drop <|
+    .cons (.prim (.node .make "Option(Int)" 1)) <|
+    .empty)) <|
+  .cons .ifThenElse <|
+  .empty
+
+/-- The image's `body_digest` for `seq.find[Int]`: SHA-256 of `body` lowered to
+target code, hex encoded. -/
+def bodyDigest : String := "d2f7ed6d2de82cbf02fa3d9fbbc1b8e845168eb01af590785a6d0ee693945ff1"
+
+/-- The erased word type the image records for `seq.find[Int]`. -/
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:[ρ,v0:Int^many--ρ,v0:Bool^many]^many--ρ,v0:@Option(Int)^many)"
+
+end «seq.find[Int]»
+
+namespace «seq.index-from..std!!sequence[Int]»
+
+/-- The erased kernel program of `seq.index-from..std!!sequence[Int]`. -/
+def body : Program :=
+  .cons (.pick 1) <|
+  .cons (.pick 3) <|
+  .cons (.prim (.seq .len .int)) <|
+  .cons (.prim (.cmp .lt)) <|
+  .cons (.quotation (
+    .cons (.pick 2) <|
+    .cons (.pick 2) <|
+    .cons (.prim (.seq .at .int)) <|
+    .cons (.pick 1) <|
+    .cons (.roll 4) <|
+    .cons (.roll 4) <|
+    .cons (.roll 4) <|
+    .cons (.quotation (
+      .cons (.quotation (
+        .cons (.quotation (
+          .cons .call <|
+          .empty)) <|
+        .cons .dip <|
+        .empty)) <|
+      .cons .dip <|
+      .empty)) <|
+    .cons .dip <|
+    .cons (.roll 3) <|
+    .cons (.quotation (
+      .cons .drop <|
+      .cons .swap <|
+      .cons .drop <|
+      .empty)) <|
+    .cons (.quotation (
+      .cons (.roll 2) <|
+      .cons (.roll 2) <|
+      .cons (.lit (.int 1)) <|
+      .cons (.prim (.int .add)) <|
+      .cons (.roll 2) <|
+      .cons (.word "seq.index-from..std!!sequence[Int]") <|
+      .empty)) <|
+    .cons .ifThenElse <|
+    .empty)) <|
+  .cons (.quotation (
+    .cons .drop <|
+    .cons .swap <|
+    .cons .drop <|
+    .empty)) <|
+  .cons .ifThenElse <|
+  .empty
+
+/-- The image's `body_digest` for `seq.index-from..std!!sequence[Int]`: SHA-256 of `body` lowered to
+target code, hex encoded. -/
+def bodyDigest : String := "01e92db76ed2d6776d01ca70375376c985a046a13272239b00ebc94e2e6f1dc6"
+
+/-- The erased word type the image records for `seq.index-from..std!!sequence[Int]`. -/
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many,v2:[ρ,v0:Int^many--ρ,v0:Bool^many]^many--ρ,v0:Int^many)"
+
+end «seq.index-from..std!!sequence[Int]»
 
 namespace «seq.range»
 
@@ -451,6 +779,14 @@ end «seq.rest..std!!sequence[Int]»
 /-- Every word, in declaration order: its name, body, body digest and erased
 type. -/
 def words : List (String × Program × String × String) := [
+  ("seq.fold[Int,Int]", «seq.fold[Int,Int]».body, «seq.fold[Int,Int]».bodyDigest, «seq.fold[Int,Int]».erasedType),
+  ("seq.fold[Int,Seq(Int)]", «seq.fold[Int,Seq(Int)]».body, «seq.fold[Int,Seq(Int)]».bodyDigest, «seq.fold[Int,Seq(Int)]».erasedType),
+  ("seq.fold-from..std!!sequence[Int,Int]", «seq.fold-from..std!!sequence[Int,Int]».body, «seq.fold-from..std!!sequence[Int,Int]».bodyDigest, «seq.fold-from..std!!sequence[Int,Int]».erasedType),
+  ("seq.fold-from..std!!sequence[Int,Seq(Int)]", «seq.fold-from..std!!sequence[Int,Seq(Int)]».body, «seq.fold-from..std!!sequence[Int,Seq(Int)]».bodyDigest, «seq.fold-from..std!!sequence[Int,Seq(Int)]».erasedType),
+  ("seq.map[Int,Int]", «seq.map[Int,Int]».body, «seq.map[Int,Int]».bodyDigest, «seq.map[Int,Int]».erasedType),
+  ("seq.filter[Int]", «seq.filter[Int]».body, «seq.filter[Int]».bodyDigest, «seq.filter[Int]».erasedType),
+  ("seq.find[Int]", «seq.find[Int]».body, «seq.find[Int]».bodyDigest, «seq.find[Int]».erasedType),
+  ("seq.index-from..std!!sequence[Int]", «seq.index-from..std!!sequence[Int]».body, «seq.index-from..std!!sequence[Int]».bodyDigest, «seq.index-from..std!!sequence[Int]».erasedType),
   ("seq.range", «seq.range».body, «seq.range».bodyDigest, «seq.range».erasedType),
   ("seq.push-range..std!!sequence", «seq.push-range..std!!sequence».body, «seq.push-range..std!!sequence».bodyDigest, «seq.push-range..std!!sequence».erasedType),
   ("seq.take[Int]", «seq.take[Int]».body, «seq.take[Int]».bodyDigest, «seq.take[Int]».erasedType),
@@ -466,6 +802,14 @@ def words : List (String × Program × String × String) := [
 
 /-- The dictionary the reference runner builds for this source. -/
 def dictionary : Dictionary
+  | "seq.fold[Int,Int]" => some { type := adapterWordType, body := «seq.fold[Int,Int]».body }
+  | "seq.fold[Int,Seq(Int)]" => some { type := adapterWordType, body := «seq.fold[Int,Seq(Int)]».body }
+  | "seq.fold-from..std!!sequence[Int,Int]" => some { type := adapterWordType, body := «seq.fold-from..std!!sequence[Int,Int]».body }
+  | "seq.fold-from..std!!sequence[Int,Seq(Int)]" => some { type := adapterWordType, body := «seq.fold-from..std!!sequence[Int,Seq(Int)]».body }
+  | "seq.map[Int,Int]" => some { type := adapterWordType, body := «seq.map[Int,Int]».body }
+  | "seq.filter[Int]" => some { type := adapterWordType, body := «seq.filter[Int]».body }
+  | "seq.find[Int]" => some { type := adapterWordType, body := «seq.find[Int]».body }
+  | "seq.index-from..std!!sequence[Int]" => some { type := adapterWordType, body := «seq.index-from..std!!sequence[Int]».body }
   | "seq.range" => some { type := adapterWordType, body := «seq.range».body }
   | "seq.push-range..std!!sequence" => some { type := adapterWordType, body := «seq.push-range..std!!sequence».body }
   | "seq.take[Int]" => some { type := adapterWordType, body := «seq.take[Int]».body }
@@ -481,6 +825,30 @@ def dictionary : Dictionary
   | _ => none
 
 /-! Each word's dictionary entry, which a proof unfolding a call to it needs. -/
+
+theorem «seq.fold[Int,Int]».entry :
+    dictionary "seq.fold[Int,Int]" = some { type := adapterWordType, body := «seq.fold[Int,Int]».body } := rfl
+
+theorem «seq.fold[Int,Seq(Int)]».entry :
+    dictionary "seq.fold[Int,Seq(Int)]" = some { type := adapterWordType, body := «seq.fold[Int,Seq(Int)]».body } := rfl
+
+theorem «seq.fold-from..std!!sequence[Int,Int]».entry :
+    dictionary "seq.fold-from..std!!sequence[Int,Int]" = some { type := adapterWordType, body := «seq.fold-from..std!!sequence[Int,Int]».body } := rfl
+
+theorem «seq.fold-from..std!!sequence[Int,Seq(Int)]».entry :
+    dictionary "seq.fold-from..std!!sequence[Int,Seq(Int)]" = some { type := adapterWordType, body := «seq.fold-from..std!!sequence[Int,Seq(Int)]».body } := rfl
+
+theorem «seq.map[Int,Int]».entry :
+    dictionary "seq.map[Int,Int]" = some { type := adapterWordType, body := «seq.map[Int,Int]».body } := rfl
+
+theorem «seq.filter[Int]».entry :
+    dictionary "seq.filter[Int]" = some { type := adapterWordType, body := «seq.filter[Int]».body } := rfl
+
+theorem «seq.find[Int]».entry :
+    dictionary "seq.find[Int]" = some { type := adapterWordType, body := «seq.find[Int]».body } := rfl
+
+theorem «seq.index-from..std!!sequence[Int]».entry :
+    dictionary "seq.index-from..std!!sequence[Int]" = some { type := adapterWordType, body := «seq.index-from..std!!sequence[Int]».body } := rfl
 
 theorem «seq.range».entry :
     dictionary "seq.range" = some { type := adapterWordType, body := «seq.range».body } := rfl
