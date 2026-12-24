@@ -70,9 +70,9 @@ git grep -nwE 'unit' 118f8e1 -- '*.firth'
 ```
 
 which also finds names that only contain it (`unit-at`) and a comment, and
-those need no change. A search of the texts in the JSON files under `eval/s7`
-for `unit` as a whole name outside comments and strings found it in nine, all
-prompts in English, and in no Firth program.
+those need no change. A search of the JSON files under `eval/s7` for
+`unit` as a whole name found it only in English prose, in prompts and in models'
+reasoning, and in no Firth program.
 
 ## Rejected options
 

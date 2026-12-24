@@ -240,8 +240,8 @@ helper may take fewer values than the helper declares, or one more, and the
 branches of an `if` may reach to different depths. `--planted-bug` compiles
 one helper (`once` or `later`) with the operands of a subtraction swapped, which still
 type-checks, and passes only when the comparison reports a mismatch. The planted
-bug `unequal-units`, for any campaign, has the Python interpreter take two units
-to differ.
+bug `unequal-units`, for the campaign with neither `--callbacks` nor
+`--branches`, has the Python interpreter take two units to differ.
 
 With `--branches` the words are mostly literal `if`s (`dec.if-in-place`):
 nested, under other values, with branches that use, drop and keep different

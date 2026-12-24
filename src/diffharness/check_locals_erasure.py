@@ -711,7 +711,7 @@ def main(argv: list[str] | None = None) -> int:
                      help="generate words that are mostly `if`s using different locals")
     cli.add_argument("--planted-bug", nargs="?", const="once", choices=[*sorted(PLANTED), "swapped-join", "unequal-units"],
                      help="compile this helper (with --callbacks) or the code after an `if` (with "
-                          "--branches) wrongly, or take two units to differ (in any campaign), and "
+                          "--branches) wrongly, or take two units to differ (with neither), and "
                           "pass only if it is reported")
     cli.add_argument("--artifacts", type=Path, default=None,
                      help="directory to keep failing programs in")
@@ -719,6 +719,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.branches and args.callbacks:
         cli.error("--branches and --callbacks are two campaigns")
     if args.planted_bug == "unequal-units":
+        if args.branches or args.callbacks:
+            cli.error("--planted-bug unequal-units is for the campaign with neither --callbacks nor --branches")
         UNITS_EQUAL[:] = [False]
     elif args.planted_bug and not (args.branches if args.planted_bug == "swapped-join" else args.callbacks):
         cli.error("--planted-bug needs --callbacks, or --branches for swapped-join")
