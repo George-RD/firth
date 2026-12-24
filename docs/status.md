@@ -60,9 +60,9 @@ What works, and where to check it:
   syntax error still stops the file there, and a word that calls one with
   an invalid signature is reported as unchecked
   ([the guide's section on diagnostics](firth-agent-guide.md#6-deterministic-diagnostics)).
-- **Example programs.** `firth test examples/programs/cases.json` runs 354 cases
+- **Example programs.** `firth test examples/programs/cases.json` runs 357 cases
   of the small programs, including sort, sieve, gcd, Fibonacci and factorial:
-  287 expected values, 32 expected traps, and 35 programs that the checker must
+  290 expected values, 32 expected traps, and 35 programs that the checker must
   refuse. The five tools under `examples/tools/` (`calc`, `json`, `csv`,
   `inventory` and `count`) read input and write output, each with a specification
   and its own cases. The earlier inventory allocator (`examples/inventory/`) passes all
@@ -83,7 +83,13 @@ What works, and where to check it:
   only. Two contracts are about `map.get` and `map.put` of the standard library, for a
   map from `Text` to `Int`: a key that was put has its value and any other key what it
   had. Two are about `text.lines` and `text.words`, which leave the lines and the words
-  of a text. The sort is tested, not proved (`todo.standard-library`).
+  of a text. Two are about `decimal.show` and `decimal.parse`: every `Int` is written,
+  and every text that writes one is read. One is about `seq.sort` for integers: for any
+  test that uses only the two integers it is given, answers for the integers of the
+  sequence and is an order, it leaves the same integers in that order, and it is stable.
+  Its record does not cover a test that calls a word of the importing program.
+  `core.min-int` and `core.max-int` have contracts too. The other words of the library have none of their
+  own, and are tested (`todo.standard-library`).
 
 ## Verification and its limits
 
@@ -112,7 +118,8 @@ target theorem that carries its contract to the compiled image
 (`src/compiler/Firth/ContractTarget.lean`), for the kernel cost only and
 except where the target exceeds its 256-frame call-depth bound. The contracts
 of `allocate-batch`, the earlier allocator's word, of `batch.allocate`, and of
-`map.get`, `map.put`, `text.lines` and `text.words` are carried to that model this way. For a
+`map.get`, `map.put`, `text.lines`, `text.words`, `decimal.show`, `decimal.parse`
+and `seq.sort` are carried to that model this way. For a
 well-typed program, a run that holds the `World` is covered too, unless it
 quotes the `World` (`todo.compiler-linear-captures`): in source, a `World`
 named as a local and used inside a quotation run by `call` or `dip`, or an

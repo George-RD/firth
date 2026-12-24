@@ -29,6 +29,15 @@ import "generic-seqs.firth";
 : filled (forall ρ; ρ rows:Seq (Seq Int) -- ρ rows:Seq (Seq Int))
   [ prim seq.len 0 prim > ] filter;
 
+\ The elements are sequences: the length of each row, and of all together.
+: row-lengths (forall ρ; ρ rows:Seq (Seq Int) -- ρ ns:Seq Int) [ prim seq.len ] map;
+
+: total-length (forall ρ; ρ rows:Seq (Seq Int) -- ρ n:Int)
+  0 [ prim seq.len prim + ] fold;
+
+: not-empty (forall ρ; ρ words:Seq Text -- ρ kept:Seq Text)
+  [ prim text.len 0 prim > ] filter;
+
 \ x stands for a Text here, and y for an Int.
 : twice-length (forall ρ; ρ t:Text -- ρ n:Int)
   [ prim text.len 2 prim * ] apply;
