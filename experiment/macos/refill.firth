@@ -1,0 +1,13 @@
+\ Holds one list of texts, and makes and drops a second as long, six times.
+: one (forall ρ; ρ a:Seq(Text) t:Text n:Int^many -- ρ a:Seq(Text))
+  locals { a t n }
+  { n 0 prim = [ a ] [ a t t prim text.concat prim seq.push t n 1 prim - one ] if };
+: twice (forall ρ; ρ t:Text n:Int^many -- ρ r:Text)
+  dup 0 prim = [ drop ] [ 1 prim - swap dup prim text.concat swap twice ] if ;
+: again (forall ρ; ρ t:Text n:Int^many k:Int^many -- ρ)
+  locals { t n k }
+  { k 0 prim = [ ] [ prim seq.empty t n one drop t n k 1 prim - again ] if };
+: short (w:World^linear -- w:World^linear)
+  "abcdefgh" locals { t } { prim seq.empty t 3000000 one t 3000000 6 again drop } ;
+: long (w:World^linear -- w:World^linear)
+  "abcdefgh" 8 twice locals { t } { prim seq.empty t 60000 one t 60000 6 again drop } ;

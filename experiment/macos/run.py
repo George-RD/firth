@@ -44,25 +44,46 @@ def found(pattern, text):
     return int(match[1]) if match else 0
 
 
+def peak(err):
+    return found(r"(\d+)\s+peak memory footprint", err)
+
+
+def reads(err):
+    return found(r"proto reads (\d+)", err)
+
+
 def reported(status, out, err):
     return status == 70 and out == b"abc" and "firth: memory-limit at " in err
 
 
 def accuracy(vm):
-    print(f"\n## {vm}: limit 1 GiB by the count; each number is a share of it, but the last")
-    print(f"{'':18}{'reported':>9}{'counted':>9}{'footprint':>10}{'resident':>9}{'seconds':>8}{'footprint/counted':>19}")
-    for image in [*sorted(IMAGES.glob("*.image")), HERE / "frag.image"]:
+    print(f"\n## {vm}: footprint as a share of the limit")
+    print(f"{'':18}{'limit':>9}{'reported':>10}{'footprint':>10}{'resident':>9}{'seconds':>8}{'reads':>8}")
+    own = [HERE / f"{name}.image" for name in ("frag", "pin", "spare")]
+    for image in [*sorted(IMAGES.glob("*.image")), *own]:
         if image.stem == "deep":
             continue
-        status, out, err, took = run(VMS / vm, image, GIB)
-        most = found(r"proto most (\d+)", err)
-        footprint = found(r"(\d+)\s+peak memory footprint", err)
-        resident = found(r"(\d+)\s+maximum resident set size", err)
-        good = reported(status, out, err) or (image.stem == "frag" and status == 70)
-        print(f"{image.stem:18}{'yes' if good else 'NO ' + str(status):>9}{most / GIB:9.3f}{footprint / GIB:10.3f}"
-              f"{resident / GIB:9.3f}{took:8.1f}{footprint / most if most else 0:19.3f}", flush=True)
-        if not good:
-            print(err[-600:])
+        for limit in (GIB, GIB // 4):
+            status, out, err, took = run(VMS / vm, image, limit)
+            footprint = peak(err)
+            resident = found(r"(\d+)\s+maximum resident set size", err)
+            good = reported(status, out, err) or (image.stem == "frag" and status == 70)
+            print(f"{image.stem:18}{limit >> 20:5} MiB{'yes' if good else 'NO ' + str(status):>10}{footprint / limit:10.3f}"
+                  f"{resident / limit:9.3f}{took:8.1f}{reads(err):8}", flush=True)
+            if not good:
+                print(out[:80], err[-700:])
+
+
+def refill(vm):
+    print(f"\n## {vm}: frees half of its memory and takes it again, six times")
+    for name in ("refill-short", "refill-long"):
+        image = HERE / f"{name}.image"
+        status, _, err, _ = run(VMS / vm, image, 64 * GIB)
+        need = peak(err)
+        ends = []
+        for percent in (101, 105, 110, 115, 120, 125, 133, 150, 175, 200):
+            ends.append(f"{percent} %: {run(VMS / vm, image, need * percent // 100)[0]}")
+        print(f"{name}: status {status}, needs {need >> 20} MiB. Status with a limit of a share of that: {', '.join(ends)}", flush=True)
 
 
 def small(vm):
@@ -94,13 +115,13 @@ def full(vm):
     for name in ("frames", "texts", "nested", "one-text", "lines"):
         free, before = available(), swap()
         status, out, err, took = run(VMS / vm, IMAGES / f"{name}.image", free - free // 8, 150)
-        footprint = found(r"(\d+)\s+peak memory footprint", err)
+        footprint = peak(err)
         print(f"{name:10} available {free >> 20} MiB, status {status}, reported {reported(status, out, err)}, {took:.1f} s, "
               f"footprint {footprint / free:.3f} of the available, swap {before:.0f} to {swap():.0f} MiB", flush=True)
 
 
 def endless(vm):
-    print(f"\n## {vm}: a text that doubles, no limit; killed after 40 s or 3 GiB of swap")
+    print(f"\n## {vm}, as the VM is today: a text that doubles, no limit; killed after 40 s or 3 GiB of swap")
     child = subprocess.Popen([VMS / vm, "exec", IMAGES / "one-text.image", "--", "abc", "a"],
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
     start = time.monotonic()
@@ -116,9 +137,11 @@ def endless(vm):
 
 def deep(vm):
     status, _, err, took = run(VMS / vm, IMAGES / "deep.image", 2 * GIB)
-    print(f"\n## 1,100,000 levels, {vm} with a limit: status {status}, {took:.2f} s, counted {found(r'proto most (\d+)', err) >> 20} MiB")
+    print(f"\n## 1,100,000 levels, {vm} with a limit: status {status}, {took:.2f} s, footprint {peak(err) >> 20} MiB")
     status, _, err, took = run(VMS / vm, IMAGES / "deep.image")
-    print(f"## the same as the VM is today: status {status}, {err.splitlines()[0] if err else ''}", flush=True)
+    print(f"## with the default limit: status {status}, {took:.2f} s")
+    status, _, err, took = run(VMS / "base", IMAGES / "deep.image")
+    print(f"## as the VM is today: status {status}, {err.splitlines()[0] if err else ''}", flush=True)
 
 
 def speed(vms):
@@ -128,7 +151,8 @@ def speed(vms):
         for image in ("loop", "churn", "quot"):
             for vm in vms:
                 before = resource.getrusage(resource.RUSAGE_CHILDREN).ru_utime
-                subprocess.run([VMS / vm, "exec", HERE / f"{image}.image"], check=True)
+                subprocess.run([VMS / vm, "exec", HERE / f"{image}.image"], check=True, stderr=subprocess.DEVNULL,
+                               env={**os.environ, "PROTO_LIMIT": str(2 * GIB)})
                 took = resource.getrusage(resource.RUSAGE_CHILDREN).ru_utime - before
                 best[image, vm] = min(best.get((image, vm), 99), took)
     for image in ("loop", "churn", "quot"):
@@ -136,11 +160,10 @@ def speed(vms):
     sys.stdout.flush()
 
 
-deep("most")
-small("most")
-accuracy("most-good")
-accuracy("most")
-accuracy("most-raw")
-speed(["base", "plain", "plain-good", "atomic"])
-full("most-good")
+deep("check")
+small("check")
+accuracy("check")
+refill("check")
+speed(["base", "check"])
+full("check")
 endless("base")
