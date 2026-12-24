@@ -1,0 +1,167 @@
+\ What can be counted in a text: how an option asks for it, how it is counted,
+\ and what the total of several is.
+import "std:bytes.firth";
+import "std:core.firth";
+import "std:option.firth";
+import "std:sequence.firth";
+import "std:text.firth";
+import "utf8.firth";
+export Count counts.with-letter counts.with-name counts.choose counts.of
+  counts.total;
+
+variant Count { lines words characters bytes longest-line }
+
+vocab counts {
+  \ In the order of the columns.
+  : all
+    (forall ρ; ρ -- ρ all:Seq Count)
+    prim seq.empty
+    Count.lines prim seq.push
+    Count.words prim seq.push
+    Count.characters prim seq.push
+    Count.bytes prim seq.push
+    Count.longest-line prim seq.push;
+
+  \ ---- Options
+
+  : letter
+    (forall ρ; ρ count:Count -- ρ letter:Int)
+    Count match {
+      lines [ 'l' ]
+      words [ 'w' ]
+      characters [ 'm' ]
+      bytes [ 'c' ]
+      longest-line [ 'L' ]
+    };
+
+  : name
+    (forall ρ; ρ count:Count -- ρ name:Text)
+    Count match {
+      lines [ "--lines" ]
+      words [ "--words" ]
+      characters [ "--chars" ]
+      bytes [ "--bytes" ]
+      longest-line [ "--longest" ]
+    };
+
+  : with-letter
+    (forall ρ; ρ wanted:Int -- ρ count:Option Count)
+    locals { wanted } { all [ letter wanted prim = ] seq.find };
+
+  : with-name
+    (forall ρ; ρ wanted:Text -- ρ count:Option Count)
+    locals { wanted } { all [ name wanted prim text.eq ] seq.find };
+
+  \ The counts asked for, each once and in the order of the columns. When none
+  \ is asked for they are lines, words and bytes.
+  : choose
+    (forall ρ; ρ asked:Seq Count -- ρ chosen:Seq Count)
+    locals { asked }
+    { asked prim seq.len 0 prim =
+      [ all [ by-default? ] seq.filter ]
+      [ all [ locals { count } { asked [ count prim = ] seq.any? } ] seq.filter ]
+      if };
+
+  : by-default?
+    (forall ρ; ρ count:Count -- ρ r:Bool)
+    Count match {
+      lines [ true ]
+      words [ true ]
+      characters [ false ]
+      bytes [ true ]
+      longest-line [ false ]
+    };
+
+  \ ---- Counting
+
+  \ A number for each of `chosen`. Each goes through the text by itself, so a
+  \ count that is not asked for costs nothing.
+  : of
+    (forall ρ; ρ text:Text chosen:Seq Count -- ρ numbers:Seq Int)
+    locals { text chosen } { chosen [ text swap count-one ] seq.map };
+
+  : count-one
+    (forall ρ; ρ text:Text count:Count -- ρ n:Int)
+    Count match {
+      lines [ 0 0 add-lines ]
+      words [ 0 0 add-words ]
+      characters [ locals { text } { text 0 text prim text.len 0 add-characters } ]
+      bytes [ prim text.len ]
+      longest-line [ 0 0 longest-from ]
+    };
+
+  \ The total for several files, given the number for each.
+  : total
+    (forall ρ; ρ numbers:Seq Int count:Count -- ρ total:Int)
+    Count match {
+      lines [ sum ]
+      words [ sum ]
+      characters [ sum ]
+      bytes [ sum ]
+      longest-line [ 0 [ core.max-int ] seq.fold ]
+    };
+
+  : sum
+    (forall ρ; ρ numbers:Seq Int -- ρ sum:Int)
+    0 [ prim + ] seq.fold;
+
+  \ Adds the lines from place `at` on, one at a time, to `n`. The last need not
+  \ end in a line feed.
+  : add-lines
+    (forall ρ; ρ text:Text at:Int n:Int -- ρ n:Int)
+    locals { text at n }
+    { at text prim text.len prim <
+      [ text text at line-end 1 prim + n 1 prim + add-lines ] [ n ] if };
+
+  \ The place of the line feed that ends the line at `at`, or the length of the
+  \ text when there is none.
+  : line-end
+    (forall ρ; ρ text:Text at:Int -- ρ end:Int)
+    bytes.newline swap text.byte-from;
+
+  \ Adds the words from place `at` on, one at a time, to `n`.
+  : add-words
+    (forall ρ; ρ text:Text at:Int n:Int -- ρ n:Int)
+    locals { text at n }
+    { text at [ space? prim not ] text.place-where locals { start }
+      { start text prim text.len prim <
+        [ text text start [ space? ] text.place-where n 1 prim + add-words ]
+        [ n ] if } };
+
+  \ Bytes 9 to 13 and 32. `bytes.space?` leaves out 11 and 12, the vertical tab
+  \ and the form feed.
+  : space?
+    (forall ρ; ρ b:Int -- ρ r:Bool)
+    locals { b } { b ' ' prim = b 9 13 bytes.between? prim or };
+
+  \ Adds the characters from place `at` up to `stop`, where one must end, to `n`.
+  : add-characters
+    (forall ρ; ρ text:Text at:Int stop:Int n:Int -- ρ n:Int)
+    locals { text at stop n }
+    { at stop prim <
+      [ text at text at utf8.length-at prim + stop n 1 prim + add-characters ]
+      [ n ] if };
+
+  \ The length of the longest line from place `at` on, or `longest` when that is
+  \ greater. A line feed or carriage return is never inside a longer character,
+  \ so a character ends where the contents of a line do.
+  : longest-from
+    (forall ρ; ρ text:Text at:Int longest:Int -- ρ longest:Int)
+    locals { text at longest }
+    { at text prim text.len prim <
+      [ text at line-end locals { end }
+        { text end 1 prim +
+          text at text end contents-end 0 add-characters longest core.max-int
+          longest-from } ]
+      [ longest ] if };
+
+  \ Where the contents of a line stop that ends at `end`: before the carriage
+  \ return, if there is one directly before a line feed. In an empty line the byte
+  \ before `end` is the line feed of the line before, or there is none.
+  : contents-end
+    (forall ρ; ρ text:Text end:Int -- ρ stop:Int)
+    locals { text end }
+    { end text prim text.len prim <
+      text end 1 prim - -1 text.byte-or bytes.carriage-return prim = prim and
+      [ end 1 prim - ] [ end ] if };
+}

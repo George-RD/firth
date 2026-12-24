@@ -1,0 +1,20 @@
+\ Counts how often each word of standard input is there:
+\   firth run word-count.firth < notes.txt
+\ A word is what stands between white space, in lower case (letters A to Z), so
+\ `cat` and `cat,` are two words. They are printed in the order of their bytes.
+import "std:decimal.firth";
+import "std:map.firth";
+import "std:sequence.firth";
+import "std:text.firth";
+
+: main
+  (w:World^linear -- w:World^linear)
+  prim io.read-all text.lower text.words
+  Map.empty [ 0 [ 1 prim + ] map.update ] seq.fold
+  map.entries [ line-for prim io.write-out ] seq.each;
+
+: line-for
+  (forall ρ; ρ e:Entry Text Int -- ρ line:Text)
+  locals { e }
+  { e Entry.key ": " prim text.concat e Entry.value decimal.show prim text.concat
+    "\n" prim text.concat };

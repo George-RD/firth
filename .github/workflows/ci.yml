@@ -307,6 +307,35 @@ jobs:
           for cases in batch inventory problem; do
             .lake/build/bin/firth test --trace "examples/tools/inventory/$cases.cases.json"
           done
+      - name: Run the cases of count
+        run: |
+          for cases in count arguments; do
+            .lake/build/bin/firth test --trace "examples/tools/count/$cases.cases.json"
+          done
+      # The inputs and outputs of examples/tools/count/SPEC.md, "Sizes".
+      - name: Run count on files of megabytes and on many files
+        run: |
+          count() { "$GITHUB_WORKSPACE/.lake/build/bin/firth" run "$GITHUB_WORKSPACE/examples/tools/count/count.firth" -- "$@"; }
+          cd "$(mktemp -d)"
+          awk 'BEGIN { for (i = 1; i <= 200000; i++) print i " naïve café" }' > many.txt
+          head -c 5000000 /dev/zero | tr '\0' 'a' > long.txt
+          head -c 5000000 /dev/zero | tr '\0' '\n' > empty.txt
+          for i in $(seq 1000); do echo "x $i" > "f$i"; echo "f$i"; done > names
+          count -lwmcL many.txt > got
+          count -lwmcL < many.txt >> got
+          count -lwmcL long.txt empty.txt >> got
+          count $(cat names) >> got
+          {
+            echo '200000 600000 3488895 3888895 17 many.txt'
+            echo '200000 600000 3488895 3888895 17'
+            echo '      1 1  5000000  5000000 5000000 long.txt'
+            echo '5000000 0  5000000  5000000       0 empty.txt'
+            echo '5000001 1 10000000 10000000 5000000 total'
+            awk 'BEGIN { for (i = 1; i <= 1000; i++)
+              printf "%4d %4d %4d f%d\n", 1, 2, 3 + length(i), i
+              print "1000 2000 5893 total" }'
+          } > expected
+          diff expected got
       - name: Check that a planted wrong expected value fails
         run: |
           for tool in calc json csv; do
@@ -314,6 +343,13 @@ jobs:
             .lake/build/bin/firth test --trace "examples/tools/$tool/planted.cases.json" || status=$?
             test "$status" -eq 66
           done
+      - name: Check that planted wrong expected values of count fail
+        run: |
+          status=0
+          .lake/build/bin/firth test --trace examples/tools/count/planted.cases.json > planted.txt || status=$?
+          cat planted.txt
+          test "$status" -eq 66
+          ! grep '^ok' planted.txt
       - name: Check that planted wrong expected values of inventory fail
         run: |
           status=0

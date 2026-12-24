@@ -1,0 +1,50 @@
+\ The characters of a text that need not be UTF-8, by table 3-7 of the Unicode
+\ Standard.
+import "std:bytes.firth";
+import "std:text.firth";
+export utf8.length-at;
+
+vocab utf8 {
+  \ How many bytes the character at `at` has. A byte that starts no well-formed
+  \ sequence is a character by itself.
+  : length-at
+    (forall ρ; ρ text:Text at:Int -- ρ length:Int)
+    locals { text at }
+    { text at prim text.at locals { first }
+      { first 128 prim < [ 1 ]
+        [ first length-from locals { length }
+          { text at 1 prim + byte first second-byte?
+            text at 2 prim + at length prim + continues? prim and
+            [ length ] [ 1 ] if } ] if } };
+
+  \ The length of a sequence that starts with the byte `first`, or 1 when none
+  \ does.
+  : length-from
+    (forall ρ; ρ first:Int -- ρ length:Int)
+    locals { first }
+    { first 194 223 bytes.between? [ 2 ]
+      [ first 224 239 bytes.between? [ 3 ]
+        [ first 240 244 bytes.between? [ 4 ] [ 1 ] if ] if ] if };
+
+  \ Whether `b` may be second. After some first bytes a part of the range would
+  \ be an overlong form (224, 240), a surrogate (237) or above U+10FFFF (244).
+  : second-byte?
+    (forall ρ; ρ b:Int first:Int -- ρ r:Bool)
+    locals { b first }
+    { b
+      first 224 prim = [ 160 ] [ first 240 prim = [ 144 ] [ 128 ] if ] if
+      first 237 prim = [ 159 ] [ first 244 prim = [ 143 ] [ 191 ] if ] if
+      bytes.between? };
+
+  \ Whether every byte from `at` up to `stop` may be third or fourth.
+  : continues?
+    (forall ρ; ρ text:Text at:Int stop:Int -- ρ r:Bool)
+    locals { text at stop }
+    { at stop prim <
+      [ text at byte 128 191 bytes.between?
+        [ text at 1 prim + stop continues? ] [ false ] if ]
+      [ true ] if };
+
+  \ The byte at `at`, or -1 past the end, which no sequence has.
+  : byte (forall ρ; ρ text:Text at:Int -- ρ b:Int) -1 text.byte-or;
+}
