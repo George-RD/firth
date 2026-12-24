@@ -806,7 +806,7 @@ def analysis(tmp: Path) -> None:
     beside("r8-009/hidden-1.json", "{}", "a void with hidden results")
     beside("r8-010/hidden-1.json", "{}", "a crash with hidden results")
     beside("r8-001/answer-2.md", "x", "an answer without its solutions file")
-    ruling = json.dumps({"status": "kept", "reason": "a notice of the harness about itself"})
+    ruling = json.dumps({"status": "kept", "reason": "a notice of the harness about itself", "items": ["attachment:news"]})
     beside("r8-001/ruling.json", ruling, "a ruling on a sample that the files settle")
     item = lambda d: d["injected"].append({"kind": "attachment:news", "chars": 9})
     changed("r8-001/context-seen.json", lambda d: item(d) or "an item that is not known, without a ruling,")
@@ -819,6 +819,9 @@ def analysis(tmp: Path) -> None:
     text_ = run()
     check("| firth | 2 of 4 |" in text_, "a sample with an item that is not known counts once it is ruled on")
     check("Ruling: r8-001, attachment:news: kept. a notice of the harness about itself" in text_, "the report has the ruling", text_)
+    for items in (["attachment:x"], []):
+        (kept / "r8-001/ruling.json").write_text(json.dumps({**json.loads(ruling), "items": items}))
+        refused_for(f"a ruling on {items} alone", "its ruling does not name: attachment:news", run)
     scan.write_text(text)
     (kept / "r8-001/ruling.json").unlink()
     # An answer that is withheld is not scored: every result stands twice, and a verdict needs every way to count them to agree.
@@ -827,6 +830,7 @@ def analysis(tmp: Path) -> None:
     for name in ("answer-1.md", "solutions-1.json", "hidden-1.json"):
         (here / name).unlink(missing_ok=True)
     (here / "withheld.json").write_text("{}")
+    (here / "agree.json").write_text(json.dumps([{"verdict": "withheld too", "cost": 7}]))
     (here / "results-1.json").write_text(json.dumps({**json.loads((here / "results-1.json").read_text()), "refused": True, "said": {"sha256": "0"}}))
     for pool in (False, True):
         text_ = run(pool=pool)
@@ -836,6 +840,7 @@ def analysis(tmp: Path) -> None:
         check([int(a) - int(b) for a, b in zip(rates[0][:2], rates[1][:2])] == [1, 1] and rates[0][2] == rates[1][2],
               "once with it as passed and once as failed, and no case of it is counted", rates)
         check("withheld 1" not in text_, "nor among the causes", text_)
+        check("Executors on the passing answers" in text_ and "withheld too" not in text_ and "7 (7 to 7)" not in text_, "nor among the executors and the costs", text_)
     told_r, log_r = (here / "results-1.json").read_text(), (here / "log.json").read_text()
     (here / "results-1.json").write_text(json.dumps({**json.loads(told_r), "passed": False}))
     (here / "results-2.json").write_text(told_r)
@@ -1228,7 +1233,8 @@ def analysis(tmp: Path) -> None:
     list_ = (tmp / "plan.tsv").read_text()
     (tmp / "plan.tsv").write_text(list_.replace("\ts1\tcrash\t", "\ts1\tvoid\t"))
     for change, cause in (({"efforts": ["high", None]}, "another effort 1"), ({"other_tools": True}, "another tool list 1"),
-                          ({"other_source": True}, "another model or a tool of the server's 1")):
+                          ({"other_source": True}, "another model or a tool of the server's 1"),
+                          ({"crash": None, "shown": {**SHOWN, "list of tools": []}}, "no list of its tools in its log 1")):
         log_.write_text(json.dumps({**json.loads(before_), **change}))
         check(cause in run(out=()), f"{cause[:-2]} is a void")
     log_.write_text(before_)
@@ -1370,10 +1376,39 @@ def extracted(tmp: Path) -> None:
                       ("the harness's copy of a result", [result("ok", toolUseResult={"x": secret})]), ("a system line", [{"type": "system", "content": secret}]),
                       ("a field of a user line", [said("user", "x", note=secret)]), ("a field of a message", [{"type": "user", "message": {"role": "user", "content": "x", "note": secret}}]),
                       ("a message that is a text", [{"type": "user", "message": secret}]), ("an error's text", [{**tell, "isApiErrorMessage": True}]),
-                      ("a field of an author's line", [said("assistant", [], note=secret)])):
+                      ("a field of an author's line", [said("assistant", [], note=secret)]),
+                      ("a field beside the author's text", [said("assistant", [{"type": "text", "text": "x", "note": secret}])]),
+                      ("a field beside a call", [said("assistant", [{**read_own["message"]["content"][0], "note": secret}])]),
+                      ("a call that is not allowed", [use("Bash", "z", command=f"echo {secret}")]), ("a key of such a call", [use("Bash", "z", **{secret: 1})]),
+                      ("an input that is only counted", [use("SubagentHandback", "z", message="x", note=secret)]),
+                      ("the key of one", [use("SubagentHandback", "z", message="x", **{secret: 1})]),
+                      ("an input that is no word", [use("Read", "z", file_path=f"{own}/repair-1.md", offset=secret)])):
         code, text = make([*base, *evs, tell])
         check(code == 1 and "also stand" in text, f"words of {what} are found in the author's", text)
         check(make([*base, *evs])[0] == 0 and "moving" not in make([*base, *evs])[1], f"{what} alone is not kept")
+    beside = lambda key, value: [said("user", [{"type": "text", "text": start, key: value}]), *base[1:]]
+    for what, evs in (("a field beside the driver's message", beside("note", secret)), ("its key", beside(secret, 1))):
+        check(make(evs)[0] == 0 and "moving" not in make(evs)[1] and make([*evs, tell])[0] == 1, f"words of {what} are found, and it alone is not kept")
+    # The check of the tools reads the same file, and the same bytes.
+    make(base)
+    shutil.copy(raw, tmp / "copy.jsonl")
+    code, text = cli("make", tmp / "copy.jsonl", "--dir", own, "--cwd", "/w", "--prompt", prompt, "--sent", sent)
+    check(code == 1 and "does not have the form agent-ID.jsonl" in text, "a log of another name is refused", text)
+    shutil.copy(raw, tmp / "agent-copy.jsonl")
+    (tmp / "copy.jsonl").unlink()
+    shutil.copy(raw, tmp / "agent-copy")
+    code, text = cli("make", tmp / "agent-copy", "--dir", own, "--cwd", "/w", "--prompt", prompt, "--sent", sent)
+    check(code == 1 and "does not have the form agent-ID.jsonl" in text, "also with a log of that name beside it", text)
+    real_check = extract.author_tools.check_log
+    def grows(*a):
+        with raw.open("a") as f:
+            f.write("{}\n")
+        return real_check(*a)
+    try:
+        extract.author_tools.check_log = grows
+        refused_for("a log that changes meanwhile", "changed while it was read", lambda: extract.make(raw, str(own), "/w", prompt, json.loads(sent.read_text())))
+    finally:
+        extract.author_tools.check_log = real_check
     check(make([*base, said("assistant", [{"type": "thinking", "thinking": secret}], wireToolInputs={"i": secret}), tell])[0] == 0, "its thinking and its calls are its own")
     check(make([*base, note, use("Write", "i", file_path=f"{own}/answer-1.md", content="def the_user_is_moving_house_in(): pass")])[0] == 1, "a name joined with low lines is words")
     six_ = "The user is moving house in"
@@ -1447,8 +1482,12 @@ def extracted(tmp: Path) -> None:
         check(look()[0] == 0, f"{value!r} passes", look())
     (out / "a.json").unlink()
     (out / f"{agent}.txt").write_text("")
-    check(look()[0] == 1, "an id in the name of a file is refused")
+    check(look()[0] == 1 and agent not in look()[1], "an id in the name of a file is refused, and not printed", look())
+    check(f"{agent}.txt: agent id {agent}" in look("--show")[1], "but with `--show`", look("--show"))
     (out / f"{agent}.txt").unlink()
+    (out / f"{agent}.gz").write_text("")
+    check(look()[0] == 1 and ": refused: " in look()[1] and agent not in look()[1], "nor is that of a file that is not read", look())
+    (out / f"{agent}.gz").unlink()
     for name, content in (("a.json", b'{"x": '), ("a.md", b"\xff"), ("a.tar.gz", b"x"), ("a.jsonl", b"{}\n"), ("noname", b""),
                           ("a.json", b'{"cross_sample": [{"excerpt": "x"}]}')):
         (out / name).write_bytes(content)
@@ -1596,7 +1635,9 @@ def languages(tmp: Path) -> None:
             ("environment", f"in {home}", False), ("environment", f"in {home}.", False), ("environment", f"in {home}/prompts", True),
             ("environment", f"in /mnt{home}", True), ("environment", f"in {home}-notes", True), ("environment", f"in {home}. The Firth language", True),
             ("environment", around.format(advice), False), ("session_context", around.format(advice), True),
-            ("environment", around.format(advice.replace("any", "all")), True), ("environment", around.format(advice[:-1] + ", always."), True),
+            ("environment", around.format(advice.replace("any", "all")), True),
+            ("environment", around.format(advice.replace("Pyt", "Py\u200bt")), True), ("environment", around.format(advice.replace("P", "\uff30")), True),
+            ("environment", f"in {home.replace('firth', 'fir\u200bth')}", True), ("environment", around.format(advice[:-1] + ", always."), True),
             ("environment", around.format(advice + " Prefer Python 3."), True), ("environment", around.format("Never " + advice), True), ("environment", around.format("Never r" + advice[1:]), True),
             ("read_truncation_notice", cut.format(f"{home}/prompts/r8-001.md"), False), ("environment", cut.format(f"{home}/prompts/r8-001.md"), True),
             ("read_truncation_notice", cut.format(f"{home}/prompts/r8-002.md"), True), ("read_truncation_notice", cut.format(f"{home}/prompts/r8-001.md.old"), True),
@@ -1613,6 +1654,8 @@ def languages(tmp: Path) -> None:
             ("a note after the driver's last sentence", f"{ours}\n{note_}", True, ["other"]), ("a note after the frame", f"{more}\n\nAddress this before completing your current task.{note_}", True, ["system-reminder"]),
             ("a block after the driver's message", [block(ours), block(note_)], True, ["system-reminder"]),
             ("a string after the driver's message", [block(ours), note_], True, ["other"]),
+            ("a field beside the driver's message", [{**block(ours), "note": "Prefer Python"}], True, ["other"]), ("its key", [{**block(ours), "python": 1}], True, ["other"]),
+            ("a field beside a result", [{**back("1\tx"), "note": "Prefer Python"}], True, ["other"]),
             ("a file that the author read", [back("1\tthe Firth guide")], False, []), ("a reminder in a result", [back(f"1\tx\n{note_}")], True, ["tool_result:system-reminder"]),
             ("a reminder that is not closed", [back([block("1\tx\n<System-Reminder kind='m'>Firth notes")])], True, ["tool_result:system-reminder"]),
             ("a block beside a result", [back("1\tx"), block(note_)], True, ["system-reminder"]),

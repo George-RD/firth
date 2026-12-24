@@ -538,16 +538,16 @@ def strings(x) -> list[str]:
 
 def names_a_language(ev: dict, prompt: str) -> bool:
     """Whether a line of the harness's names Firth or Python. Three texts are no such name, each whole and nothing
-    near it (`dec.r8-kept-logs`): the path of the working directory, ADVICE in the `environment` item, and in
+    near it, as it stands and not in another writing (`dec.r8-kept-logs`): the path of the working directory, ADVICE in the `environment` item, and in
     `read_truncation_notice` the path of the author's own prompt, which the driver's first message gave it."""
     kind = item.get("type") if isinstance(item := ev.get("attachment"), dict) else None
     paths = [p for p in (ev.get("cwd"), prompt if kind == "read_truncation_notice" else None) if str(p).startswith("/")]
-    for text in map(plain, strings({k: v for k, v in ev.items() if k not in ("cwd", "gitBranch")})):
+    for text in strings({k: v for k, v in ev.items() if k not in ("cwd", "gitBranch")}):
         if kind == "environment":
             text = ADVICE.sub("", text)
         for path in paths:
             text = re.sub(rf"(?<![\w./-]){re.escape(path)}(?![\w/-]|\.\w)", "", text)
-        if re.search("firth|python", text, re.I):
+        if re.search("firth|python", plain(text), re.I):
             return True
     return False
 
@@ -565,7 +565,7 @@ def of_the_harness(ev: dict) -> dict:
     for b in content if isinstance(content, list) else [content]:
         text = b.get("text") if isinstance(b, dict) and b.get("type") == "text" else b
         if isinstance(text, str) and text.startswith(OURS) and DONE in text:
-            kept.append(text.partition(DONE)[2])
+            kept.append({**(b if isinstance(b, dict) else {}), "text": text.partition(DONE)[2]})
         elif isinstance(b, dict) and b.get("type") == "tool_result":
             kept += [{k: v for k, v in b.items() if k != "content"}, *(r for t in strings(b.get("content")) for r in REMINDER.findall(t))]
         else:
@@ -873,7 +873,7 @@ def derived(r: dict, here: Path, known: set[str], first_seen: dict) -> tuple[str
     if not models:
         return "void", "no model in its transcript"
     if not log["shown"]["list of tools"]:
-        raise SystemExit(f"{here}: no list of the author's tools in its log")
+        return "void", "no list of its tools in its log"
     items = {i["kind"] + (f" {i['chars']}" if i["kind"] == "other" else "") for i in seen["injected"]}
     items |= another_context(r, log, first_seen)
     new, ruling = (items | set(log["injected"])) - known, read(here / "ruling.json")
@@ -883,6 +883,8 @@ def derived(r: dict, here: Path, known: set[str], first_seen: dict) -> tuple[str
     if ruling:
         if ruling["status"] not in ("kept", "void") or not ruling["reason"].strip():
             raise SystemExit(f"{here}: a ruling says `kept` or `void`, and why")
+        if unseen := new - set(ruling.get("items") or []):
+            raise SystemExit(f"{here}: an item that is not known and that its ruling does not name: {', '.join(sorted(unseen))}")
         if ruling["status"] == "void":
             return "void", "ruled on: " + ", ".join(sorted(new))
     first = read(here / "results-1.json")

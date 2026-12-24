@@ -245,10 +245,14 @@ def scan(events: list[dict], sample: str | None, label: str | None = None,
             # Whatever else stands in the line, beside a result or a message of the eval session too.
             rest, sent = [b for b in blocks if b not in results], False
             said, others = [], [b for b in rest if not (isinstance(b, dict) and b.get("type") == "text")]
+            # What stands beside the text of a block, or beside a result in its own block, is no message and no result.
+            beside = [{k: v for k, v in b.items() if k not in ("type", *(("text",) if b not in results else ("tool_use_id", "content", "is_error")))}
+                      for b in blocks if b not in others]
             for text in (str(b.get("text")) for b in rest if b not in others):
                 if text.startswith(OURS):
                     sent, text = True, text.partition(DONE)[2].removeprefix(TAIL)
                 said.append(text.strip() and text)
+            others += filter(None, beside)
             body = "\n".join([t for t in said if t] + ([json.dumps(others)] if others else []))
             if not body and (results or sent):
                 continue

@@ -13,7 +13,7 @@ review, under the delegation in `dec.real-software-direction`. When it was writt
 no subject model had been given a task of this trial.
 
 `dec.r8-kept-logs` amends this record. It says what "transcripts" means here, adds two causes of a crash, which in the second
-round depend on a failed first answer as the two in the table do, and four of a void, and
+round depend on a failed first answer as the two in the table do, and five of a void, and
 limits "a raw log that survives is read again" in point 6 to the session that ran the author. It makes an item that names
 a language one that is always ruled on, and excepts two texts: "Run any Python that reads them with `-I`." in the harness's `environment` item, and the path of the
 author's own prompt in its notice that a file was cut. An answer whose text is withheld is not scored, and the verdict can then be "not decided".

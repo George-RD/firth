@@ -412,7 +412,7 @@ def report(plan: list[dict], kept: Path, hashes: dict, per_cell: int, pool: bool
         for name in ("stack effects", "checked types", "linear ownership", "other refusal"):
             here = {c: n for c, n in codes.items() if code_class(c) == name}
             say.append(f"| {name} | {sum(here.values())} | {tally(collections.Counter(here).elements())} |")
-        agreed = [a for s in samples for a in s["agree"] or []]
+        agreed = [a for s in samples if not s["withheld"] for a in s["agree"] or []]
         say += ["", f"Executors on the passing answers, by case: {tally(a['verdict'] for a in agreed)}",
                 f"Kernel cost of a case, median and range: {spread([a['cost'] for a in agreed if 'cost' in a])}"]
     return "\n".join(say)

@@ -11,11 +11,12 @@ Approved by the coordinating session
 (https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K) under
 `dec.real-software-direction`, 24 December 2026, after the independent review of
 71e6cb6, and before any subject model has been given a task of the trial.
+Point 9's rule on a log without a list of tools was changed after that, before the trial, with the same approval.
 **It changes how a criterion is read** (rule 2). Row R8 in `docs/roadmap.md` asks for "the pass rate
 retained", which point 2 of `dec.r8-trial-readings` reads as kept on record with the transcripts.
 `todo.s7-real-software-tier` asks for transcripts too. For this trial a transcript means the extracts and the output of the checks that
 are described here, and not the raw logs. It also amends point 6 of
-`dec.r8-trial-readings`: it adds two causes of a crash (points 6 and 8 below), four of a void (point 9) and
+`dec.r8-trial-readings`: it adds two causes of a crash (points 6 and 8 below), five of a void (point 9) and
 two texts that are no notice (point 7), and limits "a raw log that survives is read again" to
 its session (point 5), and it lets the verdict be "not decided" when an answer is withheld (point 4).
 
@@ -106,8 +107,8 @@ forms of them in review, and no pattern finds a private sentence.
      The driver's script refuses it when the log shows the planned texts and nothing else.
    - The system prompt, the list of tools with their descriptions, and the item that names the model must be those that the
      session's first author was shown, by their digests. Another one is an item to rule on. So is a compaction, always: a model
-     writes it, and the log does not say which. A log without a list of tools is refused, unless the sample is a void or a
-     crash already.
+     writes it, and the log does not say which. A log without a list of tools is a void, whatever its
+     result.
 
 ## What a reader can check, and what must be taken on trust
 

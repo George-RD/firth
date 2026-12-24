@@ -95,6 +95,10 @@ def numbers(x) -> dict:
 def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Path | None = None,
          no_text: bool = False, show: bool = False) -> dict:
     raw = log.read_bytes()
+    # `check_log` opens a log by its folder and its agent's id.
+    agent = log.stem.removeprefix("agent-")
+    if not (named := log.parent / f"agent-{agent}.jsonl").is_file() or not named.samefile(log):
+        raise SystemExit(f"{log.name} does not have the form agent-ID.jsonl")
     lines, left, calls, inside = [], collections.Counter(), 0, {}
     ours, theirs, due, advice = [], [], [s.strip() for s in sent], False
     # What a Read in the author's own directory can show: the driver's files, and what the author wrote.
@@ -124,12 +128,16 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
                 theirs.append(b)
             elif kind == "assistant" and b.get("type") == "text":
                 kept.append({"text": own_text(str(b.get("text")))})
+                theirs.append({k: v for k, v in b.items() if k not in ("type", "text")})
             elif kind == "assistant" and b.get("type") == "tool_use":
                 calls += 1
                 name, inp = b.get("name"), b["input"] if isinstance(b.get("input"), dict) else {}
+                theirs.append({k: v for k, v in b.items() if k not in ("type", "input")})
                 if not audit_subagent.allowed(name, inp, prompt, Path(own), 1, None):
                     kept.append({"call": calls, "tool": tool(name), "not allowed, input": digest(b.get("input"))})
+                    theirs.append(b.get("input"))
                     continue
+                theirs.append({k: v for k, v in inp.items() if k not in INPUTS[name] or k not in ("content", "message", "file_path") and word(v) != v})
                 if name == "Read" and posixpath.normpath(str(inp["file_path"])).startswith(own + "/"):
                     inside[b.get("id")] = calls
                 if name == "Write":
@@ -152,6 +160,7 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
                 if not due or text not in (due[0], FRAME[0] + due[0] + FRAME[1]):
                     raise SystemExit(f"line {n}: a message of the driver is not what the driver sent")
                 kept.append({"message": due.pop(0)})
+                theirs.append({k: v for k, v in b.items() if k not in ("type", "text")})
             else:
                 leave(f"{kind}, block {word(b.get('type'))}", b)
                 if kind != "assistant" or b.get("type") not in ("thinking", "redacted_thinking"):
@@ -173,7 +182,9 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
         if both := sorted((runs(ours) & runs(theirs)) - known):
             raise SystemExit("the author's words also stand in what the harness showed it, and not in the prompt:\n"
                              + "".join(f"  {' '.join(b) if show else digest(' '.join(b))['sha256']}\n" for b in both))
-    tools, wrong = author_tools.check_log(log.parent, log.stem.removeprefix("agent-"), cwd)
+    tools, wrong = author_tools.check_log(log.parent, agent, cwd)
+    if log.read_bytes() != raw:
+        raise SystemExit(f"{log.name} changed while it was read")
     return {"note": "Made from a raw log that is not published. The checks beside this file ran on that log, and can be repeated on it alone.",
             "raw": {"sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)},
             "tools": {"type": word(tools["type"]), "model": model_name(tools["model"]), "only directory is the one given": tools["cwd"] == [cwd],
@@ -256,7 +267,9 @@ def check(directory: Path, prompts: Path | None, ruled: Path | None, show: bool 
     allowed |= set(ruled_values(ruled)) if ruled else set()
     bad = []
     for f in sorted(p for p in directory.rglob("*") if p.is_symlink() or not p.is_dir()):
-        name = f.relative_to(directory).as_posix()
+        path = f.relative_to(directory).as_posix()
+        # The name of a file is pushed as well, and one with a refused value in it is not printed.
+        name = path if show or not {v for _, v in private(path)} - allowed else f"(a file, its name with the SHA-256 {digest(path)['sha256']})"
         try:
             if f.is_symlink() or not f.is_file() or f.suffix not in (".json", ".md", ".tsv", ".txt", ".py"):
                 raise ValueError("not a file of a kind that is read")
@@ -271,8 +284,7 @@ def check(directory: Path, prompts: Path | None, ruled: Path | None, show: bool 
         except ValueError as e:
             bad.append(f"{name}: refused: {e}")
             continue
-        # The name of a file is pushed as well.
-        for kind, value in sorted(private(f"{name}\n{text}")):
+        for kind, value in sorted(private(f"{path}\n{text}")):
             if value not in allowed:
                 bad.append(f"{name}: {kind} {value[:500] if show else 'with the SHA-256 ' + digest(value)['sha256']}")
     return bad
