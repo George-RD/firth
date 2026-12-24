@@ -9,7 +9,8 @@ created: 2026-12-15
 The differential harness (`src/diffharness/harness.py`) generates programs
 over integers and Booleans only. Its oracle threads one integer through each
 fragment, so it generates no `Seq Int`, `Seq Bool` or `Text` value, and no
-text or sequence primitive is ever run on generated inputs.
+text or sequence primitive is ever run on generated inputs. It declares no
+record or variant either, so no `match`, field or `prim =` on one is.
 
 The VM's seeded production-executor fuzzer (`tests_production_fuzz.rs`) does
 generate texts and sequences, and rejects the planted `UnguardedText` defect.
@@ -36,6 +37,11 @@ compares the two executors and has no oracle of its own.
   the primitives, not from either host, and planted shared bugs (an
   off-by-one slice, a signed byte order, a wrapping `text.from-bytes`) are
   shown to be caught, as the existing integer planted bugs are.
+
+- The generator declares records and variants, a recursive one among them, and
+  produces fragments that make, take apart, change and compare their values and hold
+  them in sequences. A planted shared bug (a wrong field, two arms of a `match`
+  exchanged) is caught.
 
 ## Traceability
 

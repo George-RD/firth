@@ -24,6 +24,13 @@ The VM's `eq` compares each pair of shared parts once (`same_data` in
 number of parts of one value times that of the other, which two values that
 share their parts differently can reach.
 
+The reference has no such rule. Two trees of depth `n`, each made by `n` steps of
+`t t Two.pack Tree.node`, are equal: `firth run` says so in 0.2 s at depth 60,
+and `firth test` takes 0.9 s at depth 22, 3.6 s at 24 and 12 s at 26, about twice as
+long for each level, so it cannot judge a case at depth 60. Written out, the tree of
+depth 20 is 60 MB and takes `firth run` 24 s, and that of depth 30 is a tool failure
+(`output-too-large`). Measured on 24 December 2026 on a busy container.
+
 Fuel does not bound memory. `dup compose` doubles a quotation's code in two
 steps: the VM's `step_compose` copies the right code after the left, and the
 reference builds `p ++ q`. The captures are joined the same way, and a

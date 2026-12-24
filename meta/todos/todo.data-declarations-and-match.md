@@ -32,6 +32,9 @@ What is left:
   (`todo.sequence-element-update`).
 - The type of a quotation has no bound on its size
   (`todo.quotation-type-size`).
+- The criterion on quotations below asks for a planted bug for each of the five
+  atoms and three callers. `examples/programs/data-planted.cases.json` has a wrong
+  result for `drop` alone.
 - The points below.
 
 Checking a file takes time quadratic in the number of declarations that lead to
