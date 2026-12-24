@@ -1,0 +1,80 @@
+\ `unit`, the one value of `Unit`: what a word returns when it succeeds with
+\ nothing to say, and what a map holds when only its keys matter.
+import "std:option.firth";
+import "std:result.firth";
+import "std:map.firth";
+import "std:sequence.firth";
+
+\ A check that succeeds with nothing to return, or says what is wrong.
+: check-stock
+  (forall ρ; ρ have:Int want:Int -- ρ r:Result Unit Text)
+  locals { have want }
+  { want 0 prim > prim not [ "nothing ordered" Result.error ]
+    [ want have prim > [ "not enough stock" Result.error ] [ unit Result.ok ] if ] if };
+
+\ Two checks, the second only if the first succeeds.
+: check-both
+  (forall ρ; ρ have:Int first:Int second:Int -- ρ r:Result Unit Text)
+  locals { have first second }
+  { have first check-stock
+    [ drop have first prim - second check-stock ] result.and-then };
+
+: message
+  (forall ρ; ρ have:Int first:Int second:Int -- ρ t:Text)
+  check-both Result match { ok { done } [ "ok" ] error { why } [ why ] };
+
+\ A set of texts is a map to `Unit`.
+: words-in
+  (forall ρ; ρ words:Seq Text -- ρ set:Map Text Unit)
+  Map.empty [ unit map.put ] seq.fold;
+
+: different
+  (forall ρ; ρ words:Seq Text -- ρ sorted:Seq (Entry Text Unit) n:Int)
+  words-in dup map.entries swap map.size;
+
+: known?
+  (forall ρ; ρ words:Seq Text word:Text -- ρ r:Bool)
+  locals { words word } { words words-in word map.has? };
+
+\ `Unit` in a record, in a case, and inside sequences.
+record Tick { at:Int mark:Unit }
+variant Signal { ready:Unit waiting several:Seq Unit }
+
+: tick (forall ρ; ρ at:Int -- ρ t:Tick) unit Tick.pack;
+: untick (forall ρ; ρ t:Tick -- ρ u:Unit at:Int) Tick.unpack swap;
+
+: signal
+  (forall ρ; ρ n:Int -- ρ s:Signal)
+  locals { n }
+  { n 0 prim = [ Signal.waiting ]
+    [ n 1 prim = [ unit Signal.ready ] [ { unit unit unit } Signal.several ] if ] if };
+
+: marks (forall ρ; ρ s:Signal -- ρ n:Int)
+  Signal match { ready { mark } [ 1 ] waiting [ 0 ] several { marks } [ marks prim seq.len ] };
+
+\ One row of a tally for each number.
+: tally
+  (forall ρ; ρ counts:Seq Int -- ρ rows:Seq (Seq Unit))
+  [ prim seq.empty swap marked ] seq.map;
+
+: marked
+  (forall ρ; ρ row:Seq Unit n:Int -- ρ row:Seq Unit)
+  locals { row n }
+  { n 0 prim > [ row unit prim seq.push n 1 prim - marked ] [ row ] if };
+
+: rows (forall ρ; ρ -- ρ rows:Seq (Seq Unit)) { { unit } { } { unit unit } };
+
+\ The rest: `unit` through the stack words, a quotation, an `if` and `prim =`.
+: finished (forall ρ; ρ u:Unit -- ρ u:Unit) ;
+: nothing (forall ρ; ρ -- ρ u:Unit) unit;
+: same (forall ρ; ρ a:Unit b:Unit -- ρ r:Bool) prim =;
+: same-units (forall ρ; ρ a:Seq Unit b:Seq Unit -- ρ r:Bool) prim =;
+: same-results (forall ρ; ρ a:Result Unit Text b:Result Unit Text -- ρ r:Bool) prim =;
+: after (forall ρ; ρ u:Unit f:[ u:Unit -- n:Int ] -- ρ n:Int) call;
+: count-after (forall ρ; ρ n:Int -- ρ n:Int)
+  locals { n } { unit [ drop n 1 prim + ] after };
+: held (forall ρ; ρ u:Unit -- ρ u:Unit a:Unit) dup quote call [ dup drop ] dip;
+: some-unit (forall ρ; ρ keep:Bool -- ρ o:Option Unit)
+  [ unit Option.some ] [ Option.none ] if;
+: last-unit (forall ρ; ρ row:Seq Unit -- ρ u:Unit)
+  locals { row } { row row prim seq.len 1 prim - prim seq.at };

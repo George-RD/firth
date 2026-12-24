@@ -1,0 +1,97 @@
+---
+id: dec.run-memory-limit
+nodes: [firth.runtime.vm, firth.toolchain.agent]
+status: accepted
+related: [dec.real-software-direction, dec.vm-system-calls, dec.firth-test-limits]
+date: 2026-12-23
+---
+# Memory, and not a number of calls, limits an ordinary run
+
+Approved by the coordinating session
+(https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K) under
+`dec.real-software-direction`, 24 December 2026, after the independent review of
+9b01fbc.
+
+## Context
+
+Row R4 of `docs/roadmap.md` asks that an ordinary run have no fixed step or depth
+cap. `firth run` stopped at 2^20 frames and 2^22 stack values, and a word on a stack
+also at 100,000 steps unless `--fuel` gave more, up to 1,000,000, and at 60 seconds.
+The two counts were a safety net: an endless recursion ended at them within half a
+second. Text and quotations had no limit, so a program could still use up the
+machine, or end the VM with an abort that lost its buffered output.
+
+## Decision
+
+1. `firth run` has no limit of steps unless `--fuel` gives one, and none of time, for
+   a word on a stack, a program and a built file. An endless loop that needs no more
+   and more memory runs until it is interrupted.
+2. It has no limit of frames or stack values. Its limit is memory: 7/8 of what is
+   free when it starts (`MemAvailable`, and what control groups of version 1 and 2
+   leave, with the files the kernel caches counted as free), or the limit of address
+   space or of data that the process has already, if that is lower. The eighth is for
+   other programs while one run lasts; nothing is reserved. `firth-vm exec` sets
+   the limit on itself with `setrlimit`, so it holds without `firth` too. For a word
+   on a stack `firth` sets it.
+3. A run that needs more ends as a limit, with status 70 and a message that names the
+   limit, its size and how to change it. What the program wrote before is written
+   out. A file is replaced by a rename, so one is whole, old or new. A fault and the
+   program's own status are as before. Three cases differ. A final stack of a word that
+   needs more memory to print than the run had is a tool failure (69). An image too
+   large for the memory ends the VM before the program starts, with Rust's own
+   message. With `--vm` or `$FIRTH_VM` the message for a word on a stack gives neither
+   the size nor how to change it, since that VM may have a limit of its own. Apart from
+   the run's own memory, an answer of a word on a stack larger than 1/320 of the memory
+   that `firth` itself can still take is a tool failure (69), since `firth` needs many
+   times the size of an answer to read it; where the system does not say how much
+   memory is free, the limit is 64 MiB. The share is measured, not derived: under a
+   `ulimit` an answer below it could still end `firth` itself with status 1, though none
+   tried did.
+4. No small allocation, which Rust cannot let fail, meets the end of the memory: each
+   one whose size a program chooses during the run can fail and is counted, and after
+   32,768 steps or 7 MiB counted the VM checks that 16 MiB can still be had
+   (`src/runtime/vm/src/memory.rs` has the argument, and checks its numbers when it
+   is compiled). Loading the image comes before this and is not covered.
+5. Where the system does not say how much memory is free, as on macOS, or the limit
+   cannot be set, the counts of 2^20 frames and 2^22 values stay, and the memory is not
+   limited. So R4's "no fixed depth cap" holds on Linux only
+   (`todo.run-memory-limit-elsewhere`).
+6. `vm-run` keeps the two counts by default for its other callers. In `firth test` a
+   case that memory ends stays a tool failure (`dec.firth-test-limits`). `firth test`
+   now counts control groups of version 1 and the limits of `ulimit -v` and `-d` too,
+   which amends point 3 of `dec.firth-test-limits`.
+
+## Consequences
+
+- An endless recursion takes longer to end, and takes real memory: 16 seconds and
+  8.2 GB on a busy container with 16 GB, of which it could have 12.5 GiB, where it
+  took under half a second. Both numbers grow with the machine.
+- The limit is on address space. A run may be stopped with some memory left, since a
+  vector that grows doubles.
+- Memory that others take after the start is not seen beyond the eighth.
+- `firth` itself takes about 4.5 GiB of address space, for the stacks of Lean's
+  threads, so `ulimit -v` or `ulimit -d` below that ends it at its start. The VM alone needs about
+  20 MiB and what its image takes; a control group limits both.
+- Runs that start together are each promised 7/8 of the same memory, so two endless
+  recursions can together use up the machine. The system then kills a process, usually one of the runs: status 137,
+  no message, and buffered output is lost. Whoever runs programs unattended or side by
+  side gives `--fuel` or a limit for each.
+- An endless loop that is interrupted loses output not yet handed over, up to 64 KiB.
+- `rustix` is used with its feature `process` too, for `getrlimit` and `setrlimit`.
+  No crate is added.
+
+## Alternatives rejected
+
+- **A larger constant.** One line, but the same wall further on, against R4's words,
+  and no protection on a machine smaller than the constant assumes.
+- **A smaller share, such as 1/4.** It is safer when several runs go on at once, but
+  it only moves the number of runs that is too many, and a program that needs more
+  would stop on a machine that has the memory, which is what R4 forbids.
+- **`ulimit` in the shell script of `firth` alone.** No system call in the VM, but
+  `firth-vm exec` by itself would have no limit.
+- **A count of bytes in the VM.** It would work on every system, but it misses
+  whatever is not counted, so every allocation of the VM would have to be.
+- **An option `--memory`.** A control group limits `firth` and the VM, and `--vm`
+  with a script that sets `ulimit -v` limits the VM alone. `ulimit -v` on `firth`
+  itself works only above about 4.5 GiB. It can be added later without changing this
+  decision.

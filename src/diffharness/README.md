@@ -21,7 +21,7 @@ with independently seeded literals and row inputs. The same seed and index
 produce the same recipe for this generator version. Replay checks the saved
 source against its recipe and executes those exact bytes, not a new random case.
 
-The profile includes signed integers, Booleans, row-polymorphic inputs, both
+The profile includes signed integers, Booleans, `unit`, row-polymorphic inputs, both
 external conditional branches, multiword calls, qualified names, locals, nested
 quotations, quote/call, compose, dip and swap, and the integer primitives `+`,
 `-`, `*`, `div` and `mod` with both operand orders. Conditionals are also driven
@@ -230,6 +230,7 @@ python3 src/diffharness/check_locals_erasure.py --callbacks --seed 0 --seed 1 --
 python3 src/diffharness/check_locals_erasure.py --callbacks --planted-bug later --seed 0 --cases 30
 python3 src/diffharness/check_locals_erasure.py --branches --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-branches
 python3 src/diffharness/check_locals_erasure.py --branches --planted-bug swapped-join --seed 0 --cases 30
+python3 src/diffharness/check_locals_erasure.py --planted-bug unequal-units --seed 0 --cases 100
 ```
 
 With `--callbacks` each word also takes one or two quotations and runs them
@@ -238,7 +239,9 @@ inside quotations it builds, and through helper words. A quotation given to a
 helper may take fewer values than the helper declares, or one more, and the
 branches of an `if` may reach to different depths. `--planted-bug` compiles
 one helper (`once` or `later`) with the operands of a subtraction swapped, which still
-type-checks, and passes only when the comparison reports a mismatch.
+type-checks, and passes only when the comparison reports a mismatch. The planted
+bug `unequal-units`, for the campaign with neither `--callbacks` nor
+`--branches`, has the Python interpreter take two units to differ.
 
 With `--branches` the words are mostly literal `if`s (`dec.if-in-place`):
 nested, under other values, with branches that use, drop and keep different

@@ -8,12 +8,6 @@ fn empty_cost() -> CostReport {
     }
 }
 
-fn reserve<T>(values: &mut Vec<T>, additional: usize) -> Result<(), VmError> {
-    values
-        .try_reserve(additional)
-        .map_err(|_| VmError::AllocationFailure)
-}
-
 fn reserve_stack(machine: &mut Machine, additional: usize) -> Result<(), VmError> {
     if let Some(budget) = machine.allocation_budget.as_mut() {
         if *budget == 0 {

@@ -581,7 +581,8 @@ impl PrimitiveContext<'_> {
         let (op, element) = match &self.definition.key {
             PrimKey::Eq(_) => {
                 let (right, left) = (pop(stack)?, pop(stack)?);
-                let equal = same_data(core::slice::from_ref(&left), core::slice::from_ref(&right));
+                let equal =
+                    compare_data(core::slice::from_ref(&left), core::slice::from_ref(&right))?;
                 push_reserved(stack, Slot::Value(Value::Bool(equal)))?;
                 return Ok(true);
             }
@@ -780,6 +781,18 @@ impl PrimitiveContext<'_> {
                 stack.pop().ok_or(VmError::StackFault)
             }
             ContextStack::Production { .. } => Err(VmError::StackFault),
+        }
+    }
+
+    /// Whether the two operands of `eq` are equal, on the production executor;
+    /// `value_items` compares the conformance executor's.
+    fn compare_operands(&self) -> Result<bool, VmError> {
+        match &self.stack {
+            ContextStack::Production { stack, floor, .. } => match &stack[*floor..] {
+                [left, right] => left.data_eq(right),
+                _ => Err(VmError::StackFault),
+            },
+            ContextStack::Conformance(_) => Err(VmError::StackFault),
         }
     }
 

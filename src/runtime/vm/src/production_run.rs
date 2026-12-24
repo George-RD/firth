@@ -5,8 +5,57 @@
 // the stack the conformance executor reports at that point (`step` and
 // `run_primitive` in `execute.rs` and `validation.rs`).
 
+/// `COMPOSE`: adds the right quotation to `composed`, the left one. Its captures
+/// follow the left one's, and its segments read them from there on. Without the
+/// memory for it, both stay as they were.
+fn compose(composed: &mut Rc<DynQuote>, right: &mut Rc<DynQuote>) -> Result<(), VmError> {
+    let (segments, captures) = (right.segments.len(), right.captures.len());
+    // A frame and a segment number both with 32 bits.
+    if u32::try_from(composed.segments.len() + segments).is_err()
+        || u32::try_from(composed.captures.len() + captures).is_err()
+    {
+        return Err(VmError::AllocationFailure);
+    }
+    if Rc::get_mut(composed).is_none() {
+        *composed = Rc::new(composed.copied(segments, captures)?);
+    }
+    let left = Rc::make_mut(composed);
+    reserve(&mut left.segments, segments)?;
+    reserve(&mut left.captures, captures)?;
+    let offset = left.captures.len() as u32;
+    left.segments
+        .extend(right.segments.iter().map(|segment| Segment {
+            range: segment.range,
+            base: segment.base + offset,
+        }));
+    left.linear |= right.linear;
+    match Rc::get_mut(right) {
+        Some(right) => left.captures.append(&mut right.captures),
+        None => left.captures.extend(right.captures.iter().cloned()),
+    }
+    Ok(())
+}
+
 impl ProdMachine<'_, '_> {
+    /// Runs to the end, and every `STEPS_BETWEEN` steps makes sure that memory is
+    /// left (`memory.rs`).
     fn run(&mut self) -> Result<(), Halt> {
+        loop {
+            self.pause = self
+                .cost
+                .steps
+                .saturating_add(STEPS_BETWEEN)
+                .min(self.max_steps);
+            memory_left().map_err(|error| self.trap(error))?;
+            match self.run_to_pause() {
+                Err(Halt::Limit(ProductionLimit::Steps)) if self.pause < self.max_steps => {}
+                ended => return ended,
+            }
+        }
+    }
+
+    /// Runs to the end or to `pause`, which it reports as the step limit.
+    fn run_to_pause(&mut self) -> Result<(), Halt> {
         loop {
             if self.current.pc == self.current.end {
                 if self.next_segment() {
@@ -23,7 +72,7 @@ impl ProdMachine<'_, '_> {
                 || !matches!(instruction, ProdInstr::Fast(..));
             #[cfg(not(test))]
             let checked = true;
-            if checked && self.cost.steps >= self.max_steps {
+            if checked && self.cost.steps >= self.pause {
                 return Err(Halt::Limit(ProductionLimit::Steps));
             }
             let before = self.cost.steps;
@@ -103,7 +152,7 @@ impl ProdMachine<'_, '_> {
                 .dips
                 .pop()
                 .ok_or_else(|| trap_at(VmError::StackFault, None))?;
-            if self.stack.try_reserve(1).is_err() {
+            if reserve(&mut self.stack, 1).is_err() {
                 self.dips.push(saved);
                 #[cfg(test)]
                 {
@@ -210,7 +259,7 @@ impl ProdMachine<'_, '_> {
             return Err(Halt::Limit(ProductionLimit::Stack));
         }
         if self.stack.capacity() - self.stack.len() < additional
-            && self.stack.try_reserve(additional).is_err()
+            && reserve(&mut self.stack, additional).is_err()
         {
             return Err(self.trap(VmError::AllocationFailure));
         }
@@ -222,7 +271,7 @@ impl ProdMachine<'_, '_> {
         if self.frames.len() + 1 >= self.max_frames {
             return Err(Halt::Limit(ProductionLimit::Frames));
         }
-        if self.frames.capacity() == self.frames.len() && self.frames.try_reserve(1).is_err() {
+        if self.frames.capacity() == self.frames.len() && reserve(&mut self.frames, 1).is_err() {
             return Err(self.trap(VmError::AllocationFailure));
         }
         Ok(())
@@ -380,7 +429,7 @@ impl ProdMachine<'_, '_> {
                 let top = self.reach(1)? + 1;
                 self.ensure_quotation(top, VmError::ResourceFault)?;
                 self.frame_room()?;
-                if self.dips.try_reserve(1).is_err() {
+                if reserve(&mut self.dips, 1).is_err() {
                     return Err(self.trap(VmError::AllocationFailure));
                 }
                 self.charge(1, true);
@@ -390,16 +439,7 @@ impl ProdMachine<'_, '_> {
                 self.enter_quote(quote, false, RESTORE_DIP);
                 return Ok(());
             }
-            ProdInstr::Compose => {
-                let below = self.reach(1)?;
-                self.ensure_quotation(below, VmError::TypeFault)?;
-                self.ensure_quotation(below + 1, VmError::TypeFault)?;
-                self.charge(1, true);
-                let right = self.pop();
-                let left = self.pop();
-                let composed = self.compose(left, right);
-                self.stack.push(composed);
-            }
+            ProdInstr::Compose => self.step_compose()?,
             ProdInstr::Quote => {
                 self.reach(0)?;
                 self.charge(1, true);
@@ -454,12 +494,23 @@ impl ProdMachine<'_, '_> {
         let Some(quote) = self.code.quotes.get(id as usize) else {
             return Err(self.trap(VmError::StackFault));
         };
-        let origin = if quote.linear {
-            let origin = (
-                self.current.word,
-                self.here_pc(),
-                canonical_code(&quote.value.code),
-            );
+        // One that owns a linear value has it as a capture.
+        if quote.captured.is_some() {
+            return self.push_quote_with_captures(id);
+        }
+        self.room(1)?;
+        self.charge(1, true);
+        self.stack.push(ProdSlot::Quote(id));
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn push_quote_with_captures(&mut self, id: u32) -> Result<(), Halt> {
+        let Some(quote) = self.code.quotes.get(id as usize) else {
+            return Err(self.trap(VmError::StackFault));
+        };
+        let origin = if let Some(literal) = quote.origin {
+            let origin = (self.current.word, self.here_pc(), literal);
             if self.linear_origins.contains(&origin) {
                 #[cfg(test)]
                 if self.mutant
@@ -476,14 +527,14 @@ impl ProdMachine<'_, '_> {
             None
         };
         self.room(1)?;
+        let slot = self.code.push_quote(id).map_err(|error| self.trap(error))?;
         if let Some(origin) = origin {
-            if self.linear_origins.try_reserve(1).is_err() {
+            if reserve(&mut self.linear_origins, 1).is_err() {
                 return Err(self.trap(VmError::AllocationFailure));
             }
             self.linear_origins.push(origin);
         }
         self.charge(1, true);
-        let slot = self.code.push_quote(id);
         self.stack.push(slot);
         Ok(())
     }
@@ -692,23 +743,29 @@ impl ProdMachine<'_, '_> {
         }
     }
 
-    /// `COMPOSE`: the right quotation's captures follow the left one's, and
-    /// its segments read them from there on.
-    fn compose(&mut self, left: ProdSlot, right: ProdSlot) -> ProdSlot {
-        let (mut composed, mut right) = (self.as_dyn(left), self.as_dyn(right));
-        let left = Rc::make_mut(&mut composed);
-        let offset = left.captures.len() as u32;
-        left.segments
-            .extend(right.segments.iter().map(|segment| Segment {
-                range: segment.range,
-                base: segment.base + offset,
-            }));
-        left.linear |= right.linear;
-        match Rc::get_mut(&mut right) {
-            Some(right) => left.captures.append(&mut right.captures),
-            None => left.captures.extend(right.captures.iter().cloned()),
+    #[inline(never)]
+    fn step_compose(&mut self) -> Result<(), Halt> {
+        let below = self.reach(1)?;
+        self.ensure_quotation(below, VmError::TypeFault)?;
+        self.ensure_quotation(below + 1, VmError::TypeFault)?;
+        let (right, left) = (self.pop(), self.pop());
+        let literal = |slot: &ProdSlot| match slot {
+            ProdSlot::Quote(id) => Some(*id),
+            _ => None,
+        };
+        let literals = [literal(&left), literal(&right)];
+        let (mut left, mut right) = (self.as_dyn(left), self.as_dyn(right));
+        if let Err(error) = compose(&mut left, &mut right) {
+            // Both are as they were, and go back.
+            for (quote, literal) in [left, right].into_iter().zip(literals) {
+                self.stack
+                    .push(literal.map_or(ProdSlot::Dyn(quote), ProdSlot::Quote));
+            }
+            return Err(self.trap(error));
         }
-        ProdSlot::Dyn(composed)
+        self.charge(1, true);
+        self.stack.push(ProdSlot::Dyn(left));
+        Ok(())
     }
 
     fn as_dyn(&self, slot: ProdSlot) -> Rc<DynQuote> {
@@ -775,12 +832,15 @@ impl ProdMachine<'_, '_> {
         if !unguarded {
             self.guard(prim, base)?;
         }
-        self.charge(definition.cost, true);
-        self.cost.primitives += 1;
         let keep = prim.guard == PrimGuard::KeepInputs || prim.guard.writes() && shared;
         #[cfg(test)]
         let keep =
             keep && !(self.mutant == Some(ProductionMutant::LostInputs) && prim.guard.writes());
+        if !unguarded && keep && reserve(&mut self.undo, inputs).is_err() {
+            return Err(self.trap(VmError::AllocationFailure));
+        }
+        self.charge(definition.cost, true);
+        self.cost.primitives += 1;
         if !unguarded && keep {
             self.undo.extend(self.stack[base..].iter().cloned());
         }
@@ -813,8 +873,10 @@ impl ProdMachine<'_, '_> {
             }
         });
         if let Err(error) = result {
-            self.stack.truncate(base);
-            self.stack.append(&mut self.undo);
+            if prim.guard != PrimGuard::Untaken {
+                self.stack.truncate(base);
+                self.stack.append(&mut self.undo);
+            }
             return Err(self.primitive_trap(error, definition.cost));
         }
         // An input is not kept past its call: the count would make the next
@@ -1004,7 +1066,7 @@ impl ProdMachine<'_, '_> {
                     return Err(self.trap(VmError::AllocationFailure));
                 }
             }
-            PrimGuard::Infallible | PrimGuard::KeepInputs => {}
+            PrimGuard::Infallible | PrimGuard::KeepInputs | PrimGuard::Untaken => {}
         }
         Ok(())
     }
@@ -1037,7 +1099,7 @@ fn prod_slot_matches_type(slot: &ProdSlot, kind: &PrimitiveType) -> bool {
 /// `value` alone, with room for the three more that the first growth of a
 /// vector would give: a quotation built by `QUOTE` is usually composed next.
 fn with_room<T>(value: T) -> Vec<T> {
-    let mut values = Vec::with_capacity(4);
+    let mut values = Vec::with_capacity(SHORT_LIST);
     values.push(value);
     values
 }

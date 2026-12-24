@@ -425,6 +425,8 @@ def runParserTests : IO Unit := do
   let sequences : List (String × Firth.Interpreter.DataType × List Firth.Interpreter.Literal) := [
     ("{ \"a\" \"\" }", .text, [.text [97], .text []]),
     ("{ 'a' 2 }", .int, [.int 97, .int 2]),
+    ("{ unit unit }", .unit, [.unit, .unit]),
+    ("{ { } { unit } }", .seq .unit, [.seq .unit [], .seq .unit [.unit]]),
     ("{ { 1 2 } { 3 } }", .seq .int, [.seq .int [.int 1, .int 2], .seq .int [.int 3]]),
     ("{ { } { true } }", .seq .bool, [.seq .bool [], .seq .bool [.bool true]]),
     ("{ { { } } { } { { \"a\" } } }", .seq (.seq .text),
@@ -437,7 +439,7 @@ def runParserTests : IO Unit := do
   for (text, code, at_) in [
       ("{ { } }", "firth.syntax.empty-sequence", "{ }"), ("{ { } { { } } }", "firth.syntax.empty-sequence", "{ }"),
       ("{ 1 2 \"a\" }", "firth.syntax.mixed-sequence", "\"a\""), ("{ { 1 } 2 }", "firth.syntax.mixed-sequence", "2"),
-      ("{ { 1 } { true } }", "firth.syntax.mixed-sequence", "{ true }"), ("{ { { } } { 1 } }", "firth.syntax.mixed-sequence", "{ 1 }"),
+      ("{ { 1 } { true } }", "firth.syntax.mixed-sequence", "{ true }"), ("{ unit true }", "firth.syntax.mixed-sequence", "true"), ("{ { { } } { 1 } }", "firth.syntax.mixed-sequence", "{ 1 }"),
       ("{ 1 { 2 x } }", "firth.syntax.invalid-sequence-element", "x")] do
     let source := s!": xs ( -- ) {text} ;"
     match parse source with
@@ -477,6 +479,15 @@ def runParserTests : IO Unit := do
   expectFailure "vocab outer { vocab inner { } }" "firth.syntax.nested-vocabulary"
   expectFailure ": true ( -- ) ;" "firth.syntax.invalid-name"
   expectFailure ": as ( -- ) ;" "firth.syntax.invalid-name"
+  -- `unit` is a literal, so it names nothing else, and a longer name is no
+  -- literal.
+  expectFailure ": unit ( -- ) ;" "firth.syntax.invalid-name"
+  expectFailure ": f ( unit:Int -- ) drop ;" "firth.syntax.invalid-stack-name"
+  expectFailure ": f ( n:Int -- ) locals { unit } { } ;" "firth.syntax.invalid-name"
+  match parse ": f ( -- ) unit unit-price units core.units ;" with
+  | .success { declarations := [.word { body := [.literal { value := .unit, .. } _, .word "unit-price" _,
+      .word "units" _, .word "core.units" _], .. }], .. } => pure ()
+  | _ => fail "the unit literal AST shape"
   -- `pick` and `roll` are kernel atoms that locals erase to, so no word may take the name.
   expectFailure ": pick ( -- ) ;" "firth.syntax.invalid-name"
   expectFailure ": roll ( -- ) ;" "firth.syntax.invalid-name"

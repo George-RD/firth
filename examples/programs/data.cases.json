@@ -55,6 +55,24 @@
     {"source": "data-quotations.firth", "entry": "x-below", "stack": [{"x": 1, "y": 2}, 5], "expect": [1, 5]},
     {"source": "data-quotations.firth", "entry": "either", "stack": [{"x": 1, "y": 2}, false], "expect": [2]},
     {"source": "data-quotations.firth", "entry": "mirrored", "stack": [{"x": 1, "y": 2}, true], "expect": [{"x": 2, "y": 1}]},
-    {"source": "data-quotations.firth", "entry": "mirrored", "stack": [{"x": 1, "y": 2}, false], "expect": [{"x": 1, "y": 2}]}
+    {"source": "data-quotations.firth", "entry": "mirrored", "stack": [{"x": 1, "y": 2}, false], "expect": [{"x": 1, "y": 2}]},
+    {"source": "unit.firth", "entry": "check-stock", "stack": [5, 3], "expect": [{"ok": {"value": null}}]},
+    {"source": "unit.firth", "entry": "check-stock", "stack": [5, 0], "expect": [{"error": {"value": "nothing ordered"}}]},
+    {"source": "unit.firth", "entry": "check-stock", "stack": [5, 6], "expect": [{"error": {"value": "not enough stock"}}]},
+    {"source": "unit.firth", "entry": "check-both", "stack": [5, 3, 2], "expect": [{"ok": {"value": null}}]},
+    {"source": "unit.firth", "entry": "check-both", "stack": [5, 3, 3], "expect": [{"error": {"value": "not enough stock"}}]},
+    {"source": "unit.firth", "entry": "words-in", "stack": [["b", "a", "b"]], "expect": [{"node": {"value": {"left": {"node": {"value": {"left": {"empty": {}}, "key": "a", "value": null, "right": {"empty": {}}, "height": 1}}}, "key": "b", "value": null, "right": {"empty": {}}, "height": 2}}}]},
+    {"source": "unit.firth", "entry": "different", "stack": [["b", "a", "b"]], "expect": [[{"key": "a", "value": null}, {"key": "b", "value": null}], 2]},
+    {"source": "unit.firth", "entry": "tick", "stack": [7], "expect": [{"at": 7, "mark": null}]},
+    {"source": "unit.firth", "entry": "untick", "stack": [{"at": 7, "mark": null}], "expect": [null, 7]},
+    {"source": "unit.firth", "entry": "signal", "stack": [0], "expect": [{"waiting": {}}]},
+    {"source": "unit.firth", "entry": "signal", "stack": [1], "expect": [{"ready": {"value": null}}]},
+    {"source": "unit.firth", "entry": "signal", "stack": [2], "expect": [{"several": {"value": [null, null, null]}}]},
+    {"source": "unit.firth", "entry": "marks", "stack": [{"several": {"value": [null, null]}}], "expect": [2]},
+    {"source": "unit.firth", "entry": "marks", "stack": [{"ready": {"value": null}}], "expect": [1]},
+    {"source": "unit.firth", "entry": "same-results", "stack": [{"ok": {"value": null}}, {"ok": {"value": null}}], "expect": [true]},
+    {"source": "unit.firth", "entry": "same-results", "stack": [{"ok": {"value": null}}, {"error": {"value": ""}}], "expect": [false]},
+    {"source": "unit.firth", "entry": "some-unit", "stack": [true], "expect": [{"some": {"value": null}}]},
+    {"source": "unit.firth", "entry": "some-unit", "stack": [false], "expect": [{"none": {}}]}
   ]
 }

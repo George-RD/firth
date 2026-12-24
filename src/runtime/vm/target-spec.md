@@ -437,7 +437,7 @@ A bare-metal or `no_std`-allocator port owns interception and rollback of those
 host allocation operations as part of its platform contract.
 Fuel does not bound memory: `dup compose` doubles a quotation's code and `dup
 prim text.concat` doubles a text, each in two steps, so a run can exhaust host
-memory well within its fuel, and the hosted VM then aborts rather than
+memory well within its fuel, and the conformance executor then aborts rather than
 reporting a trap (`todo.bulk-primitive-cost`).
 
 ## 5. Cost accounting
@@ -671,9 +671,10 @@ The trusted implementation should therefore remain dependency-minimal and
 reviewable: bounded LEB128 decoding, explicit bounds checks, no dynamic code
 generation, no host I/O outside the host a run is given, and no unsafe code unless a separately
 reviewed implementation need is recorded. The system calls for access control
-lists, and the rename that gives a new file its name only where no file has it,
+lists, the rename that gives a new file its name only where no file has it,
+and `getrlimit` and `setrlimit` for the memory limit of a run,
 which Rust's standard library lacks, come from one crate, `rustix`
-(`dec.vm-system-calls`); a build without `std` has no dependency. The VM may be built `no_std` with
+(`dec.vm-system-calls`, `dec.run-memory-limit`); a build without `std` has no dependency. The VM may be built `no_std` with
 an injected allocator and host adapters supplied only at the embedding layer;
 the core must not require an operating system. Runtime and emitted artefacts
 use the project's MIT/Apache-2.0 dual-licensing posture.
@@ -835,7 +836,7 @@ the reference has no answer, it does this:
   `finish`. Failing at that is a `host-error`, whichever primitive it was for.
   Standard error is not buffered.
 - `io.read-file` gives `false` for whatever the system refuses to open or read.
-  Only running out of memory is a `host-error`.
+  Only running out of memory ends the run.
 - `io.write-file` writes the new contents to a temporary file in the same
   directory (`.firth-<process>-<n>.tmp`), gives it the mode of the old file and
   renames it into place, so a failure leaves the old contents and no reader sees
@@ -916,7 +917,11 @@ does not end in a zero byte, is a usage error. The entry, by default the one a
 program file names and `main` for a plain image,
 must have the type `World^linear -- World^linear` or `World^linear --
 World^linear Int^many` over one row; the `Int` is the exit status. Without
-`--fuel` a run has no step limit. The exit status is:
+`--fuel` a run has no step limit. Its other limit is memory: when it starts, `exec`
+limits its own address space (`setrlimit`) to 7/8 of the free memory, or keeps the
+limit it was started with if that is lower (`dec.run-memory-limit`). Where the
+system does not say how much is free, or takes no limit, a run has the frame and
+value-stack budgets of `vm-run` instead. The exit status is:
 
 | Status | Meaning |
 | --- | --- |
@@ -926,12 +931,13 @@ World^linear Int^many` over one row; the `Int` is the exit status. Without
 | 65 | The file is not an image or program file this VM accepts. One built for another version of the image format, the primitives or the program file is named so. |
 | 69 | A tool failure: an image that cannot be read, a panic in the VM, or an entry that did not leave the stack its type states. |
 | 70 | The program trapped, reached a limit, or returned a status outside 0 to 63. |
-| 74 | `host-error`, other than a closed standard output. |
+| 74 | `host-error`, other than a closed standard output (141) and memory (70). |
 | 141 | Nobody reads standard output any more (a closed pipe). Nothing is said about it. |
 
 For 64 to 74 one line on standard error says why; for a trap it is `firth:
-<code>[/<subcode>] at <word>@<pc>`. A control character in a name is escaped,
-and so are U+2028 and U+2029.
+<code>[/<subcode>] at <word>@<pc>`, and at the memory limit `firth: memory-limit at
+<word>@<pc>: `, the usual cause, how much the run could have and how to change
+that. A control character in a name is escaped, and so are U+2028 and U+2029.
 The line comes after everything the program wrote. The buffered output is
 handed over before the status is chosen, and failing to do so gives 141 or 74
 whatever else happened; if the run had failed already, 74 has a second line,
@@ -1029,17 +1035,19 @@ two values hold it. `firth-vm exec` reads the
 stack only of a run that completes, and asks for no other
 (`execute_production_program`).
 
-These limits do not bound everything, and three kinds of run still end the
+Memory is limited only by the process that runs the executor, as `firth-vm exec`
+limits its own. A run that has no more ends with `resource-fault/allocation-failure`
+and an empty stack in its report. `src/runtime/vm/src/memory.rs` says how it stays
+clear of the allocations that cannot fail and end the process: every one whose size
+the program chooses can fail and is counted, and after 32,768 steps or 7 MiB counted
+the run checks that 16 MiB can still be had. Without `std` there is no such check,
+and a small allocation can end the process. Loading an image is not covered: a
+process that has too little for it is aborted. One that has less than about 20 MiB
+beside it ends its run at the first instruction, as above.
+
+These limits do not bound everything, and two kinds of run still end the
 process instead of stopping with a status:
 
-- There is no memory limit. The bytes of sequences and of composed
-  quotations are bounded only by the allocator, and their growth aborts the
-  process (or has it killed) when memory runs out. `main: pushi:1 quote
-  word:lp; lp: dup compose word:lp` doubles a quotation each step and exhausts
-  memory well inside a 200-step limit (measured: killed at about 11 GB
-  resident, before values were shared; under a 6 GB address-space limit it
-  now aborts on a 3 GB allocation; the conformance executor is killed the same
-  way).
 - A report that writes its stack out (`vm-run`, `execute_production`) can
   exhaust memory after the run has ended. `dup` of a 100,000-element sequence
   in a loop reaches `stack-limit` at about 72 MB resident (measured through
@@ -1074,15 +1082,14 @@ value held once is guarded instead (an index outside the sequence is found,
 and room for a push reserved, before the handler takes its inputs). `text.at`
 has the index guard, `slice` a range guard
 (`0 <= start <= end <= length`), `concat` reserves room for the upper
-value in the lower one, and the length primitives, `eq` and `text.lt` cannot
-fail. It reports no frames and no trace, and a trap
+value in the lower one, and the length primitives and `text.lt` cannot
+fail. `eq` can fail for want of memory, before it takes its operands. It reports no frames and no trace, and a trap
 found when a frame or the run ends (an unconsumed linear capture or a linear
 value left on the stack) carries no location. An allocation failure is
-reported as `resource-fault`/`allocation-failure` where it reserves the value
-stack, the frame stack or room in a sequence or text, a copy of a shared one
-included; other allocations (building a composed quotation, a reference count
-itself, writing out the report) abort the process on exhaustion, as
-above, and the conformance executor's rollback of an allocation failure
+reported as `resource-fault`/`allocation-failure`, with the stack before the
+instruction where the caller asks for one, for every allocation whose size a program
+chooses. Writing out the report, and loading the image, abort the process on
+exhaustion, as above, and the conformance executor's rollback of an allocation failure
 inside a tail chain to the transferring instruction is not reproduced.
 
 `vm-run` runs a program over a scripted world when the request has the
