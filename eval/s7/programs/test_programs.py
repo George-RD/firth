@@ -1329,7 +1329,7 @@ def round_trip(chain, tmp: Path) -> None:
           "the audit passes the whole exchange", transcript["flagged"])
     check("takes only" in cli("audit.py", *options, "--check-cmd=x", status=1), "the audit takes no option that allows more")
     log.write_text(log.read_text() + json.dumps(use("Read", "x", file_path=str(ROOT / "AGENTS.md"))) + "\n")
-    check("AGENTS.md" in cli("audit.py", *options, status=1), "a planted read of another file is flagged")
+    check("Read: an input with the SHA-256 " in (got := cli("audit.py", *options, status=1)) and "AGENTS.md" not in got, "a planted read of another file is flagged")
     missing_answers(tmp, tool, cli)
 
 
