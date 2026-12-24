@@ -1301,6 +1301,7 @@ def every_place(tmp: Path) -> None:
         item("prompt_snapshot", systemPrompt=["s"], tools=[{"name": n} for n in ("Read", "Write", "SubagentHandback")]),
         item("mcp_instructions_delta", addedNames=["m"], addedBlocks=["b"]), {"type": "system", **line, "content": "c"},
         {"type": "data-flow-records", "v": 1, "sessionId": "s", "agentId": "a", "records": [{"tool_name": "Read", "touched": [{"id": "x"}]}]},
+        {**said("user", "This session is being continued from a previous conversation"), **line},
         call("Read", "p", file_path=str(prompt), limit=2), back("p", "1\tx\n2\ty"), call("Write", "w", file_path=f"{own}/answer-1.md", content=body),
         back("w", "ok"), call("SubagentHandback", "h", message="done"),
         {**said("user", [{"type": "text", "text": f"The coordinator sent a message while you were working:\n{more}{tail}"}, "s", {"type": "document", "source": "d"}]), **line},
