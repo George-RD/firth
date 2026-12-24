@@ -150,6 +150,16 @@ def main() -> int:
         write_log(logs, "flow-more", extra={**flow, "content": "x"})
         write_log(logs, "flow-less", extra={k: v for k, v in flow.items() if k != "records"})
         write_log(logs, "flow-other", extra={**flow, "type": "attachment"})
+        called = {"tool_name": "Read", "tool_use_id": "toolu_01"}
+        touched = {"event_id": "e-1", "implicit": True, "touched": {"action": "read", "id": None, "kind": "memory"}}
+        write_log(logs, "flow-snapshot", extra={**flow, "snapshot": True, "records": [touched, called]})
+        for name, more in (("false", {"snapshot": False}), ("text", {"snapshot": "x"}), ("tool", {"records": [{**called, "tool_name": "Bash"}]}),
+                           ("key", {"records": [{**called, "text": "x"}]}), ("nameless", {"records": [{"tool_use_id": "t"}]}),
+                           ("words", {"records": [{**called, "tool_use_id": "what another author wrote"}]}),
+                           ("touched", {"records": [{**touched, "touched": {"kind": "a note, in full"}}]}),
+                           ("below", {"records": [{**touched, "touched": {"text": "x"}}]}),
+                           ("record", {"records": ["x"]}), ("records", {"records": "x"}), ("session", {"sessionId": "two words"})):
+            write_log(logs, f"flow-{name}", extra={**flow, **more})
 
         def probe(agent, code, needle):
             expect(agent, ["--logs", t, "--cwd", CWD, "--probe", agent], code, needle, failures)
@@ -170,7 +180,9 @@ def main() -> int:
         # The harness's own line has no directory. With another key, without one or
         # as another type it is refused like any line.
         probe("flow", 0, "ok: every author had exactly")
-        for agent in ("flow-more", "flow-less", "flow-other"):
+        probe("flow-snapshot", 0, "ok: every author had exactly")
+        for agent in ("flow-more", "flow-less", "flow-other", "flow-false", "flow-text", "flow-tool", "flow-key", "flow-nameless",
+                      "flow-words", "flow-touched", "flow-below", "flow-record", "flow-records", "flow-session"):
             probe(agent, 1, "line 2: no working directory")
 
         # A run directory holds only the logs of the sub-agents that ran.

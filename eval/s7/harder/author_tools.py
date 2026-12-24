@@ -13,9 +13,11 @@ session log and refuses the run unless, for every author:
   loaded and called, so it widens the set);
 - every log line names the working directory, and it is the one the driver
   fixed before the first author (`--cwd`); a line with none is refused, but
-  for the harness's own `data-flow-records` line, which has never had one. It
-  passes only with exactly the keys of BOOKKEEPING, so nothing that the author
-  saw or did can hide in it.
+  for the harness's own `data-flow-records` line, which has none. In 62 logs
+  of other agents some of these lines also have `snapshot: true`; the two
+  authors of the probe of 23 December had one line each, without it. The line
+  passes only with the keys of BOOKKEEPING, and with records that say nothing but
+  which allowed tool was called or what the harness touched by itself.
 
 With `--ids`, the list must also name every sub-agent that ran: each
 `agent-<id>.meta.json` or `agent-<id>.jsonl` in the log directory must be a
@@ -41,12 +43,29 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
 AGENT_TYPE = "s7-harder-author"
 ALLOWED = ("Read", "SubagentHandback", "Write")
 BOOKKEEPING = {"type", "v", "sessionId", "agentId", "records"}
+RECORD = {"tool_name", "tool_use_id", "event_id", "implicit", "touched"}
+TOUCHED = {"action", "id", "kind", "resource_kind", "version"}
+
+
+def bookkeeping(o: dict) -> bool:
+    """Whether a line is the harness's own note of the data that a turn touched, with no text in it and no
+    call of another tool."""
+    word = lambda x: x is None or isinstance(x, str) and re.fullmatch(r"[\w-]{1,80}", x)
+    return (o.get("type") == "data-flow-records" and set(o) - {"snapshot"} == BOOKKEEPING
+            and o.get("snapshot", True) is True and type(o["v"]) is int and word(o["sessionId"]) and word(o["agentId"])
+            and isinstance(o["records"], list) and all(
+                isinstance(r, dict) and set(r) <= RECORD and (r.get("tool_name") in ALLOWED or
+                                                              "tool_name" not in r and r.get("implicit") is True)
+                and word(r.get("tool_use_id")) and word(r.get("event_id")) and r.get("implicit", True) is True
+                and isinstance(t := r.get("touched", {}), dict) and set(t) <= TOUCHED and all(map(word, t.values()))
+                for r in o["records"]))
 
 
 def check_log(logs: Path, agent: str, cwd: str) -> tuple[dict, list[str]]:
@@ -67,7 +86,7 @@ def check_log(logs: Path, agent: str, cwd: str) -> tuple[dict, list[str]]:
         if not line.strip():
             continue
         o = json.loads(line)
-        if o.get("type") == "data-flow-records" and set(o) == BOOKKEEPING:
+        if bookkeeping(o):
             continue
         if "cwd" not in o:
             errors.append(f"line {n}: no working directory")

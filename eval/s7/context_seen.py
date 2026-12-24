@@ -241,7 +241,8 @@ def scan(events: list[dict], sample: str | None, label: str | None = None,
             if body.startswith(OURS):
                 continue
         else:
-            body = json.dumps(ev.get("attachment") or ev.get("content") or {})
+            # A line of the harness's own is scanned whole: what it holds has no fixed place.
+            body = json.dumps(ev.get("attachment") or ev.get("content") or ev)
         if body:
             record(line_no, ev, kind(ev, body), body)
     return {"note": "Everything put into this author's context that it did not fetch itself: "
@@ -451,6 +452,9 @@ def self_test() -> None:
     planted = base + log({"type": "data-flow-records", "records": []}, {"type": "system", "content": "x"})
     assert [i["kind"] for i in scan(planted, "haiku-firth-3")["injected"]] == [
         "event:data-flow-records", "event:system"]
+    # Its text is scanned wherever it stands in the line.
+    planted = base + log({"type": "data-flow-records", "records": [{"text": "wrote haiku-firth-8/answer-1.md"}]})
+    assert len(scan(planted, "haiku-firth-3")["cross_sample"]) == 1
     # The author's own instructions and results stay out of the list.
     assert scan(base + base, "haiku-firth-3")["injected"] == []
     print("self-test ok")
@@ -466,6 +470,8 @@ def main() -> int:
                      help="which run's arms --arm names (default run10)")
     cli.add_argument("--arm", choices=sorted({a for s in ARM_SETS.values() for a in s}),
                      help="this author's arm: a commit (run10) or run directory (run11)")
+    cli.add_argument("--no-excerpt", action="store_true",
+                     help="leave out the text of a crossing item, for a record that is to be published")
     cli.add_argument("--self-test", action="store_true")
     a = cli.parse_args()
     use_arms(a.arm_set)
@@ -480,6 +486,8 @@ def main() -> int:
         return 0
     events = [json.loads(l) for l in a.log.read_text().split("\n") if l.strip()]
     out = scan(events, a.sample, a.label, a.arm)
+    for item in out["injected"] if a.no_excerpt else ():
+        item.pop("excerpt", None)
     print(json.dumps(out, indent=1, ensure_ascii=False))
     for item in out["cross_sample"]:
         print(f"CROSS-SAMPLE line {item['line']} {item['kind']} {item['at']}", file=sys.stderr)

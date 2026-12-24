@@ -531,7 +531,7 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
             continue
         item = ev.get("attachment") or {}
         if item.get("type") == "mcp_instructions_delta":
-            servers |= set(item.get("addedNames") or [])
+            servers |= {re.sub(r"[0-9a-f-]{32,}", "(an id)", str(n), flags=re.I) for n in item.get("addedNames") or []}
             if re.search("firth|python", json.dumps(item), re.I):
                 injected["a server that names a language"] = 1
         if text.startswith(OURS):

@@ -951,56 +951,117 @@ def sample_files(here: Path, rounds: int, flagged=()) -> None:
         (here / f"{name}.json").write_text(json.dumps(data))
 
 
-def scrubbed(tmp: Path) -> None:
-    """A log with made-up identifiers of an account, its copy, and what the checks say of both."""
-    org, person, server = "1b4e28ba-2fa1-11d2-883f-0016d3cca427", "6FA459EA-ee8a-3ca4-894e-db77e160355e", "7d444840-9dc0-11d1-b245-5ffdce74fad2"
-    mail, session = "first.last+x@some-company.co.uk", "session_01AbCdEfGhIjKlMnOpQrStUv"
-    me, other, stranger = "a0b1c2d3e4f5a6b7c", "a1111222233334444", "abcdefabcdefabcde"
-    ids, prompt = tmp / "ids.txt", tmp / "prompt.md"
-    ids.write_text(f"r8-001 {me}\nr8-002 {other}\n")
-    in_prompt = "sales@firm-of-the-task.eu"
-    prompt.write_text(f"Write to {in_prompt}.\n")
-    answer = f"### task: t\n```python\nprint('{in_prompt} a@example.com')\n```\n"
-    log = [said("user", programs.OURS[0] + " Read the prompt.", agentId=me, sessionId=org),
-           {"type": "attachment", "attachment": {"type": "credential_org", "organizationUuid": org, "accountUuid": person}},
-           {"type": "attachment", "attachment": {"type": "mcp_instructions_delta", "addedNames": [server, "Docs"],
-                                                 "addedBlocks": [f"To:\n{mail}\nand mcp__{server}__send, {session}"]}},
-           {"type": "attachment", "attachment": {"type": "task_status", "taskId": other, "description": stranger}},
-           use("Write", "w", file_path="/a/answer-1.md", content=answer), use("SubagentHandback", "h", message="done")]
-    raw, copy = tmp / "raw.jsonl", tmp / "out/copy.jsonl"
-    copy.parent.mkdir()
-    raw.write_text("".join(json.dumps(e) + "\n" for e in log))
+def extracted(tmp: Path) -> None:
+    """What is kept of a log full of private things, and what the last look refuses."""
+    org, session, agent = "1b4e28ba-2fa1-11d2-883f-0016d3cca427", "session_01AbCdEfGhIjKlMnOpQrStUv", "a1111222233334444"
+    mail, secret = "first.last+x@some-company.co.uk", "the user is moving house"
+    own, prompts = tmp / "samples/r8-001", tmp / "prompts"
+    own.mkdir(parents=True)
+    prompts.mkdir()
+    (prompts / "r8-001.md").write_text("Write to sales@firm-of-the-task.eu.\n")
 
     def cli(*args) -> tuple[int, str]:
-        p = subprocess.run([sys.executable, "-B", HERE / "scrub.py", *map(str, args)], capture_output=True, text=True)
+        p = subprocess.run([sys.executable, "-B", HERE / "extract.py", *map(str, args)], capture_output=True, text=True)
         return p.returncode, p.stdout + p.stderr
-    code, said_ = cli("copy", raw, copy, "--ids", ids, "--prompt", prompt)
-    check(code == 0, "a raw log is copied without the account's identifiers", said_)
-    text = copy.read_text()
-    left = [v for v in (org, person, server, mail, session, me, other, stranger) if v.lower() in text.lower()]
-    check(not left and in_prompt in text and "a@example.com" in text, "none is left, and an address of the prompt is", left)
-    was, now = [json.loads(line) for line in raw.read_text().splitlines()], [json.loads(line) for line in text.splitlines()]
-    check([len(json.dumps(e)) for e in was] == [len(json.dumps(e)) for e in now], "every line keeps its length")
-    a = now[1]["attachment"]
-    check(a["organizationUuid"] == now[0]["sessionId"] != a["accountUuid"], "the same value gets the same placeholder", a)
-    cli("copy", ids, tmp / "out/ids.txt", "--ids", ids)
-    looks = [programs.read_log(f.read_text().splitlines(), str(prompt), "r8-001", "t", dict(
-        line.split() for line in i.read_text().splitlines())) for f, i in ((raw, ids), (copy, tmp / "out/ids.txt"))]
-    check(looks[0]["other_agents"] == ["r8-002"] and {**looks[0], "servers": 0} == {**looks[1], "servers": 0},
-          "the log's record is the same for the copy, another author's id included", looks)
-    check(looks[1]["servers"] == ["00000000-0000-0000-0000-000000000003", "Docs"], "and keeps the names of the servers", looks[1])
-    check(cli("check", tmp / "out", "--prompt", prompt) == (0, ""), "the copies hold nothing private")
-    for what, value in (("UUID", person), ("id", session), ("agent id", stranger), ("e-mail address", mail)):
-        (tmp / "out/kept.json").write_text(json.dumps({"x": f"at {value}."}))
-        code, said_ = cli("check", tmp / "out", "--prompt", prompt)
-        check(code == 1 and said_ == f"kept.json: 1 {what}\n", f"a kept file with a planted {what} is named, without the value", said_)
-    (tmp / "out/kept.json").unlink()
-    (tmp / f"out/{stranger}.txt").write_text("")
-    check(cli("check", tmp / "out", "--prompt", prompt)[0] == 1, "and so is one with an id in its own name")
-    named = {"type": "attachment", "attachment": {"type": "mcp_instructions_delta", "addedNames": ["m"], "addedBlocks": ["the Firth notes"]}}
-    got = programs.read_log([json.dumps(named)], str(prompt), "r8-001", "t", {})
-    check(got["injected"] == {"a server that names a language": 1} and not looks[0]["injected"].get("a server that names a language"),
-          "a server's text that names a language needs a ruling", got)
+    start = f'{programs.OURS[0]} Use two tools: write to {own}/answer-1.md. Then stop and reply "done".'
+    more = 'Feedback round 1 of 1: read repair-1.md. Then reply "done".'
+    answer = "### task: t\n```python\nprint('sales@firm-of-the-task.eu')\n```\n"
+    turn = {"version": "2.1", "effort": "medium", "sessionId": org, "uuid": org, "requestId": "req_011CiKTF37Gi4UYHw6bxSy3t"}
+    log = [said("user", f"<system-reminder>{secret}</system-reminder>"),
+           said("user", f"{secret}\n{start}\n{secret}", sessionId=org),
+           {"type": "attachment", "attachment": {"type": "memory", secret.split()[1]: secret, "organizationUuid": org}},
+           {"type": "data-flow-records", "v": 1, "sessionId": org, "agentId": agent, "records": []},
+           {"type": "attachment", "attachment": {"type": "prompt_snapshot", "systemPrompt": secret, "tools": [
+               {"name": n, "description": secret} for n in ("Read", "Write", "SubagentHandback")]}},
+           said("assistant", [{"type": "thinking", "thinking": secret, "signature": secret}, {"type": "text", "text": "I read it."},
+                              {"type": "tool_use", "id": "p", "name": "Read", "input": {"file_path": str(prompts / "r8-001.md")}}], **turn),
+           said("user", [{"type": "tool_result", "tool_use_id": "p", "content": f"1\t{secret}"}], toolUseResult={"x": secret}),
+           use("Write", "w", file_path=f"{own}/answer-1.md", content=answer),
+           said("user", [{"type": "tool_result", "tool_use_id": "w", "content": f"File created successfully at: {own}/answer-1.md\n{secret}"}]),
+           said("user", f"{programs.OURS[1][:-15]}{more}\n\n{secret}"),
+           use("Read", "r", file_path=f"{own}/repair-1.md"),
+           said("user", [{"type": "tool_result", "tool_use_id": "r", "content": [
+               {"type": "text", "text": f"     1\tline one\n     2\tline two\n<system-reminder>\n{secret}\n</system-reminder>"}]}]),
+           use("Read", "o", file_path=f"{own}/../r8-002/answer-1.md"),
+           said("user", [{"type": "tool_result", "tool_use_id": "o", "content": f"1\t{secret}"}]),
+           said("user", ["bare", {"type": "image", "source": secret}]),
+           {**said("assistant", [{"type": "text", "text": f"API Error {secret} {session}"}]), "isApiErrorMessage": True, "error": "rate_limit"},
+           use("SubagentHandback", "h", message="done")]
+    log[5]["message"]["usage"] = {"output_tokens": 7, "service": secret, "cache": {"place": secret}}
+    raw = tmp / "agent-x.jsonl"
+    raw.write_text("".join(json.dumps({"cwd": "/w", **e} if e["type"] != "data-flow-records" else e) + "\n" for e in log))
+    (tmp / "agent-x.meta.json").write_text(json.dumps({"agentType": "s7-harder-author", "model": "m"}))
+    code, text = cli("make", raw, "--dir", own, "--cwd", "/w")
+    check(code == 0, "an extract is made of a raw log", text)
+    got, kept = json.loads(text), [k for line in json.loads(text)["lines"] for k in line["kept"]]
+    leaks = [v for v in (secret, org, session, agent, "req_", "signature\":") if v in text]
+    check(not leaks, "nothing of the lines that are left out is in it", leaks)
+    check([k["message"] for k in kept if "message" in k] == [start, more], "both messages of the driver are, without what stands around them", kept)
+    check([(k["tool"], k["input"].get("content")) for k in kept if "tool" in k] == [
+        ("Read", None), ("Write", answer), ("Read", None), ("Read", None), ("SubagentHandback", None)], "every call with its input", kept)
+    check([k for k in kept if "result of" in k] == [
+        {"result of": 2, "error": False, "content": f"File created successfully at: {own}/answer-1.md", "lines left out": 1},
+        {"result of": 3, "error": False, "content": "     1\tline one\n     2\tline two", "lines left out": 3}],
+        "and the results inside the author's own directory alone, without a reminder", kept)
+    check({"text": "I read it."} in kept and {"API error": "rate_limit"} in kept, "its texts, and of an API error the kind")
+    check(any("model" in k and k["tokens"] == {"output_tokens": 7} and k["harness"] == "2.1" and k["effort"] == "medium" for k in kept), "the model, the tokens, the harness and the effort", kept[:3])
+    left = got["left out"]
+    check(left.get("attachment memory: organizationUuid, type, user") == 1 and left.get("user, block tool_result: content, tool_use_id, type") == 2
+          and left.get("user, block: str") == 1, "every line left out is counted by its type and its keys", left)
+    check(got["raw"] == {"sha256": hashlib.sha256(raw.read_bytes()).hexdigest(), "bytes": raw.stat().st_size}, "with the digest of the raw log")
+    check(got["tools"]["tools"] == ["Read", "SubagentHandback", "Write"] and not got["tools"]["refused"], "and the record of its tools", got["tools"])
+    # The last look.
+    out = tmp / "out"
+    out.mkdir()
+    (out / "extract.json").write_text(text)
+    look = lambda *more: cli("check", out, "--prompts", prompts, *more)
+    check(look() == (0, ""), "the last look passes it, its digests and an address of the prompt", look())
+    bare = org.replace("-", "")
+    forms = {"plain": org, "upper case": org.upper(), "after a letter": "agent" + org, "with a hex digit more": org + "a", "without hyphens": bare,
+             "in a longer run": bare + "0" * 31, "after %2F": "https%3A%2F%2Fx.y%2F" + bare, "with hyphens as %2D": org.replace("-", "%2D"),
+             "in nested JSON": json.dumps({"t": "x\n" + org}), "nested with \\u002d": org.replace("-", "\\u002d"),
+             "a session": session, "a session after a letter": "n" + session.upper(), "a session with %5F": session.replace("_", "%5F"),
+             "an agent": agent, "an agent after a letter": "n" + agent, "an agent and a digit": agent + "7", "an agent in upper case": agent.upper(),
+             "escaped three times": org.replace("-", "%25252D"), "a request": turn["requestId"],
+             "an address": mail, "an address with %40": mail.replace("@", "%40"), "an address in nested JSON": json.dumps(json.dumps(mail)).replace("@", "\\u0040"),
+             "a part of an address of the prompt": "ales@firm-of-the-task.eu", "more than an address of the prompt": "x.sales@firm-of-the-task.eu"}
+    for what, value in forms.items():
+        for name, content in (("a.json", json.dumps({"x": value})), ("a.json", json.dumps({value: 1})), ("a.json", f'{{"x": {json.dumps(value)}, "x": 1}}'),
+                              ("a.md", f"at {value}.\n")):
+            (out / name).write_text(content)
+            code, said_ = look()
+            check(code == 1 and f"{name}: " in said_ and "cannot be read" not in said_, f"{what} is refused in {content[:12]!r}", said_)
+            (out / name).unlink()
+    for value in ("a@example.com", "x@y", "@decorator.name", "0123456789abcdef", hashlib.sha256(b"x").hexdigest(), "user_account_of_the_buyer"):
+        (out / "a.json").write_text(json.dumps({"x": value}))
+        check(look()[0] == 0, f"{value!r} passes", look())
+    (out / "a.json").unlink()
+    (out / f"{agent}.txt").write_text("")
+    check(look()[0] == 1, "an id in the name of a file is refused")
+    (out / f"{agent}.txt").unlink()
+    for name, content in (("a.json", b'{"x": '), ("a.md", b"\xff"), ("a.tar.gz", b"x"), ("a.jsonl", b"{}\n"), ("noname", b"")):
+        (out / name).write_bytes(content)
+        check(look()[0] == 1 and "cannot be read" in look()[1], f"and so is {name} with {content!r}, which it cannot read", look())
+        (out / name).unlink()
+    (out / "a.md").symlink_to(prompts / "r8-001.md")
+    check(look()[0] == 1, "and a link")
+    (out / "a.md").unlink()
+    check(cli("check", tmp / "absent")[0] == 1, "and a directory that is not there")
+    # An author's own text that looks like an address: a person rules on that value, with a reason.
+    (out / "a.md").write_text("c = a@b.T\n")
+    ruled = tmp / "ruled.tsv"
+    ruled.write_text("a@b.T\ta product of matrices\n")
+    check(look()[1] == "a.md: address a@b.T\n" and look("--ruled", ruled) == (0, ""), "a value that was ruled on passes", look())
+    ruled.write_text("a@b.T\n")
+    check(look("--ruled", ruled)[0] == 1, "and not without a reason")
+    (out / "a.md").write_text("a" * 1_000_000 + "@" + "b" * 1_000_000 + "@" * 50_000)
+    began = time.monotonic()
+    look()
+    check(time.monotonic() - began < 20, "a long line takes no quadratic time", time.monotonic() - began)
+    named = {"type": "attachment", "attachment": {"type": "mcp_instructions_delta", "addedNames": ["m", org], "addedBlocks": ["the Firth notes"]}}
+    got = programs.read_log([json.dumps(named)], str(prompts / "r8-001.md"), "r8-001", "t", {})
+    check(got["injected"] == {"a server that names a language": 1} and got["servers"] == ["(an id)", "m"],
+          "a server's text that names a language needs a ruling, and an id is no name", got)
 
 
 def one_line(tmp: Path) -> None:
@@ -1019,7 +1080,7 @@ def one_line(tmp: Path) -> None:
                        ("programs/audit.py", [log, "--prompt", tmp / "prompt.md", "--dir", tmp, "--rounds", "1", "--lang", "python"]),
                        ("context_seen.py", [log, "--sample", "r8-001"]),
                        ("harder/author_tools.py", ["--logs", tmp, "--probe", "a1", "--cwd", "/w"]),
-                       ("programs/scrub.py", ["copy", log, tmp / "copy.jsonl", "--ids", tmp / "ids.txt"])):
+                       ("programs/extract.py", ["make", log, "--dir", tmp, "--cwd", "/w"])):
         p = subprocess.run([sys.executable, "-B", HERE.parent / name, *map(str, args)], capture_output=True, text=True)
         check("Traceback" not in p.stderr, f"{name} reads a log with a raw line separator in a line", p.stderr[-300:])
 
@@ -1240,8 +1301,8 @@ def main() -> int:
         for lang in programs.PROGRAM:
             programs.preflight(lang, chain)
         logs(tmp)
-        (tmp / "scrub").mkdir()
-        scrubbed(tmp / "scrub")
+        (tmp / "extract").mkdir()
+        extracted(tmp / "extract")
         (tmp / "line").mkdir()
         one_line(tmp / "line")
         analysis(tmp)
