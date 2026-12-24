@@ -66,7 +66,7 @@ but **the checks can be repeated only on logs that are not published**. `dec.r8-
 
 **Later parts.** The table pins pool 1 in Python alone. Each later part, which is the Firth arm of the pools, pool 2 if there is one,
 and the scored run, gets a dated addition at the end of this file, committed before the first author of that part starts. It pins the commit of the
-language and its tools, the plan, the prompts, the first commit of the branch of that run and the commit in which its authors start. The addition of the scored run
+language and its tools, the plan, the prompts, the first commit of the branch of that run and the commit in which its authors start. The addition of pool 2 also pins the manifest of its specifications, visible and hidden cases and Python references, and the manifest of the changed scored specifications. The addition of the scored run
 also pins the hidden cases, bounds, references and lengths of the scored set, the results of the pools, and the head of the branch that
 holds the archives.
 
@@ -232,7 +232,7 @@ number of writes is recorded.
   hidden result holds the message of that second limit ("7/8 of the memory that was free"), no result of that scoring is used or named, and every kept answer of both
   languages is scored again on a machine with memory free. The commit of the language for any run in Firth is one that has this limit (`645a7b7` or later).
   In such a run the rule covers the visible cases too. At least 4 GiB must be free before an answer is run, and a result with that message is never sent to an
-  author. The answer is run again with memory free. The report says how often a scoring was discarded, and why. This rule is fixed now, before any result.
+  author. The answer is run again with memory free. The report says how often a scoring or a run of a visible case was discarded, and why. This rule is fixed now, before any result.
 - If the runner itself proves wrong about what an author wrote, it is fixed in its own PR and every kept
   answer of both languages is scored again. The report counts that as a discarded scoring too.
 - After three voids and crashes one after the other the session stops until the coordinating agent has ruled on the cause. That can be a usage limit or a fault of our own.
@@ -349,7 +349,7 @@ line for these points and no others, and gives the reasons.
   listed", with a wrong error text forgiven, and without the hidden cases marked for 64-bit bounds, bytes
   that are not UTF-8 or text mode.
 
-Written beside it: how often a scoring was discarded and why, and whether a reference is over 500 lines.
+Written beside it: how often a scoring or a run of a visible case was discarded and why, and whether a reference is over 500 lines.
 
 Two readers who work apart add, with their agreement: which refusals of Firth caught a real
 error, each with an input of the task on which the refused program would have gone wrong; and for each
