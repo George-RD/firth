@@ -12,6 +12,7 @@ Approved by the coordinating session
 `dec.real-software-direction`, 24 December 2026, after the independent review of
 71e6cb6, and before any subject model has been given a task of the trial.
 Point 9's rule on a log without a list of tools was changed after that, before the trial, with the same approval.
+Point 7 was added to on the same day, after the first author of the trial had ended and before the second started, with the same approval.
 **It changes how a criterion is read** (rule 2). Row R8 in `docs/roadmap.md` asks for "the pass rate
 retained", which point 2 of `dec.r8-trial-readings` reads as kept on record with the transcripts.
 `todo.s7-real-software-tier` asks for transcripts too. For this trial a transcript means the extracts and the output of the checks that
@@ -85,6 +86,15 @@ forms of them in review, and no pattern finds a private sentence.
      authors get this notice, as only their prompt is longer than one read. It tells them nothing that the driver's first message did not.
 
    There is no third exception. If one seems needed, the set-up changes instead or this record does.
+
+   **Added on 24 December 2026, after the first author of pool 1 in Python and before the second.** The harness's logs hold a field
+   `serverClassifierContext` beside the result of some calls, with the path of the working directory and the name of the repository's remote,
+   `George-RD/firth`. The search reads it, because it reads every field but `cwd` and `gitBranch`. Nothing shows that an author sees it, and
+   the growth of the input in other sessions speaks against it. So it is a record beside the conversation and no text that an author is shown, and
+   this is no third exception to what an author may be shown. The source is left in the session. A sample is kept in this respect only if a
+   test finds nothing else in its log, and each sample is ruled on by itself, in both languages alike. The test, the evidence, its limits and what
+   follows if this proves wrong are in the addition of the same day to `eval/s7/programs/pre-registration.md`. The coordinating
+   session approved this.
 8. **An author that was killed.** If the machine or the harness ends an author, its log stops in an open turn: the last line is a
    call, a call's result or a message of the driver, with no hand-back. The driver looks twice, at least 60 minutes apart. If the log has not changed and
    the answer in the files is complete, the round goes on as usual. If the answer is not complete, the sample is a crash of that
