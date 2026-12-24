@@ -119,6 +119,20 @@ theorem dipLoses_disagrees (costs : CostTable) :
   obtain ⟨_, step⟩ := mechanised
   simp [Firth.Interpreter.step, Program.append] at step
 
+/-! ## §4's condition on primitives -/
+
+/-- A `Γ` whose every primitive declares an `Int` and leaves nothing. -/
+def leavesNothing : Gamma where
+  literalType := Γ.literalType
+  primitive _ := some { inputs := [], outputs := [I], run := fun _ => some [] }
+
+/-- It does not meet the condition, which `standardGamma_specPrimitiveRule`
+proves of the reference `Γ`. -/
+theorem leavesNothing_refused : ¬ SpecPrimitiveRule leavesNothing emptyDictionary := by
+  intro rule
+  have typed := (rule (.int .add) _ StackType.row [] rfl (.empty "ρ")).1 [] rfl
+  cases typed
+
 end SpecRulesTest
 
 #print axioms specProgramRule_iff
@@ -127,6 +141,7 @@ end SpecRulesTest
 #print axioms specStackRule_iff
 #print axioms specStep_iff
 #print axioms specPrims_wellFormed
+#print axioms standardGamma_specPrimitiveRule
 #print axioms specStep_deterministic
 #print axioms specStep_preservation
 #print axioms specStep_progress
@@ -138,3 +153,4 @@ end SpecRulesTest
 #print axioms SpecRulesTest.quotAtMany_disagrees
 #print axioms SpecRulesTest.sameStep_agrees
 #print axioms SpecRulesTest.dipLoses_disagrees
+#print axioms SpecRulesTest.leavesNothing_refused

@@ -30,7 +30,8 @@ transcription itself: those are checked by reading. Shared are
 
 The last part states obligations 1 to 3 of §6 for the transcribed rules, and
 that §4's condition on primitives gives the premise they take
-(`specPrims_wellFormed`).
+(`specPrims_wellFormed`). The reference `Γ` meets that condition
+(`standardGamma_specPrimitiveRule`).
 `src/interpreter/FirthSpecRulesTest.lean` has rules with one mistake each, and
 proves that they are not the mechanised ones.
 
@@ -423,6 +424,45 @@ theorem specPrims_wellFormed {Γ D} (h : SpecPrimitiveRule Γ D) : PrimitivesWel
   refine (specStackRule_iff.mp out).toBase ?_
   exact (bottomRow_pushAll_subst σ spec.outputs).trans
     ((bottomRow_pushAll_subst σ spec.inputs).symm.trans (bottomRow_of_stackTyping typed))
+
+theorem specStackTyping_split {Γ D} {σ : RowSubst} : ∀ {types : List ValueType} {V : Stack},
+    SpecStackTyping Γ D V ((StackType.pushAll (.row "ρ") types).subst σ) →
+    ∃ top rest, splitTop types.length V = some (top, rest) ∧
+      ValuesTyping Γ D top (types.map (·.subst σ)) ∧ SpecStackTyping Γ D rest (σ "ρ")
+  | [], V, typed => ⟨[], V, rfl, .nil, typed⟩
+  | τ :: types, V, typed => by
+      have typed : SpecStackTyping Γ D V
+        (.snoc ((StackType.pushAll (.row "ρ") types).subst σ) (τ.subst σ)) := typed
+      cases typed with
+      | cons head below =>
+        obtain ⟨top, rest, split, tops, below⟩ := specStackTyping_split below
+        exact ⟨_ :: top, rest, by simp [splitTop, split], .cons head tops, below⟩
+
+theorem specStackTyping_append {Γ D} {σ : RowSubst} : ∀ {types : List ValueType} {top rest : Stack},
+    ValuesTyping Γ D top (types.map (·.subst σ)) → SpecStackTyping Γ D rest (σ "ρ") →
+    SpecStackTyping Γ D (top ++ rest) ((StackType.pushAll (.row "ρ") types).subst σ)
+  | [], _, _, .nil, below => below
+  | _ :: _, _, _, .cons head tops, below => .cons head (specStackTyping_append tops below)
+
+/-- A `Γ` whose primitives are sound (`PrimitiveSpec.Sound`), each on its own
+operands, meets the condition, which is about whole stacks. -/
+theorem specPrimitiveRule_of_sound {Γ D}
+    (sound : ∀ π spec, Γ.primitive π = some spec → spec.Sound Γ D) : SpecPrimitiveRule Γ D := by
+  intro π spec σ V found typed
+  obtain ⟨top, rest, split, tops, below⟩ := specStackTyping_split (specStackRule_iff.mp typed)
+  refine ⟨fun V' ran => ?_, fun total => ?_⟩
+  · simp only [PrimitiveSpec.delta, split, Option.map_eq_some_iff] at ran
+    obtain ⟨results, run, rfl⟩ := ran
+    exact specStackRule_iff.mpr (specStackTyping_append ((sound π spec found σ top tops).1 results run) below)
+  · obtain ⟨results, run⟩ := (sound π spec found σ top tops).2 total
+    exact ⟨results ++ rest, by simp [PrimitiveSpec.delta, split, run]⟩
+
+/-- The reference `Γ` meets §4's condition on primitives as `SpecPrimitiveRule`
+states it, at every set of declared types and every dictionary, so
+`specPrims_wellFormed` has an instance. -/
+theorem standardGamma_specPrimitiveRule {decls : Decls} (D : Dictionary) :
+    SpecPrimitiveRule (standardGamma decls) D :=
+  specPrimitiveRule_of_sound fun _ _ found => standardPrimitive_sound (fun _ => rfl) found
 
 /-- §6 obligation 1: every configuration has at most one successor. -/
 theorem specStep_deterministic {Γ D c c₁ c₂} (h₁ : SpecStep Γ D c c₁) (h₂ : SpecStep Γ D c c₂) : c₁ = c₂ :=
