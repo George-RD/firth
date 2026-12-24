@@ -165,7 +165,7 @@ class OracleTests(unittest.TestCase):
                  "quote-call": 13, "quoted-value": 13, "compose": 17, "dip": 23, "if": 13,
                  "nested": 13, "swap": 13, "sub": 7, "rsub": -7, "mul": 30, "div": 3,
                  "rdiv": 0, "mod": 1, "rmod": 3, "less": 40, "equal": 2, "and": 2,
-                 "at-most": 6, "greater": 40, "at-least": 40}
+                 "at-most": 6, "greater": 40, "at-least": 40, "unit": 13}
         self.assertEqual(set(cases), set(h.OPS))
         for op, value in cases.items():
             with self.subTest(op=op):
@@ -230,6 +230,9 @@ class OracleTests(unittest.TestCase):
             equal = case_of(10, h.Step(op, 10, 4))
             self.assertEqual(judged(equal, ("success", [wrong]), ("success", [wrong])),
                              ("agreement", "oracle-mismatch"))
+        units = case_of(10, h.Step("unit", 3, 4))
+        self.assertEqual(judged(units, ("success", [6]), ("success", [6])),  # two `unit`s found unequal
+                         ("agreement", "oracle-mismatch"))
         zero = case_of(7, h.Step("div", 0))
         self.assertEqual(judged(zero, ("trap", [7, 0]), ("success", [0])),  # VM returns 0
                          ("trap-mismatch", "oracle-mismatch"))
@@ -251,6 +254,19 @@ class OracleTests(unittest.TestCase):
             observation["stack"] = h.encode([1, 1])  # a Boolean prefix read back as 1
         result = h.compare(reference, target, 4096)
         self.assertEqual(h.judge(boolean, reference, target, result).kind, "oracle-mismatch")
+
+    def test_unit_in_the_starting_stack(self):
+        case = case_of(1, h.Step("mul", 1), prefix=(None, 0))
+        self.assertEqual(h.expected(case), ("success", [None, 0, 1]))
+        self.assertEqual(h.Case.from_payload(json.loads(json.dumps(case.payload()))), case)
+        self.assertEqual(h.encode([None]), [{"kind": "literal", "literal": {"type": "unit"}}])
+        self.assertTrue(any(None in h.generate(0, index).prefix for index in range(24)))
+        for stack, kind in (([None, 0, 1], "agreement"), ([0, 0, 1], "oracle-mismatch")):  # `unit` read as 0
+            reference, target = observations()
+            for observation in (reference, target):
+                observation["stack"] = h.encode(stack)
+            result = h.compare(reference, target, 4096)
+            self.assertEqual(h.judge(case, reference, target, result).kind, kind)
 
     def test_generation_reaches_signed_edges_and_faults(self):
         operands, outcomes = set(), set()

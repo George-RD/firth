@@ -100,6 +100,8 @@ structure Located (α : Type) where
 inductive Literal where
   | integer (value : Int)
   | boolean (value : Bool)
+  /-- `unit`: the one value of `Unit`. -/
+  | unit
   | character (value : Char)
   | string (value : String)
   /-- `{ 1 2 3 }`: a sequence of values of one type, which may be sequences. -/
@@ -290,7 +292,7 @@ private def isRowName (s : String) : Bool :=
   | 'ρ' :: rest => rest.all (fun c => isAsciiLetter c || isDigit c || c = '-')
   | _ => false
 private def reserved (s : String) : Bool :=
-  ["true", "false", "many", "linear", "forall", "vocab", "use", "as", "import", "export", "locals", "prim",
+  ["true", "false", "unit", "many", "linear", "forall", "vocab", "use", "as", "import", "export", "locals", "prim",
    "dup", "drop", "swap", "pick", "roll", "dip", "call", "compose", "quote", "if"].contains s
 /-- Whether `name` is a word of the language, which no definition can have. -/
 def reservedWord (name : String) : Bool := reserved name
@@ -465,6 +467,7 @@ private def literalOf : TokenKind → Option Literal
   | .character c => some (.character c)
   | .identifier "true" => some (.boolean true)
   | .identifier "false" => some (.boolean false)
+  | .identifier "unit" => some .unit
   | _ => none
 
 /-- The value of a literal in the kernel: a text is its UTF-8 bytes, and a
@@ -472,6 +475,7 @@ character the `Int` of its code point (`spec/surface/syntax.md`). -/
 def dataLiteral : Literal → Option Firth.Interpreter.Literal
   | .integer value => some (.int value)
   | .boolean value => some (.bool value)
+  | .unit => some .unit
   | .string value => some (.text value.toUTF8.data.toList)
   | .character value => some (.int value.toNat)
   | .sequence element values => some (.seq element values)
@@ -676,7 +680,7 @@ mutual
       else match takeSymbol q ":" with
         | .ok after => .ok (name, span, after)
         | .error e =>
-            if ["Int", "Bool", "Seq", "Text", "World"].contains name || isTypeVariable name then
+            if ["Int", "Bool", "Unit", "Seq", "Text", "World"].contains name || isTypeVariable name then
               let tree : TypeTree := match name, current q with
                 | "Seq", some t => match t.kind with
                   | .identifier elem =>
@@ -1087,6 +1091,7 @@ private def ElementType.written : ElementType → String
   | .unknown => "?"
   | .data .int => "Int"
   | .data .bool => "Bool"
+  | .data .unit => "Unit"
   | .data _ => "Text"
   | .sequence element => match element with
       | .sequence _ => s!"Seq ({element.written})"

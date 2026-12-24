@@ -149,6 +149,7 @@ private def resultOrigin (source : String) (taken : List Entry) (span : Span) : 
 private def literalText : Firth.Elaborator.Literal → String
   | .integer value => toString value
   | .boolean value => if value then "true" else "false"
+  | .unit => "unit"
   | _ => "a literal"
 
 /-- Whether a stack effect keeps the stack below its inputs as it is: both

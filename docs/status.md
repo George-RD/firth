@@ -29,8 +29,8 @@ and you get `[5050]`. It is also proved correct in Lean for every `n` of at leas
 
 What works, and where to check it:
 
-- **Values.** Signed 64-bit `Int`, `Bool`, `Unit`, `Text`, and sequences of any
-  type of data. The primitives are `prim +`, `-`, `*`, `div` and `mod`
+- **Values.** Signed 64-bit `Int`, `Bool`, `Unit` (its one value is `unit`),
+  `Text`, and sequences of any type of data. The primitives are `prim +`, `-`, `*`, `div` and `mod`
   (Euclidean; a zero divisor traps), the comparisons `<`, `<=`, `>`, `>=`
   and `=`, and `and`, `or` and `not`. A result outside 64 bits traps.
   Sequences have `empty`, `len`, `at`, `push`, `set`, `slice` and `concat`. The
@@ -48,6 +48,8 @@ What works, and where to check it:
 - **Data.** `record` and `variant` declarations, with type parameters and
   recursion, `match` with an arm for every case, and sequences of any type of
   data (`examples/programs/expression.firth`, `examples/programs/orders.firth`).
+  A `Result Unit Text` is a success with nothing to return, and a `Map Text Unit`
+  a set (`examples/programs/unit.firth`).
 - **Input and output.** A program takes the `World` and gives it back, and
   reads and writes standard streams, arguments and whole files
   (`examples/io/`, `examples/tools/`).

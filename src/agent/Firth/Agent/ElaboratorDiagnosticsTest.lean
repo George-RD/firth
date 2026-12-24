@@ -2010,7 +2010,7 @@ private def writableTypes : List String :=
     match Elaborate.gammaTyping.primitive surface with
     | some scheme => stackBaseNamesDeep scheme.input ++ stackBaseNamesDeep scheme.output
     | none => []
-  let fromLiterals := [Firth.Interpreter.Literal.int 0, .bool true, .intSeq [], .boolSeq []].flatMap
+  let fromLiterals := [Firth.Interpreter.Literal.int 0, .bool true, .unit, .intSeq [], .boolSeq []].flatMap
     fun literal => (Elaborate.gammaTyping.literal literal).toList.flatMap typeBaseNames
   (fromPrimitives ++ fromLiterals).eraseDups
 
@@ -2021,7 +2021,8 @@ private def typeListGaps (types : List String) : List String × List String :=
 
 /-- Types made of `sourceTypes`. -/
 private def acceptedTypes : List String :=
-  ["Int", "Bool", "Text", "Seq Int", "Seq Bool", "Seq Text", "Seq (Seq Int)", "Seq (Seq (Seq Bool))", "World"]
+  ["Int", "Bool", "Unit", "Text", "Seq Int", "Seq Bool", "Seq Unit", "Seq Text", "Seq (Seq Int)", "Seq (Seq (Seq Bool))",
+    "Seq (Seq Unit)", "World"]
 
 /-- A stack effect may declare exactly the types a program can make a value
 of (`dec.source-type-names`), and the three reports S7 authors got wrong
@@ -2039,11 +2040,15 @@ private def runSourceTypeTests : IO Unit := do
     fail s!"source types: the default pipeline's {Firth.Elaborator.StackEffect.sourceTypeNames} differs from {sourceTypes}"
   if sameTypes (Firth.Elaborator.StackEffect.sourceTypeNames.erase "World") then
     fail "source types: a default list without `World` was not caught"
-  -- Planted lists: one short of a type, one with the kernel's `Unit`.
+  -- Planted lists: one short of `World`, one short of `Unit`, which is on the
+  -- list since `unit` can be written (`dec.unit-in-source`), and one with
+  -- `Bytes`, which the language had and no program can make now.
   unless (typeListGaps (sourceTypes.erase "World")).1 == ["World"] do
     fail "source types: a list without `World` was not caught"
-  unless (typeListGaps (sourceTypes ++ ["Unit"])).2 == ["Unit"] do
-    fail "source types: a list with `Unit` was not caught"
+  unless (typeListGaps (sourceTypes.erase "Unit")).1 == ["Unit"] do
+    fail "source types: a list without `Unit` was not caught"
+  unless (typeListGaps (sourceTypes ++ ["Bytes"])).2 == ["Bytes"] do
+    fail "source types: a list with `Bytes` was not caught"
   let pipelineContext := contextWithSource "pipeline-types" "main.fth"
   let agentConfig : Firth.Elaborator.PipelineConfig :=
     { erasureEnv := Elaborate.gammaErasure, typingEnv := Elaborate.gammaTyping }
@@ -2112,6 +2117,32 @@ private def runSourceTypeTests : IO Unit := do
   -- missing, not at the end of the input.
   expectReport "a name with no type" ": f ( a:Int -- b ) drop 0 ;\n: g ( -- ) ;\n"
     "firth.syntax.unexpected-token" "Unexpected `)`, expected `:`." "" 1 18
+  -- A word of the language given as a name. Where `unit` was a name before it
+  -- was a literal, the report says what it is now, and the rename, applied,
+  -- checks.
+  let unitName := ": f ( unit:Int -- n:Int ) locals { unit } { unit 1 prim + } ;"
+  expectReport "a stack item called unit" unitName "firth.syntax.invalid-stack-name"
+    "`unit` is a word of the language, so nothing else can have that name."
+    "It is the one value of `Unit`. Rename it everywhere it appears, to a name the file does not already use." 1 7
+  expectReport "a local called unit" ": f ( n:Int -- n:Int ) locals { unit } { unit } ;" "firth.syntax.invalid-name"
+    "`unit` is a word of the language, so nothing else can have that name." "It is the one value of `Unit`." 1 33
+  expectReport "a word called unit" ": unit ( -- n:Int ) 1 ;" "firth.syntax.invalid-name"
+    "`unit` is a word of the language, so nothing else can have that name." "It is the one value of `Unit`." 1 3
+  expectReport "a word called true" ": true ( -- n:Int ) 1 ;" "firth.syntax.invalid-name"
+    "`true` is a word of the language, so nothing else can have that name." "It is a value of `Bool`." 1 3
+  expectReport "a word called if" ": if ( -- n:Int ) 1 ;" "firth.syntax.invalid-name"
+    "`if` is a word of the language, so nothing else can have that name." "Rename it everywhere it appears" 1 3
+  let (renamedCode, renamedMessage, _, _, _) := report (unitName.replace "unit" "price")
+  unless renamedCode == "accepted" do
+    fail s!"a stack item called unit: renamed, the program is refused: {renamedCode} {renamedMessage}"
+  -- Planted: the report a reserved name had before says neither.
+  if (mismatch ("firth.syntax.invalid-stack-name", "Unexpected `unit`, expected `stack item`.",
+      "A definition looks like `: name (forall ρ; ρ n:Int^many -- ρ r:Int^many) body;`.", 1, 7)
+      "firth.syntax.invalid-stack-name" "`unit` is a word of the language, so nothing else can have that name."
+      "It is the one value of `Unit`." 1 7).isNone then
+    fail "source types: the old report of a reserved name passes the check"
+  expectReport "a unit where a word takes an Int" ": f ( -- n:Int ) unit 1 prim + ;"
+    "firth.type.primitive-input-mismatch" "`prim +` in `f` takes Int, Int, bottom to top, but here it gets, bottom to top, `unit` (Unit) and `1` (Int)." "" 1 25
   -- `todo.underscore-name-diagnostic`'s program, then a body name.
   let underscoreHint (renamed : String) :=
     s!"Rename it everywhere it appears, for example as `{renamed}`."
@@ -2237,7 +2268,7 @@ private def runSourceTypeTests : IO Unit := do
     "`a_b` is not a name: a name cannot contain `_`." "" 1 24
   -- `todo.unknown-base-type`'s program and its three planted types, and
   -- the target spelling `SeqInt`.
-  let typeHint := "The types a stack effect can declare are `Int`, `Bool`, `Text`, a sequence of any type of data, as `Seq Int`, `Seq Text` or `Seq (Seq Int)`, and `World`, written `World^linear`, for input and output. The type of a quotation is what it takes and leaves, with a name for each value: `f:[ x:Int -- y:Int ]`."
+  let typeHint := "The types a stack effect can declare are `Int`, `Bool`, `Unit`, `Text`, a sequence of any type of data, as `Seq Int`, `Seq Text` or `Seq (Seq Int)`, and `World`, written `World^linear`, for input and output. The type of a quotation is what it takes and leaves, with a name for each value: `f:[ x:Int -- y:Int ]`."
   expectReport "a made-up type" ": main\n  (forall ρ; ρ s:Foo^many -- ρ n:Int^many)\n  drop 0 ;"
     "firth.type.unknown-type" "`Foo` in the stack effect of `main` is not a type." typeHint 2 18
   expectReport "Seq alone" ": main\n  (forall ρ; ρ cells:Seq^many -- ρ n:Int^many)\n  drop 0 ;"
@@ -2294,10 +2325,10 @@ private def runSourceTypeTests : IO Unit := do
     "firth.syntax.unexpected-token" "Unexpected `--`, expected `)`." "" 1 25
   -- The type table and the agent's `sourceTypes` agree: the default
   -- pipeline accepts each listed type and refuses each candidate outside
-  -- the list. Planted tables, one with `Unit`, one without `World` and one
-  -- whose `Seq` holds anything, are each caught.
-  let refusedCandidates := ["Unit", "Foo", "Seq", "Seq World", "Seq [ -- ]",
-    "Handle", "Bytes", "Seq Unit", "Seq (Seq World)", "Option Int", "Seq Int Bool", "SeqInt"]
+  -- the list. Planted tables, one with `Bytes`, one without `Unit`, one
+  -- without `World` and one whose `Seq` holds anything, are each caught.
+  let refusedCandidates := ["Foo", "Seq", "Seq World", "Seq [ -- ]",
+    "Handle", "Bytes", "Seq Bytes", "Seq (Seq World)", "Option Int", "Seq Int Bool", "SeqInt"]
   let acceptedUnder (table : String → Option Firth.Elaborator.StackEffect.TypeInfo) (type : String) : Bool :=
     let config : Firth.Elaborator.PipelineConfig :=
       { erasureEnv := Elaborate.gammaErasure,
@@ -2312,10 +2343,14 @@ private def runSourceTypeTests : IO Unit := do
   let tableGapsFound := tableGaps Firth.Elaborator.StackEffect.sourceTypeTable
   unless tableGapsFound.1.isEmpty && tableGapsFound.2.isEmpty do
     fail s!"source types: the type table refuses {tableGapsFound.1} and accepts {tableGapsFound.2}"
-  let withUnit : String → Option Firth.Elaborator.StackEffect.TypeInfo := fun name =>
-    if name == "Unit" then some { arity := 0 } else Firth.Elaborator.StackEffect.sourceTypeTable name
-  unless (tableGaps withUnit).2 == ["Unit", "Seq Unit"] do
-    fail "source types: a table with `Unit` was not caught"
+  let withBytes : String → Option Firth.Elaborator.StackEffect.TypeInfo := fun name =>
+    if name == "Bytes" then some { arity := 0 } else Firth.Elaborator.StackEffect.sourceTypeTable name
+  unless (tableGaps withBytes).2 == ["Bytes", "Seq Bytes"] do
+    fail "source types: a table with `Bytes` was not caught"
+  let withoutUnit : String → Option Firth.Elaborator.StackEffect.TypeInfo := fun name =>
+    if name == "Unit" then none else Firth.Elaborator.StackEffect.sourceTypeTable name
+  unless (tableGaps withoutUnit).1 == ["Unit", "Seq Unit", "Seq (Seq Unit)"] do
+    fail "source types: a table without `Unit` was not caught"
   let withoutWorld : String → Option Firth.Elaborator.StackEffect.TypeInfo := fun name =>
     if name == "World" then none else Firth.Elaborator.StackEffect.sourceTypeTable name
   unless (tableGaps withoutWorld).1 == ["World"] do

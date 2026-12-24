@@ -38,13 +38,14 @@ private def shapeOf (keyword : String) : String :=
 
 /-- What a field may hold, for a type that is none. -/
 private def fieldTypes : String :=
-  "A field or payload is `Int`, `Bool`, `Text`, `Seq T`, a declared type with its arguments, as in `Option Int`, or a type parameter of the declaration."
+  "A field or payload is `Int`, `Bool`, `Unit`, `Text`, `Seq T`, a declared type with its arguments, as in `Option Int`, or a type parameter of the declaration."
 
 /-- The type Firth has for one that other languages call `name`. -/
 private def usualName (name : String) : Option String :=
   let lower := name.toLower
   if ["int", "integer", "i64", "i32", "u64", "u32", "usize", "nat", "long", "number"].contains lower then some "Int"
   else if ["bool", "boolean"].contains lower then some "Bool"
+  else if ["unit", "void", "null", "nil"].contains lower then some "Unit"
   else if ["string", "str", "text", "char"].contains lower then some "Text"
   else if ["seq", "vec", "list", "array"].contains lower then some "Seq"
   else none
@@ -109,6 +110,8 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
       some_ s!"An arm starts with the name of a case, and {actual} is a literal."
         (if ["true", "false"].contains written then
           "A match is on a declared variant. For a `Bool`, write `condition [ when-true ] [ when-false ] if`."
+        else if written == "unit" then
+          "A match is on a declared variant. A `Unit` has one value, so there is nothing to choose between: `drop` it."
         else "A match is on a declared variant. For an `Int`, compare with `prim =` or `prim <` and write `condition [ then ] [ else ] if`.")
   | "firth.syntax.wildcard-arm" =>
       some_ s!"A match has no `_` arm." s!"Write an arm for each case of `{written}` that is left. {everyCase}{oneCase}"
@@ -127,7 +130,7 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
         "All elements of a sequence have one type. For values of different types, declare a record or a variant."
   | "firth.syntax.invalid-sequence-element" =>
       some_ s!"{actual} cannot be an element of a sequence literal."
-        "It holds only literals: numbers, characters, `true` and `false`, strings and sequences of them. Put any other value in with `prim seq.push`, as in `prim seq.empty x prim seq.push`."
+        "It holds only literals: numbers, characters, `true` and `false`, `unit`, strings and sequences of them. Put any other value in with `prim seq.push`, as in `prim seq.empty x prim seq.push`."
   | "firth.syntax.sequence-nesting" =>
       some_ s!"This sequence literal nests more than {(error.actual.getD "32")} deep." "Declare a record for an inner part."
   | "firth.syntax.empty-arm-binder" =>
@@ -259,9 +262,6 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
           if usual == head then some_ s!"{actual} is not a type." s!"A `{head}` does not take that argument. {fieldTypes}"
           else some_ s!"{actual} is not a type." s!"Its name here is `{usual}`. {fieldTypes}"
       | none =>
-          if head == "Unit" then
-            some_ "`Unit` cannot be the type of a field or payload, or an argument of one: no program can make a value of it."
-              "A case that holds nothing is written without a payload, as `none` in `variant Option T { some:T none }`. For a result with no value, declare a variant with such a case." else
           some_ s!"{actual} is not a type." s!"Declare it with `record` or `variant` in this file, or import a file that exports it. {fieldTypes}"
   | "firth.type.non-regular-recursive-type" =>
       some_ s!"`{wanted}` holds itself at {actual}, a type larger than its own, which would hold a larger one again, without end."

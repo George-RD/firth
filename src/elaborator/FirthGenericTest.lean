@@ -99,12 +99,15 @@ private def runReadingTests : IO Unit := do
 private def int : AType := .con "Int" [] .many
 private def boolean : AType := .con "Bool" [] .many
 private def world : AType := .con "World" [] .linear
+private def unit : AType := .con "Unit" [] .many
 private def seq (type : AType) : AType := .con "Seq" [type] .many
 
 private def runNameTests : IO Unit := do
   let calls : List (String × List AType × List AUsage × String) :=
     [ ("map", [int, boolean], [], "map[Int,Bool]"),
       ("core.map", [seq (seq int), .con "Text" [] .many], [], "core.map[Seq(Seq(Int)),Text]"),
+      ("map", [unit, seq (seq unit)], [], "map[Unit,Seq(Seq(Unit))]"),
+      ("map", [.con "Result" [unit, .con "Text" [] .many] .many], [], "map[@Result(Unit,Text)]"),
       ("apply", [], [.many], "apply[^many]"),
       ("apply", [], [.linear], "apply[^linear]"),
       ("apply", [world, int], [.linear, .many], "apply[World,Int,^linear,^many]"),
@@ -129,7 +132,7 @@ private def runNameTests : IO Unit := do
   expectEq (instanceName "map" [.var "T"] []) none "an open type has no name"
   expectEq (instanceName "map" [.con "Int" [int] .many] []) none "`Int Int` has no name"
   for text in ["map", "map[]", "map[Int", "map[ Int]", "map[Int,]", "map[^many,Int]", "map[T]", "[Int]",
-      "map[Seq(Int]", "map[Seq(Int))]", "map[Int]x", "map[Request]", "map[@Int]", "map[@World]", "map[@Seq(Int)]",
+      "map[Seq(Int]", "map[Seq(Int))]", "map[Int]x", "map[Request]", "map[@Int]", "map[@World]", "map[@Unit]", "map[Unit(Int)]", "map[@Seq(Int)]",
       "map[@]", "map[@1x]", "map[@a b]", "map[Seq]", "map[Int(Int)]", "map[Seq(Int,Int)]", "map[@P()]"] do
     match readInstanceName text with
     | none => pure ()
@@ -216,6 +219,9 @@ private def runInstanceTests : IO Unit := do
   expectEq (← namesOf (main? (": before (forall ρ; ρ -- ρ x:Int) 1 id 2 id drop ;\n" ++
       ": id (forall ρ T; ρ a:T -- ρ a:T) ;\n: after (forall ρ; ρ -- ρ b:Bool) true id ;")))
     [("main.firth", ["before", "id[Int]", "id[Bool]", "after"])] "one instance for each type"
+  expectEq (← namesOf (main? (": id (forall ρ T; ρ a:T -- ρ a:T) ;\n" ++
+      ": m (forall ρ; ρ -- ρ u:Unit v:Seq Unit) unit id { unit } id ;")))
+    [("main.firth", ["id[Unit]", "id[Seq(Unit)]", "m"])] "instances at `Unit`"
   -- A word calling itself at the same types needs one, and one that swaps
   -- them, two.
   expectEq (← namesOf (main? (": loop (forall ρ T; ρ a:T n:Int -- ρ a:T)\n" ++

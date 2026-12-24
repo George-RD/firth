@@ -534,7 +534,7 @@ signature-provenance diagnostics are delegated to their own contracts.
 | `firth.type.type-size` | a type of data has more than 1024 parts or arguments more than 32 deep |
 | `firth.type.stack-underflow` | an atom lacks a required stack entry |
 | `firth.type.unknown-literal` | a literal has no declaration in `Γ` |
-| `firth.type.unknown-type` | a stack effect names a type that is not a declared sort a program can make a value of (`dec.source-type-names`) |
+| `firth.type.unknown-type` | a stack effect names a type that is not a declared sort a program can make a value of (`dec.source-type-names`, `dec.unit-in-source`) |
 | `firth.type.declared-effect-mismatch` | a body does not satisfy its declared effect |
 | `firth.type.unresolved-obligation` | inference leaves an unsupported equation |
 

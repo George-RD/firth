@@ -21,7 +21,7 @@ with independently seeded literals and row inputs. The same seed and index
 produce the same recipe for this generator version. Replay checks the saved
 source against its recipe and executes those exact bytes, not a new random case.
 
-The profile includes signed integers, Booleans, row-polymorphic inputs, both
+The profile includes signed integers, Booleans, `unit`, row-polymorphic inputs, both
 external conditional branches, multiword calls, qualified names, locals, nested
 quotations, quote/call, compose, dip and swap, and the integer primitives `+`,
 `-`, `*`, `div` and `mod` with both operand orders. Conditionals are also driven

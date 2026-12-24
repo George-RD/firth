@@ -272,10 +272,16 @@ and a byte outside 0 to 255 trap with `primitive-fault`. A character literal
 byte, so `'a'` equals `"a" 0 prim text.at` but `'é'` (233) is not a byte of
 `"é"` (195 169).
 
-The guide's MVP profile permits source-visible `Int`, `Bool` and `Text` values,
+The guide's MVP profile permits source-visible `Int`, `Bool`, `Text` and `Unit` values,
 sequences, records and variants of them (sections 4.1 and 4.2), plus the linear `World` that the input and
 output primitives (`prim io.*`, section 8.3) take and give back. The companion
 manifest lists the part of it that the MVP corpus uses.
+
+`Unit` has one value, written `unit`. Use it where a type is needed and there is
+nothing to say: `Result Unit Text` for a check that only succeeds or fails
+(`unit Result.ok`), and `Map Text Unit` for a set (`unit map.put`). `unit`,
+`true` and `false` are literals, so no word, local, field or stack item may have
+one of these names.
 
 ## 3. Stack effects
 
@@ -688,7 +694,7 @@ For each application:
 
 1. Write a source file containing only the syntax in this guide and primitive
 names permitted by the validated MVP Gamma profile (`Int`, `Bool`, `Text`,
-`Seq T`, the types the program declares, and `World^linear` for input and
+`Unit`, `Seq T`, the types the program declares, and `World^linear` for input and
 output).
 2. Declare every word's complete boundary effect before writing its body.
 3. Run the validated elaboration adapter. Its logical contract is
