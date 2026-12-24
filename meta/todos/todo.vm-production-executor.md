@@ -149,11 +149,12 @@ adds `src/runtime/vm/src/production.rs`):
 - Partly met: the benchmark set (`examples/production_bench`), with numbers
   in the PR. The scalar loop ran at 28 to 32 million kernel steps a second
   on the development container (16 December 2026, two runs, load average 3
-  to 5), not on the CI machine class. Open: CI does not run the benchmark, so the CI-class number is not
-  measured.
+  to 5), not on the CI machine class. CI has run the benchmark since
+  `claude/vm-speed` (below).
 - Met: `unsafe` stays forbidden, clippy is clean, no dependency added.
-- Open: `compileWords_correct` still takes the 256-frame bound and the fuel
-  cap as constants. That is Lean work for a later PR.
+- Open: `compileWords_correct` still takes the 256-frame bound as a constant
+  (`maxCallDepth` in `src/compiler/Firth/TargetSemantics.lean`). It holds for any
+  fuel. That is Lean work for a later PR.
 - Met for `specs/tcb-boundary.toml` (part `rust-vm-production-executor`)
   and `src/runtime/vm/target-spec.md`. Open for `docs/roadmap.md`, which
   this PR does not edit.
@@ -172,7 +173,14 @@ adds `src/runtime/vm/src/production.rs`):
   stack of a run that stopped. Open: `vm-run` and `execute_production` do write
   it out as `Value`s, and that can still exhaust memory (shared values become
   separate copies) or the native stack (`export` and the drop of a nested
-  `Value` recurse). A limit of memory, which was open here too, is met on Linux
+  `Value` recurse).
+  A user meets the second one: a word on a stack that reaches a fault, or its
+  `--fuel`, with quotations nested 12,500 deep on its stack ends `firth run` with 69
+  and `firth-vm: exit 134: fatal runtime error: stack overflow`. At 12,000 deep the
+  fault is reported (24 December 2026, b82df89, 8 MiB of native stack). `firth test`
+  gives the same tool failure for a program at 13,000 deep. `firth run` reports such a
+  program's fault, and a word that uses up 300,000 nested quotations ends with its
+  result. A limit of memory, which was open here too, is met on Linux
   (`dec.run-memory-limit`).
 - The corpus is 208 cases and the planted defects it rejects 18. The generator
   makes texts and sequences, copies them and writes to one of the copies, and
