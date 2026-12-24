@@ -14,6 +14,7 @@
   {"source": "examples/inventory/allocator.firth", "module": "Inventory.Allocator"},
   {"source": "examples/inventory/policy-change/all-or-nothing.firth", "module": "Inventory.AllOrNothing"},
   {"source": "examples/tools/inventory/batch.firth", "module": "Tools.InventoryBatch"},
+  {"source": "examples/tools/inventory/inventory.firth", "module": "Tools.Inventory"},
   {"source": "stdlib/core.firth", "module": "Stdlib.Core"},
   {"source": "stdlib/sequence.firth", "module": "Stdlib.Sequence", "instances": ["seq.sort[Int]", "seq.fold[Int,Int]", "seq.map[Int,Int]", "seq.filter[Int]", "seq.find[Int]"]},
   {"source": "stdlib/text.firth", "module": "Stdlib.Text"},

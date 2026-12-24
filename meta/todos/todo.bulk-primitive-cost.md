@@ -24,6 +24,22 @@ The VM's `eq` compares each pair of shared parts once (`same_data` in
 number of parts of one value times that of the other, which two values that
 share their parts differently can reach.
 
+The reference has no such rule. Two trees of depth `n`, each made by `n` steps of
+`t t Two.pack Tree.node`, are equal: `firth run` says so in 0.2 s at depth 60,
+and `firth test` takes 0.9 s at depth 22, 3.6 s at 24 and 12 s at 26, about twice as
+long for each level, so it cannot judge a case at depth 60. Measured on 24 December
+2026 on a busy container; the same day at b82df89 it took 2.5 s at 24 and 5.9 s at 26.
+Written out, the tree doubles with each level. At b82df89 under a data limit of 9 GB
+(`ulimit -d 9000000`), `firth run` prints that of depth 18, 15 MB, in 3.1 s, and that of
+depth 20, 60 MB, is a tool failure after 0.1 s: `output-too-large`, since an answer may
+have 1/320 of the memory that `firth` can still take, there 18.7 MB
+(`dec.run-memory-limit`). Depth 30 fails in the same way.
+
+`firth test` also takes about four times as long for twice the length of a sequence
+built by pushes: 2.9 s at 10,000 elements, 11.9 s at 20,000 and 40.7 s at 40,000. The
+reviewer of row R1 measured this on the same day, on a busy container. Which executor
+is slow was not found out.
+
 Fuel does not bound memory. `dup compose` doubles a quotation's code in two
 steps: the VM's `step_compose` copies the right code after the left, and the
 reference builds `p ++ q`. The captures are joined the same way, and a

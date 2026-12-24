@@ -94,8 +94,20 @@ strings: the answer is the one that `hostSpec` in `Inventory/Host.lean` states f
 the first allocator, without its precondition on the IDs. `Tools/BatchTarget.lean`
 carries both to the target semantics, unless a run goes past 256 call frames, and
 `Tools/BatchCheck.lean` runs the word on known values and finds the proved cost bound
-met exactly at six sizes. That each `order` line which `inventory.firth` prints has its
-own ID with its own quantity and reason is not proved (`todo.inventory-tool-proof`).
+met exactly at six sizes.
+
+`Tools/ReportSpec.lean` says from the same `SPEC.md`, without the program, which output
+belongs to a policy, a stock file and the orders, and `Tools/Inventory/` proves that `main`
+of `inventory.firth` prints it, for every `World` whose texts fit an `Int` in length. With
+status 0 the run has read all of standard input, has written that output and nothing to
+standard error. With any other it has written nothing to standard output, and the input has
+no output. `Words.lean` brings the library's contracts and that of `batch.allocate` into the
+tool's program; `Fields.lean`, `Stock.lean`, `Orders.lean`, `Batches.lean`, `Report.lean` and
+`Main.lean` say what each word leaves; `Meaning.lean` compares that with the specification;
+`Contract.lean` has the contract and its target theorem, whose exceptions are more than 256
+call frames and a `World` that is copied, discarded or quoted. Which error is reported, with
+which status, is tested by the cases. The cost bound is loose. `Tools/InventoryCheck.lean`
+runs the tool on small worlds and refuses outputs that are nearly right.
 
 `Stdlib/Map.lean` proves `map.get` and `map.put` for maps from texts. Looking up a key
 that was put gives its value, and any other key what it gave before. The cost grows
@@ -308,9 +320,9 @@ The record then lists that image: each word, its target name and its body
 digest, which the audit recomputes by lowering the exported program. A refused
 target theorem refuses the whole contract. For the records of `allocate-batch`
 in `Inventory.Allocator`, `examples/inventory/run_cases.py` checks that the image the
-VM runs is that one, with the record's types. For `batch.allocate` and the words of the
-standard library nothing does yet. The VM itself is tested against the target
-semantics, not proved (`specs/tcb-boundary.toml`).
+VM runs is that one, with the record's types. For `batch.allocate`, `main` of
+the `inventory` tool and the words of the standard library nothing does yet. The VM
+itself is tested against the target semantics, not proved (`specs/tcb-boundary.toml`).
 
 The fixtures cover it too: `sumToTarget` is accepted with its expected image,
 and `targetOrTrue`, `targetFalseHypothesis`, `targetOtherWord` and
