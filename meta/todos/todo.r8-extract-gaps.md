@@ -1,0 +1,41 @@
+---
+node: firth.toolchain.agent
+status: open
+created: 2026-12-24
+---
+
+# Two gaps in the extract of a trial log, and two wordings
+
+Found by the review of `c774a83` (the scripts that the trial for R8 pins). None
+changes a score. `extract.py` keeps an author's own texts and searches them for
+six words in a row that the harness also showed. Two texts escape that search:
+
+1. **The kept rows of a read.** An author that writes another text over a file in
+   its own directory and reads it back has that text in the extract, and it is
+   not compared with the rest of the log. Such a write is not allowed, so the
+   sample is a void, but its extract is archived.
+2. **A field beside a thinking block.** The record says that only the thinking
+   itself is left out of the search. None of the 7,922 blocks looked at had
+   another field.
+
+Until this is fixed, the fresh agent that reads every kept text before anything
+is published (`dec.r8-kept-logs`) is the only guard for both.
+
+Also:
+
+3. A ruling names an item by its kind. A second system prompt, list of tools or
+   model item that differs again has the same name, so the first ruling covers
+   it.
+4. Point 9 of `dec.r8-kept-logs` says that a log without a list of tools is a
+   void whatever its result. `programs.py` counts a sample that is already a
+   crash as a crash. Both are replaced.
+
+## Acceptance criteria
+
+- The rows of a read that are kept, and every field of a thinking block but
+  `thinking`, `signature` and `data`, are searched. A planted log for each is
+  refused, and gives an extract without the change.
+- An item that is compared by digest has the start of the digest in its name.
+- Point 9 names the exception for a crash.
+- A trial that has started keeps its pinned scripts. The change goes in before
+  the next pin or after the last sample.
