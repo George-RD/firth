@@ -78,9 +78,11 @@ What works, and where to check it:
   checks and transport, and the Lean executable's JSON glue) is tested, not proved.
   Two more contracts are about `batch.allocate`, the allocation word of the newer
   tool in `examples/tools/inventory/`, which takes the order IDs as text. They are
-  about `batch.firth` compiled by itself. That each line the tool prints is right is
-  tested, not proved (`todo.inventory-tool-proof`). The other four tools are tested
-  only. Two contracts are about `map.get` and `map.put` of the standard library, for a
+  about `batch.firth` compiled by itself. One is about `main` of the whole tool: with
+  status 0 it has printed the one output that its page gives for the input, and with any
+  other nothing, for an input that has no output. Which error it then reports is tested,
+  not proved. The other four tools are tested only.
+  Two contracts are about `map.get` and `map.put` of the standard library, for a
   map from `Text` to `Int`: a key that was put has its value and any other key what it
   had. Two are about `text.lines` and `text.words`, which leave the lines and the words
   of a text. Two are about `decimal.show` and `decimal.parse`: every `Int` is written,
@@ -120,7 +122,8 @@ contract (`compileWords_correct` in
 target theorem that carries its contract to the compiled image
 (`src/compiler/Firth/ContractTarget.lean`), for the kernel cost only and
 except where the target exceeds its 256-frame call-depth bound. The contracts
-of `allocate-batch`, the earlier allocator's word, of `batch.allocate`, and of
+of `allocate-batch`, the earlier allocator's word, of `batch.allocate`, of `main` of
+the `inventory` tool, and of
 `map.get`, `map.put`, `text.lines`, `text.words`, `decimal.show`, `decimal.parse`,
 `seq.fold`, `seq.map`, `seq.filter`, `seq.find` and `seq.sort` are carried to that model
 this way. For a

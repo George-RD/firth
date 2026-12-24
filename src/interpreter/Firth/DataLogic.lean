@@ -503,6 +503,17 @@ private partial def listOf? (list : Expr) : MetaM (Option (List Expr)) := do
     return (← listOf? list.appArg!).map (list.appFn!.appArg! :: ·)
   return none
 
+open Lean Meta in
+/-- The number that a value on the stack is, when it is written as one. -/
+private def place? (value : Expr) : MetaM (Option Nat) := do
+  let value ← whnfR value
+  unless value.isAppOfArity ``Value.literal 1 do return none
+  let literal ← whnfR value.appArg!
+  unless literal.isAppOfArity ``Literal.int 1 do return none
+  match (← instantiateMVars literal.appArg!).int? with
+  | some (.ofNat i) => return some i
+  | _ => return none
+
 open Lean Elab Tactic Meta in
 /-- Whether a fact is about another word than `name`: it is a dictionary entry of
 a word or a bound of a call, and names that word. Trying such a fact would have
@@ -623,7 +634,16 @@ elab "data_step" "[" facts:term,* "]" : tactic => withMainContext do
         | some ``PrimKey.caseOf, _ => simple (← `(runs_node_case _ ?_))
         | some ``PrimKey.seq, some ``SeqOp.empty => simple (← `(runs_seq_empty ?_ _))
         | some ``PrimKey.seq, some ``SeqOp.len => simple (← `(runs_seq_len ?_ _ ?_))
-        | some ``PrimKey.seq, some ``SeqOp.at => simple (← `(runs_seq_at_int ?_ _ ?_ ?_))
+        | some ``PrimKey.seq, some ``SeqOp.at =>
+            -- With a place that is a number, the element there can be computed.
+            let saved ← saveState
+            try
+              let some i ← place? ((← whnfR args[3]!).getArg! 1) | throwError "no number"
+              simple (← `(runs_seq_at_int (position := $(Syntax.mkNumLit (toString i)))
+                ?_ _ ?_ rfl))
+            catch _ =>
+              restoreState saved
+              simple (← `(runs_seq_at_int ?_ _ ?_ ?_))
         | some ``PrimKey.seq, some ``SeqOp.push => simple (← `(runs_seq_push ?_ _ ?_ _))
         | some ``PrimKey.seq, some ``SeqOp.set => simple (← `(runs_seq_set ?_ ?_ _ ?_ ?_))
         | some ``PrimKey.seq, some ``SeqOp.slice => simple (← `(runs_seq_slice ?_ _ ?_ ?_ ?_))

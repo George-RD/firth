@@ -41,10 +41,20 @@ were worked out by hand.
 
 ## What is proved
 
-**`batch.allocate` is proved. The rest of the program is tested.** The proof is
-about its kernel code under the reference interpreter, and the compiled image under
-the Lean model of the target, unless a run goes past 256 call frames. It has two
-records in `src/proofs/records.json`:
+**What the program prints is proved. Which error it reports is tested.** The proofs are
+about the kernel code under the reference interpreter, and the compiled image under
+the Lean model of the target, unless a run goes past 256 call frames or copies, discards or
+quotes the `World`. There are three records in `src/proofs/records.json`. One is about the
+whole program:
+
+- For any arguments, files and standard input, each shorter than 2^63, a run that ends with
+  status 0 has read all of standard input and has written the output that `SPEC.md` gives
+  for them, and nothing to standard error: each `order` line has its own ID and product with
+  its own quantity and reason (B15 in `dec.proofs-over-declared-types`). There is only one
+  such output. A run that ends with another status has written nothing to standard output,
+  and the input has no output. No file is changed.
+
+Two are about `batch.allocate`, in `batch.firth` compiled by itself:
 
 - For any stock, any quantities and IDs of any bytes, with as many IDs as
   quantities and fewer than 2^63 of them, the word leaves what `SPEC.md` says: a
@@ -55,17 +65,12 @@ records in `src/proofs/records.json`:
   batch is in range and two of the strings are equal. No encoding is in between, and
   the old condition on the characters and length of an ID is gone.
 
-Not proved: `inventory.firth`, `reading.firth` and `problem.firth`, so also not that
-each `order` line printed has its own ID with its own quantity and reason (B15 in
-`dec.proofs-over-declared-types`, `todo.inventory-tool-proof`). Nor that kernel code
-means what its source says, or that the Rust VM runs an image as the Lean model does;
-both are tested.
+Not proved: what a refused run writes to standard error, which status other than 0 it
+has, and how much of standard input it has read. Nor that kernel code means what its source
+says, or that the Rust VM runs an image as the Lean model does. All of these are tested.
 
-Both records are about `batch.firth` compiled by itself, with its 8 declared types.
-`inventory.firth` compiles the same body of `batch.allocate` in a program with 33
-types. That the contracts hold there too is not proved.
-
-The proved bound on the kernel cost of `n` orders is `88 + 108n + 37(n-1) +
+The proved bound on the cost of the whole program is loose, and is there to say that every
+run ends. That of `batch.allocate` is not. For `n` orders it is `88 + 108n + 37(n-1) +
 14n(n-1)/2`, with 0 for `37(n-1)` when there are none. It is reached exactly at every
 size in the table. `SPEC.md` asks for one no higher than `165 + 202n + 163n(n-1)/2`.
 That was the proved bound of `allocate-batch`, the word in `allocator.firth`, on

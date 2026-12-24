@@ -1,6 +1,6 @@
 ---
 node: firth.toolchain.interpreter
-status: open
+status: done
 created: 2026-12-23
 ---
 
@@ -16,9 +16,10 @@ reason.
 
 ## State
 
-B1 to B14 are proved and recorded in `src/proofs/records.json`, in two records about
-`batch.allocate`, one on IDs of any bytes and one on ID strings. B1 to B8 are lemmas
-under the two records, which bind the digests of their words. **B15 is open.**
+B1 to B15 are proved and recorded in `src/proofs/records.json`. B1 to B14 are in two
+records about `batch.allocate`, one on IDs of any bytes and one on ID strings; B1 to B8
+are lemmas under them. B15 is in the record about `main` of `inventory.firth`. The records
+bind the digests of the words they cover.
 
 | | Where, in `src/proofs/Tools/` |
 | --- | --- |
@@ -30,15 +31,15 @@ under the two records, which bind the digests of their words. **B15 is open.**
 | B12, one grant for each ID, in order | `batch_ok` in `BatchSpec.lean`; in the `property` of both contracts |
 | B13, the target, unless a run goes past 256 call frames | `allocate_target` and `allocate_strings_target` in `BatchTarget.lean` |
 | B14, the cost | `batchCost_le` in `Batch.lean`; in the `property` of both contracts |
+| B15, what the program prints | `main_contract` and `main_target` in `Inventory/Contract.lean`, over `Printed` in `ReportSpec.lean`; `printed_unique` in `Inventory/Meaning.lean` says that it leaves one output |
 
 The proved bound is `88 + 108n + 37(n-1) + 14n(n-1)/2`, which runs reach exactly at 0,
 1, 2, 3, 10 and 64 orders (`BatchCheck.lean`).
 
-What is left is B15. It is about `inventory.firth`, which calls `batch.allocate`
-once for each product and prints the grants: words outside `batch.firth`, over the
-`World`. Nothing about those words is proved. B15 also needs the contract of
-`batch.allocate` over the types and words of `inventory.firth`; the recorded one is
-over those of `batch.firth` alone.
+B15 says more than its line: with status 0 the whole of standard output is what `SPEC.md`
+gives for the input, and with any other status the input has no output. What a refused run
+writes to standard error, which status it has and how much of standard input it has read is
+tested, not proved. No criterion asks for a proof of it.
 
 ## Acceptance criteria
 
