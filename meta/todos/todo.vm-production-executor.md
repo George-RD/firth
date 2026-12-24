@@ -155,9 +155,8 @@ adds `src/runtime/vm/src/production.rs`):
 - Open: `compileWords_correct` still takes the 256-frame bound as a constant
   (`maxCallDepth` in `src/compiler/Firth/TargetSemantics.lean`). It holds for any
   fuel. That is Lean work for a later PR.
-- Met for `specs/tcb-boundary.toml` (part `rust-vm-production-executor`)
-  and `src/runtime/vm/target-spec.md`. Open for `docs/roadmap.md`, which
-  this PR does not edit.
+- Met for `specs/tcb-boundary.toml` (part `rust-vm-production-executor`),
+  `src/runtime/vm/target-spec.md` and, since, `docs/roadmap.md` (row R7).
 
 22 December 2026, branch `claude/shared-values`
 (`todo.seq-read-without-copy`):
@@ -178,7 +177,8 @@ adds `src/runtime/vm/src/production.rs`):
   `--fuel`, with quotations nested 12,500 deep on its stack ends `firth run` with 69
   and `firth-vm: exit 134: fatal runtime error: stack overflow`. At 12,000 deep the
   fault is reported (24 December 2026, b82df89, 8 MiB of native stack). `firth test`
-  gives the same tool failure for a program at 13,000 deep. `firth run` reports such a
+  gives the same tool failure, after 0.2 s, for a program that faults with one 13,000
+  deep on its stack (a case with `expect_trap`). `firth run` reports such a
   program's fault, and a word that uses up 300,000 nested quotations ends with its
   result. A limit of memory, which was open here too, is met on Linux
   (`dec.run-memory-limit`).
