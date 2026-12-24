@@ -87,11 +87,11 @@ needed: it moves the values in its way off the stack around the call and back
   and some dozens of times more to find the two uses to report. Each of those
   takes as long as the word itself, which grows with its uses and with the
   values it moves. A word with 24 held quotations, each used twice, and one
-  mistake at the end takes 0.1 to 0.9 s against 0.07 s before, and one with 48
-  up to 6 s. An error between two values that are no quotations ends the search
+  mistake at the end takes 0.1 to 1 s against 0.07 s before, and one with 48
+  up to about 5 s. An error between two values that are no quotations ends the search
   at once. A word that calls other refused words is checked again for each of
   them, but the two uses are looked for only once: with 12 held quotations and
-  6 refused callees, 0.6 s.
+  6 refused callees, under 1 s.
 - That bound can cost a better report: in a word with many held quotations the
   checker's own report may stand where the new code would apply.
 
