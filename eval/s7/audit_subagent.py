@@ -411,7 +411,7 @@ def main() -> int:
     a = cli.parse_args()
     if (a.shell_forms or a.run14_forms) and not a.check_cmd:
         cli.error("--shell-forms and --run14-forms need --check-cmd")
-    events = [json.loads(l) for l in a.log.read_text().splitlines() if l.strip()]
+    events = [json.loads(l) for l in a.log.read_text().split("\n") if l.strip()]
     log, bad = audit(events, a.prompt, a.dir, a.kept or a.dir, a.rounds, a.lang, a.check_cmd,
                      "run14" if a.run14_forms else a.shell_forms, a.hook_log, a.last_write)
     print(json.dumps(log, indent=2))
