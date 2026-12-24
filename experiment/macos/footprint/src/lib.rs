@@ -17,6 +17,32 @@ pub fn held() -> Option<u64> {
     (status == 0).then_some(usage.ri_phys_footprint)
 }
 
+/// The most real memory this process has held, in bytes.
+pub fn most() -> Option<u64> {
+    // SAFETY: as in `held`, with the struct of that flavour.
+    let mut usage: libc::rusage_info_v4 = unsafe { core::mem::zeroed() };
+    // SAFETY: as in `held`.
+    let status = unsafe {
+        libc::proc_pid_rusage(
+            libc::getpid(),
+            libc::RUSAGE_INFO_V4,
+            (&raw mut usage).cast(),
+        )
+    };
+    (status == 0).then_some(usage.ri_lifetime_max_phys_footprint)
+}
+
+/// Has the allocator give freed memory back to the system.
+pub fn give_back() -> usize {
+    // SAFETY: a null zone means every zone, and 0 all that can be had.
+    unsafe { libc_give_back(core::ptr::null_mut(), 0) }
+}
+
+unsafe extern "C" {
+    #[link_name = "malloc_zone_pressure_relief"]
+    fn libc_give_back(zone: *mut core::ffi::c_void, goal: usize) -> usize;
+}
+
 /// The memory other programs do not use: free, and what the kernel can give back
 /// without the compressor, in bytes.
 #[allow(deprecated)] // `libc` points at another crate for `mach_host_self`.

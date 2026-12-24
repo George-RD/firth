@@ -37,7 +37,7 @@ jobs:
           /bin/sh -c 'ulimit -d 6000000; echo "ulimit -d: $?"' 2>&1
       - name: Probe
         run: |
-          cc -O1 -Wall -o "$RUNNER_TEMP/probe" experiment/macos/probe.c
+          cc -O0 -Wall -o "$RUNNER_TEMP/probe" experiment/macos/probe.c
           "$RUNNER_TEMP/probe"
       - name: Build the VMs
         run: |
@@ -55,28 +55,6 @@ jobs:
       - name: Experiment
         run: python3 experiment/macos/run.py "$RUNNER_TEMP/vms" "$RUNNER_TEMP/images" "$RUNNER_TEMP/probe"
 
-  vm:
-    name: The VM's checks (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, macos-26]
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - name: Clippy
-        continue-on-error: true
-        run: cd src/runtime/vm && cargo clippy --locked --all-targets -- -D warnings
-      - name: Tests
-        continue-on-error: true
-        run: cd src/runtime/vm && cargo test --locked --no-fail-fast
-      - name: Bench
-        continue-on-error: true
-        run: cd src/runtime/vm && cargo run --release --locked --example production_bench
-
   firth:
     name: The firth command (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -84,7 +62,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26]
+        os: [macos-15]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:

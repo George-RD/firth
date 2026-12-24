@@ -92,7 +92,9 @@ static void falls(size_t block) {
       if (way == 2 || (way == 0 ? i >= count / 2 : i % 2)) { free(blocks[i]); blocks[i] = NULL; gone += block; }
     double now = footprint();
     usleep(300000);
-    printf(" %s %.0f -> %.0f (after 0.3 s %.0f);", way == 0 ? "second half" : way == 1 ? "every other" : "all", full - empty, now - empty, footprint() - empty);
+    double later = footprint(), began = seconds();
+    malloc_zone_pressure_relief(NULL, 0);
+    printf(" %s %.0f -> %.0f, after 0.3 s %.0f, given back %.0f (%.1f ms);", way == 0 ? "second half" : way == 1 ? "every other" : "all", full - empty, now - empty, later - empty, footprint() - empty, (seconds() - began) * 1e3);
   }
   puts("");
   fflush(stdout);

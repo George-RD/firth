@@ -46,9 +46,22 @@ change("src/memory.rs", """    values
             return Err(VmError::AllocationFailure);
         }
     }
+    #[cfg(all(feature = "std", target_os = "macos"))]
+    let before = (values.capacity() * size_of::<T>(), tracing().then(held));
     values
         .try_reserve(additional)
         .map_err(|_| VmError::AllocationFailure)?;
+    #[cfg(all(feature = "std", target_os = "macos"))]
+    if let (bytes @ 0x10_0000.., Some(held_before)) = before {
+        std::eprintln!(
+            "trace grow {} to {} KiB: held {} before, {} after, most {}",
+            bytes >> 10,
+            (values.capacity() * size_of::<T>()) >> 10,
+            held_before >> 10,
+            held() >> 10,
+            footprint::most().unwrap_or(0) >> 10
+        );
+    }
     memory_counted""")
 path = vm / "src/memory.rs"
 path.write_text(path.read_text() + """
@@ -91,7 +104,37 @@ fn past_limit(more: usize) -> bool {
         return false;
     }
     READS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-    held().saturating_add(more) > limit
+    let now = held();
+    #[cfg(target_os = "macos")]
+    if tracing() {
+        let most = footprint::most().unwrap_or(0) as usize;
+        if most > MOST.swap(most, core::sync::atomic::Ordering::Relaxed) && most > limit {
+            std::eprintln!("trace passed the limit: held {} KiB, wants {}, most {}", now >> 10, more >> 10, most >> 10);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if now.saturating_add(more) > limit && std::env::var_os("PROTO_RELIEF").is_some() {
+        let given = footprint::give_back();
+        RELIEFS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        let then = held();
+        if tracing() {
+            std::eprintln!("trace relief: {} KiB given back, held {} before, {} after", given >> 10, now >> 10, then >> 10);
+        }
+        return then.saturating_add(more) > limit;
+    }
+    now.saturating_add(more) > limit
+}
+
+#[cfg(all(feature = "std", target_os = "macos"))]
+static MOST: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+/// How often freed memory was given back.
+#[cfg(all(feature = "std", target_os = "macos"))]
+pub static RELIEFS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(all(feature = "std", target_os = "macos"))]
+fn tracing() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("PROTO_TRACE").is_some())
 }
 """)
 change("src/memory_limit.rs", "/// Limits this process, or says", """/// The limit of the experiment: `PROTO_LIMIT`, or on macOS 7/8 of what is free.
@@ -116,6 +159,8 @@ for system in ('#[cfg(target_os = "linux")]', '#[cfg(not(target_os = "linux"))]'
 path.write_text(text)
 change("src/exec.rs", "    let (status, mut message) = outcome(", '''    if std::env::var_os("PROTO_LIMIT").is_some() {
         eprintln!("proto held {}", firth_vm::held());
+        #[cfg(target_os = "macos")]
+        eprintln!("proto reliefs {:?}, most at the end {:?}", firth_vm::RELIEFS, footprint::most());
         eprintln!("proto reads {}", firth_vm::held_reads());
     }
     let (status, mut message) = outcome(''')
