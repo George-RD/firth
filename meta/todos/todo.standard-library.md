@@ -26,6 +26,10 @@ well, so `space?` in `examples/tools/count/counts.firth` is a test of its own.
 Either the library's takes all six, as C's `isspace` does, or its comment says
 which it leaves out and why.
 
+`decimal.parse` allows leading zeros. `inventory` does not, so `read.whole-number` in
+`examples/tools/inventory/reading.firth` looks for one first. Either the library has a
+parse that refuses them, or the comment of `decimal.parse` says how to.
+
 `map.get` and `map.put` are proved and recorded (`src/proofs/Stdlib/Map.lean`): the
 map's lookup after insert, from the criterion about proofs. So are `text.lines` and
 `text.words` (`src/proofs/Stdlib/Text.lean`), `decimal.show` and `decimal.parse`

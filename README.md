@@ -126,7 +126,7 @@ $ firth test examples/io/word-count.cases.json | tail -n 1
 | [`examples/tools/calc/`](examples/tools/calc/) | a calculator with variables; it reports each error by line and column |
 | [`examples/tools/json/`](examples/tools/json/) | checks a JSON document, prints it compactly or indented, or prints one value from it |
 | [`examples/tools/csv/`](examples/tools/csv/) | groups the rows of a CSV table and prints count, sum, minimum and maximum |
-| [`examples/tools/inventory/`](examples/tools/inventory/) | allocates stock to orders and says why an order got less (its allocation word is proved; reading and printing are tested) |
+| [`examples/tools/inventory/`](examples/tools/inventory/) | allocates stock to orders and says why an order got less (the output for each input is proved to be the one its page describes; the error messages are tested) |
 | [`examples/tools/count/`](examples/tools/count/) | counts the lines, words, characters and bytes of files, and finds the longest line |
 | [`examples/inventory/`](examples/inventory/) | the earlier allocator, whose result and cost bound are proved |
 | [`examples/programs/`](examples/programs/README.md) | one small program for each feature, and in `refused/` programs the checker must refuse |
