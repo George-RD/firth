@@ -152,13 +152,13 @@ by hand) and `firth test examples/programs/cases.json` unless named.
 - Open: callers of `firth_run.py` (the S7 eval harness, the inventory runner,
   `check_language_examples.py`) still use it; it keeps working, and moving
   them is follow-up work.
-- Open: when quotation-typed word boundaries land
-  (`todo.quotation-typed-parameters`), `firth run` refuses before running,
-  with 64, an entry whose declared output holds a quotation ("this entry
-  returns a quotation, which firth run cannot print"), decided from the
-  type. Today a quotation on a successful run's final stack can only come
-  from a VM answer that contradicts the entry's checked type, and is a tool
-  failure (69); a quotation on a trap stack is shown as a marker (70).
+- Open: an entry word that leaves a quotation is refused only after it has run
+  (`todo.quotation-entry-refused-early`). A quotation on a trap stack is shown as a
+  marker (70).
+- Open: `firth build` takes only programs that take the `World`, and a built file runs
+  only on a `firth-vm` with the same image format and primitives. Both are by design
+  (`target-spec.md`, "Program file"). Done is a decision that keeps them, or a file that
+  a later `firth-vm` still runs.
 - Open, small: a file starting with a byte order mark is refused with an
   invalid token at 1:1, and the caret sits under the invisible mark. A
   process the VM starts that leaves its process group (by `setsid`, say) is
