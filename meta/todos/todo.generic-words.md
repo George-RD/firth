@@ -46,9 +46,11 @@ seq.push` themselves. `generic.firth` uses them at `Int`, `Bool`, `Text` and
 Closed on 24 December 2026: every criterion above is met. The primitives over
 `Seq T` that `dec.generic-words` left this todo open for are there. An instance has
 its digest in the exports, and proof records name instances: `map.get[Int]` and
-`map.put[Int]` in `src/proofs/contracts.json` have a contract each. What
-generic words cannot do has todos of its own: `todo.data-holding-quotations`,
-`todo.linear-quotation-outputs` and `todo.compiler-linear-captures`.
+`map.put[Int]` in `src/proofs/contracts.json` have a contract each. Work
+that is left has todos of its own: `todo.linear-quotation-outputs`, a word that
+returns its `^linear` quotation; `todo.data-holding-quotations`, quotations and
+linear values in data; and `todo.compiler-linear-captures`, the compiler theorem for
+a linear instance. The other limits are decisions of `dec.generic-words`.
 
 ## Traceability
 
