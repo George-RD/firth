@@ -31,14 +31,14 @@ fn out_of_memory_at(report: &ProductionReport) -> Option<usize> {
 }
 
 /// Checks that some allocation of the instruction at `pc` can fail, and that
-/// `before` is then the stack. Gives how many there are.
+/// `before` is then the stack. Gives the reports.
 fn keeps_operands(
     name: &str,
     image: &Image,
     stack: &[Value],
     pc: usize,
     before: &[Value],
-) -> usize {
+) -> Vec<ProductionReport> {
     let failed: Vec<_> = failing_each(image, stack)
         .into_iter()
         .filter(|report| out_of_memory_at(report) == Some(pc))
@@ -47,7 +47,7 @@ fn keeps_operands(
     for report in &failed {
         assert_eq!(report.stack, before, "{name}");
     }
-    failed.len()
+    failed
 }
 
 #[test]
@@ -73,14 +73,14 @@ fn an_instruction_without_memory_leaves_its_operands() {
         Value::Quotation(quotation) => instruction(Op::PushQuote, Some(Operand::Quote(quotation))),
         value => instruction(Op::PushLiteral, Some(Operand::Literal(value))),
     };
-    keeps_operands(
+    let shared = keeps_operands(
         "a shared quotation",
         &production_image(&[("main", "pushi:7 pushi:1 quote dup compose")]),
         &[],
         4,
         &[Value::Int(7), quoted(1), quoted(1)],
     );
-    keeps_operands(
+    let literals = keeps_operands(
         "two literals",
         &main_image(vec![
             push(literal(1)),
@@ -91,6 +91,12 @@ fn an_instruction_without_memory_leaves_its_operands() {
         2,
         &[literal(1), literal(2)],
     );
+    // A `compose` that did not happen is not charged: only those before it are.
+    for (failed, steps) in [(shared, 4), (literals, 2)] {
+        for report in failed {
+            assert_eq!((report.cost.kernel, report.fault_kernel), (steps, 0));
+        }
+    }
     // Two lists of a list each, so what is left of the outer ones is noted.
     let lists = |last: i64| {
         let list = |item| {
@@ -117,7 +123,10 @@ fn an_instruction_without_memory_leaves_its_operands() {
         node("Chain", 0, Vec::new()),
         seq_of(named("Tree"), Vec::new()),
     ];
-    assert_eq!(keeps_operands("node.make", &image, &fields, 0, &fields), 4);
+    assert_eq!(
+        keeps_operands("node.make", &image, &fields, 0, &fields).len(),
+        4
+    );
 }
 
 /// `execute_production` and `execute_production_world` do not write out the
