@@ -58,9 +58,8 @@ program can make. A changed expected result, so this record is its authority
 
 `unit` was a legal name, so this can break a program. In the tracked `.firth`
 files two used it, both in the JSON tool and both as a name inside the file:
-the name of a stack item in `examples/tools/json/escape.firth`, now `code`, and of
-a stack item and local in `utf8.firth`, now `place`. No exported word, field or case had the name. The
-search was
+stack items and locals in `examples/tools/json/escape.firth`, now `code`, and in
+`utf8.firth`, now `place`. No word, field or case had the name. The search was
 
 ```sh
 git grep -nwE 'unit' 118f8e1 -- '*.firth'
