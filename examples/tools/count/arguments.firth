@@ -1,0 +1,97 @@
+\ The arguments of `count`, and its help text.
+import "std:option.firth";
+import "std:sequence.firth";
+import "std:text.firth";
+import "counts.firth";
+export Request Job arguments.parse arguments.usage arguments.help;
+
+variant Request { help unknown-option:Text count:Job }
+
+\ The counts to print, in the order of the columns, and the files to count.
+\ Without a file, standard input is counted.
+record Job { chosen:Seq Count files:Seq Text }
+
+\ What one argument is, where an option may stand.
+variant Kind { options-end file help counts:Seq Count unknown }
+
+vocab arguments {
+  : parse
+    (forall ρ; ρ arguments:Seq Text -- ρ request:Request)
+    0 prim seq.empty parse-from;
+
+  \ Reads the arguments from number `i` on. Those before it asked for the counts
+  \ in `asked`.
+  : parse-from
+    (forall ρ; ρ arguments:Seq Text i:Int asked:Seq Count -- ρ request:Request)
+    locals { arguments i asked }
+    { i arguments prim seq.len prim =
+      [ arguments i asked job-from ]
+      [ arguments i prim seq.at locals { argument }
+        { argument kind-of Kind match {
+            options-end [ arguments i 1 prim + asked job-from ]
+            file [ arguments i asked job-from ]
+            help [ Request.help ]
+            counts { more }
+              [ arguments i 1 prim + asked more prim seq.concat parse-from ]
+            unknown [ argument Request.unknown-option ]
+          } } ] if };
+
+  \ The files are the arguments from number `i` on.
+  : job-from
+    (forall ρ; ρ arguments:Seq Text i:Int asked:Seq Count -- ρ request:Request)
+    locals { arguments i asked }
+    { asked counts.choose arguments i seq.skip Job.pack Request.count };
+
+  : kind-of
+    (forall ρ; ρ argument:Text -- ρ kind:Kind)
+    locals { argument }
+    { argument "--" prim text.eq [ Kind.options-end ]
+      [ argument "--help" prim text.eq [ Kind.help ]
+        [ argument "-" text.starts-with? argument prim text.len 1 prim > prim and
+          [ argument asked-by Option match {
+              some [ Kind.counts ]
+              none [ Kind.unknown ]
+            } ]
+          [ Kind.file ] if ] if ] if };
+
+  \ The counts that an option asks for, if it is one.
+  : asked-by
+    (forall ρ; ρ option:Text -- ρ asked:Option (Seq Count))
+    locals { option }
+    { option "--" text.starts-with?
+      [ option counts.with-name
+        [ locals { count } { prim seq.empty count prim seq.push } ] option.map ]
+      [ option 1 prim seq.empty add-letters ] if };
+
+  \ Adds the counts of the letters from place `i` on, if each has one.
+  : add-letters
+    (forall ρ; ρ option:Text i:Int asked:Seq Count -- ρ asked:Option (Seq Count))
+    locals { option i asked }
+    { i option prim text.len prim =
+      [ asked Option.some ]
+      [ option i prim text.at counts.with-letter Option match {
+          some { count }
+            [ option i 1 prim + asked count prim seq.push add-letters ]
+          none [ Option.none ]
+        } ] if };
+
+  : usage (forall ρ; ρ -- ρ line:Text)
+    "usage: count [<option>...] [--] [<file>...]\n";
+
+  : help
+    (forall ρ; ρ -- ρ help:Text)
+    usage
+    { "Count the lines, words, characters and bytes of each file."
+      ""
+      "  -l, --lines    lines"
+      "  -w, --words    words"
+      "  -m, --chars    characters"
+      "  -c, --bytes    bytes"
+      "  -L, --longest  characters in the longest line"
+      "  --help         print this text"
+      ""
+      "Without a count option: lines, words and bytes."
+      "The counts are always printed in the order above."
+      "With no file, or for the file -, standard input is read."
+      "" } "\n" text.join prim text.concat;
+}

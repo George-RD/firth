@@ -83,9 +83,10 @@ The kernel and `Γ` stay as they are in all of them.
      `parkProgram_correct` proves already.
    - Pins: read from the exports, not built. `range` in
      `Programs/Sequences.lean` and `map` and `filter` in
-     `Programs/GenericSeqs.lean` change. No word that `records.json` covers has
-     a `dip` made by erasure, so no recorded proof should change. The allocation
-     proof of the new `inventory`, not merged yet, may.
+     `Programs/GenericSeqs.lean` change. Of the words that `records.json` covers,
+     only `seq.fold-from[Int,@Allocation]` has a `dip` made by erasure. Its three
+     are for a call on the word's own row, which this option leaves as it is, so
+     no recorded proof should change.
    - It does nothing for "own row": such a call needs the word's own stack next
      below its inputs, or, for a word with no row, nothing there.
 2. **Fewer live locals.** Erasure already moves a local out at its last use, so

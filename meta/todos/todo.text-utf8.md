@@ -14,6 +14,11 @@ character at a place is, with the overlong forms, the encoded surrogates and the
 numbers above U+10FFFF refused (`length-at`), whether a byte is a later one of a
 character (`later-byte?`), and a number as UTF-8 (`encode`).
 
+`count` needs the first of these too, and has the same rules a second time in the
+50 lines of `examples/tools/count/utf8.firth`. It does not refuse a byte that
+starts no valid character but counts it as one, so its `length-at` leaves 1 where
+that of `json` leaves 0.
+
 ## Acceptance criteria
 
 - The library has words for the length of the character at a place, or that none
@@ -23,9 +28,9 @@ character (`later-byte?`), and a number as UTF-8 (`encode`).
 - Their cases are written by hand from table 3-7 of the Unicode Standard: the
   first and last character of each length, each kind of invalid sequence, and one
   cut short.
-- `json` uses them, and `utf8.firth` is gone.
+- `json` and `count` use them, and the `utf8.firth` of each is gone.
 
 ## Traceability
 
-Found while writing `json` (`todo.real-programs`). `todo.standard-library`,
+Found while writing `json`, and again in `count` (`todo.real-programs`). `todo.standard-library`,
 `todo.text-literal-bytes`.

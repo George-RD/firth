@@ -1,0 +1,51 @@
+\ Lays out the counts in columns.
+import "std:core.firth";
+import "std:decimal.firth";
+import "std:option.firth";
+import "std:sequence.firth";
+import "std:text.firth";
+import "counts.firth";
+export Row table.total table.show;
+
+\ One line of output: a number for each of the chosen counts and, but for
+\ standard input that was not named, a name.
+record Row { numbers:Seq Int name:Option Text }
+
+vocab table {
+  : total
+    (forall ρ; ρ rows:Seq Row chosen:Seq Count -- ρ total:Row)
+    locals { rows chosen }
+    { rows chosen columns chosen [ counts.total ] seq.zip-with
+      "total" Option.some Row.pack };
+
+  \ The rows as text, the numbers of each column as wide as the widest.
+  : show
+    (forall ρ; ρ rows:Seq Row chosen:Seq Count -- ρ table:Text)
+    locals { rows chosen }
+    { rows chosen columns [ width-of ] seq.map locals { widths }
+      { rows "" [ widths add-line ] seq.fold } };
+
+  \ For each of `chosen` its numbers, one from each row.
+  : columns
+    (forall ρ; ρ rows:Seq Row chosen:Seq Count -- ρ columns:Seq (Seq Int))
+    locals { rows chosen }
+    { 0 chosen prim seq.len seq.range
+      [ locals { i } { rows [ Row.numbers i prim seq.at ] seq.map } ] seq.map };
+
+  \ No number is negative, so the greatest is the widest.
+  : width-of
+    (forall ρ; ρ numbers:Seq Int -- ρ width:Int)
+    0 [ core.max-int ] seq.fold decimal.show prim text.len;
+
+  : add-line
+    (forall ρ; ρ table:Text row:Row widths:Seq Int -- ρ table:Text)
+    locals { row widths }
+    { row Row.numbers widths
+      [ locals { n width } { n decimal.show width text.pad-left } ] seq.zip-with
+      " " text.join prim text.concat
+      row Row.name Option match {
+        some { name } [ " " prim text.concat name prim text.concat ]
+        none [ ]
+      }
+      "\n" prim text.concat };
+}
