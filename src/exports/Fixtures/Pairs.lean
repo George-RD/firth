@@ -100,12 +100,12 @@ def dictionary : Dictionary
 /-! Each word's dictionary entry, which a proof unfolding a call to it needs. -/
 
 theorem «item».entry :
-    dictionary "item" = some { type := adapterWordType, body := «item».body } := rfl
+    dictionary "item" = some { type := adapterWordType, body := «item».body } := (rfl)
 
 theorem «first[Int]».entry :
-    dictionary "first[Int]" = some { type := adapterWordType, body := «first[Int]».body } := rfl
+    dictionary "first[Int]" = some { type := adapterWordType, body := «first[Int]».body } := (rfl)
 
 theorem «first[Text]».entry :
-    dictionary "first[Text]" = some { type := adapterWordType, body := «first[Text]».body } := rfl
+    dictionary "first[Text]" = some { type := adapterWordType, body := «first[Text]».body } := (rfl)
 
 end Firth.Exports.Fixtures.Pairs

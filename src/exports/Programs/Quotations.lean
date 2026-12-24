@@ -146,15 +146,15 @@ def dictionary : Dictionary
 /-! Each word's dictionary entry, which a proof unfolding a call to it needs. -/
 
 theorem «call-then-local».entry :
-    dictionary "call-then-local" = some { type := adapterWordType, body := «call-then-local».body } := rfl
+    dictionary "call-then-local" = some { type := adapterWordType, body := «call-then-local».body } := (rfl)
 
 theorem «compose-then-local».entry :
-    dictionary "compose-then-local" = some { type := adapterWordType, body := «compose-then-local».body } := rfl
+    dictionary "compose-then-local" = some { type := adapterWordType, body := «compose-then-local».body } := (rfl)
 
 theorem «add-step-twice».entry :
-    dictionary "add-step-twice" = some { type := adapterWordType, body := «add-step-twice».body } := rfl
+    dictionary "add-step-twice" = some { type := adapterWordType, body := «add-step-twice».body } := (rfl)
 
 theorem «dup-dip-then-local».entry :
-    dictionary "dup-dip-then-local" = some { type := adapterWordType, body := «dup-dip-then-local».body } := rfl
+    dictionary "dup-dip-then-local" = some { type := adapterWordType, body := «dup-dip-then-local».body } := (rfl)
 
 end Firth.Exports.Programs.Quotations

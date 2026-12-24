@@ -89,9 +89,9 @@ def dictionary : Dictionary
 /-! Each word's dictionary entry, which a proof unfolding a call to it needs. -/
 
 theorem «fact».entry :
-    dictionary "fact" = some { type := adapterWordType, body := «fact».body } := rfl
+    dictionary "fact" = some { type := adapterWordType, body := «fact».body } := (rfl)
 
 theorem «fact-acc».entry :
-    dictionary "fact-acc" = some { type := adapterWordType, body := «fact-acc».body } := rfl
+    dictionary "fact-acc" = some { type := adapterWordType, body := «fact-acc».body } := (rfl)
 
 end Firth.Exports.Programs.Factorial
