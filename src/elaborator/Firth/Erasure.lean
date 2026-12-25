@@ -446,6 +446,10 @@ structure ErasureResult where
   /-- The locals the body binds, those of its quotations included, in the order
   they were met. -/
   held : List HeldLocal := []
+  /-- Those of them whose quotation is run on stacks that differ in their depth
+  or in where they hold quotations, so that it would need two (`noteRuns`). A
+  hint only, which the type checker confirms or not. -/
+  split : List LocatedName := []
   deriving Repr, BEq
 
 /-- What is known of a value that a quotation leaves: what `StackEntry` says
@@ -2310,6 +2314,12 @@ private structure QuotationKey where
   known : List StackEntry
   deriving BEq
 
+/-- A local by its name and where it is bound. -/
+private abbrev LocatedNameKey := String × Nat × Nat
+
+private def LocatedName.key (name : LocatedName) : LocatedNameKey :=
+  (name.name, name.span.start.offset, name.span.stop.offset)
+
 /-- What erasure keeps of what it has tried in a word. -/
 private structure Tried where
   /-- How many values of unknown kind each quotation needed, by where it starts
@@ -2325,6 +2335,10 @@ private structure Tried where
   branches : Nat := 0
   /-- `ErasureResult.held`, the last met first. -/
   held : List HeldLocal := []
+  /-- For each place that runs a held quotation at the row of the body it is in:
+  the local, and the effect of each value of that body below what the quotation
+  takes, or `none` when two attempts differ. -/
+  runs : Std.HashMap (LocatedNameKey × Nat) (Option (List (Option (Nat × Nat)))) := {}
 
 /-- Erasure keeps what it learns about a quotation after an attempt around it
 fails: each attempt erases the quotations inside again, so without that the
@@ -2466,6 +2480,44 @@ private def noteHeld (names : List LocatedName) (slots : List Slot) : EraseM Uni
       let declared := slot.anchored && slot.home != some 0
       if slot.usage == .linear || declared || held.contains local_ then held else local_ :: held }
 
+/-- The held quotations that `item` runs on the stack below what it takes, and
+the values that stack starts with. -/
+private def runsOf (env : EffectEnv) (stack : List StackEntry) : Item → List (StackEntry × List StackEntry)
+  | .atom "call" _ => run 1 (stack.take 1)
+  | .atom "dip" _ => run 2 (stack.take 1)
+  | .atom "if" _ => run 3 (stack.take 2)
+  | .word name _ => (env.word name).elim [] inCall
+  | .primitive name _ => (env.primitive name).elim [] inCall
+  | _ => []
+where
+  run (taken : Nat) (entries : List StackEntry) : List (StackEntry × List StackEntry) :=
+    entries.filterMap fun entry => entry.effect.map fun effect => (entry, stack.drop (taken + effect.1))
+  inCall (signature : Signature) : List (StackEntry × List StackEntry) :=
+    (rowArguments signature stack).filterMap fun (shape, entry, _) =>
+      if entry.effect == some (shape.consumes, shape.produces) then
+        some (entry, stack.drop signature.input.length)
+      else none
+
+/-- Keeps the runs of held quotations for `ErasureResult.split`. -/
+private def noteRuns (env : EffectEnv) (state : State) (item : Item) : EraseM Unit :=
+  if state.untracked || state.inexact then pure () else
+  match (runsOf env state.stack item).filterMap fun (entry, below) => entry.slot.bind fun slot =>
+      if entry.exact && !entry.anchored then some (LocatedName.key ⟨slot.name, slot.origin⟩, below.map (·.effect)) else none with
+  | [] => pure ()
+  | runs => modify fun tried => { tried with
+      runs := runs.foldl (init := tried.runs) fun kept (local_, below) =>
+        kept.alter (local_, (itemSpan item).start.offset) fun
+          | none => some (some below)
+          | some before => some (if before == some below then before else none) }
+
+/-- `ErasureResult.split`. -/
+private def Tried.split (tried : Tried) : List LocatedName :=
+  let runs := tried.runs.toList
+  (tried.held.map (·.binding)).filter fun binding =>
+    match runs.filterMap fun ((local_, _), below) => if local_ == binding.key then below else none with
+    | [] => false
+    | first :: rest => rest.any (· != first)
+
 private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
     (subject : ErasureSubject) (state : State) :
     EraseM (ErasureRun env subject state) :=
@@ -2534,7 +2586,7 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
               (movedValues reach count state.stack) inner.program
             final := anchoredState reach count state inner.final
             evidence := .anchored gapEq inner.evidence }
-      | none => match item with
+      | none => noteRuns env state item >>= fun _ => match item with
       | .literal literal span => match translatedEq : literalAtom literal.value with
         | none => throw (.unsupportedLiteral span)
         | some value => pure {
@@ -2889,9 +2941,9 @@ private def eraseLocalBodyWithProof (depth : Nat) (env : EffectEnv) (items : Lis
   eraseSubjectWithProof depth env (.localBody items slots visible after) state
 
 private def eraseItems (env : EffectEnv) (items : List Item) (state : State)
-    (visible : List String) : Except ErasureError (KernelProgram × List HeldLocal) :=
+    (visible : List String) : Except ErasureError (KernelProgram × List HeldLocal × List LocatedName) :=
   let ran := (eraseItemsWithProof (erasureDepth items) env items state visible).run.run {}
-  ran.1.map (fun run => (run.program, ran.2.held.reverse))
+  ran.1.map (fun run => (run.program, ran.2.held.reverse, ran.2.split.reverse))
 
 private def localDepthWarningsWithFuel (fuel : Nat) (items : List Item) : List LintWarning :=
   match fuel with
@@ -2928,8 +2980,8 @@ private def longestStructuralRun (items : List Item) : Nat :=
   (go (itemsFuel items) items 0 0).2
 
 def erase (env : EffectEnv) (effect : StackEffect) (body : List Item) : Except ErasureError ErasureResult :=
-  eraseItems env body (initialState effect) [] |>.map (fun (program, held) =>
-    { program, held,
+  eraseItems env body (initialState effect) [] |>.map (fun (program, held, split) =>
+    { program, held, split,
       warnings := localDepthWarnings body ++
         (if longestStructuralRun body > 4 then [{ code := "STACK_JUGGLE", span := effect.span }] else []) })
 

@@ -1663,7 +1663,8 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
           (match diagnostic.expected, diagnostic.actual with
             | some wanted, some found => s!" Expected {renderStack wanted}, found {renderStack found}."
             | _, _ => ""),
-        if !diagnostic.quotationLoop then
+        -- No primitive runs a quotation it is given.
+        if !diagnostic.quotationLoop || at_.startsWith "prim " then
           "No type contains itself, so a value cannot have the type of what holds it, as when a sequence is pushed onto itself. Check which value is given to which input."
         else
         "The type of a quotation says what lies below the values it takes, so one quotation cannot run on two different stacks, nor on one that holds a copy of itself. Make a quotation for each use, or give it to a word that takes it as an input and may run it as often as it needs, as in `: twice (forall ρ; ρ x:Int q:[ x:Int -- y:Int ] -- ρ y:Int) ...;`.")

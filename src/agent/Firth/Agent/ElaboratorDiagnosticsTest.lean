@@ -280,6 +280,9 @@ private def runQuotationMessageTests : IO Unit := do
       "firth.type.occurs-check",
       "The type of a value given to `prim seq.push` in `a` would have to contain itself; the stack before it is ρ Seq _ Seq _. Expected .. Seq T T, found ρ Seq _ Seq _.",
       "No type contains itself, so a value cannot have the type of what holds it"),
+    -- Nor where a quotation holds it and none runs.
+    (": a (forall ρ; ρ -- ρ n:Int) prim seq.empty locals { s } { s [ s ] prim seq.push prim seq.len } ;",
+      "firth.type.occurs-check", "", "No type contains itself, so a value cannot have the type of what holds it"),
     -- Tied to the word's stack because it was run there: the word is given none.
     (": a (forall ρ; ρ -- ρ z:Int) [ 7 ] locals { q } { q call true [ q ] [ [ 1 prim + ] ] if call } ;",
       "firth.type.branch-mismatch", "",

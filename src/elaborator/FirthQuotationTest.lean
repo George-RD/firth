@@ -180,6 +180,10 @@ private def runRefusalTests : IO Unit := do
         -- gives an `Int`, the second a `Text`.
         (": a (forall ρ; ρ x:Int t:Text -- ρ) [ dup drop drop ] locals { x t q } { x q call t q call } ;",
           ("firth.type.quotation-input-mismatch", none, [])),
+        -- Beside an output of a type that nothing in the body decides, which is
+        -- no wrong value.
+        ("variant Option T { some:T none }\n: a (forall ρ; ρ x:Int -- ρ y:Int o:Option Int h:[ a:Int -- b:Int ]) [ 1 prim + ] locals { x q } { x q call Option.none q } ;",
+          ("firth.type.quotation-two-stacks", some "q", [])),
         -- Two of three uses returned, all returned and none run, two locals,
         -- and two uses in one arm of an `if`.
         (": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ] g:[ x:Int -- y:Int ]) [ 1 prim + ] locals { x q } { x q call q q } ;",
@@ -508,6 +512,12 @@ private def runReuseTests : IO Unit := do
         (one, "[ 1 prim + ] locals { x q } { x 100 q dip locals { h } { q call h swap prim - 1 prim - } }", [int 9, int 5], [int 9, int 92]),
         -- One that swaps its input with the one below it, twice: 10 - 5.
         ("ρ x:Int y:Int -- ρ r:Int", "[ locals { k v } { v k } ] locals { x y q } { x y q apply q apply prim - }", [int 9, int 10, int 5], [int 9, int 5]),
+        -- Six locals that all need it, parked together: twice 5 + i for i from
+        -- 1 to 6, so 2 * (30 + 21).
+        (one, "[ 1 prim + ] [ 2 prim + ] [ 3 prim + ] [ 4 prim + ] [ 5 prim + ] [ 6 prim + ] " ++
+          "locals { x a b c d e f } { 0 x a call x a call prim + prim + x b call x b call prim + prim + " ++
+          "x c call x c call prim + prim + x d call x d call prim + prim + x e call x e call prim + prim + " ++
+          "x f call x f call prim + prim + }", [int 9, int 5], [int 9, int 102]),
         -- Two locals, each used twice: ((5 + 1) * 2 + 1) * 2.
         (one, "[ 1 prim + ] [ 2 prim * ] locals { x q r } { x q call r call q call r call }", [int 9, int 5], [int 9, int 26]),
         -- One that runs another, and both used again: (5 + 1) * 2 = 12,
@@ -548,6 +558,14 @@ private def runParkingChoiceTests : IO Unit := do
       s!"{" ".intercalate (locals_.map (·.2))} locals \{ x {" ".intercalate (locals_.map (·.1))} } \{ {body} } ;"
     -- Both leave `x` and the quotation that does nothing.
     expectEq (← runWord source [int 9, int 5]).1 [int 9, int 5, empty] s!"result of {source}"
+  -- `q` ran above `k` and is returned at the word's row, beside a sequence
+  -- whose type only the output says. `examples/programs/cases.json` runs it
+  -- (`beside-empty`).
+  let undecided := ": g (forall ρ; ρ k:Int x:Int -- ρ s:Seq Int h:[ ρ a:Int -- ρ b:Int ]) " ++
+    "[ 1 prim + ] locals { q } { q call drop drop prim seq.empty q } ;"
+  match elaborateWith agentConfig undecided with
+  | .success _ => pure ()
+  | .failure diagnostics => throw (IO.userError s!"{undecided} was refused: {repr diagnostics}")
   -- `a` and `b` have to run on the word's stack, and `i`, which `rowi` and the
   -- last use take at other rows, must not.
   let one := [("a", "[ 1 prim + ]"), ("i", "[ ]"), ("b", "[ 1 prim + ]")]

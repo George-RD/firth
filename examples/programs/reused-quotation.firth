@@ -29,6 +29,14 @@
   [ adder ] locals { q }
   { 5 q call locals { p } { 1 p call } 6 q call locals { p } { 2 p call } };
 
+\ Run above both inputs, then returned to run on the word's own stack, beside a
+\ sequence whose type only the output says. `beside-empty` runs what it returned:
+\ 5 + 1.
+: above-and-returned (forall ρ; ρ k:Int x:Int -- ρ s:Seq Int h:[ ρ a:Int -- ρ b:Int ])
+  [ 1 prim + ] locals { q } { q call drop drop prim seq.empty q };
+: beside-empty (forall ρ; ρ k:Int x:Int -- ρ s:Seq Int b:Int)
+  above-and-returned locals { s h } { 5 h call locals { b } { s b } };
+
 \ In a block inside a quotation. The quotation around it is itself used twice:
 \ 7 - ((x + 2) + 2).
 : nested (forall ρ; ρ x:Int -- ρ y:Int)
