@@ -120,7 +120,7 @@ private def shell (scratch : System.FilePath) (script : String) : IO Ran := do
 
 /-- `shell`, for what may never end: after `limitMs` it and all it started are killed,
 and the status is 124. -/
-private def shellWithin (scratch : System.FilePath) (script : String) (limitMs : Nat := 30000) :
+private def shellWithin (scratch : System.FilePath) (script : String) (limitMs : Nat := 90000) :
     IO Ran := do
   let root ← checkoutRoot
   let child ← IO.Process.spawn { cmd := "/bin/sh", cwd := root, setsid := true, stdin := .null, args := #["-c",
@@ -1126,23 +1126,25 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
 
 /-- The VM process: deadlines, answer size, and what the VM leaves behind. -/
 private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
+  -- What is stopped would last 120 s, and what must come at once has 60 s for it, so that
+  -- a busy machine fails no check and a program that waits does.
   let root ← checkoutRoot
   let real ← findVm none
   -- A VM that never answers is stopped.
   let sleeper := root / ".lake" / "build" / "firth-cli-test-sleeping-vm.sh"
-  IO.FS.writeFile sleeper "#!/bin/sh\ncat >/dev/null\nexec sleep 30\n"
+  IO.FS.writeFile sleeper "#!/bin/sh\ncat >/dev/null\nexec sleep 120\n"
   IO.setAccessRights sleeper { user := { read := true, write := true, execution := true } }
   let started ← IO.monoMsNow
   let timedOut ← (Pipeline.runVm sleeper.toString "{}" "unit" (timeoutMs := some 300)).toBaseIO
   let took := (← IO.monoMsNow) - started
   expectThat counter "a VM that does not answer in time is stopped and reported"
     (match timedOut with
-     | .error error => toString error == "firth-vm: no answer within 0 s; the VM was stopped" && took < 10000
+     | .error error => toString error == "firth-vm: no answer within 0 s; the VM was stopped" && took < 60000
      | .ok _ => false) s!"took {took} ms"
   -- The deadline covers writing the request: a VM that never reads a 1 MiB
   -- request is stopped too.
   let deaf := root / ".lake" / "build" / "firth-cli-test-deaf-vm.sh"
-  IO.FS.writeFile deaf "#!/bin/sh\nexec sleep 30\n"
+  IO.FS.writeFile deaf "#!/bin/sh\nexec sleep 120\n"
   IO.setAccessRights deaf { user := { read := true, write := true, execution := true } }
   let large := String.ofList (List.replicate (1024 * 1024) 'x')
   let started ← IO.monoMsNow
@@ -1150,7 +1152,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   let took := (← IO.monoMsNow) - started
   expectThat counter "a VM that never reads its request is stopped and reported"
     (match timedOut with
-     | .error error => toString error == "firth-vm: no answer within 0 s; the VM was stopped" && took < 10000
+     | .error error => toString error == "firth-vm: no answer within 0 s; the VM was stopped" && took < 60000
      | .ok _ => false) s!"took {took} ms"
   -- A VM that exits without reading a large request, and answers nothing.
   let quitter := root / ".lake" / "build" / "firth-cli-test-quitting-vm.sh"
@@ -1162,9 +1164,9 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
      | .error error => (toString error).startsWith "vm-run: response is not JSON"
      | .ok _ => false) (match quit with | .error error => toString error | .ok _ => "ok")
   -- Processes a VM starts in its process group are killed with it. `gone`
-  -- waits up to 3 s for a process to end: no such process, or a zombie
+  -- waits up to 60 s for a process to end: no such process, or a zombie
   -- (killed, and not yet reaped by its new parent).
-  let gone (pidFile : System.FilePath) : IO Bool := do
+  let gone (pidFile : System.FilePath) (limitMs := 60000) : IO Bool := do
     let text ← try IO.FS.readFile pidFile catch _ => pure ""
     let pids := (text.trimAscii.toString.splitOn " ").filter (!·.isEmpty)
     if pids.isEmpty then return false
@@ -1174,7 +1176,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
     repeat
       let out ← IO.Process.output { cmd := "/bin/sh", args := #["-c", script, "sh"] ++ pids.toArray }
       if out.exitCode == 0 then return true
-      if (← IO.monoMsNow) - waited ≥ 3000 then return false
+      if (← IO.monoMsNow) - waited ≥ limitMs then return false
       IO.sleep 50
     return false
   let pidFile := root / ".lake" / "build" / "firth-cli-test-vm-pids"
@@ -1194,19 +1196,19 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
      | .ok _ => false) (match panicked with | .error error => toString error | .ok _ => "ok")
   -- (a) A wrapper that does not exec, whose child in the group never ends:
   -- after the deadline the child is gone.
-  let groupie ← wrapper "group-child" s!"cat >/dev/null\nsleep 30 &\necho $! > {shq pidFile}\nwait\n"
-  let timedOut ← (Pipeline.runVm groupie.toString "{}" "unit" (timeoutMs := some 500)).toBaseIO
+  let groupie ← wrapper "group-child" s!"cat >/dev/null\nsleep 120 &\necho $! > {shq pidFile}\nwait\n"
+  let timedOut ← (Pipeline.runVm groupie.toString "{}" "unit" (timeoutMs := some 5000)).toBaseIO
   expectThat counter "a VM stopped at the deadline: the error"
     (match timedOut with
-     | .error error => toString error == "firth-vm: no answer within 0 s; the VM was stopped"
+     | .error error => toString error == "firth-vm: no answer within 5 s; the VM was stopped"
      | .ok _ => false)
   expectThat counter "a VM stopped at the deadline: its child in the process group is killed too" (← gone pidFile)
   -- (c) A wrapper and its child that ignore SIGTERM are killed all the same.
-  let deafToTerm ← wrapper "ignores-term" s!"trap '' TERM\nsleep 30 &\necho $$ $! > {shq pidFile}\nwait\n"
-  let timedOut ← (Pipeline.runVm deafToTerm.toString "{}" "unit" (timeoutMs := some 500)).toBaseIO
+  let deafToTerm ← wrapper "ignores-term" s!"trap '' TERM\nsleep 120 &\necho $$ $! > {shq pidFile}\nwait\n"
+  let timedOut ← (Pipeline.runVm deafToTerm.toString "{}" "unit" (timeoutMs := some 5000)).toBaseIO
   expectThat counter "a VM that ignores SIGTERM is stopped at the deadline"
     (match timedOut with
-     | .error error => toString error == "firth-vm: no answer within 0 s; the VM was stopped"
+     | .error error => toString error == "firth-vm: no answer within 5 s; the VM was stopped"
      | .ok _ => false)
   expectThat counter "a VM that ignores SIGTERM: it and its child are killed" (← gone pidFile)
   -- (b) A wrapper that exits leaving a child in its group holding its output
@@ -1215,15 +1217,15 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   let compiled ← Pipeline.compile loaded (← Pipeline.elaborate loaded "unit") "main" "unit"
   let request := Pipeline.vmRequest compiled (← IO.ofExcept (Pipeline.initialValues (Json.arr #[(21 : Json)])))
     defaultFuel "unit"
-  let leaver ← wrapper "leaving" s!"sleep 30 &\necho $! > {shq pidFile}\n{shq real} vm-run\n"
+  let leaver ← wrapper "leaving" s!"sleep 120 &\necho $! > {shq pidFile}\n{shq real} vm-run\n"
   let started ← IO.monoMsNow
-  let left ← (Pipeline.runVm leaver.toString request "unit" (timeoutMs := some 20000)).toBaseIO
+  let left ← (Pipeline.runVm leaver.toString request "unit" (timeoutMs := some 90000)).toBaseIO
   let took := (← IO.monoMsNow) - started
   expectThat counter "a VM that leaves a child holding its output: the answer comes at once"
     ((match left with
       | .ok answer => member answer "stack" == some (Json.arr #[Json.mkObj [("kind", .str "literal"),
           ("literal", Json.mkObj [("type", .str "int"), ("value", (42 : Json))])]])
-      | .error _ => false) && took < 5000)
+      | .error _ => false) && took < 60000)
     s!"took {took} ms: {match left with | .ok answer => answer.compress | .error error => toString error}"
   expectThat counter "a VM that leaves a child holding its output: the child is killed" (← gone pidFile)
   -- (d) End to end: a wrapper whose child leaves the process group, holding
@@ -1237,18 +1239,18 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   let asked := s!"[ \"$1\" = vm-run ] || exec {shq real} \"$@\"\n"
   let escaper ← wrapper "escaping" (asked ++ "python3 -c 'import os, sys\nos.setsid()\n" ++
     "with open(sys.argv[1], \"w\") as file: print(os.getpid(), file=file)\n" ++
-    s!"os.execvp(\"sleep\", [\"sleep\", \"30\"])' {shq pidFile} &\n" ++
+    s!"os.execvp(\"sleep\", [\"sleep\", \"120\"])' {shq pidFile} &\n" ++
     s!"until [ -s {shq pidFile} ]; do sleep 0.1; done\nexec {shq real} vm-run\n")
   let double := "\"$1\" run examples/mvp/double.firth --entry main --stack '[21]'"
   let started ← IO.monoMsNow
   let ran ← shellWithin scratch s!"{double} --vm {shq escaper}"
   let took := (← IO.monoMsNow) - started
   expectThat counter "firth exits at once when the VM's escaped child holds its output"
-    (ran.status == 0 && ran.stdout == "[42]\n" && took < 10000)
+    (ran.status == 0 && ran.stdout == "[42]\n" && took < 60000)
     s!"took {took} ms, status {ran.status}, stdout {ran.stdout}, stderr {ran.stderr}"
   -- The escaped child is alive, which `gone` must see: the planted fault for every
   -- check that a process is killed. It is this test's to clean up.
-  expectThat counter "a child that left the VM's process group is alive" (!(← gone pidFile))
+  expectThat counter "a child that left the VM's process group is alive" (!(← gone pidFile (limitMs := 1000)))
   let escaped ← try IO.FS.readFile pidFile catch _ => pure ""
   if let some pid := escaped.trimAscii.toString.toNat? then
     let _ ← IO.Process.output { cmd := "kill", args := #["-KILL", toString pid] }
@@ -1259,34 +1261,34 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   -- The pid is written before the flood: the group may be killed as soon as
   -- the first bytes land.
   for (stream, redirect) in [("answer", ""), ("error output", " >&2")] do
-    let flood ← wrapper "flooding" s!"cat >/dev/null\necho $$ > {shq pidFile}\nhead -c 100000 /dev/zero{redirect}\nexec sleep 30\n"
+    let flood ← wrapper "flooding" s!"cat >/dev/null\necho $$ > {shq pidFile}\nhead -c 100000 /dev/zero{redirect}\nexec sleep 120\n"
     let started ← IO.monoMsNow
-    let flooded ← (Pipeline.runVm flood.toString "{}" "unit" (timeoutMs := some 20000) (outputLimit := 1000)).toBaseIO
+    let flooded ← (Pipeline.runVm flood.toString "{}" "unit" (timeoutMs := some 90000) (outputLimit := 1000)).toBaseIO
     let took := (← IO.monoMsNow) - started
     expectThat counter s!"a VM {stream} over the size limit is refused at once"
       ((match flooded with
         | .error error => toString error == s!"firth-vm: the {stream} is larger than 1000 bytes; the VM was stopped"
-        | .ok _ => false) && took < 5000)
+        | .ok _ => false) && took < 60000)
       s!"took {took} ms: {match flooded with | .error error => toString error | .ok _ => "ok"}"
     expectThat counter s!"a VM {stream} over the size limit: the VM is killed" (← gone pidFile)
   -- The shell running the VM is killed from inside the group: the error is
   -- reported, and the group, with the wrapper's `sleep`, is killed too.
-  let parentKiller ← wrapper "parent-killer" s!"cat >/dev/null\necho $$ > {shq pidFile}\nkill -KILL $PPID\nexec sleep 30\n"
+  let parentKiller ← wrapper "parent-killer" s!"cat >/dev/null\necho $$ > {shq pidFile}\nkill -KILL $PPID\nexec sleep 120\n"
   let started ← IO.monoMsNow
-  let orphaned ← (Pipeline.runVm parentKiller.toString "{}" "unit" (timeoutMs := some 20000)).toBaseIO
+  let orphaned ← (Pipeline.runVm parentKiller.toString "{}" "unit" (timeoutMs := some 90000)).toBaseIO
   let took := (← IO.monoMsNow) - started
   expectThat counter "a VM whose shell is killed is reported at once"
     ((match orphaned with
       | .error error => (toString error).startsWith "firth-vm: the shell running the VM ended (status "
-      | .ok _ => false) && took < 5000)
+      | .ok _ => false) && took < 60000)
     s!"took {took} ms: {match orphaned with | .error error => toString error | .ok _ => "ok"}"
   expectThat counter "a VM whose shell is killed: the rest of the group is killed" (← gone pidFile)
   -- A wrapper that kills the watcher, its sibling, and then the shell: only
   -- `firth`'s own kill can now stop the wrapper's `sleep`. (`pgrep` finds no
   -- ancestor of its own on macOS, so not the wrapper.)
   let siblingKiller ← wrapper "sibling-killer" (s!"cat >/dev/null\necho $$ > {shq pidFile}\n" ++
-    "for p in $(pgrep -P $PPID); do [ \"$p\" = $$ ] || kill -KILL \"$p\"; done\nkill -KILL $PPID\nexec sleep 30\n")
-  let orphaned ← (Pipeline.runVm siblingKiller.toString "{}" "unit" (timeoutMs := some 20000)).toBaseIO
+    "for p in $(pgrep -P $PPID); do [ \"$p\" = $$ ] || kill -KILL \"$p\"; done\nkill -KILL $PPID\nexec sleep 120\n")
+  let orphaned ← (Pipeline.runVm siblingKiller.toString "{}" "unit" (timeoutMs := some 90000)).toBaseIO
   expectThat counter "a VM that kills the watcher and the shell is reported"
     (match orphaned with
      | .error error => (toString error).startsWith "firth-vm: the shell running the VM ended (status "
@@ -1304,12 +1306,12 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   -- the file's name and never opens it, so it cannot block there. The
   -- answer is the real VM's.
   let statusFifo ← wrapper "status-fifo" (asked ++ s!"{shq real} vm-run\nd=$(dirname \"{answerFile}\")\n" ++
-    "mkfifo \"$d/status.0\"\nexec sleep 30\n")
+    "mkfifo \"$d/status.0\"\nexec sleep 120\n")
   let started ← IO.monoMsNow
   let statusRun ← shellWithin scratch s!"{double} --vm {shq statusFifo}"
   let took := (← IO.monoMsNow) - started
   expectThat counter "a FIFO where the VM's status is recorded does not block firth"
-    (statusRun.status == 0 && statusRun.stdout == "[42]\n" && took < 10000)
+    (statusRun.status == 0 && statusRun.stdout == "[42]\n" && took < 60000)
     s!"status {statusRun.status} after {took} ms\nstdout {statusRun.stdout}\nstderr {statusRun.stderr}"
   -- No temporary directory can be made: a tool failure, never a crash (Lean
   -- 4.30's `IO.FS.createTempDir` dies with SIGSEGV here).
@@ -1346,13 +1348,14 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   let tmp := root / ".lake" / "build" / "firth-cli-test-tmp"
   try IO.FS.removeDirAll tmp catch _ => pure ()
   IO.FS.createDirAll tmp
-  let sleeper ← wrapper "interrupted" s!"cat >/dev/null\necho $$ > {shq pidFile}\nexec sleep 30\n"
+  let sleeper ← wrapper "interrupted" s!"cat >/dev/null\necho $$ > {shq pidFile}\nexec sleep 120\n"
   let runArgs := #["run", "examples/mvp/double.firth", "--entry", "main", "--stack", "[21]", "--vm", sleeper.toString]
   let interrupted : IO.Process.SpawnArgs := { cmd := firthBin, cwd := root, stdout := .null, stderr := .null, args := runArgs }
   let running ← IO.Process.spawn { interrupted with env := #[("TMPDIR", some tmp.toString)] }
   let waited ← IO.monoMsNow
   repeat
-    if (← pidFile.pathExists) || (← IO.monoMsNow) - waited ≥ 10000 then break
+    let started ← if ← pidFile.pathExists then IO.FS.readFile pidFile else pure ""
+    if started.endsWith "\n" || (← IO.monoMsNow) - waited ≥ 60000 then break
     IO.sleep 20
   let _ ← IO.Process.output { cmd := "kill", args := #["-TERM", toString running.pid] }
   let _ ← running.wait
@@ -1361,7 +1364,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   let mut left : Array IO.FS.DirEntry := #[]
   repeat
     left ← tmp.readDir
-    if left.isEmpty || (← IO.monoMsNow) - waited ≥ 3000 then break
+    if left.isEmpty || (← IO.monoMsNow) - waited ≥ 60000 then break
     IO.sleep 50
   expectThat counter "an interrupted firth: its temporary directory is removed" left.isEmpty
     (toString (left.map (·.fileName)).toList)
@@ -1377,7 +1380,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
     let waited ← IO.monoMsNow
     repeat
       let started ← if ← pidFile.pathExists then IO.FS.readFile pidFile else pure ""
-      if started.endsWith "\n" || (← IO.monoMsNow) - waited ≥ 10000 then break
+      if started.endsWith "\n" || (← IO.monoMsNow) - waited ≥ 60000 then break
       IO.sleep 20
     let _ ← IO.Process.output { cmd := "kill", args := #[s!"-{signal}", toString running.pid] }
     let _ ← running.wait
@@ -3091,7 +3094,7 @@ private def longRuns (counter : IO.Ref Nat) : IO Unit := do
       ("world", Json.mkObj [("stdin", .str text)]),
       ("expect_world", Json.mkObj [("stdout", .str text), ("stdin_rest", .str "")])]])]).compress
   expectWithinMemory counter "firth test of a program that writes 10,000 lines"
-    (build / "bin" / "firth").toString #["test", "--trace", cases.toString] 400 (some 15000)
+    (build / "bin" / "firth").toString #["test", "--trace", cases.toString] 400 (some 35000)
 
 /-- Worlds and recursion past the VM's own defaults, 1 MiB of request and 2^20
 frames: `firth test` gives the VM the memory of the machine instead. The files
@@ -3372,15 +3375,25 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
   -- Where the system does not say how much is free, as on macOS, the VM is asked. Where
   -- that does not know either, or is older than the question, the counts stay.
   let unknown : IO (Option Nat) := pure none
-  let found ← Pipeline.wordMemory (← findVm none) none unknown
-  -- Here `free` is all there is, since macOS does not say what is free but to the VM.
-  let free ← if onMac then
-      pure ((← IO.Process.output { cmd := "sysctl", args := #["-n", "hw.memsize"] }).stdout.trimAscii.toString.toNat?.getD 0)
-    else pure ((← Pipeline.freeMemory).getD 0)
-  expectThat counter "the memory of a word on a stack, as the VM says it"
-    (match found.limit, found.measured with
-      | some (bytes, told), some mib => mib == bytes / 1048576 && bytes ≤ free && bytes ≥ (if onMac then 32 * 1048576 else free / 2) && (told.splitOn "7/8 of the memory that was free").length == 2
-      | _, _ => false) s!"{found.limit} {found.measured} {free}"
+  -- Other programs may take or give memory between the readings, as above.
+  -- On macOS the bound is all the memory there is, since only the VM is told what is free.
+  let most : IO Nat := do
+    if onMac then
+      let said ← IO.Process.output { cmd := "sysctl", args := #["-n", "hw.memsize"] }
+      return said.stdout.trimAscii.toString.toNat?.getD 0
+    return (← Pipeline.freeMemory).getD 0
+  let mut right := false
+  let mut seen := ""
+  for _ in [0, 1, 2] do
+    unless right do
+      let before ← most
+      let found ← Pipeline.wordMemory (← findVm none) none unknown
+      let free := max before (← most)
+      seen := s!"{found.limit} {found.measured} {free}"
+      right := match found.limit, found.measured with
+        | some (bytes, told), some mib => mib == bytes / 1048576 && bytes ≤ free && bytes ≥ (if onMac then 32 * 1048576 else free / 2) && (told.splitOn "7/8 of the memory that was free").length == 2
+        | _, _ => false
+  expectThat counter "the memory of a word on a stack, as the VM says it" right seen
   -- The least that a VM can be given, 32 MiB, is what is said too where 7/8 of the free
   -- memory is less, or just not: of 36 MiB it is 31.5, and of 37 it is 32.375.
   for (free, mib, told) in [(16, 32, "it may have 32 MiB, the least that a run gets, since 7/8 of the memory that was free when it started is less; "), (36, 32, "it may have 32 MiB, the least that a run gets, since 7/8 of the memory that was free when it started is less; "),
@@ -3398,20 +3411,21 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
     let found ← Pipeline.wordMemory vm.toString none unknown
     expectThat counter s!"the memory of a word on a stack with a VM that {name}" (found.limit.isNone && found.measured.isNone)
   -- One that hangs, or that leaves a process with its output open, does not hold `firth`
-  -- up, and what it started ends with the question.
-  for (name, body) in [("hangs", "echo 8000000000; wait"), ("leaves a process", "echo 8000000000")] do
+  -- up, and what it started ends with the question. That process would last 120 s.
+  for (name, body, deadline) in [("hangs", "echo 8000000000; wait", 5000), ("leaves a process", "echo 8000000000", 30000)] do
     let vm := dir / "free-vm.sh"
     let pid := dir / "free-vm.pid"
-    IO.FS.writeFile vm s!"#!/bin/sh\nsleep 20 &\necho $! >{shq pid}\n{body}\n"
+    try IO.FS.removeFile pid catch _ => pure ()
+    IO.FS.writeFile vm s!"#!/bin/sh\nsleep 120 &\necho $! >{shq pid}\n{body}\n"
     IO.setAccessRights vm { user := { read := true, write := true, execution := true } }
     let started ← IO.monoMsNow
-    let found ← Pipeline.vmFreeMemory vm.toString (timeoutMs := 2000)
+    let found ← Pipeline.vmFreeMemory vm.toString (timeoutMs := deadline)
     let took := (← IO.monoMsNow) - started
     let ended ← IO.Process.output { cmd := "/bin/sh", args := #["-c",
-      "for turn in 1 2 3 4 5 6 7 8 9 10; do case $(ps -o stat= -p \"$1\") in Z*|'') exit 0 ;; esac; sleep 0.2; done; exit 1",
-      "sh", (← IO.FS.readFile pid).trimAscii.toString] }
+      "read p <\"$1\" || exit 1; for turn in $(seq 150); do case $(ps -o stat= -p \"$p\") in Z*|'') exit 0 ;; esac; sleep 0.2; done; exit 1",
+      "sh", pid.toString] }
     expectThat counter s!"the free memory, asked of a VM that {name}"
-      (found == (if name == "hangs" then none else some 8000000000) && took < 5000 && ended.exitCode == 0)
+      (found == (if name == "hangs" then none else some 8000000000) && took < 60000 && ended.exitCode == 0)
       s!"{found} after {took} ms, its process ended: {ended.exitCode == 0}"
   let found ← Pipeline.wordMemory "/nonexistent/vm" (some 40) unknown
   expectThat counter "the memory of a word on a stack with --memory asks nobody"

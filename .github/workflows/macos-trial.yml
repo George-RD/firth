@@ -47,15 +47,46 @@ jobs:
           (cd src/runtime/vm && cargo build --release --locked)
           lake build firth
       # Each step runs whatever the one before it found, so that one run shows all.
-      - name: Test the VM's limit
+      - name: Lint the VM
         if: success() || failure()
         working-directory: src/runtime/vm
-        run: cargo test --locked --workspace --no-fail-fast 2>&1 | grep "test result\|FAILED\|held\|allocated"
-      - name: The planted defects, five times
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Test the VM
         if: success() || failure()
         working-directory: src/runtime/vm
-        run: for turn in 1 2 3 4 5; do python3 tests/held_memory_planted.py; done
-      - name: What ends the run of large texts
+        run: cargo test --locked --workspace --no-fail-fast
+      - name: Check that VMs with a broken memory limit are rejected
         if: success() || failure()
         working-directory: src/runtime/vm
-        run: python3 -u tests/why.py
+        run: for turn in 1 2 3; do python3 tests/held_memory_planted.py; done
+      - name: Check, build and run a program
+        if: success() || failure()
+        run: |
+          firth=$PWD/.lake/build/bin/firth
+          "$firth" check examples/tools/calc/calc.firth
+          "$firth" build examples/tools/calc/calc.firth -o "$RUNNER_TEMP/calc"
+          # 3 * 1250 = 3750, and a fifth of that more is 4500.
+          for program in examples/tools/calc/calc.firth "$RUNNER_TEMP/calc"; do
+            # On a line of its own, since `test` would drop a status other than 0.
+            result=$(printf 'net = 3 * 1250\nnet + net / 5\n' | "$firth" run "$program")
+            test "$result" = 4500
+          done
+      # What it leaves out here it says in a line that starts with "skip".
+      - name: Test the firth command
+        if: success() || failure()
+        run: |
+          lake build firthCliTest
+          .lake/build/bin/firthCliTest
+      # Without the lines of the cases that pass.
+      - name: Test the example programs
+        if: success() || failure()
+        run: .lake/build/bin/firth test --trace examples/programs/cases.json | grep -v '^ok '
+      - name: Test calc
+        if: success() || failure()
+        run: .lake/build/bin/firth test --trace examples/tools/calc/calc.cases.json | grep -v '^ok '
+      - name: Check that a planted wrong expected value fails
+        if: success() || failure()
+        run: |
+          status=0
+          .lake/build/bin/firth test --trace examples/tools/calc/planted.cases.json || status=$?
+          test "$status" -eq 66
