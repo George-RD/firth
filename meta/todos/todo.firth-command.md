@@ -188,9 +188,9 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   event's `word`, `pc`, `image_version` and `frames` are not type-checked,
   and a malformed non-quotation value in a trace stack (as opposed to the
   final stack, which `expectRun` validates since the #267 follow-ups) gives
-  a disagreement (67) rather than a tool failure (69); a trace holding a
-  quotation is not compared, so a junk quotation envelope there is never
-  examined. The production
+  a disagreement (67) rather than a tool failure (69); the stacks
+  of a trace holding a quotation are not compared (see the entry on `--trace`
+  below), so a junk quotation envelope there is never examined. The production
   `verification` must be an object with the `firth.vm-verification.v1`
   schema; its other members are not checked. Under `firth test`, an
   out-of-range integer on a final stack is left to the comparison, which
@@ -258,7 +258,8 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   only the charges are compared. So a wrong `Int` in a trace passes as `ok` with the label
   `unsupported-quotation-values`, and so does a VM trace that shows a quotation where the
   reference shows an `Int` (a stand-in VM, 25 December 2026). The final stacks are still
-  compared. Of the 395 cases in `examples/programs/cases.json`, 230 carry that label. Done
+  compared where none holds a quotation. Where one does, the case has no verdict (69; next
+  entry). Of the 395 cases in `examples/programs/cases.json`, 230 carry that label. Done
   is a comparison of each event place by place: the same number of values and the same kind
   at each place, every value but a quotation checked and compared, and only a quotation's
   body and captures left out, with a label that says so. A quotation with a `literal` is
@@ -266,6 +267,12 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   `Int` in an event of a program with a quotation, and one that shows a quotation for an
   `Int`, are both rejected. The Python gate's `compare_traces` has the same rule and
   changes with it, or `Compare.lean` lists the difference.
+- Open: `firth test` gives no verdict on a case whose entry word leaves a quotation: a tool
+  failure (69), "a final stack holds a quotation". A case cannot say that it expects one, and
+  the rest of the stack is not judged. `todo.trap-case-with-quotation` has the same for a
+  fault. Done is that a case can expect a quotation at a place and the rest is compared, or
+  that such an entry is refused before it runs, as `todo.quotation-entry-refused-early` asks
+  of `firth run`.
 - Met: `firthCliTest`, which covers the four commands, runs on macOS in a job of CI that
   blocks nothing (`.github/workflows/macos.yml`). It leaves out what only Linux has, and
   says so in lines that start with `skip`: limits with `ulimit -v`, a process that the
