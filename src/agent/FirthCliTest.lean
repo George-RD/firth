@@ -3220,6 +3220,9 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
         (stdout := some stdout)
       expectThat counter s!"an endless recursion {name} names --memory"
         (ran.stderr.startsWith start && ran.stderr.endsWith given) ran.stderr
+    let ran ← expectRun counter "an endless recursion on a stack with --memory and --vm" ["run", endless, "--entry", "levels",
+      "--stack", "[0]", "--memory", "64", "--vm", ← findVm none] 70 (stdout := some "")
+    expectThat counter "an endless recursion on a stack with --memory and --vm names --memory" (ran.stderr.endsWith given) ran.stderr
     -- `firth` holds an answer in what it has left of its own limits, most of which the
     -- stacks of its threads take: 32 texts of 2 MiB are refused, and 31, which are just
     -- under 64 MiB.

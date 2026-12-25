@@ -527,8 +527,10 @@ At the memory limit what a program wrote before stays written, and a file that i
 wrote is whole.
 `firth run --memory 1024 ...` gives a run 1,024 MiB, whatever is free. It is a limit on
 the memory that the run really holds. The 7/8 are on Linux a limit on address space, as is
-`ulimit -v`. A run can end at either with only about half of it in use, since a stack
-or a sequence that grows is copied to a larger place first. `firth` itself, though
+`ulimit -v`. A run can end at any of the three with half of it or more not in use, since
+a stack or a sequence that grows is copied to a larger place first. With a `--memory`
+above what is free a run can use up the machine, and the system may then kill it or
+another program. `firth` itself, though
 not the VM, takes about 4.5 GiB of address space that it does not use, and `ulimit -d`
 counts it too, so a lower `ulimit` leaves `firth` nothing.
 
@@ -537,14 +539,16 @@ not help there. Two numbers are watched: what macOS charges the process for, and
 VM has allocated. A run is stopped and reported before the larger one passes the limit by
 more than about 5 %. One case is not covered: a program that drops many values and keeps a
 few small ones among them can hold whole pages that neither number shows. In the worst
-case measured, a process held 2.9 times what was counted, and more rounds would hold more.
+case measured, a process held 2.9 times the most that had been counted at any time before,
+and more rounds would hold more.
 
 A run that reaches a limit exits 70 and names it. On a stack, `firth` shows the
 stack before the step that would have passed the limit, unless the limit was
 memory; an answer larger than 1/320 of the memory that `firth` itself can still take
 (what is free, or what is left of its own `ulimit` if that is less; 64 MiB where the
 system does not say) is a tool failure (69), and so is a final stack that needs more
-memory to print than the run had. `test` uses it too, with the three other executors ("Saved
+memory to print than the run had, except under `--memory`, which does not count what the
+printing takes. `test` uses it too, with the three other executors ("Saved
 regression tests"). Each case's `fuel` (0 to 1,000,000,000, default 100,000) is
 its step budget; the conformance executor and the target semantics get at most
 1,000,000 of it. `test` sets no limit of frames or stack values on the production

@@ -238,7 +238,7 @@ eval README.
   charges it for, or what the VM has allocated, passes it by more than about 5 %. One case
   is not covered: a program that drops many values and keeps a few small ones among them
   can hold whole pages that neither number shows. In the worst case measured, a process
-  held 2.9 times what was counted, and more rounds would hold more
+  held 2.9 times the most that had been counted at any time before, and more rounds would hold more
   (`todo.macos-uncharged-pages`).
 - No package manager or language server. The standard library is small:
   [the agent guide's section 2](firth-agent-guide.md#2-lexical-rules-and-source-files)

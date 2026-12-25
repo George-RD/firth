@@ -935,8 +935,8 @@ VM makes this check from time to time and before each large allocation, so a pro
 is stopped and reported before the number it watches, on macOS the larger of the two,
 passes the limit by more than about 5 %. One case is not covered on macOS: a program
 that drops many values and keeps a few small ones among them can hold whole pages that
-neither number shows. In the worst case measured, a process held 2.9 times what was
-counted, and more rounds would hold more (`dec.run-memory-limit-macos`). Where the system does not say how much is free, or
+neither number shows. In the worst case measured, a process held 2.9 times the most
+that had been counted at any time before, and more rounds would hold more (`dec.run-memory-limit-macos`). Where the system does not say how much is free, or
 takes no limit, a run without `--memory` has the frame and value-stack budgets of
 `vm-run` instead. Where it does not say what the process holds, `--memory` is
 refused (69). `firth-vm free-memory` prints the free memory in bytes, before the eighth

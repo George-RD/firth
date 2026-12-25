@@ -13,7 +13,7 @@ has allocated (`dec.run-memory-limit-macos`). Both miss one case. When a program
 values and keeps a few small ones among them, those few hold whole pages. The system's
 allocator had given these pages back when they were free, and the system does not charge
 for them again. So neither number shows them, and the program can hold more than its limit:
-2.9 times what was counted after six rounds with values of another size in each, in a C
+2.9 times the most that had been counted at any time before, after six rounds with values of another size in each, in a C
 program on macOS 15, and more rounds would hold more ("Consequences" in that decision).
 
 ## Acceptance criteria
