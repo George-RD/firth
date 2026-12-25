@@ -1,4 +1,4 @@
-# Trial 2: what works on macOS. It reports and blocks nothing: it is no required check,
+# What works on macOS. It reports and blocks nothing: it is no required check,
 # since a runner is not always to be had, and it is apart from ci.yml, so that
 # neither a failure nor the wait for a runner holds that up.
 name: macOS trial
@@ -6,7 +6,7 @@ name: macOS trial
 on:
   push:
     branches: [claude/macos-job]
-    paths: &code
+    paths:
       - '.github/workflows/macos-trial.yml'
 
 permissions:
@@ -23,8 +23,12 @@ concurrency:
 jobs:
   macos:
     name: macOS (reports only)
-    runs-on: macos-15
-    timeout-minutes: 20
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -46,11 +50,15 @@ jobs:
       - name: Lint the VM
         if: success() || failure()
         working-directory: src/runtime/vm
-        run: cargo clippy --locked --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Test the VM
         if: success() || failure()
         working-directory: src/runtime/vm
-        run: cargo test --locked --no-fail-fast
+        run: cargo test --locked --workspace --no-fail-fast
+      - name: Check that VMs with a broken memory limit are rejected
+        if: success() || failure()
+        working-directory: src/runtime/vm
+        run: python3 tests/held_memory_planted.py
       - name: Check, build, run and test programs
         if: success() || failure()
         run: |
@@ -61,6 +69,9 @@ jobs:
           for program in examples/tools/calc/calc.firth "$RUNNER_TEMP/calc"; do
             test "$(printf 'net = 3 * 1250\nnet + net / 5\n' | "$firth" run "$program")" = 4500
           done
+          printf '#!/bin/sh\n[ $# -gt 1 ] || exit 64\necho "$MallocLargeCache"\n' > "$RUNNER_TEMP/setting"
+          chmod +x "$RUNNER_TEMP/setting"
+          test "$("$firth" run "$RUNNER_TEMP/calc" --vm "$RUNNER_TEMP/setting")" = 0
           "$firth" test --trace examples/programs/cases.json | tail -1
           "$firth" test --trace examples/tools/calc/calc.cases.json | tail -1
       - name: Check that a planted wrong expected value fails
@@ -69,3 +80,12 @@ jobs:
           status=0
           .lake/build/bin/firth test --trace examples/tools/calc/planted.cases.json || status=$?
           test "$status" -eq 66
+      - name: Measure
+        if: success() || failure()
+        run: |
+          mkdir -p "$RUNNER_TEMP/programs"
+          (cd src/runtime/vm && DUMP="$RUNNER_TEMP/programs" cargo test --locked --test zz_dump)
+          python3 experiment/macos/final.py .lake/build/bin/firth src/runtime/vm/target/release/firth-vm "$RUNNER_TEMP/programs"
+      - name: The numbers of the tests
+        if: success() || failure()
+        run: cd src/runtime/vm && cargo test --locked --test held_memory -- --nocapture
