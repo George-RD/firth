@@ -44,7 +44,7 @@ rejected:
 * Runs of more than 4096 steps over a `World` with 1 MB of input, through a body
   of 4000 instructions, and over a quotation of 4000 instructions: each has a
   memory limit, which a trace that repeats any of them passes. And a world case
-  that writes 10,000 lines, with a time limit.
+  that writes 25,000 lines, with a time limit.
 * `qovf.cases.json`: an i64 overflow is a fault every executor agrees on, and
   cannot be judged with a quotation on the stack (69). Given to `classify`
   directly, a reference that succeeds where the VM and the target trap with a
@@ -77,6 +77,13 @@ private def checkoutRoot : IO System.FilePath := do
   let some root ← checkout | throw <| IO.userError "cannot locate the checkout"
   pure root
 
+/-- What a run on macOS leaves out it says, with the reason, in a line that starts with
+`skip`, so that nothing is passed over in silence. -/
+private def onMac : Bool := System.Platform.isOSX
+
+private def linuxOnly (what why : String) : IO Unit :=
+  IO.println s!"skip {what}: only on Linux: {why}"
+
 structure Ran where
   status : UInt32
   stdout : String
@@ -102,6 +109,34 @@ private def expectRun (counter : IO.Ref Nat) (name : String) (args : List String
     expectThat counter s!"{name}: stderr" (ran.stderr == text)
       s!"--- expected\n{text}--- got\n{ran.stderr}---"
   pure ran
+
+/-- A line of shell text over the `firth` binary (`$1`), a scratch directory
+(`$2`) and the real VM (`$3`), run in the checkout, and its result. -/
+private def shell (scratch : System.FilePath) (script : String) : IO Ran := do
+  let root ← checkoutRoot
+  let out ← IO.Process.output { cmd := "/bin/sh", cwd := root, args := #["-c", script, "sh",
+    (root / ".lake" / "build" / "bin" / "firth").toString, scratch.toString, ← findVm none] }
+  pure { status := out.exitCode, stdout := out.stdout, stderr := out.stderr }
+
+/-- `shell`, for what may never end: after `limitMs` it and all it started are killed,
+and the status is 124. -/
+private def shellWithin (scratch : System.FilePath) (script : String) (limitMs : Nat := 90000) :
+    IO Ran := do
+  let root ← checkoutRoot
+  let child ← IO.Process.spawn { cmd := "/bin/sh", cwd := root, setsid := true, stdin := .null, args := #["-c",
+    s!"(\n{script}\n) > \"$2/within-out\" 2> \"$2/within-err\"", "sh",
+    (root / ".lake" / "build" / "bin" / "firth").toString, scratch.toString, ← findVm none] }
+  let started ← IO.monoMsNow
+  let mut ended ← child.tryWait
+  repeat
+    if ended.isSome || (← IO.monoMsNow) - started ≥ limitMs then break
+    IO.sleep 20
+    ended ← child.tryWait
+  if ended.isNone then
+    child.kill
+    let _ ← child.wait
+  pure { status := ended.getD 124, stdout := ← IO.FS.readFile (scratch / "within-out"),
+         stderr := ← IO.FS.readFile (scratch / "within-err") }
 
 private def lines (items : List String) : String := String.join (items.map (· ++ "\n"))
 
@@ -1088,25 +1123,37 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
   expectThat counter "test on a VM answer with a duplicate member is a tool failure"
     ((dup.stdout.splitOn "\n").contains "ERROR fact 5: tool failure: vm-run: response has a duplicate JSON member") dup.stdout
 
+/-- A process that `ps` does not show counts as gone in `vmProcesses`, so `ps` must show
+one that is alive: the shell that asks. -/
+private def stateShown (counter : IO.Ref Nat) : IO Unit := do
+  let shows (path : Option String) : IO Bool := do
+    let out ← IO.Process.output { cmd := "/bin/sh", args := #["-c", "ps -o stat= -p $$"],
+                                  env := if path.isSome then #[("PATH", path)] else #[] }
+    return !out.stdout.trimAscii.isEmpty
+  expectThat counter "`ps` shows the state of a process that is alive" (← shows none)
+  expectThat counter "planted: a `ps` that is not there shows no state" (!(← shows (some "/nonexistent")))
+
 /-- The VM process: deadlines, answer size, and what the VM leaves behind. -/
 private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
+  -- What is stopped would last 120 s, and what must come at once has 60 s for it, so that
+  -- a busy machine fails no check and a program that waits does.
   let root ← checkoutRoot
   let real ← findVm none
   -- A VM that never answers is stopped.
   let sleeper := root / ".lake" / "build" / "firth-cli-test-sleeping-vm.sh"
-  IO.FS.writeFile sleeper "#!/bin/sh\ncat >/dev/null\nexec sleep 30\n"
+  IO.FS.writeFile sleeper "#!/bin/sh\ncat >/dev/null\nexec sleep 120\n"
   IO.setAccessRights sleeper { user := { read := true, write := true, execution := true } }
   let started ← IO.monoMsNow
   let timedOut ← (Pipeline.runVm sleeper.toString "{}" "unit" (timeoutMs := some 300)).toBaseIO
   let took := (← IO.monoMsNow) - started
   expectThat counter "a VM that does not answer in time is stopped and reported"
     (match timedOut with
-     | .error error => toString error == "firth-vm: no answer within 0 s; the VM was stopped" && took < 10000
+     | .error error => toString error == "firth-vm: no answer within 0 s; the VM was stopped" && took < 60000
      | .ok _ => false) s!"took {took} ms"
   -- The deadline covers writing the request: a VM that never reads a 1 MiB
   -- request is stopped too.
   let deaf := root / ".lake" / "build" / "firth-cli-test-deaf-vm.sh"
-  IO.FS.writeFile deaf "#!/bin/sh\nexec sleep 30\n"
+  IO.FS.writeFile deaf "#!/bin/sh\nexec sleep 120\n"
   IO.setAccessRights deaf { user := { read := true, write := true, execution := true } }
   let large := String.ofList (List.replicate (1024 * 1024) 'x')
   let started ← IO.monoMsNow
@@ -1114,7 +1161,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   let took := (← IO.monoMsNow) - started
   expectThat counter "a VM that never reads its request is stopped and reported"
     (match timedOut with
-     | .error error => toString error == "firth-vm: no answer within 0 s; the VM was stopped" && took < 10000
+     | .error error => toString error == "firth-vm: no answer within 0 s; the VM was stopped" && took < 60000
      | .ok _ => false) s!"took {took} ms"
   -- A VM that exits without reading a large request, and answers nothing.
   let quitter := root / ".lake" / "build" / "firth-cli-test-quitting-vm.sh"
@@ -1126,19 +1173,20 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
      | .error error => (toString error).startsWith "vm-run: response is not JSON"
      | .ok _ => false) (match quit with | .error error => toString error | .ok _ => "ok")
   -- Processes a VM starts in its process group are killed with it. `gone`
-  -- waits up to 3 s for a process to end: no such process, or a zombie
-  -- (killed, and not yet reaped by its new parent).
-  let gone (pidFile : System.FilePath) : IO Bool := do
+  -- waits up to 60 s for a process to end: no such process, or a zombie
+  -- (killed, and not yet reaped by its new parent). One that ends between `kill -0` and
+  -- `ps` shows as nothing, and so would each without `ps`: `stateShown` looks at that.
+  let gone (pidFile : System.FilePath) (limitMs := 60000) : IO Bool := do
     let text ← try IO.FS.readFile pidFile catch _ => pure ""
     let pids := (text.trimAscii.toString.splitOn " ").filter (!·.isEmpty)
     if pids.isEmpty then return false
     let script := "for p in \"$@\"; do if kill -0 \"$p\" 2>/dev/null; then " ++
-      "s=$(cut -d' ' -f3 /proc/$p/stat 2>/dev/null); [ \"$s\" = Z ] || exit 1; fi; done"
+      "case $(ps -o stat= -p \"$p\") in Z*|'') ;; *) exit 1 ;; esac; fi; done"
     let waited ← IO.monoMsNow
     repeat
       let out ← IO.Process.output { cmd := "/bin/sh", args := #["-c", script, "sh"] ++ pids.toArray }
       if out.exitCode == 0 then return true
-      if (← IO.monoMsNow) - waited ≥ 3000 then return false
+      if (← IO.monoMsNow) - waited ≥ limitMs then return false
       IO.sleep 50
     return false
   let pidFile := root / ".lake" / "build" / "firth-cli-test-vm-pids"
@@ -1158,19 +1206,19 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
      | .ok _ => false) (match panicked with | .error error => toString error | .ok _ => "ok")
   -- (a) A wrapper that does not exec, whose child in the group never ends:
   -- after the deadline the child is gone.
-  let groupie ← wrapper "group-child" s!"cat >/dev/null\nsleep 30 &\necho $! > {shq pidFile}\nwait\n"
-  let timedOut ← (Pipeline.runVm groupie.toString "{}" "unit" (timeoutMs := some 500)).toBaseIO
+  let groupie ← wrapper "group-child" s!"cat >/dev/null\nsleep 120 &\necho $! > {shq pidFile}\nwait\n"
+  let timedOut ← (Pipeline.runVm groupie.toString "{}" "unit" (timeoutMs := some 5000)).toBaseIO
   expectThat counter "a VM stopped at the deadline: the error"
     (match timedOut with
-     | .error error => toString error == "firth-vm: no answer within 0 s; the VM was stopped"
+     | .error error => toString error == "firth-vm: no answer within 5 s; the VM was stopped"
      | .ok _ => false)
   expectThat counter "a VM stopped at the deadline: its child in the process group is killed too" (← gone pidFile)
   -- (c) A wrapper and its child that ignore SIGTERM are killed all the same.
-  let deafToTerm ← wrapper "ignores-term" s!"trap '' TERM\nsleep 30 &\necho $$ $! > {shq pidFile}\nwait\n"
-  let timedOut ← (Pipeline.runVm deafToTerm.toString "{}" "unit" (timeoutMs := some 500)).toBaseIO
+  let deafToTerm ← wrapper "ignores-term" s!"trap '' TERM\nsleep 120 &\necho $$ $! > {shq pidFile}\nwait\n"
+  let timedOut ← (Pipeline.runVm deafToTerm.toString "{}" "unit" (timeoutMs := some 5000)).toBaseIO
   expectThat counter "a VM that ignores SIGTERM is stopped at the deadline"
     (match timedOut with
-     | .error error => toString error == "firth-vm: no answer within 0 s; the VM was stopped"
+     | .error error => toString error == "firth-vm: no answer within 5 s; the VM was stopped"
      | .ok _ => false)
   expectThat counter "a VM that ignores SIGTERM: it and its child are killed" (← gone pidFile)
   -- (b) A wrapper that exits leaving a child in its group holding its output
@@ -1179,90 +1227,102 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   let compiled ← Pipeline.compile loaded (← Pipeline.elaborate loaded "unit") "main" "unit"
   let request := Pipeline.vmRequest compiled (← IO.ofExcept (Pipeline.initialValues (Json.arr #[(21 : Json)])))
     defaultFuel "unit"
-  let leaver ← wrapper "leaving" s!"sleep 30 &\necho $! > {shq pidFile}\n{shq real} vm-run\n"
+  let leaver ← wrapper "leaving" s!"sleep 120 &\necho $! > {shq pidFile}\n{shq real} vm-run\n"
   let started ← IO.monoMsNow
-  let left ← (Pipeline.runVm leaver.toString request "unit" (timeoutMs := some 20000)).toBaseIO
+  let left ← (Pipeline.runVm leaver.toString request "unit" (timeoutMs := some 90000)).toBaseIO
   let took := (← IO.monoMsNow) - started
   expectThat counter "a VM that leaves a child holding its output: the answer comes at once"
     ((match left with
       | .ok answer => member answer "stack" == some (Json.arr #[Json.mkObj [("kind", .str "literal"),
           ("literal", Json.mkObj [("type", .str "int"), ("value", (42 : Json))])]])
-      | .error _ => false) && took < 5000)
+      | .error _ => false) && took < 60000)
     s!"took {took} ms: {match left with | .ok answer => answer.compress | .error error => toString error}"
   expectThat counter "a VM that leaves a child holding its output: the child is killed" (← gone pidFile)
   -- (d) End to end: a wrapper whose child leaves the process group, holding
   -- the VM's answer file open. The child survives (it left), but `firth`
-  -- answers and exits at once; `timeout` stops a `firth` that hangs.
-  let escaper ← wrapper "escaping" s!"setsid sleep 30 &\necho $! > {shq pidFile}\nexec {shq real} vm-run\n"
-  let firthPath := (root / ".lake" / "build" / "bin" / "firth").toString
+  -- answers and exits at once. The VM starts once the child has left: it says so
+  -- by writing its pid. Python, since macOS has no `setsid` command.
+  let scratch := root / ".lake" / "build" / "firth-cli-test-vm"
+  IO.FS.createDirAll scratch
+  -- On macOS `firth` first asks a VM how much memory is free, so these two pass on
+  -- every command but the run (`asked`).
+  let asked := s!"[ \"$1\" = vm-run ] || exec {shq real} \"$@\"\n"
+  let escaper ← wrapper "escaping" (asked ++ "python3 -c 'import os, sys\nos.setsid()\n" ++
+    "with open(sys.argv[1], \"w\") as file: print(os.getpid(), file=file)\n" ++
+    s!"os.execvp(\"sleep\", [\"sleep\", \"120\"])' {shq pidFile} &\n" ++
+    s!"until [ -s {shq pidFile} ]; do sleep 0.1; done\nexec {shq real} vm-run\n")
+  let double := "\"$1\" run examples/mvp/double.firth --entry main --stack '[21]'"
   let started ← IO.monoMsNow
-  let ran ← IO.Process.output { cmd := "timeout", cwd := root, args := #["20", firthPath, "run",
-    "examples/mvp/double.firth", "--entry", "main", "--stack", "[21]", "--vm", escaper.toString] }
+  let ran ← shellWithin scratch s!"{double} --vm {shq escaper}"
   let took := (← IO.monoMsNow) - started
   expectThat counter "firth exits at once when the VM's escaped child holds its output"
-    (ran.exitCode == 0 && ran.stdout == "[42]\n" && took < 10000)
-    s!"took {took} ms, status {ran.exitCode}, stdout {ran.stdout}, stderr {ran.stderr}"
-  -- The escaped child is this test's to clean up.
+    (ran.status == 0 && ran.stdout == "[42]\n" && took < 60000)
+    s!"took {took} ms, status {ran.status}, stdout {ran.stdout}, stderr {ran.stderr}"
+  -- The escaped child is alive, which `gone` must see: the planted fault for every
+  -- check that a process is killed. It is this test's to clean up.
+  expectThat counter "a child that left the VM's process group is alive" (!(← gone pidFile (limitMs := 1000)))
   let escaped ← try IO.FS.readFile pidFile catch _ => pure ""
   if let some pid := escaped.trimAscii.toString.toNat? then
     let _ ← IO.Process.output { cmd := "kill", args := #["-KILL", toString pid] }
+  expectThat counter "planted: a shell that does not end is stopped"
+    ((← shellWithin scratch "sleep 20" (limitMs := 200)).status == 124)
   -- An answer or error output larger than the limit, from a VM that stays
   -- alive: it is stopped at once, not at the deadline.
   -- The pid is written before the flood: the group may be killed as soon as
   -- the first bytes land.
   for (stream, redirect) in [("answer", ""), ("error output", " >&2")] do
-    let flood ← wrapper "flooding" s!"cat >/dev/null\necho $$ > {shq pidFile}\nhead -c 100000 /dev/zero{redirect}\nexec sleep 30\n"
+    let flood ← wrapper "flooding" s!"cat >/dev/null\necho $$ > {shq pidFile}\nhead -c 100000 /dev/zero{redirect}\nexec sleep 120\n"
     let started ← IO.monoMsNow
-    let flooded ← (Pipeline.runVm flood.toString "{}" "unit" (timeoutMs := some 20000) (outputLimit := 1000)).toBaseIO
+    let flooded ← (Pipeline.runVm flood.toString "{}" "unit" (timeoutMs := some 90000) (outputLimit := 1000)).toBaseIO
     let took := (← IO.monoMsNow) - started
     expectThat counter s!"a VM {stream} over the size limit is refused at once"
       ((match flooded with
         | .error error => toString error == s!"firth-vm: the {stream} is larger than 1000 bytes; the VM was stopped"
-        | .ok _ => false) && took < 5000)
+        | .ok _ => false) && took < 60000)
       s!"took {took} ms: {match flooded with | .error error => toString error | .ok _ => "ok"}"
     expectThat counter s!"a VM {stream} over the size limit: the VM is killed" (← gone pidFile)
   -- The shell running the VM is killed from inside the group: the error is
   -- reported, and the group, with the wrapper's `sleep`, is killed too.
-  let parentKiller ← wrapper "parent-killer" s!"cat >/dev/null\necho $$ > {shq pidFile}\nkill -KILL $PPID\nexec sleep 30\n"
+  let parentKiller ← wrapper "parent-killer" s!"cat >/dev/null\necho $$ > {shq pidFile}\nkill -KILL $PPID\nexec sleep 120\n"
   let started ← IO.monoMsNow
-  let orphaned ← (Pipeline.runVm parentKiller.toString "{}" "unit" (timeoutMs := some 20000)).toBaseIO
+  let orphaned ← (Pipeline.runVm parentKiller.toString "{}" "unit" (timeoutMs := some 90000)).toBaseIO
   let took := (← IO.monoMsNow) - started
   expectThat counter "a VM whose shell is killed is reported at once"
     ((match orphaned with
       | .error error => (toString error).startsWith "firth-vm: the shell running the VM ended (status "
-      | .ok _ => false) && took < 5000)
+      | .ok _ => false) && took < 60000)
     s!"took {took} ms: {match orphaned with | .error error => toString error | .ok _ => "ok"}"
   expectThat counter "a VM whose shell is killed: the rest of the group is killed" (← gone pidFile)
   -- A wrapper that kills the watcher, its sibling, and then the shell: only
-  -- `firth`'s own kill can now stop the wrapper's `sleep`.
+  -- `firth`'s own kill can now stop the wrapper's `sleep`. (`pgrep` finds no
+  -- ancestor of its own on macOS, so not the wrapper.)
   let siblingKiller ← wrapper "sibling-killer" (s!"cat >/dev/null\necho $$ > {shq pidFile}\n" ++
-    "for p in $(cat /proc/$PPID/task/$PPID/children); do [ \"$p\" = $$ ] || kill -KILL \"$p\"; done\nkill -KILL $PPID\nexec sleep 30\n")
-  let orphaned ← (Pipeline.runVm siblingKiller.toString "{}" "unit" (timeoutMs := some 20000)).toBaseIO
+    "for p in $(pgrep -P $PPID); do [ \"$p\" = $$ ] || kill -KILL \"$p\"; done\nkill -KILL $PPID\nexec sleep 120\n")
+  let orphaned ← (Pipeline.runVm siblingKiller.toString "{}" "unit" (timeoutMs := some 90000)).toBaseIO
   expectThat counter "a VM that kills the watcher and the shell is reported"
     (match orphaned with
      | .error error => (toString error).startsWith "firth-vm: the shell running the VM ended (status "
      | .ok _ => false) (match orphaned with | .error error => toString error | .ok _ => "ok")
   expectThat counter "a VM that kills the watcher and the shell: firth kills the rest of the group" (← gone pidFile)
   -- A process in the group that puts a FIFO in place of the answer file: a
-  -- tool failure, not a hang. `timeout` stops a `firth` that hangs.
-  let fifoMaker ← wrapper "fifo" "cat >/dev/null\nf=$(readlink /proc/$$/fd/1)\nrm -f \"$f\"\nmkfifo \"$f\"\nexit 0\n"
-  let fifoRun ← IO.Process.output { cmd := "timeout", cwd := root, args := #["20", (root / ".lake" / "build" / "bin" / "firth").toString, "run",
-    "examples/mvp/double.firth", "--entry", "main", "--stack", "[21]", "--vm", fifoMaker.toString] }
+  -- tool failure, not a hang.
+  let answerFile := if onMac then "$(lsof -a -p $$ -d 1 -Fn | sed -n 's/^n//p')" else "$(readlink /proc/$$/fd/1)"
+  let fifoMaker ← wrapper "fifo" s!"cat >/dev/null\nf={answerFile}\nrm -f \"$f\"\nmkfifo \"$f\"\nexit 0\n"
+  let fifoRun ← shellWithin scratch s!"{double} --vm {shq fifoMaker}"
   expectThat counter "a FIFO in place of the VM's answer file is a tool failure"
-    (fifoRun.exitCode == 69 && fifoRun.stderr == "firth: firth-vm: the VM's answer file is not a regular file\n")
-    s!"status {fifoRun.exitCode}\nstderr {fifoRun.stderr}"
+    (fifoRun.status == 69 && fifoRun.stderr == "firth: firth-vm: the VM's answer file is not a regular file\n")
+    s!"status {fifoRun.status}\nstderr {fifoRun.stderr}"
   -- A FIFO where the VM's status is recorded: firth learns the status from
   -- the file's name and never opens it, so it cannot block there. The
   -- answer is the real VM's.
-  let statusFifo ← wrapper "status-fifo" (s!"{shq real} vm-run\nd=$(dirname \"$(readlink /proc/$$/fd/1)\")\n" ++
-    "mkfifo \"$d/status.0\"\nexec sleep 30\n")
+  let statusFifo ← wrapper "status-fifo" (asked ++ s!"{shq real} vm-run\nd=$(dirname \"{answerFile}\")\n" ++
+    "mkfifo \"$d/status.0\"\nexec sleep 120\n")
   let started ← IO.monoMsNow
-  let statusRun ← IO.Process.output { cmd := "timeout", cwd := root, args := #["20", (root / ".lake" / "build" / "bin" / "firth").toString, "run",
-    "examples/mvp/double.firth", "--entry", "main", "--stack", "[21]", "--vm", statusFifo.toString] }
+  let statusRun ← shellWithin scratch s!"{double} --vm {shq statusFifo}"
   let took := (← IO.monoMsNow) - started
   expectThat counter "a FIFO where the VM's status is recorded does not block firth"
-    (statusRun.exitCode == 0 && statusRun.stdout == "[42]\n" && took < 10000)
-    s!"status {statusRun.exitCode} after {took} ms\nstdout {statusRun.stdout}\nstderr {statusRun.stderr}"
+    (statusRun.status == 0 && statusRun.stdout == "[42]\n" && took < 60000)
+    s!"status {statusRun.status} after {took} ms\nstdout {statusRun.stdout}\nstderr {statusRun.stderr}"
   -- No temporary directory can be made: a tool failure, never a crash (Lean
   -- 4.30's `IO.FS.createTempDir` dies with SIGSEGV here).
   let firthBin := (root / ".lake" / "build" / "bin" / "firth").toString
@@ -1272,9 +1332,15 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
         ["test", "--trace", "src/agent/cli-fixtures/agree.cases.json"]] do
       let spawn : IO.Process.SpawnArgs := { cmd := firthBin, cwd := root, args := command.toArray }
       let out ← IO.Process.output { spawn with env := env ++ #[("LC_ALL", some "C")] }
-      let message := "firth-vm: cannot make a temporary directory: mktemp: failed to create directory via template '/nonexistent/firth.XXXXXX': No such file or directory"
-      let said := if command.head! == "run" then out.stderr == s!"firth: {message}\n"
-        else (out.stdout.splitOn "\n").contains s!"ERROR fact 5: tool failure: {message}"
+      -- The words of `mktemp`, of GNU's or of macOS's, which gives the name it tried.
+      let (before, after) := if onMac then ("mkdtemp failed on /nonexistent/firth.", ": No such file or directory")
+        else ("failed to create directory via template '/nonexistent/firth.", "': No such file or directory")
+      let (start, output) := if command.head! == "run" then ("firth", out.stderr) else ("ERROR fact 5: tool failure", out.stdout)
+      let lines := output.splitOn "\n"
+      let said := (command.head! == "test" || lines.length == 2) && lines.any fun line =>
+        match line.splitOn s!"{start}: firth-vm: cannot make a temporary directory: mktemp: {before}" with
+        | ["", rest] => rest.endsWith after && rest.length == after.length + 6 && (onMac || rest.startsWith "XXXXXX")
+        | _ => false
       expectThat counter s!"{command.head!} where {label}: exit 69 and the reason"
         (out.exitCode == 69 && said) s!"status {out.exitCode}\nstdout {out.stdout}\nstderr {out.stderr}"
   -- A base directory whose name starts with `-` (not an option to mktemp)
@@ -1292,13 +1358,14 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   let tmp := root / ".lake" / "build" / "firth-cli-test-tmp"
   try IO.FS.removeDirAll tmp catch _ => pure ()
   IO.FS.createDirAll tmp
-  let sleeper ← wrapper "interrupted" s!"cat >/dev/null\necho $$ > {shq pidFile}\nexec sleep 30\n"
+  let sleeper ← wrapper "interrupted" s!"cat >/dev/null\necho $$ > {shq pidFile}\nexec sleep 120\n"
   let runArgs := #["run", "examples/mvp/double.firth", "--entry", "main", "--stack", "[21]", "--vm", sleeper.toString]
   let interrupted : IO.Process.SpawnArgs := { cmd := firthBin, cwd := root, stdout := .null, stderr := .null, args := runArgs }
   let running ← IO.Process.spawn { interrupted with env := #[("TMPDIR", some tmp.toString)] }
   let waited ← IO.monoMsNow
   repeat
-    if (← pidFile.pathExists) || (← IO.monoMsNow) - waited ≥ 10000 then break
+    let started ← if ← pidFile.pathExists then IO.FS.readFile pidFile else pure ""
+    if started.endsWith "\n" || (← IO.monoMsNow) - waited ≥ 60000 then break
     IO.sleep 20
   let _ ← IO.Process.output { cmd := "kill", args := #["-TERM", toString running.pid] }
   let _ ← running.wait
@@ -1307,7 +1374,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   let mut left : Array IO.FS.DirEntry := #[]
   repeat
     left ← tmp.readDir
-    if left.isEmpty || (← IO.monoMsNow) - waited ≥ 3000 then break
+    if left.isEmpty || (← IO.monoMsNow) - waited ≥ 60000 then break
     IO.sleep 50
   expectThat counter "an interrupted firth: its temporary directory is removed" left.isEmpty
     (toString (left.map (·.fileName)).toList)
@@ -1323,7 +1390,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
     let waited ← IO.monoMsNow
     repeat
       let started ← if ← pidFile.pathExists then IO.FS.readFile pidFile else pure ""
-      if started.endsWith "\n" || (← IO.monoMsNow) - waited ≥ 10000 then break
+      if started.endsWith "\n" || (← IO.monoMsNow) - waited ≥ 60000 then break
       IO.sleep 20
     let _ ← IO.Process.output { cmd := "kill", args := #[s!"-{signal}", toString running.pid] }
     let _ ← running.wait
@@ -1391,39 +1458,21 @@ private def closedStreams (counter : IO.Ref Nat) : IO Unit := do
   let piped ← IO.FS.readFile pipeStatus
   expectThat counter "test into a pipe whose reader has gone exits 141" (piped.trimAscii.toString == "141") piped
 
-/-- A line of shell text over the `firth` binary (`$1`), a scratch directory
-(`$2`) and the real VM (`$3`), run in the checkout, and its result. -/
-private def shell (scratch : System.FilePath) (script : String) : IO Ran := do
-  let root ← checkoutRoot
-  let out ← IO.Process.output { cmd := "/bin/sh", cwd := root, args := #["-c", script, "sh",
-    (root / ".lake" / "build" / "bin" / "firth").toString, scratch.toString, ← findVm none] }
-  pure { status := out.exitCode, stdout := out.stdout, stderr := out.stderr }
-
-/-- `shell`, for what may never end: after 30 s it and all it started are killed,
-and the status is 124. -/
-private def shellWithin (scratch : System.FilePath) (script : String) : IO Ran := do
-  let root ← checkoutRoot
-  let child ← IO.Process.spawn { cmd := "/bin/sh", cwd := root, setsid := true, stdin := .null, args := #["-c",
-    s!"(\n{script}\n) > \"$2/within-out\" 2> \"$2/within-err\"", "sh",
-    (root / ".lake" / "build" / "bin" / "firth").toString, scratch.toString, ← findVm none] }
-  let started ← IO.monoMsNow
-  let mut ended ← child.tryWait
-  repeat
-    if ended.isSome || (← IO.monoMsNow) - started ≥ 30000 then break
-    IO.sleep 20
-    ended ← child.tryWait
-  if ended.isNone then
-    child.kill
-    let _ ← child.wait
-  pure { status := ended.getD 124, stdout := ← IO.FS.readFile (scratch / "within-out"),
-         stderr := ← IO.FS.readFile (scratch / "within-err") }
-
 private def expectShell (counter : IO.Ref Nat) (scratch : System.FilePath) (name script : String)
-    (status : UInt32) (stdout stderr : String) : IO Unit := do
-  let ran ← shell scratch script
+    (status : UInt32) (stdout stderr : String) (run := shell) : IO Unit := do
+  let ran ← run scratch script
   expectThat counter s!"program: {name}"
     (ran.status == status && ran.stdout == stdout && ran.stderr == stderr)
     s!"  got {ran.status}\n  stdout: {ran.stdout}\n  stderr: {ran.stderr}"
+
+/-- What `firth` says of an argument after `--` whose bytes it cannot learn. -/
+private def lostBytes : String :=
+  "firth: an argument after `--` is not UTF-8, or holds U+FFFD, and this system does not show `firth` its exact bytes (they are read from /proc/self/cmdline)\nRun `firth help` for usage.\n"
+
+/-- `expectShell` for what may never end. -/
+private def expectWithin (counter : IO.Ref Nat) (scratch : System.FilePath) (name script : String)
+    (status : UInt32) (stdout stderr : String) : IO Unit :=
+  expectShell counter scratch name script status stdout stderr (run := (shellWithin · ·))
 
 /-- `firth build`, and `firth run` on what it writes. -/
 private def builds (counter : IO.Ref Nat) : IO Unit := do
@@ -1432,6 +1481,7 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
   try IO.FS.removeDirAll scratch catch _ => pure ()
   IO.FS.createDirAll scratch
   let expect := expectShell counter scratch
+  let within := expectWithin counter scratch
   let usage := "Run `firth help` for usage.\n"
   -- Built, then run without the source, from another directory.
   let ran ← shell scratch
@@ -1442,10 +1492,15 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
       ((ran.stdout.splitOn "\n").drop 1) == ["1 1 6", "1 3 5 ../one", "1 3 5 total", ""] &&
       ran.stdout.startsWith "wc.image: built from wc.firth (entry `main`, ") s!"{ran.status}\n{ran.stdout}{ran.stderr}"
   let build (options : String) : String := s!"\"$1\" build {options} >/dev/null"
-  expect "build: arguments keep their exact bytes"
-    (build "examples/io/echo.firth -o \"$2/echo.image\"" ++
-      "; \"$1\" run \"$2/echo.image\" -- \"$(printf 'a\\377')\" --entry '' | od -An -v -tx1") 0
-    " 61 ff 20 2d 2d 65 6e 74 72 79 20 0a\n" ""
+  expect "build: arguments are passed as they are, options among them"
+    (build "examples/io/echo.firth -o \"$2/echo.image\"" ++ "; \"$1\" run \"$2/echo.image\" -- a --entry ''") 0
+    "a --entry \n" ""
+  let bytes := "\"$1\" run \"$2/echo.image\" -- \"$(printf 'a\\377')\" --entry ''"
+  if onMac then
+    expect "build: an argument whose bytes this system does not show is refused" bytes 64 "" lostBytes
+  else
+    expect "build: arguments keep their exact bytes" (bytes ++ " | od -An -v -tx1") 0
+      " 61 ff 20 2d 2d 65 6e 74 72 79 20 0a\n" ""
   expect "build: --fuel stops a built program" "\"$1\" run \"$2/echo.image\" --fuel 3" 70 "" "firth: step-limit\n"
   let world := "src/agent/cli-fixtures/world.firth"
   expect "build: --entry is the word a built program starts at"
@@ -1558,13 +1613,13 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
   let large := (List.replicate 20000 "an image\n").foldl (· ++ ·) "" |>.toUTF8
   let _ ← shell scratch "cd \"$2/races\" && echo old > old && echo new > bytes && echo mine > victim && chmod 600 victim && ln -s victim to-file && ln -s missing to-nothing && mkfifo pipe && ln -s pipe to-pipe"
   for name in ["victim", "to-file", "to-nothing", "pipe", "to-pipe"] do
-    expect s!"build: a new file is never what is there: {name}"
-      (s!"timeout 20 \"$3\" write-replacement \"$2/races/{name}\" \"$2/races/old\" < \"$2/races/bytes\"; s=$?; cd \"$2/races\"; test ! -e missing && echo mine | cmp - victim; exit $s")
+    within s!"build: a new file is never what is there: {name}"
+      (s!"\"$3\" write-replacement \"$2/races/{name}\" \"$2/races/old\" < \"$2/races/bytes\"; s=$?; cd \"$2/races\"; test ! -e missing && echo mine | cmp - victim; exit $s")
       1 "" s!"cannot make the new file {races / name}: File exists (os error 17)\n"
   let _ ← Pipeline.writeReplacement (← findVm none) "" (races / "large") (races / "old") large
   expectThat counter "build: a new file has all its bytes" ((← IO.FS.readBinFile (races / "large")) == large)
-  expect "build: a link put in place of the new file is not written through, and its file keeps its permissions"
-    ("cd \"$2/races\"; chmod 644 old; { until [ -e raced ]; do sleep 0.1; done; ln -sf victim raced; echo new; } | timeout 60 \"$3\" write-replacement raced old; s=$?; chmod 600 old\n" ++
+  within "build: a link put in place of the new file is not written through, and its file keeps its permissions"
+    ("cd \"$2/races\"; chmod 644 old; { until [ -e raced ]; do sleep 0.1; done; ln -sf victim raced; echo new; } | \"$3\" write-replacement raced old; s=$?; chmod 600 old\n" ++
       "test -L raced && echo mine | cmp - victim; ls -l victim | cut -c1-10; exit $s") 0 "-rw-------\n" ""
   let modes (names : String) : String :=
     s!"for name in {names}; do " ++ build "examples/io/wc.firth -o \"$2/races/$name\"" ++
@@ -1586,8 +1641,8 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
   expect "build: a set-user-ID bit is dropped, and that is said"
     (old "4755" ++ modes "4755") 0 "-rwxr-xr-x\n"
     s!"firth: {races / "4755"}: its permissions are 755 and were 4755, so that nobody gains any: its set-user-ID, set-group-ID or sticky bit is not kept\n"
-  expect "build: a pipe in place of the old file is not waited for"
-    "cd \"$2/races\"; timeout 20 \"$3\" write-replacement unused pipe < bytes" 1 "" "cannot make the new file unused: what it is to replace is not a file\n"
+  within "build: a pipe in place of the old file is not waited for"
+    "cd \"$2/races\"; \"$3\" write-replacement unused pipe < bytes" 1 "" "cannot make the new file unused: what it is to replace is not a file\n"
   expect "write-file: a file keeps its permissions"
     ("mkdir \"$2/kept\"; cd \"$2/kept\"; echo new > from; for mode in 600 644 640 755; do echo old > $mode; chmod $mode $mode; " ++ copy ++
       "from $mode; cat $mode; ls -l $mode | cut -c1-10; done") 0
@@ -1616,8 +1671,10 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
   | _ =>
       if (← IO.getEnv "CI").isNone then IO.println "skip build: a directory's group: this user has one group"
       else expectThat counter "build: a directory's group can be tested here" false
-  -- A group that whoever builds is not in. Only root can make the file.
-  if groups.stdout == "4321 1234\n" then
+  -- A group that whoever builds is not in. Only root can make the file, and `setpriv`,
+  -- the capabilities and the sysctl below are of Linux.
+  if onMac then linuxOnly "build and write-file: a group that cannot be kept, and another owner" "`setpriv` and capabilities"
+  else if groups.stdout == "4321 1234\n" then
     expect "build: a file whose group cannot be kept lets in nobody of the new group"
       ("cd \"$2\" && mkdir foreign && cp echo.image foreign/old && chmod 640 foreign/old && chown -R 1234:4321 foreign && chmod 755 foreign\n" ++
         "echo new | setpriv --reuid 1234 --regid 1234 --clear-groups \"$3\" write-replacement foreign/new foreign/old; r=$?; ls -n foreign/new | cut -d' ' -f1,3,4; exit $r")
@@ -1654,7 +1711,8 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
       (ran.stderr.splitOn "cargo build --release --locked").length == 2) s!"{ran.status} {ran.stderr}"
   -- Access control lists, in the form Linux keeps them: version 2, then a tag,
   -- the permissions and an id for the owner, user 1234, the group, the mask and
-  -- everybody else. Lists 1234 read and write.
+  -- everybody else. Lists 1234 read and write. The lists of macOS are others, and
+  -- there they are neither read nor kept (`src/runtime/vm/target-spec.md`, Host interface).
   IO.FS.writeFile (scratch / "acl.py") <|
     "import errno, os, struct, sys\n" ++
     "everyone = 0xffffffff\n" ++
@@ -1677,8 +1735,9 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
     "    except OSError as error:\n" ++
     "        if error.errno != errno.ENOTSUP: raise\n" ++
     "        print(error); sys.exit(3)\n"
-  let probed ← shell scratch "mkdir \"$2/listed\" && python3 \"$2/acl.py\" default \"$2/listed\""
-  if probed.status == 3 && (← IO.getEnv "CI").isNone then
+  let probed ← if onMac then pure { status := 3, stdout := "", stderr := "" } else shell scratch "mkdir \"$2/listed\" && python3 \"$2/acl.py\" default \"$2/listed\""
+  if onMac then linuxOnly "build and write-file: access control lists" "the VM does not keep those of macOS"
+  else if probed.status == 3 && (← IO.getEnv "CI").isNone then
     IO.println s!"skip build: access control lists: this file system has none: {probed.stdout.trimAscii}"
   else
     expectThat counter "build: access control lists can be tested here" (probed.status == 0) s!"{probed.stdout}{probed.stderr}"
@@ -1698,8 +1757,8 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
       ("cd \"$2/listed\"; echo old > \"$2/races/listed\"; mv \"$2/races/listed\" listed; chmod 600 listed; python3 ../acl.py own listed; " ++ copy ++ "../from listed; cat listed; python3 ../acl.py list listed") 0
       s!"new\n640 {own}\n" ""
     -- What the new file holds here is its own mode and rights before the end of the input.
-    expect "build: the new file is its owner's alone while it is written"
-      ("cd \"$2/listed\"; { until [ -e early ]; do sleep 0.1; done; python3 ../acl.py show early; } | timeout 60 \"$3\" write-replacement early 600; cat early") 0 "600 0\n" ""
+    within "build: the new file is its owner's alone while it is written"
+      ("cd \"$2/listed\"; { until [ -e early ]; do sleep 0.1; done; python3 ../acl.py show early; } | \"$3\" write-replacement early 600; cat early") 0 "600 0\n" ""
     expect "build: a file keeps a list of its own when rebuilt"
       ("cp \"$2/echo.image\" \"$2/races/own\"; chmod 600 \"$2/races/own\"; python3 \"$2/acl.py\" own \"$2/races/own\"\n" ++
         build "examples/io/wc.firth -o \"$2/races/own\"" ++ "; python3 \"$2/acl.py\" list \"$2/races/own\"; cmp \"$2/races/own\" \"$2/races/new\"") 0 s!"640 {own}\n" ""
@@ -1728,13 +1787,14 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
   expectThat counter "build: a directory that is not there is a tool failure" (ran.status == 69) s!"{ran.status} {ran.stderr}"
   let ran ← shell scratch "\"$1\" build examples/io/echo.firth -o \"$2/mine/p.image\""
   expectThat counter "build: a directory that is a file is a tool failure" (ran.status == 69) s!"{ran.status} {ran.stderr}"
-  -- Lean reads \xfe in a name as U+FFFD, which is another file.
+  -- Lean reads \xfe in a name as U+FFFD, which is another file. The file system of
+  -- macOS has no such names, so there one file fewer is made.
   for (name, args, shown) in [
       ("given", "examples/io/echo.firth -o \"$2/bytes/$(printf 'a\\376')\"", scratch / "bytes" / "a\uFFFD"),
       ("derived", "\"$2/bytes/$(printf 'e\\376.firth')\"", scratch / "bytes" / "e\uFFFD.image")] do
     expect s!"build: an output name that is not UTF-8 is refused: {name}"
-      ("mkdir -p \"$2/bytes\"; cp examples/io/echo.firth \"$2/bytes/$(printf 'e\\376.firth')\"; cp examples/io/echo.firth \"$2/bytes/$(printf 'e\\357\\277\\275.firth')\"\n" ++
-        s!"\"$1\" build {args}; s=$?; ls \"$2/bytes\" | wc -l | tr -d ' '; exit $s") 64 "2\n"
+      ("mkdir -p \"$2/bytes\"; cp examples/io/echo.firth \"$2/bytes/$(printf 'e\\376.firth')\" 2>/dev/null; cp examples/io/echo.firth \"$2/bytes/$(printf 'e\\357\\277\\275.firth')\"\n" ++
+        s!"\"$1\" build {args}; s=$?; ls \"$2/bytes\" | wc -l | tr -d ' '; exit $s") 64 (if onMac then "1\n" else "2\n")
       (s!"firth: the output's name {shown} is not UTF-8, or holds U+FFFD, and `firth` cannot write to it; name another file with -o\n" ++ usage)
   -- What cannot be built, and what a built program does not take.
   expect "build: a word that is no program" s!"\"$1\" build {world} --entry pure-word -o \"$2/no.image\"" 64 ""
@@ -1818,9 +1878,17 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
     "\"$1\" run examples/io/echo.firth -- --entry 'a  b' '' -- '*'" 0 "--entry a  b  -- *\n" ""
   -- A byte that is not UTF-8, U+FFFD itself, and two of the bytes Lean reads
   -- the same: each reaches the program as it was given.
-  expect "arguments keep their exact bytes"
-    "\"$1\" run examples/io/echo.firth -- \"$(printf 'a\\377b')\" \"$(printf '\\357\\277\\275')\" 'é' '' \"$(printf '\\376\\300')\" | od -An -v -tx1" 0
-    " 61 ff 62 20 ef bf bd 20 c3 a9 20 20 fe c0 0a\n" ""
+  if onMac then
+    expect "arguments that are UTF-8 are passed as they are"
+      "\"$1\" run examples/io/echo.firth -- 'é' '' z | od -An -v -tx1 | tr -d ' \\n'" 0 "c3a920207a0a" ""
+    -- A gap (`todo.real-host-limits`): refused, and not passed on altered.
+    for argument in ["a\\377b", "\\357\\277\\275"] do
+      expect s!"an argument whose bytes this system does not show is refused: {argument}"
+        s!"\"$1\" run examples/io/echo.firth -- \"$(printf '{argument}')\"" 64 "" lostBytes
+  else
+    expect "arguments keep their exact bytes"
+      "\"$1\" run examples/io/echo.firth -- \"$(printf 'a\\377b')\" \"$(printf '\\357\\277\\275')\" 'é' '' \"$(printf '\\376\\300')\" | od -An -v -tx1" 0
+      " 61 ff 62 20 ef bf bd 20 c3 a9 20 20 fe c0 0a\n" ""
   -- Where the system does not show the command line, or shows another.
   let line (parts : List (List UInt8)) : IO ByteArray :=
     pure ⟨(parts.flatMap (· ++ [0])).toArray⟩
@@ -1913,18 +1981,20 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
   -- not hold for root, so there the script runs as another user. The planted fault
   -- clears the trap before `rm`, which gives 2 in `dash`, 128 in bash 3.2, and 254 in
   -- bash 5 after 15 s of trying again.
-  IO.FS.createDirAll (scratch / "last")
-  IO.FS.writeFile (scratch / "last" / "rm") "#!/bin/sh\nexec prlimit --nproc=1 --pid $PPID\n"
-  let unstarted (script : String) : IO Ran := do
-    IO.FS.writeFile (scratch / "script") script
-    shellWithin scratch ("rm -rf \"$2/unstarted\"; mkdir \"$2/unstarted\"; echo hi > \"$2/unstarted/args\"; mkfifo \"$2/unstarted/alive\"; chmod +x \"$2/last/rm\"; " ++
-      "set -- \"$2\" /bin/sh -c \"$(cat \"$2/script\")\" firth-vm \"$2/unstarted\" /bin/false exec x; scratch=$1; shift; " ++
-      "[ \"$(id -u)\" != 0 ] || set -- setpriv --reuid 1234 --regid 1234 --clear-groups --inh-caps +dac_override --ambient-caps +dac_override \"$@\"; " ++
-      "PATH=\"$scratch/last:$PATH\" exec \"$@\"")
-  let ran ← unstarted Pipeline.programScript
-  expectThat counter "program: a process the script cannot start is 125" (ran.status == 125) s!"{ran.status} {ran.stderr}"
-  let ran ← unstarted (Pipeline.programScript.replace "\nrm -rf" "\ntrap - 0\nrm -rf")
-  expectThat counter "program: without the trap it is another status" ([2, 128, 254].contains ran.status) s!"{ran.status} {ran.stderr}"
+  if onMac then linuxOnly "program: a process the script cannot start is 125" "nothing else sets the limits of a running process"
+  else
+    IO.FS.createDirAll (scratch / "last")
+    IO.FS.writeFile (scratch / "last" / "rm") "#!/bin/sh\nexec prlimit --nproc=1 --pid $PPID\n"
+    let unstarted (script : String) : IO Ran := do
+      IO.FS.writeFile (scratch / "script") script
+      shellWithin scratch ("rm -rf \"$2/unstarted\"; mkdir \"$2/unstarted\"; echo hi > \"$2/unstarted/args\"; mkfifo \"$2/unstarted/alive\"; chmod +x \"$2/last/rm\"; " ++
+        "set -- \"$2\" /bin/sh -c \"$(cat \"$2/script\")\" firth-vm \"$2/unstarted\" /bin/false exec x; scratch=$1; shift; " ++
+        "[ \"$(id -u)\" != 0 ] || set -- setpriv --reuid 1234 --regid 1234 --clear-groups --inh-caps +dac_override --ambient-caps +dac_override \"$@\"; " ++
+        "PATH=\"$scratch/last:$PATH\" exec \"$@\"")
+    let ran ← unstarted Pipeline.programScript
+    expectThat counter "program: a process the script cannot start is 125" (ran.status == 125) s!"{ran.status} {ran.stderr}"
+    let ran ← unstarted (Pipeline.programScript.replace "\nrm -rf" "\ntrap - 0\nrm -rf")
+    expectThat counter "program: without the trap it is another status" ([2, 128, 254].contains ran.status) s!"{ran.status} {ran.stderr}"
   -- In bash 3.2, the `/bin/sh` of macOS, `command exec` makes the checks of a VM
   -- without `exec` and of one that cannot be started hang, keeps the VM of a killed
   -- `firth` alive and loses output (`programScript`). `dash` and bash 5 do not show
@@ -2105,7 +2175,7 @@ private def standardLibrary (counter : IO.Ref Nat) : IO Unit := do
   let ran ← shell away "cd \"$2\" && \"$1\" test --trace planted.cases.json"
   expectThat counter "library: a planted wrong output fails" (ran.status == 66) s!"{ran.status}\n{ran.stdout}{ran.stderr}"
   -- What is compiled does not say where the library is, and does say what is in it.
-  let copy ← shell away "cp -R stdlib \"$2/moved\" && cp -R stdlib \"$2/edited\" && sed -i 's/\"0123456789\"/\"0123456798\"/' \"$2/edited/decimal.firth\""
+  let copy ← shell away "cp -R stdlib \"$2/moved\" && cp -R stdlib \"$2/edited\" && sed 's/\"0123456789\"/\"0123456798\"/' stdlib/decimal.firth > \"$2/edited/decimal.firth\""
   expectThat counter "library: copies" (copy.status == 0) copy.stderr
   let build (library : Option String) : IO String := do
     let loaded ← Pipeline.load (away / "total.firth").toString none library
@@ -2944,18 +3014,21 @@ is held that many times. Each check below runs in a process of its own and is
 stopped as soon as its peak memory passes the limit. -/
 
 /-- The peak resident memory of a process in kB, from Linux's `/proc`; `none`
-once it has ended. -/
+once it has ended. On macOS it is what the process holds now, from `ps`, so a
+peak between two looks is missed there. -/
 private def peakKb (pid : UInt32) : IO (Option Nat) := do
+  if onMac then
+    return (← IO.Process.output { cmd := "ps", args := #["-o", "rss=", "-p", toString pid] }).stdout.trimAscii.toString.toNat?
   let .ok status ← (IO.FS.readFile s!"/proc/{pid}/status").toBaseIO | return none
   return (status.splitOn "\n").findSome? fun line =>
     if line.startsWith "VmHWM:" then ((line.splitOn " ").filter (!·.isEmpty))[1]?.bind (·.toNat?)
     else none
 
-/-- Runs a command that must exit with 0 within `limitMb` of memory, and within
-`limitMs` when it is given. The peak is read every 5 ms, and a process that
-passes a limit is killed. -/
-private def expectWithinMemory (counter : IO.Ref Nat) (name : String) (cmd : String)
-    (args : Array String) (limitMb : Nat) (limitMs : Option Nat := none) : IO Unit := do
+/-- Runs a command within `limitMb` of memory, and within `limitMs` when it is
+given. The peak is read every 5 ms, and a process that passes a limit is killed.
+Gives the exit status, `none` if it was killed, the peak in kB and the time in ms. -/
+private def runWithinMemory (cmd : String) (args : Array String) (limitMb : Nat)
+    (limitMs : Option Nat := none) : IO (Option UInt32 × Nat × Nat) := do
   let start ← IO.monoMsNow
   let child ← IO.Process.spawn { cmd, args, cwd := ← checkoutRoot, stdin := .null, stdout := .null }
   let mut peak := 0
@@ -2970,7 +3043,12 @@ private def expectWithinMemory (counter : IO.Ref Nat) (name : String) (cmd : Str
   if ended.isNone then
     child.kill
     let _ ← child.wait
-  let elapsed := (← IO.monoMsNow) - start
+  return (ended, peak, (← IO.monoMsNow) - start)
+
+/-- A command that must exit with 0 within those limits. -/
+private def expectWithinMemory (counter : IO.Ref Nat) (name : String) (cmd : String)
+    (args : Array String) (limitMb : Nat) (limitMs : Option Nat := none) : IO Unit := do
+  let (ended, peak, elapsed) ← runWithinMemory cmd args limitMb limitMs
   let limits := s!"{limitMb} MB" ++ (limitMs.map (s!" and {·} ms")).getD ""
   expectThat counter s!"{name}: exits with 0 within {limits}" (peak > 0 && ended == some 0)
     (if ended.isNone then s!"  stopped at {peak / 1024} MB after {elapsed} ms" else s!"  exit status {ended}, peak {peak / 1024} MB")
@@ -3006,13 +3084,19 @@ private def referenceRun (quotation : Bool) : IO UInt32 := do
 
 /-- The runs above, and `firth test` on a program that runs a body of 4000
 instructions twice, each in the memory allowed. Then `firth test` on a program
-that writes 10,000 lines one at a time, which has a time limit too: when a write
-copied all the output before it, the case took 70 seconds. What it must write
-is made here, not by the program. A quotation of that size held
+that writes 25,000 lines one at a time, which has a time limit too. It takes 1 to 2
+seconds, and 161 when each write copies all the output before it, which grows with
+the square of the lines (10,000 took 31, less than the limit of 35). What it must
+write is made here, not by the program. A quotation of that size held
 on the stack is not run through `firth test`: the VM's own trace repeats it and
 passes the 64 MiB limit (`todo.reference-trace-residual-program`). -/
 private def longRuns (counter : IO.Ref Nat) : IO Unit := do
   let build := (← checkoutRoot) / ".lake" / "build"
+  -- 200 MB of bytes that are written, held for 20 s or until it is stopped.
+  let (ended, peak, _) ← runWithinMemory "python3"
+    #["-c", "import time; held = b'x' * 200000000; time.sleep(20)"] 100
+  expectThat counter "planted: a process that holds more than its limit is stopped"
+    (ended.isNone && peak > 100 * 1024) s!"{ended} {peak} kB"
   for (kind, held) in [("world", "a World with 1 MB of input"), ("quotation", "a quotation of 4000 instructions")] do
     expectWithinMemory counter s!"4200 reference steps with {held} on the stack"
       (← IO.appPath).toString #["reference-run", kind] 400
@@ -3025,20 +3109,20 @@ private def longRuns (counter : IO.Ref Nat) : IO Unit := do
       "\"cases\": [{\"name\": \"long\", \"entry\": \"main\", \"stack\": [], \"expect\": [5]}]}\n")
   expectWithinMemory counter "firth test of 8000 steps through a body of 4000 instructions"
     (build / "bin" / "firth").toString #["test", "--trace", (base.addExtension "cases.json").toString] 400
-  let text := String.join ((List.range 10000).map fun i =>
+  let text := String.join ((List.range 25000).map fun i =>
     let digits := toString (i + 1)
-    "line ".pushn '0' (5 - digits.length) ++ digits ++ " of 10000\n")
+    "line ".pushn '0' (5 - digits.length) ++ digits ++ " of all\n")
   -- A case file names a source in its own directory.
   IO.FS.writeFile (build / "many-writes.firth")
     (← IO.FS.readFile ((← checkoutRoot) / "src" / "agent" / "cli-fixtures" / "many-writes.firth"))
   let cases := build / "firth-cli-test-many-writes.cases.json"
   IO.FS.writeFile cases (Json.mkObj [("schema", .str "firth.cases.v1"),
     ("source", .str "many-writes.firth"),
-    ("cases", .arr #[Json.mkObj [("name", .str "10,000 lines"), ("fuel", (1000000 : Json)),
+    ("cases", .arr #[Json.mkObj [("name", .str "25,000 lines"), ("fuel", (1000000 : Json)),
       ("world", Json.mkObj [("stdin", .str text)]),
       ("expect_world", Json.mkObj [("stdout", .str text), ("stdin_rest", .str "")])]])]).compress
-  expectWithinMemory counter "firth test of a program that writes 10,000 lines"
-    (build / "bin" / "firth").toString #["test", "--trace", cases.toString] 400 (some 15000)
+  expectWithinMemory counter "firth test of a program that writes 25,000 lines"
+    (build / "bin" / "firth").toString #["test", "--trace", cases.toString] 400 (some 35000)
 
 /-- Worlds and recursion past the VM's own defaults, 1 MiB of request and 2^20
 frames: `firth test` gives the VM the memory of the machine instead. The files
@@ -3164,7 +3248,8 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
   let compiled ← Pipeline.compile loaded (← Pipeline.elaborate loaded "unit") "main" "unit"
   let world := Json.mkObj [("stdin", .str reversed), ("args", .arr #[]), ("files", .arr #[]), ("stdout", .str ""), ("stderr", .str "")]
   let request := Pipeline.vmProductionRequest compiled [] 100000000 "unit" (some world)
-  if (← Pipeline.availableMemory).isSome then
+  if onMac then linuxOnly "a VM with too little memory for its request" "no `ulimit -v` can be set so low"
+  else
     for memory in [6000000, 9000000] do
       let ran ← (Pipeline.runVm (← findVm none) request "unit" (memory := some memory)).toBaseIO
       expectThat counter s!"a VM with {memory} bytes of memory says that it has too little" (match ran with
@@ -3210,10 +3295,27 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
   IO.FS.writeFile small s!"#!/bin/sh\nulimit -v 300000\nexec {shq (← findVm none)} \"$@\"\n"
   IO.setAccessRights small { user := { read := true, write := true, execution := true } }
   let endless := "src/agent/cli-fixtures/endless.firth"
-  if (← Pipeline.availableMemory).isSome then
+  let cause := "a recursion that never ends is a usual cause, or a value that only grows"
+  let given := dir / "given"
+  let telling := dir / "telling-vm.sh"
+  if onMac then
+    linuxOnly "an endless recursion, the size of an answer and a VM's own limit with `ulimit`" "macOS takes no limit so low"
+    -- There the VM says how much is free. The planted fault: one that is not asked
+    -- stops at the 2^20 frames of a run whose memory nobody knows.
+    let ran ← expectRun counter "an endless recursion in the free memory" ["run", endless, "--entry", "levels", "--stack", "[0]"] 70
+      (stdout := some "")
+    expectThat counter "an endless recursion in the free memory: the limit is named"
+      ((ran.stderr.splitOn "7/8 of the memory that was free").length == 2) ran.stderr
+    let unasked := dir / "unasked-vm.sh"
+    IO.FS.writeFile unasked s!"#!/bin/sh\n[ \"$1\" != free-memory ] || exit 2\nexec {shq (← findVm none)} \"$@\"\n"
+    IO.setAccessRights unasked { user := { read := true, write := true, execution := true } }
+    let ran ← expectRun counter "planted: 1100000 levels on a VM that does not say what is free" ["run",
+      "src/agent/cli-fixtures/executors.firth", "--entry", "deep", "--stack", "[1100000]", "--vm", unasked.toString] 70 (stdout := some "")
+    expectThat counter "planted: a VM that does not say what is free stops at the frames"
+      ((ran.stderr.splitOn "(frame-limit)").length == 2) ran.stderr
+  else
     -- `levels` calls itself at pc 2. For a VM that the user names, `firth` cannot
     -- say how much a word on a stack could have; the VM of a program says it itself.
-    let cause := "a recursion that never ends is a usual cause, or a value that only grows"
     let allowed := s!"{cause}; it may have 292 MiB, the limit that was set with `ulimit -v`; a higher one, or none, gives it more\n"
     for (name, args, stdout, stderr) in [
         ("on a stack", ["run", endless, "--entry", "levels", "--stack", "[0]"], "",
@@ -3222,18 +3324,6 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
         ("in a built program", ["run", built.toString], "before\n", s!"firth: memory-limit at levels@2: {allowed}")] do
       let _ ← expectRun counter s!"an endless recursion {name}" (args ++ ["--vm", small.toString]) 70
         (stdout := some stdout) (stderr := some stderr)
-    -- The same with `--memory`, which the VM is told and keeps to itself. Where it ends
-    -- depends on when it looks.
-    let given := s!": {cause}; it may have 64 MiB, the limit that was set with `--memory`; a higher one, or none, gives it more\n"
-    for (name, args, stdout, start) in [
-        ("on a stack", ["run", endless, "--entry", "levels", "--stack", "[0]"], "",
-          s!"{endless}: `levels` reached its memory limit at levels@"),
-        ("in a program", ["run", endless], "before\n", "firth: memory-limit at levels@"),
-        ("in a built program", ["run", built.toString], "before\n", "firth: memory-limit at levels@")] do
-      let ran ← expectRun counter s!"an endless recursion {name} with --memory" (args ++ ["--memory", "64"]) 70
-        (stdout := some stdout)
-      expectThat counter s!"an endless recursion {name} names --memory"
-        (ran.stderr.startsWith start && ran.stderr.endsWith given) ran.stderr
     -- `small` sets 292 MiB, which `firth` does not see, so it does not say that 2000 is the limit.
     let _ ← expectRun counter "an endless recursion on a stack with --memory and a VM that sets less" ["run", endless,
       "--entry", "levels", "--stack", "[0]", "--memory", "2000", "--vm", small.toString] 70 (stdout := some "")
@@ -3260,8 +3350,6 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
         else ran.exitCode == 69 && ran.stdout.isEmpty && (ran.stderr.splitOn "larger than").length == 2)
         s!"{ran.exitCode} {ran.stdout.take 100} {ran.stderr.take 500}"
     -- A word on a stack gets the limit too: the VM's own, as the VM finds it.
-    let given := dir / "given"
-    let telling := dir / "telling-vm.sh"
     IO.FS.writeFile telling s!"#!/bin/sh\nulimit -v >{shq given.toString}\nexec {shq (← findVm none)} \"$@\"\n"
     IO.setAccessRights telling { user := { read := true, write := true, execution := true } }
     -- 7/8 and not all of what is free just before or after: 15/16 lies between, and
@@ -3279,14 +3367,31 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
         kept := (limit.toNat?.map fun limit => limit > 0 && limit * 1024 ≤ free * 15 / 16) == some true
         seen := s!"{limit} KiB of {free} bytes"
     expectThat counter "the VM of a word on a stack may take 7/8 of the free memory" kept seen
-    -- With `--memory` the VM gets that number and no limit of address space.
-    IO.FS.writeFile telling s!"#!/bin/sh\necho \"$(ulimit -v) $*\" >{shq given.toString}\nexec {shq (← findVm none)} \"$@\"\n"
-    let _ ← expectRun counter "a word on a stack whose VM tells what it is given" ["run",
-      "src/agent/cli-fixtures/executors.firth", "--entry", "deep", "--stack", "[1]", "--memory", "32", "--vm", telling.toString] 0
-      (stdout := some "[1]\n")
-    let said := (← IO.FS.readFile given).trimAscii.toString
-    expectThat counter "the VM of a word on a stack is told the --memory"
-      (said.startsWith "unlimited vm-run " && said.endsWith " --memory 32") said
+  -- The same recursion with `--memory`, which the VM is told and keeps to itself. Where it ends
+  -- depends on when it looks.
+  let stated := s!": {cause}; it may have 64 MiB, the limit that was set with `--memory`; a higher one, or none, gives it more\n"
+  for (name, args, stdout, start) in [
+      ("on a stack", ["run", endless, "--entry", "levels", "--stack", "[0]"], "",
+        s!"{endless}: `levels` reached its memory limit at levels@"),
+      ("in a program", ["run", endless], "before\n", "firth: memory-limit at levels@"),
+      ("in a built program", ["run", built.toString], "before\n", "firth: memory-limit at levels@")] do
+    let ran ← expectRun counter s!"an endless recursion {name} with --memory" (args ++ ["--memory", "64"]) 70
+      (stdout := some stdout)
+    expectThat counter s!"an endless recursion {name} names --memory"
+      (ran.stderr.startsWith start && ran.stderr.endsWith stated) ran.stderr
+  let ran ← expectRun counter "an endless recursion on a stack with --memory and --vm" ["run", endless, "--entry", "levels",
+    "--stack", "[0]", "--memory", "64", "--vm", ← findVm none] 70 (stdout := some "")
+  expectThat counter "an endless recursion on a stack with --memory and --vm says the most it can have"
+    (ran.stderr.endsWith s!": {cause}; `--memory` lets it have at most 64 MiB, and the VM that was named, or a `ulimit`, may set less\n") ran.stderr
+  -- With `--memory` the VM gets that number and no limit of address space.
+  IO.FS.writeFile telling s!"#!/bin/sh\necho \"$(ulimit -v) $*\" >{shq given.toString}\nexec {shq (← findVm none)} \"$@\"\n"
+  IO.setAccessRights telling { user := { read := true, write := true, execution := true } }
+  let _ ← expectRun counter "a word on a stack whose VM tells what it is given" ["run",
+    "src/agent/cli-fixtures/executors.firth", "--entry", "deep", "--stack", "[1]", "--memory", "32", "--vm", telling.toString] 0
+    (stdout := some "[1]\n")
+  let said := (← IO.FS.readFile given).trimAscii.toString
+  expectThat counter "the VM of a word on a stack is told the --memory"
+    (said.startsWith "unlimited vm-run " && said.endsWith " --memory 32") said
   for (given, wrong) in [("31", true), ("0", true), ("", true), ("many", true), ("1_000", true), ("-1", true), ("64.5", true),
       ("9007199254740993", true), ("32", false), ("9007199254740992", false)] do
     for args in [["examples/mvp/double.firth", "--entry", "main", "--stack", "[21]"], [built.toString, "--fuel", "0"]] do
@@ -3299,16 +3404,22 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
   -- that does not know either, or is older than the question, the counts stay.
   let unknown : IO (Option Nat) := pure none
   -- Other programs may take or give memory between the readings, as above.
+  -- On macOS the bound is all the memory there is, since only the VM is told what is free.
+  let most : IO Nat := do
+    if onMac then
+      let said ← IO.Process.output { cmd := "sysctl", args := #["-n", "hw.memsize"] }
+      return said.stdout.trimAscii.toString.toNat?.getD 0
+    return (← Pipeline.freeMemory).getD 0
   let mut right := false
   let mut seen := ""
   for _ in [0, 1, 2] do
     unless right do
-      let before := (← Pipeline.freeMemory).getD 0
+      let before ← most
       let found ← Pipeline.wordMemory (← findVm none) none unknown
-      let free := max before ((← Pipeline.freeMemory).getD 0)
+      let free := max before (← most)
       seen := s!"{found.limit} {found.measured} {free}"
       right := match found.limit, found.measured with
-        | some (bytes, told), some mib => mib == bytes / 1048576 && bytes ≤ free && bytes ≥ free / 2 && (told.splitOn "7/8 of the memory that was free").length == 2
+        | some (bytes, told), some mib => mib == bytes / 1048576 && bytes ≤ free && bytes ≥ (if onMac then 32 * 1048576 else free / 2) && (told.splitOn "7/8 of the memory that was free").length == 2
         | _, _ => false
   expectThat counter "the memory of a word on a stack, as the VM says it" right seen
   -- The least that a VM can be given, 32 MiB, is what is said too where 7/8 of the free
@@ -3408,6 +3519,7 @@ def main (args : List String) : IO UInt32 := do
   tests counter
   executors counter
   largerWorlds counter
+  stateShown counter
   vmProcesses counter
   closedStreams counter
   commands counter

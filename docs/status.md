@@ -252,9 +252,12 @@ eval README.
 - No package manager or language server. The standard library is small:
   [the agent guide's section 2](firth-agent-guide.md#2-lexical-rules-and-source-files)
   lists all of it.
-- Linux is tested in full, in CI on Ubuntu 24.04. On macOS 15 CI builds and tests the VM and
-  runs some programs and their cases, without blocking a merge; `firthCliTest` does not run there
-  (`todo.firth-command`).
+- Linux is tested in full, in CI on Ubuntu 24.04. On macOS 15 CI tests the VM, the `firth`
+  command (`firthCliTest`) and some programs, without blocking a merge. Of the
+  case files of `stdlib/` it runs that of `decimal`, and none of `examples/library/` or
+  of the tools other than calc. It does not test what only Linux has either: `ulimit -v`,
+  access control lists of its kind, and files of another owner. An argument after `--`
+  that is not UTF-8, or holds U+FFFD, is refused on macOS (`todo.real-host-limits`).
 - Most goals are open, among them S2 (sustained differential fuzzing), S3 (live
   patching), S6 (a third-party VM) and S7 (measured machine authorship against a
   mainstream-language baseline). The [roadmap](roadmap.md) has the status of all.
