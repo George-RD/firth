@@ -900,44 +900,14 @@ def runMemory (free space data : Option Nat) (given : Option Nat := none) : Opti
 `src/runtime/vm/src/memory_limit.rs`). -/
 def leastMemory : Nat := 32
 
-/-- The memory that is free, in bytes, as `firth-vm free-memory` says it, for a system that
-does not tell `firth` (macOS). `none` where the VM does not say either, or does not know
-the command. -/
-def vmFreeMemory (vm : String) : IO (Option Nat) := do
-  try
-    let said ← IO.Process.output { cmd := vm, args := #["free-memory"], stdin := .null }
-    pure (if said.exitCode == 0 then said.stdout.trimAscii.toString.toNat? else none)
-  catch _ => pure none
-
-/-- The memory of a word on a stack. -/
-structure WordMemory where
-  /-- The limit in bytes and what to say of it, or `none` where nobody knows one. -/
-  limit : Option (Nat × String)
-  /-- The MiB that the VM is given with `--memory`, and then measures itself. `none` where
-  `limit` is set with `ulimit -v`. -/
-  measured : Option Nat
-
-/-- The memory of a word on a stack, with the MiB that `--memory` has `given`. Without it
-the system says how much is free (`known`), or else the VM does. -/
-def wordMemory (vm : String) (given : Option Nat) (known : IO (Option Nat) := freeMemory) : IO WordMemory := do
-  let (space, data) ← ownLimits
-  let mib := 1024 * 1024
-  if let some given := given then
-    return { limit := runMemory none space data (given := some (given * mib)), measured := some given }
-  if let some limit := runMemory (← known) space data then
-    return { limit := some limit, measured := none }
-  match runMemory (← vmFreeMemory vm) none none with
-  | some (bytes, told) => pure { limit := some (bytes, told), measured := some (max leastMemory (bytes / mib)) }
-  | none => pure { limit := none, measured := none }
-
 def mebibytes (bytes : Nat) : String := s!"{bytes / (1024 * 1024)} MiB"
 
 /-- The shell script that runs the VM: `$1` is the VM, `$2` to `$4` are the
 request, answer and error files, `$5` the prefix of the status file's name and
 `$6` their directory. `$7` is the most memory the VM may have, in KiB, or
 empty: past it an allocation fails, so the VM ends itself, mostly with a message,
-where the system would have killed it, or something else. `$8` and `$9` are
-the limits of `vm-run` on its request and answer, and `${10}` is its `--memory`, or empty. The VM reads and writes files, not pipes, so nothing the
+where the system would have killed it, or something else. The rest are the VM's own
+arguments. The VM reads and writes files, not pipes, so nothing the
 VM leaves behind can hold up `firth`. The VM's exit status is recorded in the
 name of an empty file, `$5.<status>`, so `firth` learns it by listing the
 directory without opening anything a process in the group could have
@@ -951,7 +921,7 @@ def vmScript : String :=
   "exec 3<&0\n" ++
   "{ read _ <&3; rm -rf -- \"$6\"; kill -KILL 0; } &\n" ++
   "(if [ -n \"$7\" ] && (ulimit -v \"$7\") 2>/dev/null; then ulimit -v \"$7\"; fi\n" ++
-  "exec \"$1\" vm-run --max-request \"$8\" --max-response \"$9\" ${10:+--memory \"${10}\"}) <\"$2\" >\"$3\" 2>\"$4\" 3<&-\n" ++
+  "vm=$1; shift 7; exec \"$vm\" \"$@\") <\"$2\" >\"$3\" 2>\"$4\" 3<&-\n" ++
   ": >\"$5.$?\"\nread _ || :\n"
 
 /-- Whether the file at `path` is missing, a regular file, or something else
@@ -968,21 +938,17 @@ private def fileKind (path : System.FilePath) : IO FileKind := do
 private def fileSize (path : System.FilePath) : IO Nat := do
   try pure (← path.metadata).byteSize.toNat catch _ => pure 0
 
-/-- Runs `firth-vm vm-run` on one request and returns its observation. The
-VM is the one process `firth` starts; its exit status, and the request id it
-echoes, are checked as the gate checks them.
+/-- Runs the VM with these arguments and this input, and returns its exit status, its
+answer and its error output.
 
 The VM runs under `/bin/sh` (`vmScript`), in a new session and process group
-whose leader is that shell, with its request, answer and error in files in a
+whose leader is that shell, with its input, answer and error in files in a
 fresh temporary directory (`makeTempDir`). `firth` starts no thread for it
 and reads no pipe from it, so its own exit never waits on the VM or on
 anything the VM started. `firth` checks the files every 5 ms.
 A deadline (`timeoutMs`, from the start) covers the VM's run where the caller
-gives one; no command does, so what ends a run is its step limit, its memory or
-an interrupt. The VM reads the request whole, whatever its size: it gets the memory the
-machine has to spare when it starts (`availableMemory`), and a run that needs more
-is a tool failure that says so. With `measured`, in MiB, the VM is not limited by
-`ulimit -v` but told to keep to that itself, and `memory` is only what a message says. The process
+gives one; only the question how much memory is free has one (`vmFreeMemory`), so what
+ends a run is its step limit, its memory or an interrupt. `space` is the most address space it may have, in bytes. The process
 group is killed when the VM exits, on the deadline, and once its answer or
 its error output passes `outputLimit` bytes; the shell, which leads the
 group, is reaped only after that, so the group's id cannot be reused before
@@ -991,41 +957,31 @@ for a child started with `setsid` it signals the whole group, with
 `SIGKILL` in Lean 4.30 (its docstring says `SIGTERM`; firthCliTest pins
 `SIGKILL` with a VM that ignores `SIGTERM`). The `Child` that `takeStdin`
 returns would signal the shell alone, so the shell's standard input is never
-taken. `runVm` returns once the group is killed and the shell reaped (it
+taken. It returns once the group is killed and the shell reaped (it
 waits at most 5 s for the reap). A process that left the VM's process group
 (by `setsid`, say) is not killed and may outlive the command. It cannot
 delay `firth` by holding a file open. Each file is checked to be a regular
 file before it is read, so a FIFO put there by a process in the group is a
 tool failure; one put there by a process that left the group, between the
-check and the read, is beyond what `runVm` can guard against. If `firth` is
+check and the read, is beyond what this can guard against. If `firth` is
 interrupted while the VM runs, the watcher removes the directory and kills
 the group; interrupted just before the VM starts or just after the group is
 killed, it leaves the directory behind, since `firth` installs no signal
-handler. A run that memory ended is a tool failure, unless `memoryEnds`: then its
-answer is returned. -/
-def runVm (vm : String) (request requestId : String) (timeoutMs : Option Nat := none)
-    (outputLimit : Nat := vmOutputLimit) (memory : Option Nat := none) (memoryEnds := false)
-    (measured : Option Nat := none) : IO Json := do
-  let memory ← match memory with
-    | some memory => pure (some memory)
-    | none => availableMemory
-  let outOfMemory : String := match memory with
-    | some memory => s!"firth-vm ran out of memory: {mebibytes memory} was free or allowed when it started, and its request takes {request.utf8ByteSize} bytes"
-    | none => "firth-vm ran out of memory"
+handler. -/
+private def vmProcess (vm : String) (args : Array String) (text : String) (timeoutMs : Option Nat)
+    (outputLimit : Nat) (space : Option Nat) : IO (UInt32 × String × String) := do
   let dir ← makeTempDir
   try
-    let input := dir / "request.json"
+    let input := dir / "input"
     let answer := dir / "answer"
     let errors := dir / "errors"
     let status := dir / "status"
-    try IO.FS.writeFile input request
+    try IO.FS.writeFile input text
       catch error => toolError s!"firth-vm: the request could not be written: {error}"
     let config : IO.Process.SpawnArgs :=
       { cmd := "/bin/sh",
         args := #["-c", vmScript, "firth-vm", vm, input.toString, answer.toString, errors.toString,
-          status.toString, dir.toString,
-          (if measured.isSome then "" else (memory.map fun memory => toString (memory / 1024)).getD ""),
-          toString request.utf8ByteSize, toString outputLimit, (measured.map toString).getD ""],
+          status.toString, dir.toString, (space.map fun space => toString (space / 1024)).getD ""] ++ args,
         stdin := .piped, stdout := .null, stderr := .null, setsid := true }
     let started ← IO.monoMsNow
     let child ← try IO.Process.spawn config
@@ -1075,7 +1031,7 @@ def runVm (vm : String) (request requestId : String) (timeoutMs : Option Nat := 
     -- Read through a handle and bounded, so memory stays bounded even if a
     -- process that left the group is still writing to the file.
     -- The group is dead by now, so nothing can swap a file after the check.
-    let text (path : System.FilePath) (stream : String) : IO String := do
+    let read (path : System.FilePath) (stream : String) : IO String := do
       unless (← fileKind path) matches .regular do
         toolError s!"firth-vm: the VM's {stream} file is not a regular file"
       let handle ← try IO.FS.Handle.mk path .read
@@ -1090,32 +1046,86 @@ def runVm (vm : String) (request requestId : String) (timeoutMs : Option Nat := 
       match String.fromUTF8? bytes with
       | some text => pure text
       | none => toolError s!"firth-vm: the {stream} is not UTF-8"
-    let output ← text answer "answer"
-    let errorText ← text errors "error output"
-    if code != 0 then
-      -- The last line that says something: a Rust panic ends with a
-      -- `note: run with RUST_BACKTRACE` line after its message.
-      let said := ((if errorText.trimAscii.isEmpty then output else errorText).splitOn "\n").filter
-        fun line => !line.trimAscii.isEmpty && !line.startsWith "note: "
-      let detail := (said.getLast?.getD "").trimAscii.toString
-      -- What Rust says when an allocation fails, and `vm-run` of its request.
-      if detail.startsWith "memory allocation of " then toolError outOfMemory
-      -- Below a few MiB the system may not load the VM (126, 127) or may kill it for
-      -- want of a larger native stack (128 and the signal), and nobody says why. The
-      -- cause can be another, so the message names the limit and concludes nothing.
-      let limited := if code < 126 then "" else (memory.map fun memory =>
-        s!"; its memory was limited to {mebibytes memory}, what was free or allowed when it started").getD ""
-      toolError s!"firth-vm: exit {code}: {detail}{limited}"
-    let observation ← parseResponse "vm-run" requestId output
-    -- An allocation that failed without ending the process: of a value, or of
-    -- what a primitive of the `World` reads or writes. Nothing else gives these.
-    -- `memoryEnds` is for `firth run`, whose limit it is.
-    if member observation "trap_subcode" == some (.str "allocation") ||
-        !memoryEnds && member observation "trap_subcode" == some (.str "allocation-failure") then
-      toolError outOfMemory
-    pure observation
+    let output ← read answer "answer"
+    let errorText ← read errors "error output"
+    pure (code, output, errorText)
   finally
     try IO.FS.removeDirAll dir catch _ => pure ()
+
+/-- Runs `firth-vm vm-run` on one request (`vmProcess`) and returns its observation. The
+VM's exit status, and the request id it echoes, are checked as the gate checks them.
+The VM reads the request whole, whatever its size: it gets the memory the
+machine has to spare when it starts (`availableMemory`), and a run that needs more
+is a tool failure that says so. With `measured`, in MiB, the VM is not limited by
+`ulimit -v` but told to keep to that itself, and `memory` is only what a message says.
+A run that memory ended is a tool failure, unless `memoryEnds`: then its answer is
+returned. -/
+def runVm (vm : String) (request requestId : String) (timeoutMs : Option Nat := none)
+    (outputLimit : Nat := vmOutputLimit) (memory : Option Nat := none) (memoryEnds := false)
+    (measured : Option Nat := none) : IO Json := do
+  let memory ← match memory with
+    | some memory => pure (some memory)
+    | none => availableMemory
+  let outOfMemory : String := match memory with
+    | some memory => s!"firth-vm ran out of memory: {mebibytes memory} was free or allowed when it started, and its request takes {request.utf8ByteSize} bytes"
+    | none => "firth-vm ran out of memory"
+  let args := #["vm-run", "--max-request", toString request.utf8ByteSize, "--max-response", toString outputLimit] ++
+    (match measured with | some mib => #["--memory", toString mib] | none => #[])
+  let (code, output, errorText) ← vmProcess vm args request timeoutMs outputLimit (if measured.isSome then none else memory)
+  if code != 0 then
+    -- The last line that says something: a Rust panic ends with a
+    -- `note: run with RUST_BACKTRACE` line after its message.
+    let said := ((if errorText.trimAscii.isEmpty then output else errorText).splitOn "\n").filter
+      fun line => !line.trimAscii.isEmpty && !line.startsWith "note: "
+    let detail := (said.getLast?.getD "").trimAscii.toString
+    -- What Rust says when an allocation fails, and `vm-run` of its request.
+    if detail.startsWith "memory allocation of " then toolError outOfMemory
+    -- Below a few MiB the system may not load the VM (126, 127) or may kill it for
+    -- want of a larger native stack (128 and the signal), and nobody says why. The
+    -- cause can be another, so the message names the limit and concludes nothing.
+    let limited := if code < 126 then "" else (memory.map fun memory =>
+      s!"; its memory was limited to {mebibytes memory}, what was free or allowed when it started").getD ""
+    toolError s!"firth-vm: exit {code}: {detail}{limited}"
+  let observation ← parseResponse "vm-run" requestId output
+  -- An allocation that failed without ending the process: of a value, or of
+  -- what a primitive of the `World` reads or writes. Nothing else gives these.
+  -- `memoryEnds` is for `firth run`, whose limit it is.
+  if member observation "trap_subcode" == some (.str "allocation") ||
+      !memoryEnds && member observation "trap_subcode" == some (.str "allocation-failure") then
+    toolError outOfMemory
+  pure observation
+
+/-- The memory that is free, in bytes, as `firth-vm free-memory` says it, for a system that
+does not tell `firth` (macOS). `none` where the VM does not say either, does not know
+the command or has not answered in `timeoutMs`. It runs as any VM does (`vmProcess`), so
+one that hangs, or that leaves a process with its output open, does not hold `firth` up
+or outlive it. -/
+def vmFreeMemory (vm : String) (timeoutMs : Nat := 10000) : IO (Option Nat) := do
+  try
+    let (code, said, _) ← vmProcess vm #["free-memory"] "" (some timeoutMs) 1000 none
+    pure (if code == 0 then said.trimAscii.toString.toNat? else none)
+  catch _ => pure none
+
+/-- The memory of a word on a stack. -/
+structure WordMemory where
+  /-- The limit in bytes and what to say of it, or `none` where nobody knows one. -/
+  limit : Option (Nat × String)
+  /-- The MiB that the VM is given with `--memory`, and then measures itself. `none` where
+  `limit` is set with `ulimit -v`. -/
+  measured : Option Nat
+
+/-- The memory of a word on a stack, with the MiB that `--memory` has `given`. Without it
+the system says how much is free (`known`), or else the VM does. -/
+def wordMemory (vm : String) (given : Option Nat) (known : IO (Option Nat) := freeMemory) : IO WordMemory := do
+  let (space, data) ← ownLimits
+  let mib := 1024 * 1024
+  if let some given := given then
+    return { limit := runMemory none space data (given := some (given * mib)), measured := some given }
+  if let some limit := runMemory (← known) space data then
+    return { limit := some limit, measured := none }
+  match runMemory (← vmFreeMemory vm) none none with
+  | some (bytes, told) => pure { limit := some (bytes, told), measured := some (max leastMemory (bytes / mib)) }
+  | none => pure { limit := none, measured := none }
 
 /-- Runs the Lean target semantics on the request the VM ran. -/
 def runTarget (request requestId : String) (outputLimit : Nat := vmOutputLimit) : IO Json :=
