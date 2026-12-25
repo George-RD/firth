@@ -239,9 +239,18 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   `examples/io/wc.firth` ran from its source and from its built file. A second trial
   (1a37d14, job 159782308874) passed the 523 cases of the five tools. `firthCliTest`,
   with stand-ins for `setsid` and `timeout`, passed 916 checks and failed 15, and then
-  hung in "a VM without `exec`": `firth run` had not ended after 6 minutes. To fix or to
-  accept: that hang; "standard output closed" gives 0 and not 141, and the output is
-  lost; a FIFO where the VM's status is recorded makes `firth` wait. The VM's own test
+  hung in "a VM without `exec`": `firth run` had not ended after 6 minutes. Fixed: that
+  hang, output lost with status 0 where standard output is closed, and a VM that went on
+  after its `firth` was killed. All came from `command exec` in `programScript`, under
+  bash 3.2, the `/bin/sh` of macOS. With that fixed 1,248 checks passed and 17 failed on
+  macOS 15 and on macOS 26 (b84b087, jobs 159843075139 and 159843075395). Still to fix or
+  to accept: an argument after `--` that is not UTF-8 is refused, since its bytes are
+  read from `/proc` (2 checks); a recursion of 1,100,000 levels stops at the limit of
+  frames (2, `todo.run-memory-limit-elsewhere`); the 2 checks that `firth build` refuses
+  an output name that is not UTF-8 cannot read its output there; and what `firthCliTest`
+  needs of Linux (`timeout`, `setsid`, `prlimit`, `/proc`, `setxattr`, GNU `sed -i` and the
+  words of GNU `mktemp`), without which the checks of access lists (7), of `mktemp`'s
+  message (4) and of a FIFO in place of the VM's status do not run there. The VM's own test
   `writing_the_file_a_stream_goes_to_writes_to_the_stream` fails too (127ae99, job
   159758398855): `io.write-file` to `/dev/stdout` gives `false`. Both trials ran the code
   of main ad07563, before #356.
