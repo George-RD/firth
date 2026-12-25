@@ -11,9 +11,10 @@ is not.
 
 A word whose search for the stacks of held quotations stops at its limit
 (`dec.quotation-in-locals`, point 5) is refused with the checker's first report and the
-sentence "This word may be right all the same, or have another fault". One kind of first
-report shows a real mistake, and the sentence is then wrong: a quotation given to a word
-that declares it for values of another plain type. No choice of stacks repairs that.
+sentence "This word may be right all the same, or have another fault". Some first
+reports show a real mistake that no choice of stacks repairs, and the sentence is then
+wrong. The first one found is a quotation given to a word that declares it for values of
+another plain type:
 
 ```python
 import sys
@@ -28,18 +29,30 @@ print(": w (forall ρ; ρ -- ρ r:Int) [ 1 prim + ] [ 1 prim + ] locals { p q } 
 With the argument 2000, `firth check` rightly reports that `bool` declares `f` as a
 quotation that takes Bool and that the one given takes Int
 (`firth.type.callback-mismatch`), and then adds the sentence. With 10 the report is the
-same without it. The cause is that `aboutValues` in
-`src/elaborator/Firth/Pipeline.lean` does not take this report for one about values, so
-the search also runs to its limit.
+same without it. Each of these in place of `1 p bool drop` gives the sentence at 2000 and
+not at 10 too:
 
-The reviewer's proposal: in `stopped` there, leave the sentence out when the first
+- `p 1 prim + drop`: a quotation where an Int is needed
+  (`firth.type.primitive-input-mismatch`), and the same for the input of a word;
+- `true [ p ] [ 1 ] if drop`: branches that leave a quotation and an Int
+  (`firth.type.branch-mismatch`);
+- `true [ p ] [ [ true prim and ] ] if drop`: branches that leave quotations of
+  different plain types (the same code).
+
+These are the cases found, not a proof that there are no more. The cause is that
+`aboutValues` in `src/elaborator/Firth/Pipeline.lean` does not take these reports for
+ones about values: it leaves out the callback report, and any two types of which one is
+a quotation. So the search also runs to its limit.
+
+A reviewer's proposal for the callback case alone: in `stopped` there, leave the sentence out when the first
 report is a callback fault with the reason `.types` whose differing types are known and
 are not quotations. It changes no acceptance.
 
 ## Acceptance criteria
 
-- With 2000 the report has the same message and first hint as with 10, and does not say
-  that the word may be right. A test holds it, and fails on today's code.
-- A stopped search whose first callback fault may come from the stack or from a type
+- For each program above, with 2000 the report has the same message and first hint as
+  with 10, and does not say that the word may be right. A test holds each, and fails on
+  today's code.
+- A stopped search whose first fault may come from the stack or from a type
   that is not known keeps the sentence, with a test.
 - The words accepted do not change.

@@ -72,9 +72,9 @@ needed: it moves the values in its way off the stack around the call and back
    not. A word that reaches it is refused with the checker's first report, which says
    that the search was stopped and what to do, and names no pair of uses, nor an arm of
    a `match`, unless a mistake of the kinds that end the search at once is found, or a
-   value is missing, which is then reported instead. One kind is not seen as such yet,
-   so its report also says that the word may be right
-   (`todo.stopped-search-callback-types`). A search that stops at a `match` is reported
+   value is missing, which is then reported instead. Some mistakes in the types of
+   quotations are not seen as such yet, so their reports also say that the word may be
+   right (`todo.stopped-search-callback-types`). A search that stops at a `match` is reported
    at the `match`, and the report says that it is not known whether its arms are right.
    A word that is checked with an edit, only to say in a report what the edit does, has
    a tenth of that. Where that search stops past the operation that the edit is for, the
