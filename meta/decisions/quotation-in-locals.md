@@ -9,7 +9,9 @@ date: 2026-12-24
 
 Approved by the coordinating session
 (https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K) under
-`dec.real-software-direction`, after independent review.
+`dec.real-software-direction`, after independent review. Point 5 of the decision,
+the limit, was added on 2026-12-25 at that session's request, and is approved the
+same way when the pull request that adds it is merged.
 
 ## Context
 
@@ -56,7 +58,16 @@ needed: it moves the values in its way off the stack around the call and back
    quotation takes or leaves a quotation, where erasure does not know its
    effect, and where the pair is not among the locals and uses nearest the
    error (four or eight locals, eight uses).
-5. The kernel, `Γ`, section 2.2 and the typing rules do not change. `ErasureRel`
+5. The search has a limit, counted in work, so that the same program has the same
+   answer on every machine: the operations of each kernel program it checks, times
+   one more than the most values erasure saw on the stack of one body. That is
+   what a check's time was measured to follow. It may do 20,000,000 in all, the
+   checks for the report of point 4 included and the first check not. A word that
+   reaches it is refused with the checker's first report, which says that the
+   search was stopped and what to do, and names no pair of uses. A word that is
+   checked with an edit, only to say in a report what the edit does, has a tenth
+   of that.
+6. The kernel, `Γ`, section 2.2 and the typing rules do not change. `ErasureRel`
    has no new constructor, but it holds of more programs than before: a block
    may now mark any of the names it binds as parked, and the states it relates
    record the stack a parked quotation runs on. So `erase_sound_under`, whose
@@ -96,40 +107,56 @@ needed: it moves the values in its way off the stack around the call and back
   the word itself, which grows with its uses and with the values it moves.
   Parking many at once and asking first whether two stacks can be to blame saves
   most of these checks in many words, but parking at once does not see a use
-  inside a quotation, such as `[ q call ]`. An error between two values of
-  different known types ends the search at once. Nothing limits the work of the
-  search as a whole (`todo.returned-quotation-reuse`). These are examples, not
-  bounds, measured with `firth check` on a shared machine, each quotation used
-  twice. The first five rows are elapsed time, the others processor time:
+  inside a quotation, such as `[ q call ]`. The search ends at once at an error
+  between two values of different known types, neither a quotation, that an
+  operation or a word is given, that the word leaves, or that the two branches of
+  an `if` leave. It goes on at the input of a quotation that is run, where the
+  value that differs may lie below what the quotation takes, which parking repairs.
+- **The limit of point 5 came with a repair of the checker.** Most of the time and
+  memory was in a few checks and not in their number: the checker copied the
+  whole stack at every operation, and kept the copies. It now shares the parts
+  that do not change. The table gives `firth check` before both (at 611210e) and
+  after, as processor time and peak memory on a shared machine. Each word holds
+  the quotations `[ 1 prim + ]`, `[ 2 prim + ]` and so on, each used twice. Before
+  is two runs with 24 held and one with 48, after is three of each:
 
-  | Word | 24 held | 48 held |
+  | Word | 24 held, before | after | 48 held, before | after |
+  |---|---|---|---|---|
+  | 1. accepted, `x q call x q call prim + prim +` for each | 0.8 to 1.0 s, 99 MB | 0.2 to 0.3 s, 70 MB | 3.8 s, 459 MB, then past a limit of the compiler | 0.4 to 0.5 s, 92 MB, then the same |
+  | 2. row 1 with `t prim +` at the end, `t` a Text | 0.3 s, 97 MB | 0.1 s, 59 MB | 1.8 s, 466 MB | 0.1 s, 66 MB |
+  | 3. row 1 with `q0` also returned | 1.8 to 2.2 s, 97 MB | 0.2 s, 60 MB | 17 s, 475 MB | 0.7 to 1.0 s, 66 MB |
+  | 4. `x q call x q call` for each, the results left on the stack, then `t prim +` | 0.7 to 1.2 s, 238 MB | 0.1 s, 64 MB | stopped by hand at 2 GB after 8 s | 0.3 to 0.5 s, 97 MB |
+  | 5. `x q call drop` for each, then for each again, then `true [ 1 ] [ t ] if` | 1.3 to 1.9 s, 152 MB | 0.1 s, 60 MB | 18 s, 914 MB | 0.2 s, 73 MB |
+  | 6. `x q call drop` for each, then for each again, then `q0` returned | 3.6 to 5.1 s, 128 MB | 0.4 to 0.5 s, 59 MB | 102 s, 877 MB | 1.8 to 2.6 s, 68 MB, at the limit |
+  | 7. `x q call` for each, then for each again, all the results added at the end, `q0` returned | 4.1 to 5.8 s, 372 MB | 0.3 to 0.4 s, 64 MB | 83 s, 4,024 MB | 1.3 to 1.8 s, 112 MB, at the limit |
+  | 8. accepted, `x [ q call ] call x [ q call ] call prim + prim +` for each | 6.1 to 6.3 s, 119 MB | 0.7 to 1.1 s, 72 MB | 156 s, 469 MB, then past a limit of the compiler | 5.8 to 7.6 s, 94 MB, then the same |
+  | 9. row 8 with `q0` also returned | 4.9 to 5.3 s, 99 MB | 0.5 to 0.7 s, 59 MB | 110 s, 475 MB | 3.3 to 4.7 s, 67 MB, at the limit |
+
+  "At the limit" means that the search was stopped, so the report no longer names
+  the two uses, as it did before. The same shapes with 44 held name them, but for
+  row 6, which does with 40. Fewer held quotations that are used more often reach
+  the limit too: 9 held, used 16 times each with the results left on the stack
+  and one returned. No word was found that was accepted and compiled before and is
+  refused now. The accepted word that used most of the limit, 6.5 of the 20
+  million, was made to be slow; it took 25 to 27 s before and 2.4 to 2.6 s after.
+
+  A word that calls other refused words is checked again for each of them, each
+  time with a limit of its own, but the two uses are looked for only once.
+  Measured with callees of the caller's own shape:
+
+  | Word | before | after |
   |---|---|---|
-  | accepted, `x q call x q call prim + prim +` for each | 1.1 s | 3.8 s, then past a limit of the compiler |
-  | the first row with a wrong value at the end | 0.2 s | 1.8 s |
-  | the first row with one quotation also returned | 1.6 s | 15 s |
-  | `x q call x q call` for each, the results left on the stack, a wrong value at the end | 0.7 s | 9 s |
-  | `x q call drop` for each, then for each again, then an `if` whose branches leave different stacks | 1.5 s | 21 s |
-  | `x q call drop` for each, then for each again, one also returned | 4 to 5 s | 79 to 100 s |
-  | `x q call` for each, then for each again, the results left on the stack, one also returned | 5 s | 58 to 71 s |
-  | accepted, `x [ q call ] call x [ q call ] call prim + prim +` for each | 5 to 7 s | 111 s, then past a limit of the compiler |
-  | the row above with one quotation also returned | 4 to 6 s | 72 to 74 s |
+  | 12 held and 6 callees, a wrong value at the end | 0.5 to 0.6 s | 0.1 to 0.2 s |
+  | 12 held and 6 callees, a quotation left where a number is declared | 3.3 to 3.8 s | 0.6 to 0.7 s |
+  | 24 held and 3 callees, one quotation also returned | 14 to 15 s | 1.2 to 1.3 s |
+  | 8 held, each used four times, and 6 callees | 4.0 to 4.1 s | 0.8 to 1.2 s |
 
-  Other shapes can take longer: a word with 24 held, made to be slow, took 20 s. The
-  sixth row takes about 14 s with 32. The longest of these is the 111 s above. With 12 held and all of them used in
-  each of four quotations, a word took 1 to 2 s and about 400 MB. A longer chain
-  of such quotations can use up the memory, which is not new
-  (`todo.quotation-type-size`).
-
-  A word that calls other refused words is checked again for each of them, but the
-  two uses are looked for only once. Measured with callees of the caller's own
-  shape, `x q call drop` for each and then for each again: 12 held and 6 callees
-  took 0.5 s with a wrong value at the end and 3.3 s with a quotation left where a
-  number is declared, and 24 held and 3 callees, with one quotation also returned,
-  12 to 15 s. With 8 held, each used four times, and 6 callees it took 3.7 s.
-
-  Memory grows too: with the results left on the stack and one quotation also
-  returned, 93 MB with 12 held, 376 MB with 24, 916 MB with 32 and 4,032 MB with
-  48, where main refuses the last in 62 MB.
+- The limit counts operations and not the size of types, so it does not bound a
+  check in which the types themselves grow with each quotation run, which is an
+  older defect (`todo.quotation-type-size`). An accepted word with 12 held, all of
+  them used in a chain in each of two quotations (`[ x q0 call x prim + q1 call x
+  prim + ... ] call drop`), took 63 s and 165 MB, and 211 s with four such
+  quotations. Before the repair both passed 2 GB and were stopped by hand.
 - Parking many at once can park one that need not be, which costs its uses the
   steps of the moves. It is done only above eight locals.
 - In a word with more than four held locals the search can end sooner than it

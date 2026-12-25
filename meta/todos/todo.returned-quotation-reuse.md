@@ -14,6 +14,9 @@ stack, with those values moved away and back. `both`, `twice` and `returned` in
 `examples/programs/reused-quotation.firth` are accepted, on the VM and the
 reference interpreter, and a quotation whose type names the word's row still
 runs only there.
+Done since: the search for the stacks has a limit on its work, a report of
+`firth.type.quotation-two-stacks` that comes from a call names both uses, and
+section 5 of `spec/surface/syntax.md` says where the search ends, as the code does.
 
 What remains is refused, the first two with `firth.type.quotation-two-stacks`,
 the third with `firth.type.occurs-check` and the last with
@@ -47,42 +50,16 @@ The search for the locals to run on one stack does not try every choice, so it c
 refuse a word that another choice makes acceptable, and then name two uses that
 are not to blame (`dec.quotation-in-locals` has the numbers).
 
-The search also takes long with some dozens of held quotations, whether the word
-is accepted or refused. Measured examples, in processor time: `x q call drop` for
-each and then for each again, with one also returned, takes 4 to 5 s with 24 held,
-about 14 s with 32 and 79 to 100 s with 48. `x [ q call ] call x [ q call ] call
-prim + prim +` for each is accepted in 5 to 7 s with 24, and with 48 it is refused
-after 111 s at a limit of the compiler, the longest of these. Other shapes can take
-longer: one made to be slow took 20 s with 24. Memory grows too: `x q call` for each and then for
-each again, the results left on the stack and one also returned, takes 93 MB with
-12 held, 376 MB with 24, 916 MB with 32 and 4,032 MB with 48, where main refused
-it in 62 MB before this work.
-
-Parking many locals at once, which saves most of these checks in other words, does
-not see a use inside a quotation, such as `[ q call ]`. What is needed is a limit
-on the work of the search, so that a refusal costs a bounded time and memory.
+The search also stops at a limit on its work (`spec/surface/syntax.md` section 5),
+and a word that reaches it is refused with the checker's first report, which says
+so. The words measured to reach it hold some dozens of quotations, or a few that
+are used many times, such as 9 used 16 times each with the results left on the
+stack and one also returned. No word is known that would be accepted and compiled
+without the limit; `dec.quotation-in-locals` has what was measured.
 
 A quotation whose effect erasure does not know, such as one chosen by an `if`
 whose branches leave quotations of different effects, or one that never
 returns, is not covered by the first part either (`todo.chosen-quotation-depths`).
-
-Two smaller faults, found in the review of the pull request that added the search:
-
-- A report of `firth.type.quotation-two-stacks` that comes from a call keeps that
-  call's sentence, which speaks of the called word's own quotation and does not
-  show the other use of the local. The code and the hint are right.
-
-      : apply (forall ρ; ρ x:Int f:[ x:Int -- y:Int ] -- ρ y:Int) call ;
-      : accept (forall ρ ρ1; ρ ref:[ ρ1 x:Int -- ρ1 y:Int ] f:[ ρ1 x:Int -- ρ1 y:Int ] -- ρ)
-        drop drop ;
-      : a (forall ρ ρ1; ρ x:Int ref:[ ρ1 x:Int -- ρ1 y:Int ] -- ρ y:Int)
-        [ 1 prim + ] locals { x ref q } { x q apply ref q accept } ;
-
-- `spec/surface/syntax.md` section 5 says that the search ends at once at an error
-  between two known values of different types. It does so for the inputs of a
-  primitive or a word and for a declared effect, not for a quotation's inputs
-  (`firth.type.quotation-input-mismatch`), where it goes on and gives the same
-  report.
 
 ## Acceptance criteria
 
@@ -99,10 +76,6 @@ Two smaller faults, found in the review of the pull request that added the searc
   row R3 of the roadmap keeps naming it.
 - A word that needs parking is not refused because of the choices tried, or the
   words refused so have a todo of their own.
-- The work of the search has a stated limit, so that a refusal costs a bounded
-  time and memory.
-- The report for `a` above names both uses of `q`, and section 5 and the search
-  agree on where the search ends.
 - A decision says what the copy means for section 2.2 of
   `spec/types/type-system.md`, which does not generalise local quotations.
 - No program accepted before changes its result. One that needs no parking

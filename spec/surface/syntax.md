@@ -841,8 +841,21 @@ one, all but one. Locals used more than once come first, and among them those
 used nearest before the error; at most eight of a kind are tried. With more than
 four locals to choose from, the search ends where neither the nearest one, nor
 all, nor a quotation of its own at every use would get the check further. The
-search ends at once at an error between two values of different types, both
-fully known, that are no quotations: no stack is to blame for it. Every use of a
+search ends at once where a primitive or a word is given a value of another type
+than it takes, or a word leaves one of another type than it declares, or the two
+branches of an `if` leave values of different types, when both types are fully
+known and neither is a quotation's: no stack is to blame for it. It goes on where
+a quotation that is run does not fit the stack, as the types may differ below what
+the quotation takes.
+
+The search has a limit, which is counted in work and not in time, so that a word
+is accepted or refused alike on every machine. Checking an erased word is as much
+work as the operations of its kernel program, those in its quotations included,
+times one more than the most values that erasure saw on the stack of one body. The
+search, with the checks that look for two uses to report, may do 20,000,000 in all,
+not counting the first check. It stops before a check that would pass that. The
+word is then refused with the checker's first report, which says that the search
+was stopped and that the word may be right. Every use of a
 parked local runs its quotation on the stack below all that the body around the
 local's block took or made: in a word, its row. The values above that, other
 than the ones the quotation takes, are moved away first and back after, as for a

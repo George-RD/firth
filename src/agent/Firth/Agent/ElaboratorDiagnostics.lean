@@ -1744,6 +1744,8 @@ private def stackEffectParams (diagnostic : Firth.Elaborator.StackEffect.Diagnos
     | none => hint
   let hint := if diagnostic.linearQuotations.isEmpty || diagnostic.linearLeft.isSome then hint
     else " ".intercalate ([hint].filter (!·.isEmpty) ++ [linearQuotationsHint diagnostic.linearQuotations])
+  let hint := if !diagnostic.searchStopped then hint else
+    " ".intercalate ([hint].filter (!·.isEmpty) ++ ["This word may be right all the same: the search for a stack that each quotation in a local can run on stopped at its limit. Split the word into words that hold fewer quotations each, or write a quotation again at a use in place of its local."])
   let hint := let note := undecidedNote message
     if hint.isEmpty then note.trimAscii.toString else hint ++ note
   let fields := [("message", Json.str message), ("state", .str (renderStack diagnostic.state))]

@@ -221,6 +221,10 @@ private def runQuotationMessageTests : IO Unit := do
     { erasureEnv := Elaborate.gammaErasure, typingEnv := Elaborate.gammaTyping }
   let prelude := ": apply (forall ρ; ρ x:Int f:[ x:Int -- y:Int ] -- ρ y:Int) call ;\n" ++
     ": once (forall ρ; ρ x:Int f:[ x:Int -- y:Int ]^linear -- ρ y:Int) call ;\n"
+  let held := (List.range 64).map fun index => s!"q{index}"
+  let searched := ": a (forall ρ; ρ x:Int -- ρ h:[ x:Int -- y:Int ]) " ++
+    s!"{" ".intercalate (held.map fun _ => "[ 1 prim + ]")} locals \{ x {" ".intercalate held} } \{ " ++
+    s!"{" ".intercalate ((held ++ held).map (s!"x [ {·} call ] call drop"))} q0 } ;"
   let linearUse := "`g` is a `^linear` quotation parameter: use it exactly once on every path"
   let cases : List (String × String × String × String) := [
     (": a (forall ρ; ρ a:Int b:Int -- ρ r:Int) [ prim + ] apply ;",
@@ -264,6 +268,14 @@ private def runQuotationMessageTests : IO Unit := do
       "firth.type.quotation-two-stacks",
       "The quotation in the local `q` in `a` would need two stacks: its use here needs another than its use at line 3. A quotation has one stack below what it takes, the same wherever it is used.",
       "Make a quotation for each of the two uses"),
+    -- The second use is in a call that the checker had more to say of.
+    (": accept (forall ρ ρ1; ρ ref:[ ρ1 x:Int -- ρ1 y:Int ] f:[ ρ1 x:Int -- ρ1 y:Int ] -- ρ) drop drop ;\n: a (forall ρ ρ1; ρ x:Int ref:[ ρ1 x:Int -- ρ1 y:Int ] -- ρ y:Int)\n[ 1 prim + ] locals { x ref q } { x q apply ref q accept } ;",
+      "firth.type.quotation-two-stacks",
+      "The quotation in the local `q` in `a` would need two stacks: its use here needs another than its use at line 5, column 37. A quotation has one stack below what it takes, the same wherever it is used.",
+      "Make a quotation for each of the two uses"),
+    -- The search stopped at its limit: the checker's own report, and what to do.
+    (searched, "firth.type.occurs-check", "",
+      "This word may be right all the same: the search for a stack that each quotation in a local can run on stopped at its limit. Split the word into words that hold fewer quotations each, or write a quotation again at a use in place of its local."),
     -- One that never returns has no known effect, so its uses are not brought
     -- to one stack.
     (": loop (forall ρ ρ2; ρ -- ρ2) loop ;\n: a (forall ρ; ρ -- ρ r:Int s:Int) [ drop loop ] locals { q } { 1 q apply 2 q apply } ;",

@@ -450,6 +450,8 @@ structure ErasureResult where
   or in where they hold quotations, so that it would need two (`noteRuns`). A
   hint only, which the type checker confirms or not. -/
   split : List LocatedName := []
+  /-- The most values that erasure saw on the stack of one body. -/
+  deepest : Nat := 0
   deriving Repr, BEq
 
 /-- What is known of a value that a quotation leaves: what `StackEntry` says
@@ -2339,6 +2341,8 @@ private structure Tried where
   the local, and the effect of each value of that body below what the quotation
   takes. A quotation may be erased more than once: the last time counts. -/
   runs : Std.HashMap (LocatedNameKey × Nat) (List (Option (Nat × Nat))) := {}
+  /-- `ErasureResult.deepest`. -/
+  deepest : Nat := 0
 
 /-- Erasure keeps what it learns about a quotation after an attempt around it
 fails: each attempt erases the quotations inside again, so without that the
@@ -2498,8 +2502,10 @@ where
         some (entry, stack.drop signature.input.length)
       else none
 
-/-- Keeps the runs of held quotations for `ErasureResult.split`. -/
+/-- Keeps the runs of held quotations for `ErasureResult.split`, and how many
+values there are. -/
 private def noteRuns (env : EffectEnv) (state : State) (item : Item) : EraseM Unit :=
+  modify (fun tried => { tried with deepest := max tried.deepest state.stack.length }) >>= fun _ =>
   if state.untracked || state.inexact then pure () else
   match (runsOf env state.stack item).filterMap fun (entry, below) => entry.slot.bind fun slot =>
       if entry.exact && !entry.anchored then some (LocatedName.key ⟨slot.name, slot.origin⟩, below.map (·.effect)) else none with
@@ -2939,9 +2945,9 @@ private def eraseLocalBodyWithProof (depth : Nat) (env : EffectEnv) (items : Lis
   eraseSubjectWithProof depth env (.localBody items slots visible after) state
 
 private def eraseItems (env : EffectEnv) (items : List Item) (state : State)
-    (visible : List String) : Except ErasureError (KernelProgram × List HeldLocal × List LocatedName) :=
+    (visible : List String) : Except ErasureError (KernelProgram × List HeldLocal × List LocatedName × Nat) :=
   let ran := (eraseItemsWithProof (erasureDepth items) env items state visible).run.run {}
-  ran.1.map (fun run => (run.program, ran.2.held.reverse, ran.2.split.reverse))
+  ran.1.map (fun run => (run.program, ran.2.held.reverse, ran.2.split.reverse, ran.2.deepest))
 
 private def localDepthWarningsWithFuel (fuel : Nat) (items : List Item) : List LintWarning :=
   match fuel with
@@ -2978,8 +2984,8 @@ private def longestStructuralRun (items : List Item) : Nat :=
   (go (itemsFuel items) items 0 0).2
 
 def erase (env : EffectEnv) (effect : StackEffect) (body : List Item) : Except ErasureError ErasureResult :=
-  eraseItems env body (initialState effect) [] |>.map (fun (program, held, split) =>
-    { program, held, split,
+  eraseItems env body (initialState effect) [] |>.map (fun (program, held, split, deepest) =>
+    { program, held, split, deepest,
       warnings := localDepthWarnings body ++
         (if longestStructuralRun body > 4 then [{ code := "STACK_JUGGLE", span := effect.span }] else []) })
 
