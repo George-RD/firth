@@ -56,8 +56,12 @@ accepts it for good and the row says so.
   it. Neither was tried.
 - **macOS.** Its job in CI (`.github/workflows/macos.yml`) runs the VM's tests and
   `firthCliTest`, and blocks nothing. Not covered there: the programs that
-  `src/diffharness/worlds.py` generates, and `/dev/fd/<n>` for another descriptor that is
-  open on a file.
+  `src/diffharness/worlds.py` generates; the cases of the tools `count`, `csv`,
+  `inventory` and `json` (`examples/tools/`), and `examples/programs/data.cases.json`,
+  `calc`'s `deep.cases.json`, and those of `stdlib/` and `examples/library/`, which passed
+  in trials of 24 December 2026 (c2d0d16, job 159767171998, and 1a37d14, job
+  159782308874) and have not run there since; and
+  `/dev/fd/<n>` for another descriptor that is open on a file.
 - **Names.** Two names can stand for one file (`f` and `./f`, a link), so a
   write to one changes the other. In the reference they are two files. Another hard
   link to a file that is replaced keeps the old contents.

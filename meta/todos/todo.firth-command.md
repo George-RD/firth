@@ -215,6 +215,11 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   and then a list of more, `textJson` makes an array again, and `decodeDataAt` and
   `dataItemsJson` (`Firth/Agent/DataJson.lean`) build an array and lists of the items
   of a sequence.
+- Open: on macOS the answer of a word on a stack may have 64 MiB (`vmOutputLimit`),
+  however much memory is free and whatever `--memory` says, and a larger one is a tool
+  failure (69). `remainingMemory` (`Firth/Cli/Pipeline.lean`) reads `/proc`, which macOS
+  has not. For the limit of the run `firth` asks the VM what is free (`wordMemory`), and
+  it does not for the answer.
 - Open: `firth` reads an answer by native recursion over its nesting, as Lean's own
   `Json.parse` does, on the 1 GiB of stack that Lean gives a program. Made-up answers
   with quotations nested 1,600,000 deep, and nodes 3,000,000 deep, were read; nodes
