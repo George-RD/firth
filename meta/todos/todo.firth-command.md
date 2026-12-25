@@ -249,6 +249,17 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   `firth: cannot write nodir/calc: no such file or directory (error code: 2)\u000a  file:
   nodir/.firth-build-19967-4462258382722.tmp`: a line feed shown as its escape, and the
   name of a temporary file. It should say that the directory `nodir` does not exist.
+- Open, small: before a run, `programScript` starts the VM once to see whether it has
+  `exec`, and takes any status but 64, 126 and 127 for a VM without it. So a VM that
+  crashes or is killed there is reported as "it has no `exec` command, so it is an older
+  build". The status, 69, is right and the advice is not. Done is a message that names no
+  cause the script did not see, with a case for a VM that dies in that first start.
+- Open, small: when the file of the VM is replaced between that first start and the last
+  `exec` of `programScript`, the last `exec` fails after the trap is cleared. `dash` and
+  bash 5 then give 127, which `firth` reports as a VM that could not be started (69), but
+  bash 3.2, the `/bin/sh` of macOS, gives 1 where the new file's interpreter is missing,
+  which a program could return. Done is 69 there too, and a comment on `programScript`
+  that says what a failed last `exec` gives.
 - Open, small: a case file that is not JSON gets `case file: not valid JSON`, with no
   line or column.
 - Open: `firth run` and `firth test` need programs of the system: both `/bin/sh` and
