@@ -33,6 +33,12 @@ Also:
    `programs.py` looks at `log.json` and `transcript.json`, and not at
    `extract.json`. The trial's driver writes `log.json` before the extract, so it
    does not leave such an extract alone. A file put there by hand would pass.
+6. The search for a language reads the harness's field `serverClassifierContext`,
+   which holds the path of the working directory and the name of the repository.
+   The evidence, which is indirect, says that no author is shown it, so every
+   sample needs a ruling that should not be needed
+   (`eval/s7/programs/pre-registration.md`, "Additions"). `item` in the trial's
+   driver prints only the message of such a line, and not the field.
 
 ## Acceptance criteria
 
@@ -43,5 +49,8 @@ Also:
 - Point 9 names the exception for a crash.
 - `cut-log.json` of the second round is refused beside an extract that shows both
   messages of the driver, and passes beside an extract of the first round alone.
+- The six known places of `serverClassifierContext`, with their known values, are not
+  searched, and every other place or value still is. Another name in the same place
+  is a find.
 - A trial that has started keeps its pinned scripts. The change goes in before
   the next pin or after the last sample.

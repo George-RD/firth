@@ -152,13 +152,13 @@ by hand) and `firth test examples/programs/cases.json` unless named.
 - Open: callers of `firth_run.py` (the S7 eval harness, the inventory runner,
   `check_language_examples.py`) still use it; it keeps working, and moving
   them is follow-up work.
-- Open: when quotation-typed word boundaries land
-  (`todo.quotation-typed-parameters`), `firth run` refuses before running,
-  with 64, an entry whose declared output holds a quotation ("this entry
-  returns a quotation, which firth run cannot print"), decided from the
-  type. Today a quotation on a successful run's final stack can only come
-  from a VM answer that contradicts the entry's checked type, and is a tool
-  failure (69); a quotation on a trap stack is shown as a marker (70).
+- Open: an entry word that leaves a quotation is refused only after it has run
+  (`todo.quotation-entry-refused-early`). A quotation on a trap stack is shown as a
+  marker (70).
+- Open: `firth build` takes only programs that take the `World`, and a built file runs
+  only on a `firth-vm` with the same image format and primitives. Both are by design
+  (`target-spec.md`, "Program file"). Done is a decision that keeps them, or a file that
+  a later `firth-vm` still runs.
 - Open, small: a file starting with a byte order mark is refused with an
   invalid token at 1:1, and the caret sits under the invisible mark. A
   process the VM starts that leaves its process group (by `setsid`, say) is
@@ -231,10 +231,31 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   program and the whole stack, quotation bodies included
   (`todo.reference-trace-residual-program`, with measurements).
 - Open: only Linux is tested, in CI and by hand, though
-  `docs/getting-started.md` tells a macOS user what to install. The commands need
-  `/bin/sh`, `mktemp`, `mkfifo` and `rm`, and `/dev/fd`. Done is
+  `docs/getting-started.md` tells a macOS user what to install. Done is
   `firthCliTest`, or a part of it that covers all four commands, passing on
-  macOS, or a statement that only Linux is supported.
+  macOS, or a statement that only Linux is supported. A trial on macOS 15 (24 December
+  2026, branch `claude/macos-job` at c2d0d16, job 159767171998): `firth test --trace`
+  passed 729 cases of `examples/programs`, `stdlib` and `examples/library`, and
+  `examples/io/wc.firth` ran from its source and from its built file. A second trial
+  (1a37d14, job 159782308874) passed the 523 cases of the five tools. `firthCliTest`,
+  with stand-ins for `setsid` and `timeout`, passed 916 checks and failed 15, and then
+  hung in "a VM without `exec`": `firth run` had not ended after 6 minutes. To fix or to
+  accept: that hang; "standard output closed" gives 0 and not 141, and the output is
+  lost; a FIFO where the VM's status is recorded makes `firth` wait. The VM's own test
+  `writing_the_file_a_stream_goes_to_writes_to_the_stream` fails too (127ae99, job
+  159758398855): `io.write-file` to `/dev/stdout` gives `false`. Both trials ran the code
+  of main ad07563, before #356.
+- Open, small: `firth build <file> -o nodir/calc`, where `nodir` is missing, writes
+  `firth: cannot write nodir/calc: no such file or directory (error code: 2)\u000a  file:
+  nodir/.firth-build-19967-4462258382722.tmp`: a line feed shown as its escape, and the
+  name of a temporary file. It should say that the directory `nodir` does not exist.
+- Open, small: a case file that is not JSON gets `case file: not valid JSON`, with no
+  line or column.
+- Open: `firth run` and `firth test` need programs of the system: both `/bin/sh` and
+  `mktemp`; running a program also needs `mkfifo`, `rm` and `/dev/fd`, and the other runs
+  use `rm` to clear up when `firth` is interrupted (`programScript`, `execProgram` and
+  `vmScript` in `src/agent/Firth/Cli/Pipeline.lean`). `docs/getting-started.md` does not
+  name `rm` and `/dev/fd`.
 - Open: what `firth build` does not guard when it replaces a file
   (`todo.build-output-leftovers`).
 - Gaps found: `todo.reference-trace-residual-program`,
