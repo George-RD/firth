@@ -117,7 +117,11 @@ All on Apple silicon, on the runners of CI, from the branch `claude/macos-job`.
   as whole pages it is at most 1.00, and so for eight other sizes from 32,769 bytes to 16 MiB,
   with `MallocLargeCache=0` and without, on macOS 15 and 26 (6e6cb66, jobs 160035963788
   and 160042235661).
-  `the_pages_of_a_large_text_count` tests it.
+  The unit test of the count in `macos-memory/src/lib.rs` tests it. A program of large
+  texts (`the_pages_of_a_large_text_count`) ends at its limit too, but shows less: with
+  whole pages not counted, macOS 15 charged the memory again in 2 of 20 rounds, up to
+  117 MiB where 93 were allocated, and the footprint could end the run (3575516, job
+  160116025688). On macOS 26 that did not happen in 20 rounds (job 160116026023).
 - **The count costs little**: by the fastest of 15 runs, four programs took between 5 %
   less and 3 % more user time, and one that makes many small quotations 3 to 6 % more (the
   same jobs).
