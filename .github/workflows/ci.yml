@@ -186,10 +186,13 @@ jobs:
         run: python3 src/diffharness/check_locals_erasure.py --callbacks --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-callbacks 2>&1 | tee /tmp/language-callbacks.log
       - name: Compare the branches of if against direct semantics
         run: python3 src/diffharness/check_locals_erasure.py --branches --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-branches 2>&1 | tee /tmp/language-branches.log
+      - name: Compare words that use a held quotation more than once against direct semantics
+        run: python3 src/diffharness/check_locals_erasure.py --reused --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-reused 2>&1 | tee /tmp/language-reused.log
       - name: Check that the comparison reports a planted bug
         run: |
           python3 src/diffharness/check_locals_erasure.py --branches --planted-bug swapped-join --seed 0 --cases 30
           python3 src/diffharness/check_locals_erasure.py --planted-bug unequal-units --seed 0 --cases 100
+          python3 src/diffharness/check_locals_erasure.py --reused --planted-bug misplaced-result --seed 0 --cases 30
           for helper in once later; do
             python3 src/diffharness/check_locals_erasure.py --callbacks --planted-bug "$helper" --seed 0 --cases 30
           done

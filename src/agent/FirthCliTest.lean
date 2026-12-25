@@ -1313,14 +1313,14 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   expectThat counter "an interrupted firth: its temporary directory is removed" left.isEmpty
     (toString (left.map (·.fileName)).toList)
   -- A program has no time limit, so its VM must end with a killed `firth`.
-  -- The wrapper answers the check for `exec` and becomes the real VM. `env`
-  -- undoes signals this test was itself started with ignored.
+  -- The wrapper answers the check for `exec` and becomes the real VM.
+  -- Python undoes signals this test was itself started with ignored.
   let looping := tmp / "loop.firth"
   IO.FS.writeFile looping ": main (w:World^linear -- w:World^linear) go;\n: go (forall ρ; ρ w:World^linear -- ρ w:World^linear) go;\n"
   for signal in ["TERM", "INT", "HUP", "KILL"] do
     let looper ← wrapper "looping" s!"[ $# -gt 1 ] || exit 64\necho $$ > {shq pidFile}\nexec {shq real} \"$@\"\n"
-    let running ← IO.Process.spawn { cmd := "env", cwd := root, stdout := .null, stderr := .null, args :=
-      #["--default-signal=TERM,INT,HUP", firthBin, "run", looping.toString, "--vm", looper.toString] }
+    let running ← IO.Process.spawn { cmd := "python3", cwd := root, stdout := .null, stderr := .null, args :=
+      #["-c", "import os, signal, sys\nfor s in 'TERM', 'INT', 'HUP': signal.signal(getattr(signal, 'SIG' + s), signal.SIG_DFL)\nos.execv(sys.argv[1], sys.argv[1:])", firthBin, "run", looping.toString, "--vm", looper.toString] }
     let waited ← IO.monoMsNow
     repeat
       let started ← if ← pidFile.pathExists then IO.FS.readFile pidFile else pure ""
@@ -1399,6 +1399,25 @@ private def shell (scratch : System.FilePath) (script : String) : IO Ran := do
   let out ← IO.Process.output { cmd := "/bin/sh", cwd := root, args := #["-c", script, "sh",
     (root / ".lake" / "build" / "bin" / "firth").toString, scratch.toString, ← findVm none] }
   pure { status := out.exitCode, stdout := out.stdout, stderr := out.stderr }
+
+/-- `shell`, for what may never end: after 30 s it and all it started are killed,
+and the status is 124. -/
+private def shellWithin (scratch : System.FilePath) (script : String) : IO Ran := do
+  let root ← checkoutRoot
+  let child ← IO.Process.spawn { cmd := "/bin/sh", cwd := root, setsid := true, stdin := .null, args := #["-c",
+    s!"(\n{script}\n) > \"$2/within-out\" 2> \"$2/within-err\"", "sh",
+    (root / ".lake" / "build" / "bin" / "firth").toString, scratch.toString, ← findVm none] }
+  let started ← IO.monoMsNow
+  let mut ended ← child.tryWait
+  repeat
+    if ended.isSome || (← IO.monoMsNow) - started ≥ 30000 then break
+    IO.sleep 20
+    ended ← child.tryWait
+  if ended.isNone then
+    child.kill
+    let _ ← child.wait
+  pure { status := ended.getD 124, stdout := ← IO.FS.readFile (scratch / "within-out"),
+         stderr := ← IO.FS.readFile (scratch / "within-err") }
 
 private def expectShell (counter : IO.Ref Nat) (scratch : System.FilePath) (name script : String)
     (status : UInt32) (stdout stderr : String) : IO Unit := do
@@ -1845,10 +1864,65 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
   let ran ← shell scratch "printf '#!/bin/sh\\n[ $# -gt 1 ] || exit 64\\nexit 65\\n' > \"$2/old\"; chmod +x \"$2/old\"; \"$1\" run examples/io/echo.firth --vm \"$2/old\""
   expectThat counter "program: a VM that refuses the image is a tool failure" (ran.status == 69) s!"{ran.status} {ran.stderr}"
   -- A VM from before `exec`: usage and status 2, which a program can return.
-  let ran ← shell scratch "printf '#!/bin/sh\\necho usage: firth-vm --smoke >&2\\nexit 2\\n' > \"$2/older\"; chmod +x \"$2/older\"; \"$1\" run examples/io/echo.firth --vm \"$2/older\" -- hi"
+  let ran ← shellWithin scratch "printf '#!/bin/sh\\necho usage: firth-vm --smoke >&2\\nexit 2\\n' > \"$2/older\"; chmod +x \"$2/older\"; \"$1\" run examples/io/echo.firth --vm \"$2/older\" -- hi"
   expectThat counter "program: a VM without exec is a tool failure that says how to build one"
     (ran.status == 69 && ran.stdout == "" && (ran.stderr.splitOn "it has no `exec` command").length == 2 &&
       (ran.stderr.splitOn "cargo build --release --locked").length == 2) s!"{ran.status} {ran.stderr}"
+  -- One the system cannot start: its interpreter is missing.
+  let ran ← shellWithin scratch "printf '#!/nonexistent/sh\\n' > \"$2/unstartable\"; chmod +x \"$2/unstartable\"; \"$1\" run examples/io/echo.firth --vm \"$2/unstartable\" -- hi"
+  expectThat counter "program: a VM that cannot be started is a tool failure"
+    (ran.status == 69 && ran.stdout == "" && ran.stderr == s!"firth: firth-vm: {scratch / "unstartable"} could not be started\n")
+    s!"{ran.status} {ran.stderr}"
+  -- A file that the script cannot open is 125, not a status that a program can
+  -- return, which is what the shell gives without the guards, the planted fault: the trap,
+  -- and `||`, which is enough in the shells that go on after a failed `exec`.
+  let unopened (script : String) (make := "mkfifo") : IO Ran := do
+    IO.FS.writeFile (scratch / "script") script
+    shellWithin scratch s!"rm -rf \"$2/unopened\"; mkdir \"$2/unopened\"; {make} \"$2/unopened/alive\"; /bin/sh -c \"$(cat \"$2/script\")\" firth-vm \"$2/unopened\" /bin/false exec x"
+  let ran ← unopened Pipeline.programScript
+  expectThat counter "program: a file the script cannot open is 125" (ran.status == 125) s!"{ran.status} {ran.stderr}"
+  let trap := "trap 'exit 125' 0\n"
+  let ran ← unopened ((Pipeline.programScript.drop trap.length).toString.replace " || exit 125" "")
+  expectThat counter "program: without its guards the script ends as a program could"
+    (Pipeline.programScript.startsWith trap && [1, 2].contains ran.status) s!"{ran.status} {ran.stderr}"
+  let ran ← unopened Pipeline.programScript "echo hi > \"$2/unopened/args\"; mkdir"
+  expectThat counter "program: a FIFO the script cannot open is 125" (ran.status == 125 && (ran.stderr.splitOn "/alive").length == 2)
+    s!"{ran.status} {ran.stderr}"
+  -- `firth` does not say which file it is, since the shell has. A `mkfifo` first
+  -- on the path takes the file of the arguments away once `firth` has made it.
+  IO.FS.writeFile (scratch / "taking") "#!/bin/sh\nPATH=${PATH#*:}\nmkfifo \"$@\" && rm \"$(dirname \"$2\")/args\"\n"
+  let ran ← shellWithin scratch "mkdir -p \"$2/taken\"; cp \"$2/taking\" \"$2/taken/mkfifo\"; chmod +x \"$2/taken/mkfifo\"; PATH=\"$2/taken:$PATH\" \"$1\" run examples/io/echo.firth -- hi"
+  expectThat counter "program: a file that cannot be opened is a tool failure that does not name another"
+    (ran.status == 69 && ran.stdout == "" && (ran.stderr.splitOn "/args").length == 2 &&
+      ran.stderr.endsWith "\nfirth: firth-vm: the shell could not open the files for the program or start a process\n") s!"{ran.status} {ran.stderr}"
+  -- Nor is a process that cannot be started. An `rm` first on the path, which is
+  -- the script's second process, leaves its shell no more of them. That limit does
+  -- not hold for root, so there the script runs as another user. The planted fault
+  -- clears the trap before `rm`, which gives 2 in `dash`, 128 in bash 3.2, and 254 in
+  -- bash 5 after 15 s of trying again.
+  IO.FS.createDirAll (scratch / "last")
+  IO.FS.writeFile (scratch / "last" / "rm") "#!/bin/sh\nexec prlimit --nproc=1 --pid $PPID\n"
+  let unstarted (script : String) : IO Ran := do
+    IO.FS.writeFile (scratch / "script") script
+    shellWithin scratch ("rm -rf \"$2/unstarted\"; mkdir \"$2/unstarted\"; echo hi > \"$2/unstarted/args\"; mkfifo \"$2/unstarted/alive\"; chmod +x \"$2/last/rm\"; " ++
+      "set -- \"$2\" /bin/sh -c \"$(cat \"$2/script\")\" firth-vm \"$2/unstarted\" /bin/false exec x; scratch=$1; shift; " ++
+      "[ \"$(id -u)\" != 0 ] || set -- setpriv --reuid 1234 --regid 1234 --clear-groups --inh-caps +dac_override --ambient-caps +dac_override \"$@\"; " ++
+      "PATH=\"$scratch/last:$PATH\" exec \"$@\"")
+  let ran ← unstarted Pipeline.programScript
+  expectThat counter "program: a process the script cannot start is 125" (ran.status == 125) s!"{ran.status} {ran.stderr}"
+  let ran ← unstarted (Pipeline.programScript.replace "\nrm -rf" "\ntrap - 0\nrm -rf")
+  expectThat counter "program: without the trap it is another status" ([2, 128, 254].contains ran.status) s!"{ran.status} {ran.stderr}"
+  -- In bash 3.2, the `/bin/sh` of macOS, `command exec` makes the checks of a VM
+  -- without `exec` and of one that cannot be started hang, keeps the VM of a killed
+  -- `firth` alive and loses output (`programScript`). `dash` and bash 5 do not show
+  -- that, so here its absence is checked, however it is spaced.
+  let commandExec (script : String) : Bool :=
+    let words := (script.split Char.isWhitespace).toStringList.filter (· != "")
+    (words.zip (words.drop 1)).any (· == ("command", "exec"))
+  expectThat counter "program: the scripts do without `command exec`"
+    (!commandExec Pipeline.programScript && !commandExec Pipeline.vmScript)
+  expectThat counter "program: `command exec` put back is found"
+    (commandExec (Pipeline.programScript.replace "exec 6<" "command  exec 6<"))
   -- The longest arguments `firth` itself can be started with, which left no
   -- room for the shell's when they were on its command line: from too long
   -- downwards until `firth` starts.

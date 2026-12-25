@@ -663,10 +663,14 @@ fn writing_the_file_a_stream_goes_to_writes_to_the_stream() {
         let image = scratch.image(STATUS, &[("main", &main)]);
         let log = scratch.file(name, b"prior\n");
         let device = format!("/dev/std{name}");
-        // The file under its own name, and as the system names the stream.
+        let link = format!("{log}-link");
+        std::os::unix::fs::symlink(&device, &link).expect("a link");
+        // The file under its own name, as the system names the stream, and
+        // through a link to that.
         for (path, expected) in [
             (&log, "prior\nA\nB\nC\n"),
             (&device, "prior\nA\nB\nC\nA\nB\nC\n"),
+            (&link, "prior\nA\nB\nC\nA\nB\nC\nA\nB\nC\n"),
         ] {
             let stream = std::fs::OpenOptions::new()
                 .append(true)

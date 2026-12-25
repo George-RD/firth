@@ -230,6 +230,8 @@ python3 src/diffharness/check_locals_erasure.py --callbacks --seed 0 --seed 1 --
 python3 src/diffharness/check_locals_erasure.py --callbacks --planted-bug later --seed 0 --cases 30
 python3 src/diffharness/check_locals_erasure.py --branches --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-branches
 python3 src/diffharness/check_locals_erasure.py --branches --planted-bug swapped-join --seed 0 --cases 30
+python3 src/diffharness/check_locals_erasure.py --reused --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-reused
+python3 src/diffharness/check_locals_erasure.py --reused --planted-bug misplaced-result --seed 0 --cases 30
 python3 src/diffharness/check_locals_erasure.py --planted-bug unequal-units --seed 0 --cases 100
 ```
 
@@ -240,8 +242,8 @@ helper may take fewer values than the helper declares, or one more, and the
 branches of an `if` may reach to different depths. `--planted-bug` compiles
 one helper (`once` or `later`) with the operands of a subtraction swapped, which still
 type-checks, and passes only when the comparison reports a mismatch. The planted
-bug `unequal-units`, for the campaign with neither `--callbacks` nor
-`--branches`, has the Python interpreter take two units to differ.
+bug `unequal-units`, for the campaign with none of `--callbacks`,
+`--branches` and `--reused`, has the Python interpreter take two units to differ.
 
 With `--branches` the words are mostly literal `if`s (`dec.if-in-place`):
 nested, under other values, with branches that use, drop and keep different
@@ -250,3 +252,11 @@ that builds no quotation of its own fails if its kernel program holds a
 `quote` or a `compose`. The planted bug `swapped-join` exchanges two
 locals after an `if` when its false branch ran, as if the branches had left
 them in different orders.
+
+With `--reused` each word uses a quotation held in a local two or three times,
+with the results of earlier uses, other locals and itself below what it takes
+(`dec.quotation-in-locals`). It is written there, with or without a local in
+it, returned by a word or a quotation, or chosen by an `if`, and it is run,
+captured, composed and given to helper words. The planted bug
+`misplaced-result` leaves the result of a use in the place of the integer
+below it.

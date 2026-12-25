@@ -37,6 +37,27 @@ fn file_id(_: &std::fs::Metadata) -> Option<FileId> {
     None
 }
 
+/// The stream whose descriptor `path` leads to by name. `file_id` does not tell on
+/// macOS: `/dev/stdout` is a link to `/dev/fd/1`, which has the inode of the file
+/// that is open there and a device of its own. Only directories are left to
+/// `canonicalize`, which can give `/dev/fd/1` the name of that file.
+#[cfg(target_os = "macos")]
+fn descriptor_at(path: &std::path::Path) -> Option<Stream> {
+    let mut path = std::path::absolute(path).ok()?;
+    // As many links, one to the next, as macOS follows.
+    for _ in 0..=32 {
+        path = std::fs::canonicalize(path.parent()?)
+            .ok()?
+            .join(path.file_name()?);
+        match path.to_str() {
+            Some("/dev/fd/1") => return Some(Stream::Out),
+            Some("/dev/fd/2") => return Some(Stream::Err),
+            _ => path = path.parent()?.join(std::fs::read_link(&path).ok()?),
+        }
+    }
+    None
+}
+
 /// The process's standard output or standard error, as itself: the handles
 /// of `std::io` report success for a descriptor that cannot be written, and
 /// the bytes are gone.
@@ -128,10 +149,13 @@ impl<I: std::io::Read, O: std::io::Write, E: std::io::Write> RealHost<I, O, E> {
     /// The stream that is open on what `path` leads to, if either is.
     fn stream_at(&self, path: &std::path::Path) -> Option<Stream> {
         let file = file_id(&std::fs::metadata(path).ok()?)?;
-        [Stream::Out, Stream::Err]
+        let stream = [Stream::Out, Stream::Err]
             .into_iter()
             .zip(self.streams)
-            .find_map(|(stream, open)| (open == Some(file)).then_some(stream))
+            .find_map(|(stream, open)| (open == Some(file)).then_some(stream));
+        #[cfg(target_os = "macos")]
+        let stream = stream.or_else(|| descriptor_at(path));
+        stream
     }
 
     /// Appends input to `out` up to the end of input or, for a line, up to

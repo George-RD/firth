@@ -351,13 +351,20 @@ after the `]`:
   values: `x c [ f ] [ [ locals { y } { y } ] ] if call`, not
   `x c [ f ] [ [ ] ] if call`. To run a quotation inside another one, name it:
   `[ x f call ] call`, not `x f [ call ] call`.
-- A quotation held in a local, whether written there or returned by a word, is
-  checked for the one stack it first runs on, and the local itself stays below
-  until its last use. So on each path run it, or give it to a word, only once.
-  With `q` from `[ 1 prim + ] locals { xs ys q }`, `xs q seq.map ys q seq.map`
-  is refused, and so are `1 q call 2 q call` and `1 q call q call`. Write the
-  quotation again at each use, or pass it to a word that declares it as an
-  input, which can use it many times.
+- A quotation held in a local, whether written there or returned by a word, can
+  be run or given to words more than once: with `q` from
+  `[ 1 prim + ] locals { xs ys q }`, `xs q seq.map ys q seq.map` works, and so
+  do `1 q call 2 q call` and `1 q call q call`. The cost is that of an input
+  quotation. Three things are refused. A quotation can't be returned to run on
+  any stack and also be run in the word (`x q call q`) or returned a second time
+  (`q q`): write it again in place of one `q`, or call again the word that made
+  it. When `q` leaves a quotation, what it leaves can't be run straight away
+  at each use, as in `1 5 q call call 2 6 q call call`: name each one,
+  `5 q call locals { p } { 1 p call }`. And `q` works on one type of value, even
+  if its text would work on any: after `1 q call`, `"a" q call` is refused.
+  Write the quotation again for the other type.
+  A copy made with `dup` outside a local is not moved out of the way: name the
+  quotation instead.
 - `^linear` on an input quotation means that the body uses it exactly once on
   every path. Such a word takes any quotation, one that captured a linear
   value included. In `[ ... ] [ ... ] if` use it in both branches, or in
