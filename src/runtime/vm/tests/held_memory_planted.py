@@ -11,7 +11,8 @@ from pathlib import Path
 
 VM = Path(__file__).resolve().parent.parent
 ENDLESS = "an_endless_program_is_stopped_near_its_limit"
-# The file, what is replaced in it and by what, and the test and what it then says.
+# The file, what is replaced in it and by what, the test, and what it then says: with
+# another allocator another program can be the first to go past.
 DEFECTS = {
     "the limit is not set": (
         "src/memory_limit.rs",
@@ -20,7 +21,7 @@ DEFECTS = {
         ENDLESS, "frames: firth: step-limit"),
     "a check does not look at real memory": (
         "src/memory.rs", "if !held_memory_fits(MEMORY_LEFT) {", "if false {",
-        ENDLESS, "nested: firth: step-limit"),
+        ENDLESS, "nested: firth: step-limit", "texts held 1."),
     "a large growth is not checked first": (
         "src/memory.rs", "if room >= LARGE && !held_memory_fits(", "if false && !held_memory_fits(",
         ENDLESS, "of its limit"),
@@ -35,18 +36,19 @@ DEFECTS = {
 
 failed = False
 for name in sys.argv[1:] or DEFECTS:
-    file, old, new, test, says = DEFECTS[name]
+    file, old, new, test, *says = DEFECTS[name]
     with tempfile.TemporaryDirectory(prefix="firth-planted-") as directory:
         copy = Path(directory) / "vm"
         shutil.copytree(VM, copy, ignore=shutil.ignore_patterns("target"))
-        text = (copy / file).read_text()
-        assert text.count(old) == 1, f"{name}: {file} has changed"
-        (copy / file).write_text(text.replace(old, new))
+        source = (copy / file).read_text()
+        assert source.count(old) == 1, f"{name}: {file} has changed"
+        (copy / file).write_text(source.replace(old, new))
         ran = subprocess.run(
             ["cargo", "test", "--locked", "--test", "held_memory", test], cwd=copy,
             env={**os.environ, "CARGO_TARGET_DIR": str(VM / "target" / "planted")},
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
-    rejected = ran.returncode != 0 and "test result: FAILED. 0 passed; 1 failed" in ran.stdout and says in ran.stdout
+    rejected = ran.returncode != 0 and "test result: FAILED. 0 passed; 1 failed" in ran.stdout \
+        and any(text in ran.stdout for text in says)
     print(f"{'rejected' if rejected else 'NOT REJECTED'}: {name}", flush=True)
     if not rejected:
         failed = True
