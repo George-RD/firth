@@ -523,13 +523,16 @@ This is the addition that "Later parts" asks for. It is committed before the fir
 | What | Pin |
 | --- | --- |
 | Specifications, cases and references: those of pool 1, unchanged | sha256 of the manifest: `1dc5a1abcc3f6fd0d4ca180ca5a254916a8714bb44df495496d8f30a521e4d1f` |
-| The order, languages and numbers of the 24 samples | sha256 of the plan: `PLAN_SHA256` |
-| The prompts | sha256 of their list, as `sha256sum *` prints it in the kit's `prompts/`: `PROMPTS_SHA256` |
-| The freeze: the language, its tools, its library and the documents of the Firth prompt | commit `FREEZE_COMMIT` |
-| Runner, audit, context scan and analysis | commit `SCRIPTS_COMMIT` |
-| The encrypted archive of the set, pushed after the driver's `DONE` to `claude/r8-set-pool-1-firth` | commit `SET_COMMIT` |
-| The branch of the run and its first commit, with the driver's script, the plan, the prompts and the known items | `claude/r8-run-pool-1-firth`, commit `KIT_COMMIT` |
+| The order, languages and numbers of the 24 samples | sha256 of the plan: `40aceddf363ab37f944affcec4f4b0d166696256cd5757ba3081abeec04b686b` |
+| The prompts | sha256 of their list, as `sha256sum *` prints it in the kit's `prompts/`: `b4e9506dba0943c1357629e5b9042e4b29833bc2cd05c9c0dcf18c748e25914a` |
+| The freeze: the language, its tools, its library and the documents of the Firth prompt | commit `9c65acb1bd9c080405fff2c20180a71e2af96195` |
+| Runner, audit, context scan and analysis | commit `9c65acb1bd9c080405fff2c20180a71e2af96195` |
+| The encrypted archive of the set, pushed after the driver's `DONE` to `claude/r8-set-pool-1-firth` | commit `5c4b150a2174f6ac9f5c6fa44d21a9e41cf83abd` |
+| The branch of the run and its first commit, with the driver's script, the plan, the prompts and the known items | `claude/r8-run-pool-1-firth`, commit `875b0e89103c0924598c16141f53ad5d30eb8904` |
 | The commit in which the authors start, the same as for Python | commit `c67f2b90203aab60a90f8705543c7cac77d13c6d` |
+
+The language and the scripts are pinned at the same commit, which has the merged scripts of #372. The order comes from the seed 2623909041, the decimal value of the
+first eight hexadecimal digits of that commit (`9c65acb1`). The rule is fixed here so that no order is picked for its effect.
 
 There are three Firth authors for each of the eight tasks, on Sonnet 5.5 with effort `medium`, four at a time after the first. The numbers begin
 again at `r8-001`, so a sample is named with its part. The archives have a new key. The hidden cases of this pool lie on a public branch already, but only in the
@@ -557,10 +560,13 @@ in 3 the output. No change to the scripts alters how an answer is compared with 
 | `6fca6e5` (#367) | the compiler refuses a word that the kernel does not type. **One kind of word is refused that was accepted, and some are accepted that were refused** | `todo.kernel-checked-elaboration`, as above. Also `todo.linear-meet-unsolved`, **which came after the result**: `d6850c6`, 04:15. The work on #364 had found it |
 | `224248c` (#368) | `firth run --memory`, and the memory limit for a word on a stack on macOS, and what `firth` says and returns when the VM does not start. **`docs/getting-started.md` changes** | `todo.run-memory-limit-elsewhere`, as above. The option came into it **after the result**, with `adb51b7`. Also two items of `todo.firth-command`, **which came after the result**: `e593261`, 05:02 |
 | `04be13f` (#369) | the starting stack is typed by the kernel's rules before a run | `todo.kernel-checked-elaboration`, as above |
-| `FREEZE_CHANGES_REST` | | |
+| `a208699` (#370) | the whole test of the `firth` command runs on macOS too. What the command does is the same. **`docs/getting-started.md` changes**, in "Reproduce the checks" alone | `todo.firth-command`, its item on macOS: `b96fc7f`, 22 December. Also a test of the memory limit that rejected a planted defect partly by chance. That test **came after the result**, with `adb51b7` |
+| `9c65acb` (#374) | the search that `71ec492` brought, for how to run the quotations held in locals, has a limit, and each check in it takes less time and memory. **Some very large words are refused that were accepted**, as measured with 8 held quotations and 1,100 more values on the stack, or 28 and 400 (`dec.quotation-in-locals`, point 5 and its tables). **Messages of `firth check` change** | `todo.returned-quotation-reuse`. Its criterion that asks for a limit on the search **came after the result**, with `71ec492`, 08:46. The change also repairs three faults in the reports of `71ec492` |
 
 `stdlib/` did not change. The coordinating session approved these changes, and knew the result and how the cases failed. It says that none was made because of
-a task of the pool or a failed case. That rests on its word alone. The side that the changes could favour is Firth.
+a task of the pool or a failed case. That rests on its word alone. The side that the changes could favour is Firth. Two effects go the other way: a word that is
+refused since #367, or at the limit of #374, counts against it. At that limit the report says that the search stopped and that the word should be split, unless it finds a mistake of
+another kind. No document of the prompt names the limit.
 
 **What changes in the scripts.** `dec.r8-kept-logs` has the points about the pinned scripts, under 25 December 2026. The driver's
 wider search for the names of tasks stands only here.
