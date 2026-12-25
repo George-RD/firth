@@ -16,7 +16,7 @@ use crate::memory_limit::{self, Limit};
 use crate::{EXIT_OUTPUT_CLOSED, EXIT_TOOL_FAILURE};
 
 const USAGE: &str = "usage: firth-vm exec <image-path> [--entry <word>] [--fuel <n>] \
-     [--args-file <path> | -- <arg>...]";
+     [--memory <MiB>] [--args-file <path> | -- <arg>...]";
 
 // The statuses it shares with the `firth` command; 0 to 63 are the program's.
 const EXIT_USAGE: u8 = 64;
@@ -33,6 +33,8 @@ struct Request {
     /// The word `--entry` names.
     entry: Option<String>,
     limits: ProductionLimits,
+    /// The memory `--memory` gives, in MiB.
+    memory: Option<u64>,
     args: Args,
 }
 
@@ -147,6 +149,13 @@ pub fn exec(args: &[OsString]) -> u8 {
         let _ = writeln!(std::io::stderr().lock(), "{USAGE}");
         return EXIT_USAGE;
     };
+    let given = match request.memory.map(memory_limit::given_bytes).transpose() {
+        Ok(given) => given,
+        Err(message) => {
+            say(&message);
+            return EXIT_USAGE;
+        }
+    };
     let args = match request.args {
         Args::Given(args) => args,
         Args::File(path) => match read_args(&path) {
@@ -202,7 +211,17 @@ pub fn exec(args: &[OsString]) -> u8 {
     };
     // The memory is the limit of a run. Only where it cannot be do the counts of
     // frames and values stay that `ProductionLimits` has by default.
-    let memory = memory_limit::limit();
+    let memory = match given {
+        None => memory_limit::limit(),
+        Some(bytes) => {
+            let limit = memory_limit::limit_given(bytes);
+            if limit.is_none() {
+                say(memory_limit::NOT_MEASURED);
+                return EXIT_TOOL_FAILURE;
+            }
+            limit
+        }
+    };
     let mut limits = request.limits;
     if memory.is_some() {
         limits.max_frames = usize::MAX;
@@ -307,6 +326,7 @@ fn parse(args: &[OsString]) -> Option<Request> {
     }
     let mut entry = None;
     let mut fuel = None;
+    let mut memory = None;
     let mut file = None;
     let mut options = options.iter();
     while let Some(option) = options.next() {
@@ -319,6 +339,7 @@ fn parse(args: &[OsString]) -> Option<Request> {
         match option.to_str()? {
             "--entry" if entry.is_none() => entry = Some(String::from(value)),
             "--fuel" if fuel.is_none() => fuel = Some(value.parse().ok()?),
+            "--memory" if memory.is_none() => memory = Some(value.parse().ok()?),
             _ => return None,
         }
     }
@@ -329,6 +350,7 @@ fn parse(args: &[OsString]) -> Option<Request> {
             max_steps: fuel,
             ..ProductionLimits::default()
         },
+        memory,
         args: match file {
             Some(path) => Args::File(path),
             None => Args::Given(program.iter().map(argument_bytes).collect::<Option<_>>()?),

@@ -503,6 +503,16 @@ def programImage (compiled : Json) : IO (String × ByteArray) := do
   let some entry := (member program "entry").bind asStr? | toolError "compile: malformed target program"
   pure (entry, image)
 
+/-- What `firth` adds to the environment of the shells that start the VM. On macOS 26
+the allocator keeps large blocks that were freed, up to a few per cent of what a run
+may have, and `MallocLargeCache=0` turns that off. No manual page names it, and nothing
+rests on it: without it a run holds slightly more (`dec.run-memory-limit-macos`). One
+that the user has set stays. -/
+def vmEnvironment : IO (Array (String × Option String)) := do
+  if System.Platform.isOSX && (← IO.getEnv "MallocLargeCache").isNone then
+    pure #[("MallocLargeCache", some "0")]
+  else pure #[]
+
 /-- The shell script that runs a program: `$1` is the temporary directory,
 which holds the image (unless the VM opens a file of the user's), the program's arguments and a FIFO, `$2` the VM and the rest the VM's
 arguments. The two files are opened and the directory removed before the VM starts,
@@ -580,6 +590,7 @@ private def execProgram (vm : String) (program : String ⊕ (String × ByteArray
   let given := match program with
     | .inl path => #[path]
     | .inr (entry, _) => #["/dev/fd/3", "--entry", entry]
+  let env ← vmEnvironment
   let dir ← makeTempDir
   let (alive, child) ← try
       if let .inr (_, image) := program then IO.FS.writeBinFile (dir / "image") image
@@ -589,7 +600,7 @@ private def execProgram (vm : String) (program : String ⊕ (String × ByteArray
       -- Open for reading too, so that this waits for nobody. The VM does not
       -- inherit it: Lean opens files close-on-exec.
       let alive ← IO.FS.Handle.mk (dir / "alive") .readWrite
-      let child ← IO.Process.spawn { cmd := "/bin/sh", args :=
+      let child ← IO.Process.spawn { cmd := "/bin/sh", env, args :=
         #["-c", programScript, "firth-vm", dir.toString, vm, "exec"] ++ given ++
           (match fuel with | some n => #["--fuel", toString n] | none => #[]) ++ #["--args-file", "/dev/fd/6"] }
       pure (alive, child)
@@ -973,8 +984,9 @@ def runVm (vm : String) (request requestId : String) (timeoutMs : Option Nat := 
     let status := dir / "status"
     try IO.FS.writeFile input request
       catch error => toolError s!"firth-vm: the request could not be written: {error}"
+    let env ← vmEnvironment
     let config : IO.Process.SpawnArgs :=
-      { cmd := "/bin/sh",
+      { cmd := "/bin/sh", env,
         args := #["-c", vmScript, "firth-vm", vm, input.toString, answer.toString, errors.toString,
           status.toString, dir.toString, (memory.map fun memory => toString (memory / 1024)).getD "",
           toString request.utf8ByteSize, toString outputLimit],

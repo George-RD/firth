@@ -119,7 +119,7 @@ jobs:
         working-directory: src/runtime/vm
         run: |
           rustup show
-          fmt_check() { rustfmt --edition 2024 --check $(find src tests examples -name '*.rs'); }
+          fmt_check() { rustfmt --edition 2024 --check $(find src tests examples macos-memory -name '*.rs'); }
           fmt_check
           # Rule 9: the check must fail on a planted break in an include!'d file, which cargo fmt never visits.
           printf '\nfn  planted() {}\n' >> src/tests_text.rs
@@ -129,8 +129,20 @@ jobs:
             exit 1
           fi
           git checkout -- src/tests_text.rs
-          cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          # What is compiled for macOS alone, checked here too, since its own job blocks nothing.
+          rustup target add aarch64-apple-darwin
+          macos_check() { cargo clippy --locked --workspace --lib --bins --target aarch64-apple-darwin -- -D warnings; }
+          macos_check
+          printf '\nfn planted() -> u8 { 0u32 }\n' >> macos-memory/src/lib.rs
+          if macos_check >/dev/null 2>&1; then
+            git checkout -- macos-memory/src/lib.rs
+            echo "the check for macOS accepted a planted type error" >&2
+            exit 1
+          fi
+          git checkout -- macos-memory/src/lib.rs
+          cargo test --locked --workspace
+          python3 tests/held_memory_planted.py
       - name: Reject unchecked claims and malformed adapter input
         run: python3 tools/loop/check_trust_boundaries.py 2>&1 | tee /tmp/language-trust.log
       - name: Recheck compiler admission and source binding

@@ -22,7 +22,15 @@ dependencies = [
 name = "firth-vm"
 version = "0.1.0"
 dependencies = [
+ "firth-vm-macos-memory",
  "rustix",
+]
+
+[[package]]
+name = "firth-vm-macos-memory"
+version = "0.1.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

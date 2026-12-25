@@ -65,11 +65,15 @@ jobs:
       - name: Lint the VM
         if: success() || failure()
         working-directory: src/runtime/vm
-        run: cargo clippy --locked --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Test the VM
         if: success() || failure()
         working-directory: src/runtime/vm
-        run: cargo test --locked --no-fail-fast
+        run: cargo test --locked --workspace --no-fail-fast
+      - name: Check that VMs with a broken memory limit are rejected
+        if: success() || failure()
+        working-directory: src/runtime/vm
+        run: python3 tests/held_memory_planted.py
       - name: Check, build, run and test programs
         if: success() || failure()
         run: |
@@ -80,6 +84,9 @@ jobs:
           for program in examples/tools/calc/calc.firth "$RUNNER_TEMP/calc"; do
             test "$(printf 'net = 3 * 1250\nnet + net / 5\n' | "$firth" run "$program")" = 4500
           done
+          printf '#!/bin/sh\n[ $# -gt 1 ] || exit 64\necho "$MallocLargeCache"\n' > "$RUNNER_TEMP/setting"
+          chmod +x "$RUNNER_TEMP/setting"
+          test "$("$firth" run "$RUNNER_TEMP/calc" --vm "$RUNNER_TEMP/setting")" = 0
           "$firth" test --trace examples/programs/cases.json | tail -1
           "$firth" test --trace examples/tools/calc/calc.cases.json | tail -1
       - name: Check that a planted wrong expected value fails

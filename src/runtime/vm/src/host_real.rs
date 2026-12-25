@@ -241,13 +241,8 @@ impl<I: std::io::Read, O: std::io::Write, E: std::io::Write> Host for RealHost<I
         // A named pipe or a terminal waits for somebody, as in `read_input`.
         self.flush_output()?;
         let start = out.len();
-        match std::fs::File::open(path)
-            .and_then(|mut file| std::io::Read::read_to_end(&mut file, out))
-        {
-            Ok(_) => match memory_counted(out.capacity()) {
-                Ok(()) => Ok(true),
-                Err(_) => Err(self.fail(None, std::io::ErrorKind::OutOfMemory.into())),
-            },
+        match std::fs::File::open(path).and_then(|file| append_file(file, out)) {
+            Ok(()) => Ok(true),
             Err(error) if error.kind() == std::io::ErrorKind::OutOfMemory => {
                 Err(self.fail(None, error))
             }
@@ -282,6 +277,23 @@ impl<I: std::io::Read, O: std::io::Write, E: std::io::Write> Host for RealHost<I
 
     fn finish(&mut self) -> Result<(), HostError> {
         self.flush_output()
+    }
+}
+
+/// Appends the rest of `file` to `out`: room for the size it says it has at once,
+/// and its bytes in pieces, each counted before it is written (`reserve`).
+fn append_file(mut file: std::fs::File, out: &mut Vec<u8>) -> std::io::Result<()> {
+    let full = || std::io::Error::from(std::io::ErrorKind::OutOfMemory);
+    let size = file.metadata().map_or(0, |metadata| metadata.len());
+    reserve(out, usize::try_from(size).unwrap_or(usize::MAX)).map_err(|_| full())?;
+    let mut piece = [0; STREAM_BUFFER_BYTES];
+    loop {
+        match std::io::Read::read(&mut file, &mut piece) {
+            Ok(0) => return Ok(()),
+            Ok(read) => append_bytes(out, &piece[..read]).map_err(|_| full())?,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
     }
 }
 

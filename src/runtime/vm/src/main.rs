@@ -19,9 +19,9 @@ use firth_vm::{
 };
 
 const USAGE: &str = "usage: firth-vm --smoke | firth-vm run <image-path> [--fuel <n>] | \
-     firth-vm vm-run [--max-request <bytes>] [--max-response <bytes>] | \
+     firth-vm vm-run [--max-request <bytes>] [--max-response <bytes>] [--memory <MiB>] | \
      firth-vm exec <image-path> [--entry <word>] [--fuel <n>] \
-     [--args-file <path> | -- <arg>...] | \
+     [--memory <MiB>] [--args-file <path> | -- <arg>...] | \
      firth-vm write-replacement <new-path> <old-path>";
 
 // The statuses every command shares (`target-spec.md`, "Running a program");
@@ -138,9 +138,22 @@ fn run_image(args: &[OsString]) -> u8 {
 /// classified error on stderr and exits 1, so a caller can never mistake a
 /// refusal for an observation.
 fn vm_run_adapter(args: &[OsString]) -> u8 {
-    let Some(limits) = parse_adapter_limits(args) else {
+    let Some((limits, memory)) = parse_adapter_limits(args) else {
         return usage();
     };
+    // Before the request is read, which counts too.
+    #[cfg(feature = "std")]
+    if let Some(mebibytes) = memory {
+        match memory_limit::given_bytes(mebibytes) {
+            Ok(bytes) if memory_limit::limit_given(bytes).is_some() => {}
+            Ok(_) => return complain(memory_limit::NOT_MEASURED, 1),
+            Err(message) => return complain(&message, 2),
+        }
+    }
+    #[cfg(not(feature = "std"))]
+    if memory.is_some() {
+        return usage();
+    }
     let input = match read_bounded(std::io::stdin().lock(), limits.max_request_bytes) {
         Ok(input) => input,
         Err(error) if error.kind() == std::io::ErrorKind::OutOfMemory => {
@@ -155,11 +168,17 @@ fn vm_run_adapter(args: &[OsString]) -> u8 {
     }
 }
 
-/// Each option at most once, with a number of bytes.
-fn parse_adapter_limits(args: &[OsString]) -> Option<AdapterLimits> {
-    let (mut request, mut response) = (None, None);
+/// Each option at most once: two numbers of bytes, and the MiB of `--memory`.
+fn parse_adapter_limits(args: &[OsString]) -> Option<(AdapterLimits, Option<u64>)> {
+    let (mut request, mut response, mut memory) = (None, None, None);
     for pair in args.chunks(2) {
         let [flag, bytes] = pair else { return None };
+        if flag == "--memory" {
+            if memory.replace(bytes.to_str()?.parse().ok()?).is_some() {
+                return None;
+            }
+            continue;
+        }
         let limit = match flag.to_str()? {
             "--max-request" => &mut request,
             "--max-response" => &mut response,
@@ -170,10 +189,11 @@ fn parse_adapter_limits(args: &[OsString]) -> Option<AdapterLimits> {
         }
     }
     let default = AdapterLimits::default();
-    Some(AdapterLimits {
+    let limits = AdapterLimits {
         max_request_bytes: request.unwrap_or(default.max_request_bytes),
         max_response_bytes: response.unwrap_or(default.max_response_bytes),
-    })
+    };
+    Some((limits, memory))
 }
 
 /// A fuel budget above `MAX_FUEL` is a usage error, the same bound the
