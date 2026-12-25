@@ -633,12 +633,14 @@ private def runSearchLimitTests : IO Unit := do
   accepted (apply ++ ": a (forall ρ; ρ -- ρ o:Int p:Int q:Int r:Int) [ 1 prim + ] [ 1 prim + ] locals { q0 q1 } " ++
     "{ true [ true [ 2 q0 call 8 q1 call ] [ 7 q1 apRow 0 q0 call ] if ] [ 4 8 q0 apI ] if " ++
     s!"{deep 1200} {deep 1200} } ;") "a word that fits the limit"
-  -- A match that is right is not blamed where the search stops.
-  expectEq (← report ("variant Option T { some:T none }\n" ++ apply ++
-      ": a (forall ρ; ρ o:Option Int -- ρ a:Int b:Int c:Int d:Int) [ 1 prim + ] [ 1 prim + ] locals { o q0 q1 } " ++
-      "{ o Option match { some { z } [ z q0 call 8 q1 call ] none [ 7 q1 apRow 0 q0 call ] } " ++
-      s!"{deep 1900} {deep 1900} } ;"))
-    ("firth.type.branch-mismatch", true, none) "a match, and a search that stops"
+  -- A match that is right is not blamed where the search stops. Only `b` and `c`
+  -- need it: each arm alone is accepted, and so is each beside `a`.
+  let chosen (count : Nat) := "variant Shape { a b c }\n" ++ apply ++
+    ": a (forall ρ; ρ o:Shape -- ρ a:Int b:Int c:Int d:Int) [ 1 prim + ] [ 1 prim + ] locals { o q0 q1 } " ++
+    "{ o Shape match { a [ 1 2 ] b [ 7 q0 call 8 q1 call ] c [ 7 q1 apRow 0 q0 call ] } " ++
+    s!"{deep count} {deep count} } ;"
+  accepted (chosen 5) "a match that needs the search"
+  expectEq (← report (chosen 1900)) ("firth.type.branch-mismatch", true, none) "a match, and a search that stops"
   -- Checking the arms of a match alone takes more than an edit may.
   let names := (List.range 34).map fun index => s!"q{index}"
   match elaborateWith agentConfig (s!"variant Shape \{ a b c }\n: a (forall ρ; ρ x:Int o:Shape -- ρ r:Int s:Int) " ++
@@ -647,13 +649,15 @@ private def runSearchLimitTests : IO Unit := do
       " o Shape match { a [ 1 ] b [ \"t\" ] c [ 2 ] } } ;") with
   | .failure (.matched _ { arm := some "b", .. } :: _) => pure ()
   | result => fail s!"the arm `b` is not named: {(repr result).pretty.take 400}"
-  -- `b` is wrong and `c` right. The limit is reached while the arms are compared,
-  -- so nothing is known of them and none is named.
-  expectEq (← report ("variant Shape { a b c }\n: a (forall ρ; ρ x:Int o:Shape -- ρ r:Int s:Text) " ++
-      s!"{times 4 "[ 1 prim + ]"} locals \{ x o q0 q1 q2 q3 } \{ 0 " ++
-      " ".intercalate ((List.range 4).map fun index => s!"x q{index} call x q{index} call prim + prim +") ++
-      s!" o Shape match \{ a [ {deep 900} ] b [ {deep 900} drop \"t\" ] c [ \"t\" ] } } ;"))
-    ("firth.type.branch-mismatch", false, none) "arms that are not all compared"
+  -- The limit is reached while the arms are compared, so nothing is known of them
+  -- and none is named: not `c`, which is right, nor `b`, which is right in the second.
+  for (count, arms) in
+      [ (900, s!"b [ {deep 900} drop \"t\" ] c [ \"t\" ]"), (850, s!"b [ \"t\" ] c [ {deep 850} drop \"t\" ]") ] do
+    expectEq (← report ("variant Shape { a b c }\n: a (forall ρ; ρ x:Int o:Shape -- ρ r:Int s:Text) " ++
+        s!"{times 4 "[ 1 prim + ]"} locals \{ x o q0 q1 q2 q3 } \{ 0 " ++
+        " ".intercalate ((List.range 4).map fun index => s!"x q{index} call x q{index} call prim + prim +") ++
+        s!" o Shape match \{ a [ {deep count} ] {arms} } } ;"))
+      ("firth.type.branch-mismatch", false, none) s!"arms that are not all compared: {count}"
 
 /-- The programs that the hint for a quotation taking too few values gives
 when it is applied word for word, each with its result. -/
