@@ -29,8 +29,9 @@ runners of CI was 401,126 MiB on macOS 15 (job 159767172526) and 425,130 MiB on 
    of the free memory, as address space, through `setrlimit`, with the same message.
 2. **When it is read.** At each check that `src/runtime/vm/src/memory.rs` makes already,
    after 32,768 steps or 7 MiB counted, and before any growth to 1 MiB or more. A write
-   of more than 256 bytes into room that was there already is now counted too: real
-   memory is taken when it is written to, not when it is allocated. A run ends when what
+   of more than 256 bytes into room that was there already is now counted too, and
+   one of 1 MiB or more is checked first: real memory is taken when it is written to, not
+   when it is allocated. A run ends when what
    it holds and the 16 MiB that a check keeps free do not fit.
 3. **What is promised.** A program is stopped and reported before it holds more than
    about 5 % over its limit. It is not promised that it never holds more than the limit:
@@ -55,8 +56,9 @@ runners of CI was 401,126 MiB on macOS 15 (job 159767172526) and 425,130 MiB on 
    production executor. This takes up the option that `dec.run-memory-limit` rejected for
    the time being. `firth run --memory` follows in a change of its own.
 7. **Where nothing can be read.** If the free memory or what the process holds cannot be
-   read at the start, the counts of 2^20 frames and 2^22 values stay. `--memory` is then
-   refused (69, and 1 for `vm-run`), since it could not be kept. If a later reading
+   read at the start, the counts of 2^20 frames and 2^22 values stay. If what the process
+   holds cannot be read, `--memory` is refused (69, and 1 for `vm-run`), since it could
+   not be kept. If a later reading
    fails, the run ends as one at its limit, and never goes on without one.
 8. **`unsafe` code of our own**, in a crate of its own, `src/runtime/vm/macos-memory`. It
    is compiled for macOS alone, makes two calls that only read (`proc_pid_rusage` and
@@ -97,10 +99,10 @@ pages. The fastest of 15 runs of three programs that compute took between 3.4 % 
 which is within the noise.
 
 `src/runtime/vm/tests/held_memory.rs` has the bound of 1.05 and runs on both systems.
-`held_memory_planted.py` puts five defects into a copy of the VM, one at a time, and that
+`held_memory_planted.py` puts six defects into a copy of the VM, one at a time, and that
 test rejects each on both: a limit that is not set, a check that does not look at real
 memory, a large growth that is not checked first, a write into room that was there
-already and is not counted, and a file read whole before it is counted.
+already and is not counted, a large one that is not checked first, and a file read whole before it is counted.
 
 ## Consequences
 

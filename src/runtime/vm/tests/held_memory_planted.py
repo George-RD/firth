@@ -28,6 +28,9 @@ DEFECTS = {
     "a write into room that was there is not counted": (
         "src/memory.rs", "if written > SMALL_PER_STEP {", "if false {",
         "a_write_into_room_that_was_there_counts", "room: 1."),
+    "a large write into room that was there need not fit": (
+        "src/memory.rs", "if written >= LARGE && !held", "if false && !held",
+        "a_large_write_into_room_that_was_there_must_fit", "large write held 1."),
     "a file is read whole before it is counted": (
         "src/host_real.rs", "    let size = file.metadata()",
         "    std::io::Read::read_to_end(&mut file, out)?;\n    let size = file.metadata()",

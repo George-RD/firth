@@ -29,7 +29,9 @@
 // 3. Before room of `LARGE` bytes or more is made, all of it must fit, since the
 //    step that asked may fill it before the next check.
 // 4. A write of more than `SMALL_PER_STEP` bytes into room that was there already
-//    is counted as an allocation is. Smaller ones are among those of fact 2.
+//    is counted as an allocation is, and one of `LARGE` bytes or more must fit as in
+//    fact 3: others may have taken what was left when the room was made. Smaller ones
+//    are among those of fact 2.
 
 /// What a check asks for.
 #[cfg(feature = "std")]
@@ -46,7 +48,8 @@ const SMALL_PER_STEP: usize = 256;
 #[cfg(feature = "std")]
 const _: () = assert!(STEPS_BETWEEN as usize * SMALL_PER_STEP + COUNTED_BETWEEN <= MEMORY_LEFT);
 
-/// The room that is checked against the limit of real memory before it is made.
+/// The room, or the write into room that was there, that is checked against the limit
+/// of real memory first.
 #[cfg(feature = "std")]
 const LARGE: usize = 1 << 20;
 
@@ -162,6 +165,10 @@ fn reserve<T>(values: &mut Vec<T>, additional: usize) -> Result<(), VmError> {
     if values.capacity() - values.len() >= additional {
         let written = additional.saturating_mul(size_of::<T>());
         if written > SMALL_PER_STEP {
+            #[cfg(feature = "std")]
+            if written >= LARGE && !held_memory_fits(written.saturating_add(MEMORY_LEFT)) {
+                return Err(VmError::AllocationFailure);
+            }
             return memory_counted(written);
         }
         return Ok(());

@@ -932,9 +932,9 @@ memory on Linux too (resident pages), and one that the process was started with
 still holds. The VM makes this check from time to time and before each large
 allocation, so a run can pass such a limit by a few per cent before it is stopped:
 the most seen was 3.6 %, on macOS 26 (`dec.run-memory-limit-macos`). Where the
-system does not say how much is free, or takes no limit, a run has the frame and
-value-stack budgets of `vm-run` instead, and `--memory` is refused (69). The exit
-status is:
+system does not say how much is free, or takes no limit, a run without `--memory`
+has the frame and value-stack budgets of `vm-run` instead. Where it does not say what
+the process holds, `--memory` is refused (69). The exit status is:
 
 | Status | Meaning |
 | --- | --- |
@@ -1056,7 +1056,8 @@ cannot fail and end the process: every one whose size the program chooses can fa
 and is counted, and after 32,768 steps or 7 MiB counted the run checks that 16 MiB
 can still be had. Where real memory is limited, that check reads what the process
 holds, a growth to 1 MiB or more is checked before it is made, and a write of more
-than 256 bytes into room that was there already is counted. Without `std` there is
+than 256 bytes into room that was there already is counted, and must fit first if it
+has 1 MiB or more. Without `std` there is
 no such check, and a small allocation can end the process. Loading an image is not
 covered: a process that has too little for it is aborted. One that has less than
 about 20 MiB beside it ends its run at the first instruction, as above.
