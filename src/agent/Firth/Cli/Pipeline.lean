@@ -507,8 +507,8 @@ def programImage (compiled : Json) : IO (String × ByteArray) := do
 which holds the image (unless the VM opens a file of the user's), the program's arguments and a FIFO, `$2` the VM and the rest the VM's
 arguments. The two files are opened and the directory removed before the VM starts,
 so nothing is left behind however the run ends. The VM then takes the shell's
-place, with `firth`'s own standard input, output and error. 125 says a file
-could not be opened, and 124 that the VM has no `exec` command (without
+place, with `firth`'s own standard input, output and error. 125 says the
+shell could not open a file or start a process, and 124 that the VM has no `exec` command (without
 arguments, `exec` is a usage error, 64; a VM older than the command gives 2,
 which a program could return). A program's own status is at most 63.
 
@@ -524,22 +524,26 @@ with status 0. A write to the pipe fails, so the VM ends with 141, and a
 program that writes nothing keeps its status. (The test copies the stream to
 another number, since `dash` lets `>&1` pass when 1 is closed.)
 
-A shell ends when `exec` cannot open a file, with 2 or 1, which a program could
-return; the trap makes that 125. `command exec`, which would let the shell go on,
-is not used: bash 3.2, the `/bin/sh` of macOS, then keeps a copy of each
-descriptor it replaces, open in the VM too, so that neither FIFO ever closes, and
-loops for ever at a later `exit`. -/
+`dash` and bash 5 end when `exec` cannot open a file, and any shell when it
+cannot start a process, with a status that a program could return; the trap makes
+that 125. It stays until the VM takes over, so each other `exit` clears it first.
+Bash 3.2, the `/bin/sh` of macOS, goes on after such an `exec`, and `|| exit 125`
+catches that. There `command exec`, which would let every shell go on, is not
+used: bash 3.2 then keeps a copy of each descriptor it replaces, open in the VM
+too, so that neither FIFO ever closes, and loops for ever at a later `exit`. It
+keeps one also for a redirection on the last `exec`, so descriptor 5 is closed in
+a step of its own. -/
 def programScript : String :=
   "trap 'exit 125' 0\n" ++
   "if ! (: 4>&1) 2>/dev/null; then\n" ++
   "  mkfifo -- \"$1/closed\" && exec 4<>\"$1/closed\" 1>\"$1/closed\" 4>&- || exit 125\nfi\n" ++
   "if [ -e \"$1/image\" ]; then exec 3<\"$1/image\" || exit 125; else exec 3<&-; fi\n" ++
-  "exec 6<\"$1/args\" 4<>\"$1/alive\" 5<\"$1/alive\" 4>&- || exit 125\ntrap - 0\n" ++
+  "exec 6<\"$1/args\" 4<>\"$1/alive\" 5<\"$1/alive\" 4>&- || exit 125\n" ++
   "rm -rf -- \"$1\"\nvm=$2\nshift 2\n" ++
   "\"$vm\" exec </dev/null >/dev/null 2>&1 3<&- 5<&- 6<&-\n" ++
-  "case $? in 64) ;; 126|127) exit 126 ;; *) exit 124 ;; esac\n" ++
+  "case $? in 64) ;; 126|127) trap - 0; exit 126 ;; *) trap - 0; exit 124 ;; esac\n" ++
   "{ trap '' HUP INT QUIT TERM; read _ <&5 || kill -KILL $$; } </dev/null >/dev/null 2>&1 3<&- 6<&- &\n" ++
-  "exec 5<&-\nexec \"$vm\" \"$@\"\n"
+  "exec 5<&-\ntrap - 0\nexec \"$vm\" \"$@\"\n"
 
 /-- The exact bytes of a program's arguments. Lean decodes the command line
 and puts U+FFFD for what is not UTF-8, so an argument with that character may
@@ -601,7 +605,7 @@ private def execProgram (vm : String) (program : String ⊕ (String × ByteArray
   | 124 => toolError s!"firth-vm ({vm}) cannot run programs: it has no `exec` command, so it is an older build or not a firth-vm. Build it with {rebuild}"
   | 125 =>
       try IO.FS.removeDirAll dir catch _ => pure ()
-      toolError "firth-vm: the image could not be opened"
+      toolError "firth-vm: the shell could not open the files for the program or start a process"
   | 126 | 127 => toolError s!"firth-vm: {vm} could not be started"
   -- What Lean's child process exits with when it cannot start the shell, as
   -- when the environment is too long.

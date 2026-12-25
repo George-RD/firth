@@ -51,3 +51,4 @@ for cases in examples/tools/*/*.cases.json; do
   echo "  $(tail -1 "$work/out" | cut -c1-200) ($SECONDS s)"
 done
 exit $failed
+# run for the reviewed script of #363
