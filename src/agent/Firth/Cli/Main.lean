@@ -735,7 +735,7 @@ def run (options : Options) : CliM UInt32 := do
   -- Each value is checked as a portable value, a quotation apart, which is shown as a marker.
   let checkBesideQuotations (label : String) : CliM Unit := do
     for (value, index) in ((asArray? finalStack).getD []).zipIdx do
-      if !(member value "kind" == some (.str "quotation")) then
+      if !isQuotation value then
         if let .error error := validatePortableStack (.arr #[value]) label (decls := decls) then
           stop exitToolFailure (shown elaboration <| (shortened error).replace "stack[0]" s!"stack[{index}]")
   match member observation "status" with

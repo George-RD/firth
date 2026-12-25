@@ -143,6 +143,7 @@ def validatePortableStack (stack : Json) (label : String) (ranges : Bool := true
       if !hasExactly value ["kind"] then fail s!"{field}: malformed world marker"
       continue
     if kind == .str "quotation" then
+      if (member value "literal").isSome then fail s!"{field}: malformed quotation: it has a `literal`"
       fail s!"{field}: unsupported quotation result; body/capture equivalence is not implemented"
     if kind != .str "literal" then
       fail s!"{field}: unsupported result value kind {startOf kind}"
@@ -183,6 +184,11 @@ def validatePortableStack (stack : Json) (label : String) (ranges : Bool := true
     | _ =>
         if !(payload matches .bool _) then fail s!"{field}: Boolean payload must be true or false"
 
+/-- Whether a value of a stack is a quotation, which is shown as a marker and not checked
+further. With a `literal` it is none: that would be shown, unchecked, in its place. -/
+def isQuotation (value : Json) : Bool :=
+  member value "kind" == some (.str "quotation") && (member value "literal").isNone
+
 /-- The terminal stack of an executor's answer, as `validatePortableStack`
 reads it, except that a quotation is left alone: a trap stack may hold one, and
 the comparison decides what to do with it. An integer outside the portable range
@@ -193,7 +199,7 @@ def validateTerminalStack (stack : Json) (label : String) (worlds : Bool := fals
     (decls : Interpreter.Decls := []) : Except String Unit := do
   let some items := asArray? stack | fail s!"{label}: stack is not an array"
   for (value, index) in items.zipIdx do
-    if member value "kind" != some (.str "quotation") then
+    if !isQuotation value then
       validatePortableStack (.arr #[value]) s!"{label} (terminal stack value {index})" (ranges := false)
         (worlds := worlds) (decls := decls)
 

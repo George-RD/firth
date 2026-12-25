@@ -131,10 +131,10 @@ held the whole printed form: B took 32 and 37 at 17 and 36 MB, refused 40 and 41
 34 (jobs 160219156757 and 160219156363 on `claude/macos-job`; the script printed
 1,024 times that, since macOS gives a peak in bytes where Linux gives KiB). Answers of
 63 MB were refused there, with 3.6 to 3.9 GB free. That version took on Linux what it took
-on macOS, to about one byte. The CI job of fff5ddc passed `firthCliTest` on macOS 15, where
-an A of 7 MB was read, checked and printed without `ps` showing more than 440 MiB, which is
-about 54 bytes for each byte of it. `ps` gives what is held at the moment, so a short peak
-can be missed. So the 1.9 is still expected there and not measured.
+on macOS, to about one byte. The CI job of ba01658 (160326627452) passed `firthCliTest` on macOS
+15: A and `[0]` many times, 8 MB each, were read, checked and printed without `ps` showing
+more than 440 MiB, which is about 48 bytes for each byte. `ps` gives what is held at the
+moment, so a short peak can be missed, and the test forgives one in the first second. So the 1.9 is still expected there and not measured.
 
 `firthCliTest` checks on both systems that two answers of 8 MB, A and `[0]` many times, are
 read, checked and printed within about 48 bytes for each byte. The reader before was not.

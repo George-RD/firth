@@ -1059,6 +1059,19 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
   let vm ← planted "beside-quotation" "s/\"value\":42}/\"value\":true}/"
   let _ ← expectRun counter "run on a planted VM answer (a wrong value beside a quotation)" ["run", leaves, "--entry", "main",
     "--vm", vm.toString] 69 (stdout := some "") (stderr := some "firth: firth-vm stack[1]: integer payload must be a signed 64-bit integer\n")
+  -- A quotation that has a `literal` too is no value: the literal would be shown, unchecked.
+  let vm ← planted "quotation-literal"
+    "s/\"kind\":\"quotation\"/\"kind\":\"quotation\",\"literal\":{\"type\":\"int\",\"value\":true}/g"
+  let qtrap := "src/agent/cli-fixtures/qtrap.firth"
+  for (how, args, label) in [("on success", ["run", leaves, "--entry", "main"], "firth-vm"),
+      ("at a trap", ["run", qtrap, "--entry", "main"], "firth-vm trap"),
+      ("at a limit", ["run", qtrap, "--entry", "main", "--fuel", "2"], "firth-vm limit")] do
+    let _ ← expectRun counter s!"run on a planted VM answer (a quotation with a literal, {how})" (args ++ ["--vm", vm.toString]) 69
+      (stdout := some "") (stderr := some s!"firth: {label} stack[0]: malformed quotation: it has a `literal`\n")
+  let out ← expectRun counter "test on a VM answer (a quotation with a literal)" ["test",
+    "src/agent/cli-fixtures/qtrap.cases.json", "--vm", vm.toString] 69
+  expectThat counter "test on a VM answer (a quotation with a literal): the reason"
+    (out.stdout.contains "(terminal stack value 0) stack[0]: malformed quotation: it has a `literal`") out.stdout
   -- Text. The expected results in `text.cases.json` are written by hand.
   let _ ← expectRun counter "test the Text cases" ["test", "--trace", "src/agent/cli-fixtures/text.cases.json"] 0
   let text := "src/agent/cli-fixtures/text.firth"
