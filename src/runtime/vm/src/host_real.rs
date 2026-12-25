@@ -39,14 +39,23 @@ fn file_id(_: &std::fs::Metadata) -> Option<FileId> {
 
 /// The stream whose descriptor `path` leads to by name. `file_id` does not tell on
 /// macOS: `/dev/stdout` is a link to `/dev/fd/1`, which has the inode of the file
-/// that is open there and a device of its own.
+/// that is open there and a device of its own. Only directories are left to
+/// `canonicalize`, which can give `/dev/fd/1` the name of that file.
 #[cfg(target_os = "macos")]
 fn descriptor_at(path: &std::path::Path) -> Option<Stream> {
-    match std::fs::canonicalize(path).ok()?.to_str()? {
-        "/dev/fd/1" => Some(Stream::Out),
-        "/dev/fd/2" => Some(Stream::Err),
-        _ => None,
+    let mut path = std::path::absolute(path).ok()?;
+    // As many links, one to the next, as macOS follows.
+    for _ in 0..=32 {
+        path = std::fs::canonicalize(path.parent()?)
+            .ok()?
+            .join(path.file_name()?);
+        match path.to_str() {
+            Some("/dev/fd/1") => return Some(Stream::Out),
+            Some("/dev/fd/2") => return Some(Stream::Err),
+            _ => path = path.parent()?.join(std::fs::read_link(&path).ok()?),
+        }
     }
+    None
 }
 
 /// The process's standard output or standard error, as itself: the handles
