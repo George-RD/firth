@@ -19,7 +19,6 @@ for old, new in (
       (root / ".lake" / "build" / "bin" / "firth").toString, scratch.toString, vm] }
     catch error => pure { exitCode := 999, stdout := "", stderr := toString error }
   pure {"""),
-        ('"--default-signal=TERM,INT,HUP", ', ""),
         ("""  let .ok status ← (IO.FS.readFile s!"/proc/{pid}/status").toBaseIO | return none
   return (status.splitOn "\\n").findSome? fun line =>
     if line.startsWith "VmHWM:" then ((line.splitOn " ").filter (!·.isEmpty))[1]?.bind (·.toNat?)

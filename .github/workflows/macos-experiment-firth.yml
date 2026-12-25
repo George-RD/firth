@@ -41,7 +41,6 @@ jobs:
           use-github-cache: 'false'
       - name: Build
         run: |
-          python3 experiment/macos/firth/script.py
           (cd src/runtime/vm && cargo build --release --locked)
           time lake build firth firthCliTest
           du -sh .lake; df -h .
