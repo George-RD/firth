@@ -235,18 +235,16 @@ eval README.
   annotations are rejected rather than checked.
 - `firth run` has no limit of steps or time unless `--fuel` gives a number of steps,
   so a loop that never ends runs until you interrupt it.
-- Memory limits a run: 7/8 of what is free when it starts, or less if `ulimit -v`
-  or `ulimit -d` says so. A recursion that never ends stops there with status 70, after it has taken
-  that memory. Several such runs at once can use up the machine. `firth test` stops a
-  case at its `fuel` too.
-- On macOS a program has the same limit, and is stopped and reported before what macOS
+- Memory limits a run: 7/8 of what is free when it starts, or what `--memory` gives, or
+  less if `ulimit -v` or `ulimit -d` says so. A recursion that never ends stops there with
+  status 70, after it has taken that memory. Several such runs at once can use up the
+  machine. `firth test` stops a case at its `fuel` too.
+- On macOS a run has the same limit, and is stopped and reported before what macOS
   charges it for, or what the VM has allocated, passes it by more than about 5 %. One case
   is not covered: a program that drops many values and keeps a few small ones among them
   can hold whole pages that neither number shows. In the worst case measured, a process
-  held 2.9 times what was counted, and more rounds would hold more
-  ([the decision](../meta/decisions/run-memory-limit-macos.md)).
-- On macOS a word on a stack stops at 2^20 frames or 2^22 stack values, and its memory is
-  not limited (`todo.run-memory-limit-elsewhere`).
+  held 2.9 times the most that had been counted at any time before, and more rounds would hold more
+  (`todo.macos-uncharged-pages`).
 - No package manager or language server. The standard library is small:
   [the agent guide's section 2](firth-agent-guide.md#2-lexical-rules-and-source-files)
   lists all of it.

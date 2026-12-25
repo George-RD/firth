@@ -44,11 +44,11 @@ Usage:
   firth check <file> [--root <dir>] [--stdlib <dir>] [--json]
   firth build <file> [--entry <word>] [-o <image>] [--root <dir>]
               [--stdlib <dir>] [--vm <path>]
-  firth run <image> [--fuel <n>] [--vm <path>] [-- <arg>...]
-  firth run <file> [--entry <word>] [--fuel <n>] [--root <dir>] [--stdlib <dir>]
-            [--vm <path>] [-- <arg>...]
-  firth run <file> --entry <word> [--stack <json>] [--fuel <n>] [--root <dir>]
-            [--stdlib <dir>] [--vm <path>]
+  firth run <image> [--fuel <n>] [--memory <MiB>] [--vm <path>] [-- <arg>...]
+  firth run <file> [--entry <word>] [--fuel <n>] [--memory <MiB>] [--root <dir>]
+            [--stdlib <dir>] [--vm <path>] [-- <arg>...]
+  firth run <file> --entry <word> [--stack <json>] [--fuel <n>] [--memory <MiB>]
+            [--root <dir>] [--stdlib <dir>] [--vm <path>]
   firth test <case-file> [--trace] [--root <dir>] [--stdlib <dir>] [--vm <path>]
   firth help | --help | -h
   firth --version
@@ -151,15 +151,18 @@ run     Checks and compiles the program and runs <word> on the Rust VM. What
         per run. run uses the VM's production executor, which keeps no trace,
         so its answer does not grow with the number of steps. Its limits:
         --fuel, and memory. A run may take 7/8 of the memory that is free when
-        it starts, or what `ulimit -v` or `ulimit -d` allows if that is less
+        it starts, or the <MiB> that --memory gives, at least 32, or what
+        `ulimit -v` or `ulimit -d` allows if that is less
         (`firth` itself needs 4.5 GiB of either). One that needs more, such as
         an endless recursion, exits 70 and says so. This is so for one run at a time: several at once
-        can use up the machine. So where nobody watches, give --fuel: a run that
+        can use up the machine, so give each --memory. So can one whose --memory is
+        above what is free. Where nobody watches, give --fuel: a run that
         it stops writes out what the program wrote, and an interrupt loses up to
         64 KiB of it. On macOS a
-        program may pass its limit by about 5 %, and by more in one case (see
-        docs/getting-started.md); there a word on a stack stops at 2^20
-        frames or 2^22 stack values instead, and its memory is not limited. At --fuel and at those two the
+        run may pass its limit by about 5 %, and by more in one case (see
+        docs/getting-started.md). Where
+        nothing says how much is free, a run stops at 2^20
+        frames or 2^22 stack values instead. At --fuel and at those two the
         stack before the step that would pass the limit is shown. The VM refuses a body over 4096
         instructions and more than 4096 words; --stack holds at most 4096
         values (more is refused with 64).
@@ -224,8 +227,8 @@ Exit status:
       malformed, a run the comparison cannot judge, or an internal
       error
   70  run: the program trapped, reached a limit (the --fuel step limit, its
-      memory, or, for a word on a stack on macOS, the VM's frames or stack
-      values) or returned a status outside 0 to 63
+      memory, or, where that is not known, the VM's frames or stack values) or
+      returned a status outside 0 to 63
   74  run: a host error: standard input, output or error failed under a
       program
   141 a write to standard output failed because it was closed (for example,
@@ -245,6 +248,7 @@ structure Options where
   entry : Option String := none
   stack : Option String := none
   fuel : Option String := none
+  memory : Option String := none
   vm : Option String := none
   output : Option String := none
   json : Bool := false
@@ -252,7 +256,7 @@ structure Options where
   /-- What follows `--`, for the program; `none` without a `--`. -/
   args : Option (List String) := none
 
-private def valued : List String := ["--root", "--stdlib", "--entry", "--stack", "--fuel", "--vm", "-o"]
+private def valued : List String := ["--root", "--stdlib", "--entry", "--stack", "--fuel", "--memory", "--vm", "-o"]
 
 def parseOptions (allowed : List String) : List String → Options → Except String Options
   | [], options => pure { options with positional := options.positional.reverse }
@@ -273,7 +277,7 @@ def parseOptions (allowed : List String) : List String → Options → Except St
         if !allowed.contains flag then .error s!"unknown option {flag}" else
         let given := match flag with
           | "--root" => options.root | "--stdlib" => options.stdlib | "--entry" => options.entry | "--stack" => options.stack
-          | "--fuel" => options.fuel | "-o" => options.output | _ => options.vm
+          | "--fuel" => options.fuel | "--memory" => options.memory | "-o" => options.output | _ => options.vm
         if given.isSome then .error s!"{flag} is given twice" else
         match rest with
         | value :: rest =>
@@ -284,6 +288,7 @@ def parseOptions (allowed : List String) : List String → Options → Except St
               | "--entry" => { options with entry := some value }
               | "--stack" => { options with stack := some value }
               | "--fuel" => { options with fuel := some value }
+              | "--memory" => { options with memory := some value }
               | "-o" => { options with output := some value }
               | _ => { options with vm := some value }
             parseOptions allowed rest options
@@ -327,6 +332,15 @@ def parseFuel (text : Option String) : CliM Nat :=
     | some n => if n ≤ unlimited then pure n else
         stop exitUsage s!"--fuel: expected an integer from 0 to {unlimited}"
     | none => stop exitUsage s!"--fuel: expected an integer from 0 to {unlimited}"
+
+/-- The MiB that `--memory` gives. The VM takes what is given, whatever is free. -/
+def parseMemory (text : Option String) : CliM (Option Nat) := do
+  let some text := text | return none
+  let wrong := s!"--memory: expected an integer from {Pipeline.leastMemory} to {unlimited}, a number of MiB"
+  if text.isEmpty || !text.toList.all Char.isDigit then stop exitUsage wrong
+  match text.toNat? with
+  | some mib => if Pipeline.leastMemory ≤ mib && mib ≤ unlimited then pure (some mib) else stop exitUsage wrong
+  | none => stop exitUsage wrong
 
 /-! ## Finding the VM -/
 
@@ -595,11 +609,12 @@ private def runImage (options : Options) (file : String) : CliM UInt32 := do
     if given.isSome then
       stop exitUsage s!"{file} is a built program, so run takes no {flag} with it{if flag == "--entry" then "; its entry was chosen when it was built" else ""}"
   let fuel ← parseFuel options.fuel
+  let memory ← parseMemory options.memory
   let args ← match ← argumentBytes (IO.FS.readBinFile "/proc/self/cmdline") (options.args.getD []) with
     | .ok args => pure args
     | .error error => stop exitUsage error
   let vm ← tool (findVm options.vm)
-  match ← tool (runBuilt vm file (options.fuel.map fun _ => fuel) args (← vmBuildCommand)) with
+  match ← tool (runBuilt vm file (options.fuel.map fun _ => fuel) memory args (← vmBuildCommand)) with
   | some status => return status
   | none => stop exitRefused s!"{file} was not run: firth-vm ({vm}) refused it"
 
@@ -633,6 +648,7 @@ def run (options : Options) : CliM UInt32 := do
     | _ => stop exitUsage s!"run takes one source file, but was given {options.positional.length}: {" ".intercalate options.positional}"
   if ← isProgramFile file then return ← runImage options file
   let fuel ← parseFuel options.fuel
+  let memory ← parseMemory options.memory
   -- The starting stack's form is checked before the program is loaded, so a
   -- malformed one is a usage error whatever the program.
   let early ← parseStack (options.stack.getD "[]")
@@ -659,7 +675,7 @@ def run (options : Options) : CliM UInt32 := do
       warn (refusalText loaded elaboration (some compiled))
       return exitRefused
     let vm ← tool (findVm options.vm)
-    return ← tool (runProgram vm compiled (options.fuel.map fun _ => fuel) args (← vmBuildCommand))
+    return ← tool (runProgram vm compiled (options.fuel.map fun _ => fuel) memory args (← vmBuildCommand))
   if options.args.isSome then
     stop exitUsage s!"arguments after `--` are for a program, which takes the World; `{entry}` does not, and takes its input from --stack"
   let stack ← startingStack elaboration word (options.stack.getD "[]")
@@ -672,15 +688,15 @@ def run (options : Options) : CliM UInt32 := do
   let vm ← tool (findVm options.vm)
   -- The production executor: no trace, so the answer's size does not grow with
   -- the number of steps. `--fuel` is its step limit.
-  -- Its memory is its other limit. Only where the system does not say how much there
-  -- is do the VM's own limits of frames and stack values stay.
-  let limit ← tool availableRunMemory
-  let memory := limit.map (·.1)
-  let request := vmProductionRequest compiled stack fuel "run" (depth := memory.map fun _ => unlimited)
+  -- Its memory is its other limit. Only where neither the system nor the VM says how much
+  -- there is do the VM's own limits of frames and stack values stay.
+  let { limit, measured } ← tool (wordMemory vm memory)
+  let request := vmProductionRequest compiled stack fuel "run" (depth := limit.map fun _ => unlimited)
   -- `firth` reads the answer, so what it has left itself bounds that.
   let left ← tool remainingMemory
   let observation ← tool (runVm vm request "run"
-    (outputLimit := (left.map (· / memoryPerRunAnswerByte)).getD vmOutputLimit) (memory := memory) (memoryEnds := true))
+    (outputLimit := (left.map (· / memoryPerRunAnswerByte)).getD vmOutputLimit) (memory := limit.map (·.1)) (memoryEnds := true)
+    (measured := measured))
   tool (expectProduction observation)
   let decls ← tool (IO.ofExcept (declaredTypes elaboration))
   let finalStack := (member observation "stack").getD (.arr #[])
@@ -702,7 +718,7 @@ def run (options : Options) : CliM UInt32 := do
           | some (word, pc) => s!" at {shownWord elaboration word}@{pc}"
           | none => ""
         let named := options.vm.isSome || (← IO.getEnv "FIRTH_VM").isSome
-        warn s!"{loaded.display loaded.main.path}: `{entry}` reached its memory limit{place}: {memoryLimitText named limit}"
+        warn s!"{loaded.display loaded.main.path}: `{entry}` reached its memory limit{place}: {memoryLimitText named limit memory}"
         return exitTrapped
       -- `expectProduction` has checked the fault name or the limit; each
       -- value is checked as a portable value, a quotation apart, which is
@@ -1099,7 +1115,7 @@ def dispatch : List String → CliM UInt32
   | command :: rest => do
       let allowed := match command with
         | "check" => ["--root", "--stdlib", "--json"]
-        | "run" => ["--root", "--stdlib", "--entry", "--stack", "--fuel", "--vm", "--"]
+        | "run" => ["--root", "--stdlib", "--entry", "--stack", "--fuel", "--memory", "--vm", "--"]
         | "build" => ["--root", "--stdlib", "--entry", "-o", "--vm"]
         | "test" => ["--root", "--stdlib", "--vm", "--trace"]
         | _ => []

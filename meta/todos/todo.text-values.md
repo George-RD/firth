@@ -62,8 +62,8 @@ refuses a lone surrogate (64); the 61 cases of `examples/programs/text.firth` pa
 
 What it left open goes on elsewhere: generated text values in the differential harness
 in `todo.diffharness-text`, and the cost of a text primitive in
-`todo.bulk-primitive-cost`. Memory is the limit of a doubling text under `firth run` on
-Linux (`dec.run-memory-limit`, `todo.run-memory-limit-elsewhere`).
+`todo.bulk-primitive-cost`. Memory is the limit of a doubling text under `firth run`
+(`dec.run-memory-limit`, `dec.run-memory-limit-macos`).
 
 ## Progress
 
