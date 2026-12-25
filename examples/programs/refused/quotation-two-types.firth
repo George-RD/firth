@@ -1,0 +1,7 @@
+\ `q` works on any type where it is written, but a local's quotation has one
+\ type: the first use makes it `Int`. Writing `[ some-seq ]` again in place of
+\ the second `q` is accepted.
+: some-seq (forall ρ T; ρ x:T -- ρ xs:Seq T)
+  prim seq.empty swap prim seq.push;
+: two-types (forall ρ; ρ -- ρ a:Seq Int b:Seq Text)
+  [ some-seq ] locals { q } { 1 q call "a" q call };

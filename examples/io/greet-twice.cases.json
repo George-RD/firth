@@ -1,0 +1,8 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "Written by hand.",
+  "source": "greet-twice.firth",
+  "cases": [
+    {"name": "two lines", "world": {"stdin": ""}, "expect_world": {"stdout": "hello\ngoodbye\n", "status": 0}}
+  ]
+}

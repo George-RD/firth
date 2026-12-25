@@ -827,6 +827,39 @@ selected like any other use; when the quotation runs it pushes them and binds
 them again, so `s` is erased as the body of an ordinary block, and the
 constant prefix has the known effect `(0, 2)`.
 
+A quotation in a local has one type, and so one stack below what it takes
+(`spec/types/type-system.md` section 2.2), while two uses of the local can lie
+above different values. A word is erased as above first, and that is its
+program when the checker accepts it. Where the checker refuses it, locals that
+hold a `many` quotation of known effect are *parked*, until the word is accepted
+or nothing helps (`dec.quotation-in-locals`). When erasure sees more than eight
+of them run on stacks that differ in depth or in where they hold quotations, those
+are parked first, together, if that gets the check further. From there each step
+takes the first of these that does: one more local parked, one that several
+quotations capture parked in all of them, all parked, all that are parked but
+one, all but one. Locals used more than once come first, and among them those
+used nearest before the error; at most eight of a kind are tried. With more than
+four locals to choose from, the search ends where neither the nearest one, nor
+all, nor a quotation of its own at every use would get the check further. The
+search ends at once at an error between two values of different types, both
+fully known, that are no quotations: no stack is to blame for it. Every use of a
+parked local runs its quotation on the stack below all that the body around the
+local's block took or made: in a word, its row. The values above that, other
+than the ones the quotation takes, are moved away first and back after, as for a
+quotation the word declares as an input. So
+`[ 1 prim + ] locals { x q } { x q call q call }` erases to
+
+    [ 1 ; prim + ] ; swap ; pick 1 ; roll 2 ; [ call ] ; dip ; call
+
+in which the first `call` runs without the second copy of the quotation below
+it. A quotation that uses a parked local of the body around it runs on that
+same stack; one whose own body holds the block does not. A word whose uses of
+one local need two stacks even so, such as one that runs a quotation and then
+returns it to run on any stack, is refused. Where two uses of one local are found
+that explain the refusal, among those nearest the error, the code is
+`firth.type.quotation-two-stacks`; otherwise it is the one of the rule that
+failed.
+
 The two quotation literals written just before an `if` are not closed over
 anything (`dec.if-in-place`). In `c [ a ] [ b ] if` the condition is brought
 above the locals, and each branch is erased against the symbolic stack `S` that
