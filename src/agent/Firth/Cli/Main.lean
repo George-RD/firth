@@ -152,9 +152,10 @@ run     Checks and compiles the program and runs <word> on the Rust VM. What
         an endless recursion, exits 70 and says so. This is so for one run at a time: several at once
         can use up the machine. So where nobody watches, give --fuel: a run that
         it stops writes out what the program wrote, and an interrupt loses up to
-        64 KiB of it. Where the
-        system does not say how much is free (macOS), a run stops at 2^20
-        frames or 2^22 stack values instead. At --fuel and at those two the
+        64 KiB of it. On macOS a
+        program may pass its limit by about 5 %, and by more in one case (see
+        docs/getting-started.md); there a word on a stack stops at 2^20
+        frames or 2^22 stack values instead, and its memory is not limited. At --fuel and at those two the
         stack before the step that would pass the limit is shown. The VM refuses a body over 4096
         instructions and more than 4096 words; --stack holds at most 4096
         values (more is refused with 64).
@@ -219,8 +220,8 @@ Exit status:
       malformed, a run the comparison cannot judge, or an internal
       error
   70  run: the program trapped, reached a limit (the --fuel step limit, its
-      memory, or, on macOS, the VM's frames or stack values) or returned a
-      status outside 0 to 63
+      memory, or, for a word on a stack on macOS, the VM's frames or stack
+      values) or returned a status outside 0 to 63
   74  run: a host error: standard input, output or error failed under a
       program
   141 a write to standard output failed because it was closed (for example,
