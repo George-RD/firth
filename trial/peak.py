@@ -41,7 +41,14 @@ S={
  'many nests':lambda:'{"type":"node","name":"Nest","value":{"k":'+items('{"k":[]}',size//9)+'}}',
  'pairs':lambda:'{"type":"node","name":"Wa","value":{"p":'+items('{"a":0,"b":-1}',size//15)+'}}',
  'nest -> 2':lambda:'{"type":"node","name":"Nest","value":'+'{"k":[{"k":[]},'*(size//17)+'{"k":[]}'+']}'*(size//17)+'}',
- 'variant':lambda:'{"type":"node","name":"Ta","value":'+'{"b":{"r":0,"l":['*(size//18)+'{"n":{}}'+']}}'*(size//18)+'}',
+ 'variant':lambda:'{"type":"node","name":"Ta","value":'+'{"l":{"value":['*(size//18)+'{"n":{}}'+']}}'*(size//18)+'}',
+ 'm30':lambda:'{"type":"node","name":"Mm","value":'+('{"k":'+'['*30)*(size//66)+'{"k":[]}'+(']'*30+'}')*(size//66)+'}',
+ 'm30 wide':lambda:'{"type":"node","name":"Mm","value":{"k":'+'['*29+items('{"k":[]}',size//9)+']'*29+'}}',
+ 'm30 two':lambda:'{"type":"node","name":"Mm","value":'+('{"k":'+'[[],'*0+'['*29+'[],['*0+'['+'{"k":[]},')*(size//75)+'{"k":[]}'+(']'*30+'}')*(size//75)+'}',
+ 'm30 pairs':lambda:'{"type":"node","name":"Mm","value":'+('{"k":'+'[[],'*29+'[')*(size//153)+'{"k":[]}'+(']'*30+'}')*(size//153)+'}',
+ 'v30':lambda:'{"type":"node","name":"Va","value":'+('{"c":{"value":'+'['*30)*(size//77)+'{"a":{}}'+(']'*30+'}}')*(size//77)+'}',
+ 'enums':lambda:'{"type":"node","name":"Va","value":{"c":{"value":'+'['*29+items('{"a":{}}',size//9)+']'*29+'}}}',
+ 'm30 bad':lambda:'{"type":"node","name":"Mm","value":'+('{"k":'+'['*30)*(size//66)+'7'+(']'*30+'}')*(size//66)+'}',
  'chain':lambda:'{"type":"node","name":"Chain","value":'+'{"next":{"value":'*(size//19)+'{"stop":{}}'+'}}'*(size//19)+'}',
 }
 TAIL=',"cost":{"steps":46,"total":50,"kernel":46},"trap":null,"trap_subcode":null,"location":null,"fault_kernel_cost":null,"limit":null,"world_observation":{"states":[]},"verification":{"schema":"firth.vm-verification.v1","admission":"structural-digest-recheck","image_evidence":"legacy-content-identifiers-not-authenticated-proofs","refinements":"not-checked","patch_admission":"external-verifier-unauthenticated"}}'
@@ -54,7 +61,7 @@ def run(lit,pre=None):
         p=subprocess.Popen([firth,'run',D+'/shapes.firth','--root',D,'--entry','chain','--stack','[3]','--vm',vm],stdout=out,stderr=subprocess.PIPE,env={**os.environ,'FAKE':ans},preexec_fn=pre)
         err=p.stderr.read(); _,st,ru=os.wait4(p.pid,0); p.returncode=0
     o=os.path.getsize(name); os.remove(name); os.remove(ans)
-    return n,o,os.waitstatus_to_exitcode(st),ru.ru_maxrss*(1 if sys.platform=="darwin" else 1024),time.time()-t,err[-200:]
+    return n,o,os.waitstatus_to_exitcode(st),ru.ru_maxrss*1024,time.time()-t,err[-200:]
 if __name__=='__main__':
     base=run('{"type":"int","value":0}')[3]; print(f'base {base/1e6:.0f} MB')
     for k in want or S:

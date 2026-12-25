@@ -297,13 +297,30 @@ A value that a program made can nest to any depth. So the check of its form goes
 the JSON with a list of what is still to be looked at, and takes no native stack for
 the depth and makes no second copy of the value. -/
 
-/-- The part of a value that is still to be checked, innermost first, with the path to
-it, the last part first. -/
+/-- The way to a part of a value, for a message. Sequences directly inside each other
+are counted, since a value nested deep may have some millions of them. -/
+private inductive Path where
+  | value
+  | item (count : Nat) (up : Path)
+  /-- A field, or the one member of a value whose type has several cases. -/
+  | field (name : String) (up : Path)
+
+private def Path.inside : Path → Path
+  | .item count up => .item (count + 1) up
+  | path => .item 1 path
+
+/-- The parts of a path as text, the outermost first, before `rest`. -/
+private def Path.parts : Path → List String → List String
+  | .value, rest => rest
+  | .item count up, rest => up.parts (List.replicate count "[]" ++ rest)
+  | .field name up, rest => up.parts (("." ++ name) :: rest)
+
+/-- The part of a value that is still to be checked, innermost first, with the path to it. -/
 private inductive Rest where
   /-- The items of a sequence from the index `next`. -/
-  | items (type : DataType) (all : Array Json) (next : Nat) (path : List String)
+  | items (type : DataType) (all : Array Json) (next : Nat) (path : Path)
   /-- The fields of a case that are left. -/
-  | fields (left : List (String × DataType)) (members : Std.TreeMap.Raw String Json) (path : List String)
+  | fields (left : List (String × DataType)) (members : Std.TreeMap.Raw String Json) (path : Path)
 
 /-- What a value of the right form can still be. -/
 private structure Found where
@@ -314,9 +331,9 @@ private structure Found where
 
 /-- Looks at one value, without what is inside it, which is given back as a `Rest`. The
 errors are those of `decodeDataAt`. -/
-private def lookAt (decls : Decls) (type : DataType) (json : Json) (path : List String) (found : Found) :
+private def lookAt (decls : Decls) (type : DataType) (json : Json) (path : Path) (found : Found) :
     Except (List String) (Found × Option Rest) :=
-  let wrong (parts : List String) : Except (List String) (Found × Option Rest) := .error (parts.reverse ++ path)
+  let wrong (parts : List String) : Except (List String) (Found × Option Rest) := .error (path.parts parts)
   match type, json with
   | .int, .num { mantissa, exponent := 0 } =>
       .ok (if InInt64 mantissa then found else { found with outOfRange := true }, none)
@@ -334,13 +351,13 @@ private def lookAt (decls : Decls) (type : DataType) (json : Json) (path : List 
       match decls.find name with
       | none => wrong [": unknown type ", name]
       | some decl =>
-          let fields (case : CaseDecl) (json : Json) (path : List String) :=
+          let fields (case : CaseDecl) (json : Json) (path : Path) :=
             match json with
             | .obj members =>
                 match members.toList.find? fun (given, _) => !case.fields.any (·.1 == given) with
-                | some (given, _) => .error (s!": {name} has no field {given} here" :: path)
+                | some (given, _) => .error (path.parts [s!": {name} has no field {given} here"])
                 | none => .ok (found, some (.fields case.fields members path))
-            | _ => .error (s!": expected an object of the fields of {name}" :: path)
+            | _ => .error (path.parts [s!": expected an object of the fields of {name}"])
           match decl.cases with
           | [case] => fields case json path
           | cases =>
@@ -350,7 +367,7 @@ private def lookAt (decls : Decls) (type : DataType) (json : Json) (path : List 
                   match members.toList with
                   | [(given, value)] =>
                       match cases.find? (·.name == given) with
-                      | some case => fields case value (given :: "." :: path)
+                      | some case => fields case value (.field given path)
                       | none => wrong [s!": {name} has no case {given}; its cases are {names}"]
                   | _ => wrong [s!": expected an object with one case of {name}: {names}"]
               | _ => wrong [s!": expected an object with one case of {name}: {names}"]
@@ -360,7 +377,7 @@ private partial def lookInside (decls : Decls) (found : Found) : List Rest → E
   | [] => .ok found
   | .items type all next path :: rest =>
       if h : next < all.size then
-        match lookAt decls type all[next] ("[]" :: path) found with
+        match lookAt decls type all[next] path.inside found with
         | .error error => .error error
         | .ok (found, inside) =>
             -- What is done is not left behind, so the list takes no room for a level that
@@ -371,9 +388,9 @@ private partial def lookInside (decls : Decls) (found : Found) : List Rest → E
   | .fields [] _ _ :: rest => lookInside decls found rest
   | .fields ((name, type) :: left) members path :: rest =>
       match members.get? name with
-      | none => .error (s!": missing field {name}" :: path)
+      | none => .error (path.parts [s!": missing field {name}"])
       | some value =>
-          match lookAt decls type value (name :: "." :: path) found with
+          match lookAt decls type value (.field name path) found with
           | .error error => .error error
           | .ok (found, inside) =>
               let rest := if left.isEmpty then rest else .fields left members path :: rest
@@ -403,10 +420,13 @@ def checkLiteral (decls : Decls) (context : String) (ranges : Bool) (json : Json
         | .error error => .error (malformed error)
     | _, _ => return ← (discard <| decodeLiteral decls context json).mapError malformed
   let read : Except (List String) Found := do
-    let (found, inside) ← lookAt decls type value [] {}
+    let (found, inside) ← lookAt decls type value .value {}
     lookInside decls found inside.toList
   match read with
-  | .error path => .error (malformed (String.join (s!"{context}.value" :: path.reverse)))
+  | .error parts =>
+      -- The path to a place some millions of levels deep is cut in the middle.
+      let shown := if parts.length ≤ 40 then parts else parts.take 20 ++ " ... " :: parts.drop (parts.length - 20)
+      .error (malformed (String.join (s!"{context}.value" :: shown)))
   | .ok found =>
       if found.otherForm then .error otherForm
       if ranges && found.outOfRange then

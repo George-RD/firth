@@ -146,7 +146,8 @@ run     Checks and compiles the program and runs <word> on the Rust VM. What
         started that stays in its process group, is killed when it is done, when
         firth is interrupted, or once its answer or error output is larger than
         1/100 of the free memory, or 1/320 of what a `ulimit` leaves firth
-        itself, or 64 MiB where neither the system nor the VM says. It
+        itself, or 64 MiB where neither the system nor the VM says. On
+        macOS it may be up to 64 MiB if that is no more than 1/75. It
         makes a temporary directory under $TMPDIR (else $TMP, $TEMP, /tmp)
         per run. run uses the VM's production executor, which keeps no trace,
         so its answer does not grow with the number of steps. Its limits:
@@ -377,7 +378,7 @@ def findVm (explicit : Option String) : IO String := do
 shown as a marker, since it has no plain form. -/
 def plainValue (value : Json) : String :=
   match member value "literal" with
-  | some literal => printable ((member literal "value").getD .null).compress
+  | some literal => printable (Firth.Agent.printAnswer ((member literal "value").getD .null))
   | none => if member value "kind" == some (.str "world") then "\"<world>\"" else "\"<quotation>\""
 
 def plainStack (stack : Json) : String :=

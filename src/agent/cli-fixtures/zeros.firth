@@ -11,3 +11,11 @@
 
 : nested (forall ρ; ρ n:Int^many -- ρ r:Seq (Seq Int))
   [ { { 0 } } 23 double-nested 0 ] dip prim seq.slice ;
+
+: double-text (forall ρ; ρ t:Text k:Int^many -- ρ r:Text)
+  dup 0 prim = [ drop ] [ 1 prim - swap dup prim text.concat swap double-text ] if ;
+
+\ The byte 255 and then `n` zeros, a text that is not UTF-8, so the answer has its bytes.
+: not-utf8 (forall ρ; ρ n:Int^many -- ρ r:Text)
+  [ { 255 } prim text.from-bytes ] dip
+  [ { 0 } prim text.from-bytes 24 double-text 0 ] dip prim text.slice prim text.concat ;

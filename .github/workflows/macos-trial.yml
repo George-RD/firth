@@ -83,7 +83,8 @@ jobs:
         run: |
           vm_stat | head -5; src/runtime/vm/target/release/firth-vm free-memory
           python3 trial/peak.py .lake/build/bin/firth 16
-          python3 trial/peak.py .lake/build/bin/firth 32 nest "20 deep" "[-1]"
+          python3 trial/peak.py .lake/build/bin/firth 34 m30 "m30 bad" nest "20 deep" "[-1]"
+          python3 trial/peak.py .lake/build/bin/firth 60 m30 nest
       - name: Deep values and what ends them
         if: success() || failure()
         run: |

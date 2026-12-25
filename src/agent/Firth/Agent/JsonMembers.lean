@@ -203,7 +203,9 @@ private partial def readJson (input : ByteArray) (pos : Nat) (outer : List Open)
       match outer with
       | [] => .ok (value, pos)
       | .array items :: outer =>
-          let items := items.push value
+          -- With room for one: a value nested deep has millions of arrays of one item, and
+          -- the first `push` onto an empty array makes room for four.
+          let items := (if items.isEmpty then Array.emptyWithCapacity 1 else items).push value
           if byteIs input pos ',' then readJson input (pos + 1) (.array items :: outer) none
           else if byteIs input pos ']' then readJson input (pos + 1) outer (some (.arr items))
           else .error .malformed
@@ -225,6 +227,54 @@ def parseAnswer (source : String) : Except MemberScanError Json := do
   let input := source.toUTF8
   let (value, stop) ← readJson input 0 [] none
   if stop == input.size then pure value else throw .malformed
+
+/-- What is not printed yet of an array, from the index `next`, or of an object, and how
+many are open when it goes on. -/
+private inductive Unprinted where
+  | items (depth : Nat) (all : Array Json) (next : Nat)
+  | members (depth : Nat) (left : List (String × Json))
+
+/-- A loop that writes `value` after `out`, or without one goes on after a value. `ends`
+holds the brackets to close, the innermost last. What has nothing left but its bracket
+is not in `left`, so a level that holds one value takes one item of `ends`. -/
+private partial def printJson (out : String) (ends : Array Char) (left : List Unprinted) :
+    Option Json → String
+  | some (.arr all) =>
+      if h : 0 < all.size then
+        let left := if 1 < all.size then .items (ends.size + 1) all 1 :: left else left
+        printJson (out.push '[') (ends.push ']') left (some all[0])
+      else printJson (out ++ "[]") ends left none
+  | some (.obj members) =>
+      match members.toList with
+      | [] => printJson (out ++ "{}") ends left none
+      | (key, value) :: rest =>
+          let left := if rest.isEmpty then left else .members (ends.size + 1) rest :: left
+          printJson ((Json.renderString key (out.push '{')).push ':') (ends.push '}') left (some value)
+  | some (.str text) => printJson (Json.renderString text out) ends left none
+  | some scalar => printJson (out ++ scalar.compress) ends left none
+  | none =>
+      let close (_ : Unit) : String := match ends.back? with
+        | none => out
+        | some last => printJson (out.push last) ends.pop left none
+      match left with
+      | .items depth all next :: rest =>
+          if depth != ends.size then close () else
+          if h : next < all.size then
+            let left := if next + 1 < all.size then .items depth all (next + 1) :: rest else rest
+            printJson (out.push ',') ends left (some all[next])
+          else printJson out ends rest none
+      | .members depth ((key, value) :: more) :: rest =>
+          if depth != ends.size then close () else
+          let left := if more.isEmpty then rest else .members depth more :: rest
+          printJson ((Json.renderString key (out.push ',')).push ':') ends left (some value)
+      | .members _ [] :: rest => printJson out ends rest none
+      | [] => close ()
+
+/-- `Json.compress`, which gives the same text. That keeps an array of every item of an
+array it prints, up to some hundred megabytes in one piece for an answer that `firth` reads,
+and under a `ulimit` such a piece can cost far more address space than its size
+(`spacePerRunAnswerByte`). -/
+def printAnswer (json : Json) : String := printJson "" #[] [] (some json)
 
 /-- The JSON form of a text value, which every host shares: a JSON string when
 the bytes are valid UTF-8, and otherwise `{"bytes": [b0, b1, ...]}` with each

@@ -1162,25 +1162,26 @@ def wordMemory (vm : String) (given : Option Nat) (known : IO (Option Nat) := fr
   | none => pure { limit := none, measured := none }
 
 /-- The memory that `firth run` allows for each byte of an answer. Reading, checking and
-printing one was measured to take up to 40 (`dec.run-memory-limit`). -/
+printing one was measured to take up to 40, and refusing one up to 44
+(`dec.run-memory-limit`, "Amendment", says for which). -/
 def memoryPerRunAnswerByte : Nat := 100
 
-/-- The same under a `ulimit`. There the allocator also reserves space that it does not
-use, so an answer can end `firth` that takes far less: one of 13 MB did at 1/100 of what
-was left, and one long text at 1/290. None tried did at 1/320. -/
+/-- The same under a `ulimit`. There the allocator also reserves 1 GiB at a time that it
+does not use, so an answer can end `firth` that takes far less: one of 13 MB did at 1/100
+of what was left. The decision has what was measured to be needed. -/
 def spacePerRunAnswerByte : Nat := 320
 
 /-- The most bytes with which a VM may answer `firth run`, which reads the answer into its
 own memory: a share of what is `free` and of what a `ulimit` leaves (`limits`). Where the
 system says neither, as on macOS, the VM is asked what is free, and an answer gets the
-64 MiB that it has where nobody knows as long as that is no more than 1/60. -/
+64 MiB that it has where nobody knows as long as that is no more than 1/75. -/
 def answerLimit (vm : String) (free : IO (Option Nat) := freeMemory)
     (limits : IO (Option Nat × Option Nat) := remainingLimits) : IO Nat := do
   let (space, data) ← limits
   if let some bytes := least [(← free).map (· / memoryPerRunAnswerByte),
       space.map (· / spacePerRunAnswerByte), data.map (· / spacePerRunAnswerByte)] then return bytes
   let some free ← vmFreeMemory vm | return vmOutputLimit
-  return max (free / memoryPerRunAnswerByte) (min vmOutputLimit (free / 60))
+  return max (free / memoryPerRunAnswerByte) (min vmOutputLimit (free / 75))
 
 /-- Runs the Lean target semantics on the request the VM ran. -/
 def runTarget (request requestId : String) (outputLimit : Nat := vmOutputLimit) : IO Json :=

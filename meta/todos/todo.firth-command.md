@@ -206,10 +206,15 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   left, and the reference runs in the same process.
 - Open: `firth` should read an answer in memory near its own size, which makes the
   limits of an answer in `firth run` and `firth test` (a share of the memory, measured
-  and not derived) unnecessary. `firth run` was measured to hold up to 40 bytes for each
+  and not derived) unnecessary. `firth run` was measured to hold up to 44 bytes for each
   byte of an answer, so an answer may have 1/100 of the free memory, or 1/320 of what a
   `ulimit` leaves, and a larger one is a tool failure (69; `dec.run-memory-limit`,
-  "Amendment"). Most of the 40 is Lean's `Json`.
+  "Amendment"). Most of the 44 is Lean's `Json`.
+- Open: `firth run` checks a value of an answer only against the type that the answer
+  itself names, not against the declared outputs of the word. A VM that answered with
+  `true`, or with an empty stack, for a word that leaves an `Int` and a record had that
+  printed with status 0 (a stand-in VM, 25 December 2026). It needs a faulty VM. Done is a
+  tool failure (69).
 - Met: `firth run` prints a value of any depth that the memory holds, and on macOS an
   answer may have a share of the free memory in place of 64 MiB. `deep` in
   `src/agent/cli-fixtures/deep-value.firth` ended `firth` with a stack overflow for

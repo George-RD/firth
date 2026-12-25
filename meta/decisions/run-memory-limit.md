@@ -64,9 +64,17 @@ machine, or end the VM with an abort that lost its buffered output.
 ## Amendment, 25 December 2026: the size of an answer
 
 This changes the last two sentences of point 3. It is made under the delegation in
-`dec.real-software-direction`. The coordinating session agreed to the share on conditions
-that this section is to meet, and its approval holds from when an independent reviewer has
-agreed.
+`dec.real-software-direction`. The coordinating session agreed to the share on these
+conditions:
+
+- The peak of `firth` is measured with the answer's text, the parsed value and the printed
+  one alive together, on the worst shapes, and is stated here for each byte of an answer.
+- The share leaves room for that peak with a margin: about 2 for 1/100, and at least 1.5
+  for the least that an answer may have on macOS.
+- A reader that needs what the one before needed fails a test.
+- Whatever limit ends such a run ends it with a message and a status, never with an abort.
+- Point 3 is amended by a dated section that says what changed and why.
+- The approval holds only once an independent reviewer has agreed.
 
 **What holds now.** An answer of a word on a stack may have
 
@@ -75,7 +83,7 @@ agreed.
 - Where the system says neither (macOS), `firth` asks the VM what is free, as it does for
   the limit of the run (`dec.run-memory-limit-macos` point 9), and an answer may have
   1/100 of that. It may have at least the 64 MiB that it had before, as long as they are
-  no more than 1/60 of what is free, and 1/60 where they are more.
+  no more than 1/75 of what is free, and 1/75 where they are more.
 - Where the VM does not say it either, it may have 64 MiB.
 
 **Why.** `firth` read an answer by recursion, and made several copies of it. That took up
@@ -84,35 +92,50 @@ to 118 bytes for each byte of the answer, and a value 2,500,000 levels deep, an 
 one in loops that keep what is open on the heap. So the depth has no cap but memory, and
 the share can be larger.
 
-**The peak.** This is the most that `firth` held at any time, less the 75 MB or so that it
+**The peak.** This is the most that `firth` held at any time, less the 80 MB or so that it
 holds for a small answer, for each byte of the answer. The answer's text, the value read
 from it and the text printed from that are in it, as far as they are alive together. A
 stand-in VM gave the answers, on Linux, 25 December 2026:
 
-| Answer | Before, 17 MB | Now, 17 MB | Now, 67 MB | Now, 115 MB |
+| Answer | Before, 17 MB | Now, 17 MB | Now, 67 to 72 MB | Now, 105 MB |
 | --- | --- | --- | --- | --- |
-| 8 bytes a level (`record Nest { k:Seq Nest }`) | 118 | 34 | 38 | 38 |
-| `0` in 20 sequences, one in the other, many times | 96 | 34 | 39 | 40 |
-| `[-1]`, many times | 87 | 32 | 38 | 35 |
-| `[0]`, many times | 98 | 27 | | |
-| `-1`, many times | 32 | 28 | 35 | |
-| a text that is not UTF-8, as its bytes | 54 | 26 | 33 | |
-| `[]`, many times | | 12 | | |
-| one text, plain or all escapes | 50 | 5 to 10 | | |
+| a record with a field of 30 sequences inside each other, which hold the record again | 92, then a stack overflow | 32 | 40 | 37 |
+| the same, with a wrong value at the bottom, which is refused | | 40 | 44 | |
+| 8 bytes a level (`record Nest { k:Seq Nest }`) | 118 | 29 | 39 | 37 |
+| `0` in 20 sequences, one in the other, many times | 96 | 27 | 31 | |
+| `[-1]`, many times | 87 | 25 | 31 | 29 |
+| `"a"`, many times | | 21 | 27 | |
+| `-1`, many times | 32 | 22 | 29 | |
+| `[0]`, many times | 98 | 18 | | |
+| a text that is not UTF-8, as its bytes | 54 | 12 | | |
+| one text, plain or all escapes | 50 | 5 to 13 | | |
 
-About thirty shapes were tried at 17 MB, and none took more than 34. A quotation nested
-300,000 deep at a fault took 13. So 1/100 leaves 2.5 times the most that was measured,
-and 1/60 leaves 1.5 times. This is measured, not proved, and was not measured on macOS.
-`firthCliTest` checks on both systems that an answer of 2,000,000 times `[0]` is read
-within 60 bytes for each byte, which the reader before was not.
+The first row is the worst that follows from what `firth` keeps. A level of `[` and `]` is
+two bytes of the answer. Its value takes 48 (an array of one item, 32, and its `Json`, 16),
+which is 24 for each byte, and nothing else that a byte of an answer can say takes as much:
+an integer such as `-1` takes 40 and its place in an array, for three bytes, and a record
+of one field about 150, for eight. The list of brackets to close takes 12 more for each
+byte while it grows, and the two texts the rest. About forty shapes were tried. So 1/100
+leaves 2.5 times the most that was measured for a value that is printed and 2.2 times that
+for a refused one, and 1/75 leaves 1.8 and 1.7 times. This is measured, not proved.
+`firthCliTest` checks on both systems that two shapes of 8 MB, the first of the table and
+`[0]` many times, are read within 45 bytes for each byte. The reader before was not.
 
-**Under a `ulimit`** the allocator also reserves address space that it does not use. At
-1/100 of what was left, an answer of 13 MB of zeros ended `firth` with "INTERNAL PANIC: out
-of memory". So that share stays at 1/320.
+**Under a `ulimit`** the limit is on address space, and there the allocator (mimalloc)
+reserves 1 GiB more for each block of some tens of megabytes that finds no room in what it
+has. At 1/100 of what was left, an answer of 13 MB of zeros ended `firth` with "INTERNAL
+PANIC: out of memory" and status 1. At 1/320 one of 16.8 MB still did, a text of the byte
+255 and 8,400,000 zeros under `ulimit -v 9000000`, and did before this change too. Lean's
+printer of `Json` was the cause: it copies every array it prints into another that grows
+by doubling. `firth` now prints with a loop of its own that makes no such copy, and
+that program is in `firthCliTest`.
 
+SPACE
 **Rejected.** A larger native stack: that is one line, but it only moves the depth, and R4
 asks for no cap. One share for both kinds of limit: 1/320 refuses answers that fit, and
-1/100 can end `firth` under a `ulimit`.
+1/100 can end `firth` under a `ulimit`. A smaller share under a `ulimit` in place of the
+new printer: one number, but every answer there would have been smaller for a copy that
+nobody needs.
 
 **What is left.** `firth test` reads an answer in the same way, but the reference and the
 comparison still go into a value by recursion, so a result some millions of levels deep

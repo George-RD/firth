@@ -3035,7 +3035,11 @@ private def runWithinMemory (cmd : String) (args : Array String) (limitMb : Nat)
   let mut ended := none
   repeat
     if let some kb ← peakKb child.pid then peak := max peak kb
-    if peak > limitMb * 1024 then break
+    if peak > limitMb * 1024 then
+      -- Until it is the command, the new process shows the peak of this one.
+      IO.sleep 200
+      if let some kb ← peakKb child.pid then peak := kb
+      if peak > limitMb * 1024 then break
     if limitMs.any (· < (← IO.monoMsNow) - start) then break
     ended ← child.tryWait
     if ended.isSome then break
@@ -3314,12 +3318,12 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
     expectThat counter "planted: a VM that does not say what is free stops at the frames"
       ((ran.stderr.splitOn "(frame-limit)").length == 2) ran.stderr
     -- The VM says how large an answer may be too, whatever `--memory` gives. The answer has
-    -- some hundred bytes more than the 64 MiB that hold where nobody says, and where 5 GB
-    -- are free. With 3 GB it is less: 1/60.
+    -- some hundred bytes more than the 64 MiB that hold where nobody says, and where 6 GB
+    -- are free. With 3 GB it is less: 1/75.
     for (name, free, args, most) in [("where 20 GB are free", 20000000000, [], none),
         ("where 20 GB are free, with --memory", 20000000000, ["--memory", "2000"], none),
-        ("where 5 GB are free, with --memory", 5000000000, ["--memory", "2000"], some 67108864),
-        ("where 3 GB are free", 3000000000, [], some 50000000)] do
+        ("where 6 GB are free, with --memory", 6000000000, ["--memory", "2000"], some 67108864),
+        ("where 3 GB are free", 3000000000, [], some 40000000)] do
       IO.FS.writeFile telling s!"#!/bin/sh\n[ \"$1\" != free-memory ] || \{ echo {free}; exit 0; }\nexec {shq (← findVm none)} \"$@\"\n"
       IO.setAccessRights telling { user := { read := true, write := true, execution := true } }
       let ran ← firth (["run", "src/agent/cli-fixtures/copies.firth", "--entry", "held", "--stack", "[20, 8]", "--vm",
@@ -3354,6 +3358,8 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
         ("-v 6000000", "held", "[1, 2]", some (two.utf8ByteSize, two)),
         ("-v 5600000", "held", "[20, 1]", none), ("-v 5800000", "zeros", "[6600000]", none), ("-v 6000000", "nested", "[8000000]", none),
         ("-v 6000000", "zeros", "[4100000]", some (8200004, "[[0,0,")),
+        -- Printing this one once took the allocator past the limit (`printAnswer`).
+        ("-v 9000000", "not-utf8", "[8400000]", some (16800018, "[{\"bytes\":[255,0,0,")),
         ("-v 6000000", "nested", "[2000000]", some (8000004, "[[[0],[0],")),
         ("-v 6000000", "deep", "[1000000]", some (8000011, "[{\"k\":[{\"k\":[")), ("-v 6000000", "deep", "[2500000]", none)] do
       let file := if entry == "held" then "copies" else if entry == "deep" then "deep-value" else "zeros"
@@ -3477,8 +3483,8 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
   for (name, said, free, space, data, bytes) in [("what is free", 8000000000, some 5000, none, none, 50),
       ("`ulimit -v`", 8000000000, some 5000, some 3200, some 6400, 10), ("`ulimit -d`", 8000000000, some 5000, some 6400, some 3200, 10),
       ("a high `ulimit`", 8000000000, some 5000, some 32000, none, 50),
-      ("a VM", 8000000000, none, none, none, 80000000), ("a VM, 64 MiB being safe", 5000000000, none, none, none, 67108864),
-      ("a VM, 64 MiB not being safe", 3000000000, none, none, none, 50000000)] do
+      ("a VM", 8000000000, none, none, none, 80000000), ("a VM, 64 MiB being safe", 6000000000, none, none, none, 67108864),
+      ("a VM, 64 MiB not being safe", 3000000000, none, none, none, 40000000)] do
     IO.FS.writeFile vm s!"#!/bin/sh\n[ \"$*\" = free-memory ] && echo {said}\n"
     IO.setAccessRights vm { user := { read := true, write := true, execution := true } }
     let found ← Pipeline.answerLimit vm.toString (pure free) (pure (space, data))
@@ -3544,14 +3550,19 @@ private def nestValue (levels : Nat) : String :=
 reads, checks and prints it as `firth run` does. `deep` is a value 1,000,000 levels deep. It
 is run with `LEAN_STACK_SIZE_KB=8192`, which gives a thread of Lean 8 MiB of stack and not
 1 GiB: 8 bytes for a level, less than any call takes. `wide` is 2,000,000 sequences of one
-integer. `duplicates`, `parser` and `form` put back one of the three parts that `firth` had
+integer, and `many` a value with thirty sequences inside each other at each level, which
+takes the most memory for its size that was found. `duplicates`, `parser` and `form` put back one of the three parts that `firth` had
 before, which go into a value by recursion and make more copies, and `before` all of them. -/
 private def readAnswer (shape how : String) : IO UInt32 := do
   let (literal, value) := if shape == "deep" then ("\"node\",\"name\":\"Nest\"", nestValue 1000000)
+    else if shape == "many" then ("\"node\",\"name\":\"Many\"", let levels := 127000
+      String.join (List.replicate levels ("{\"k\":" ++ "".pushn '[' 30)) ++ "{\"k\":[]}" ++
+        String.join (List.replicate levels ("".pushn ']' 30 ++ "}")))
     else ("\"seq\",\"element\":\"Seq(Int)\"", "[" ++ ",".intercalate (List.replicate 2000000 "[0]") ++ "]")
   let answer := "{\"request_id\":\"test\",\"stack\":[{\"kind\":\"literal\",\"literal\":{\"type\":" ++ literal ++
     ",\"value\":" ++ value ++ "}}]}"
-  let decls : Interpreter.Decls := [{ name := "Nest", cases := [{ name := "pack", fields := [("k", .seq (.named "Nest"))] }] }]
+  let decls : Interpreter.Decls := [{ name := "Nest", cases := [{ name := "pack", fields := [("k", .seq (.named "Nest"))] }] },
+    { name := "Many", cases := [{ name := "pack", fields := [("k", Nat.repeat .seq 30 (.named "Many"))] }] }]
   let put (part : String) : Bool := how == part || how == "before"
   let read : IO UInt32 := do
     if put "duplicates" then
@@ -3581,16 +3592,16 @@ private def answers (counter : IO.Ref Nat) : IO Unit := do
     let ran ← IO.Process.output { cmd := self, args := #["answer", "deep", how], env := #[("LEAN_STACK_SIZE_KB", some "8192")] }
     -- An overflow ends the process by a signal, which is no status of `readAnswer`.
     expectThat counter name (if how == "now" then ran.exitCode == 0 else ran.exitCode > 2) s!"{ran.exitCode} {ran.stderr.take 300}"
-  -- 8 MB, which may take 60 bytes for each byte, beside 80 MB for the process. That is far less than the 100 that
-  -- `memoryPerRunAnswerByte` allows, and less than the reader before this one took.
-  let ended := (← runWithinMemory self #["answer", "wide", "now"] 560)
-  expectThat counter "an answer of 2000000 small sequences is read within 60 bytes for each of its bytes"
-    (ended.1 == some 0) s!"{ended}"
-  let ended := (← runWithinMemory self #["answer", "wide", "before"] 560)
-  expectThat counter "planted: the reader before takes more" (ended.1.isNone) s!"{ended}"
+  -- 8 MB, which may take 45 bytes for each byte, beside 80 MB for the process. That is less than half of the 100
+  -- that `memoryPerRunAnswerByte` allows, and less than the reader before this one took.
+  for (shape, name) in [("wide", "2000000 small sequences"), ("many", "sequences 3800000 deep in a record")] do
+    let ended := (← runWithinMemory self #["answer", shape, "now"] 440)
+    expectThat counter s!"an answer of {name} is read within 45 bytes for each of its bytes" (ended.1 == some 0) s!"{ended}"
+    let ended := (← runWithinMemory self #["answer", shape, "before"] 440)
+    expectThat counter s!"planted: the reader before takes more for {name}" (ended.1.isNone) s!"{ended}"
   -- The reader takes what Lean's parser takes, but no number with two spellings.
   let shown (text : String) : String := match Firth.Agent.parseAnswer text with
-    | .ok json => json.compress
+    | .ok json => Firth.Agent.printAnswer json
     | .error .duplicate => "duplicate"
     | .error .malformed => "malformed"
   for (text, expected) in [("0", "0"), ("-12", "-12"), (" [ ] ", "[]"), ("{}", "{}"), ("[ [ ] , { } ]", "[[],{}]"),
@@ -3598,6 +3609,8 @@ private def answers (counter : IO.Ref Nat) : IO Unit := do
       ("\"a\\u00e9\\n\"", "\"aé\\n\""), ("[false,-9223372036854775809]", "[false,-9223372036854775809]"),
       ("{\"a\":1,\"a\":1}", "duplicate"), ("{\"a\":{\"b\":1,\"\\u0062\":2}}", "duplicate"),
       ("{\"a\":{\"b\":1},\"b\":2}", "{\"a\":{\"b\":1},\"b\":2}"),
+      ("[[1,2],[3],[],{}]", "[[1,2],[3],[],{}]"), ("[[[]],[[4],5]]", "[[[]],[[4],5]]"),
+      ("{\"a\":[{\"b\":[1],\"c\":[]},{}],\"d\\\"\":\"\\\\\"}", "{\"a\":[{\"b\":[1],\"c\":[]},{}],\"d\\\"\":\"\\\\\"}"),
       ("", "malformed"), ("[", "malformed"), ("[1", "malformed"), ("[1,]", "malformed"), ("[,1]", "malformed"),
       ("[1 2]", "malformed"), ("[1}", "malformed"), ("{\"a\"}", "malformed"), ("{\"a\":}", "malformed"),
       ("{\"a\":1,}", "malformed"), ("{\"a\":1]", "malformed"), ("{1:2}", "malformed"), ("1 2", "malformed"), ("[]]", "malformed"),
@@ -3612,6 +3625,15 @@ private def answers (counter : IO.Ref Nat) : IO Unit := do
   let row (cells name more : String) := s!"\{\"type\":\"node\",\"name\":\"Row\",\"value\":\{\"cells\":{cells},\"name\":{name},\"more\":{more}}}"
   let bad (what : String) := s!"v stack[0]: malformed result literal (v stack[0]{what})"
   let form := "v stack[0]: a result literal is not in its one portable form"
+  -- A long path is cut in the middle: 30 levels, of which the first ten and the last ten are shown.
+  let times (n : Nat) (text : String) := String.join (List.replicate n text)
+  let deep := "{\"type\":\"node\",\"name\":\"Chain\",\"value\":" ++ times 30 "{\"next\":{\"value\":" ++ "7" ++ times 30 "}}" ++ "}"
+  let found := match (Json.parse ("[{\"kind\":\"literal\",\"literal\":" ++ deep ++ "}]")).bind
+      (Compare.validatePortableStack · "v" (decls := decls)) with
+    | .ok () => "ok"
+    | .error error => error
+  expectThat counter "the form of an answer: a long path is cut" (found == bad (".value" ++ times 10 ".next.value" ++ " ... " ++
+    ".value" ++ times 9 ".next.value" ++ ": expected an object with one case of Chain: stop, next")) found
   for (literal, expected) in [
       ("{\"type\":\"unit\"}", "ok"), (row "[1,-2]" "\"é\"" "[{\"stop\":{}},{\"next\":{\"value\":{\"stop\":{}}}}]", "ok"),
       (row "[]" "{\"bytes\":[255]}" "[]", "ok"), ("{\"type\":\"seq\",\"element\":\"Seq(Int)\",\"value\":[[1],[]]}", "ok"),

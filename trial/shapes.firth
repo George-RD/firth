@@ -19,3 +19,9 @@ record Nest { k:Seq Nest }
 record Pa { a:Int b:Int }
 record Wa { p:Seq Pa }
 variant Ta { n b l:Seq Ta r:Int }
+record Mm { k:Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq Mm))))))))))))))))))))))))))))) }
+variant Va { a c:Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq (Seq Va))))))))))))))))))))))))))))) }
+: use-wa (forall ρ; ρ a:Wa -- ρ a:Wa) ;
+: use-ta (forall ρ; ρ a:Ta -- ρ a:Ta) ;
+: use-mm (forall ρ; ρ a:Mm -- ρ a:Mm) ;
+: use-va (forall ρ; ρ a:Va -- ρ a:Va) ;
