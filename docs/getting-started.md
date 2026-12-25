@@ -531,9 +531,11 @@ not the VM, takes about 4.5 GiB of address space that it does not use, and `ulim
 counts it too, so for less than that limit the memory of the process with a control group
 (`systemd-run --scope -p MemoryMax=1G firth run ...`), or give `--vm` a script that
 sets `ulimit -v` and starts the VM (the message for a word on a stack then does not
-say how much the run could have). Where the system does
-not say how much memory is free (macOS), a run stops at 2^20 frames or 2^22 stack
-values instead, and the memory is not limited.
+say how much the run could have). On macOS a program's limit is 7/8 of the free memory
+too, but on the memory it really holds, and it can pass that by up to about 5 % before
+it is stopped; `ulimit -v` does not help there, and `firth-vm exec --memory <MiB>` sets
+another limit. A word on a stack stops there at 2^20 frames or 2^22 stack values
+instead, and its memory is not limited.
 
 A run that reaches a limit exits 70 and names it. On a stack, `firth` shows the
 stack before the step that would have passed the limit, unless the limit was

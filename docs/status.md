@@ -233,8 +233,9 @@ eval README.
   or `ulimit -d` says so. A recursion that never ends stops there with status 70, after it has taken
   that memory. Several such runs at once can use up the machine. `firth test` stops a
   case at its `fuel` too.
-- Where the system does not say how much memory is free (macOS), `firth run` stops
-  at 2^20 frames or 2^22 stack values (`todo.run-memory-limit-elsewhere`).
+- On macOS a program has the same limit, which it can pass by up to about 5 %, but a
+  word on a stack stops at 2^20 frames or 2^22 stack values, and its memory is not
+  limited (`todo.run-memory-limit-elsewhere`).
 - No package manager or language server. The standard library is small:
   [the agent guide's section 2](firth-agent-guide.md#2-lexical-rules-and-source-files)
   lists all of it.
