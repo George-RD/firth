@@ -226,11 +226,23 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   whose result is that deep (`deep` for 2,500,000, on Linux, 25 December 2026). It reads
   the answers as `firth run` does, but the reference and the comparison go into a value by
   recursion. Done is a verdict, or a tool failure with a message.
-- Open: under a low `ulimit -v`, `firth` ends at its start with an abort, status 134, and
-  "failed to create thread", since the stacks of Lean's threads take the address space.
-  On a machine with 4 cores `firth run` did so at 4,400,000 KiB and ran at 4,500,000, and
-  `firth check` did so at 2,500,000 and ran at 3,300,000 (Linux, 25 December 2026). Done
-  is that it runs there, or a message that names the limit, with status 69.
+- Open: under a low `ulimit -v` all four commands end at their start with an abort, status
+  134, and "failed to create thread", since the stacks of Lean's threads take the address
+  space. On a machine with 4 cores `firth run` and `firth test` did so at 4,400,000 KiB
+  and ran at 4,500,000, and `firth check` and `firth build` did so at 3,200,000 and ran at
+  3,300,000 (Linux, 25 December 2026). `ulimit -d` does the same, at limits a little
+  lower. Done is that they run there, or a message that names the limit, with status 69.
+- Open: a value that a person gives may nest at most 100,000 levels, a sequence counting
+  one and a value of a declared type two (`maxValueNesting` in
+  `src/interpreter/Firth/Data.lean`). So a value of `Nest` in
+  `src/agent/cli-fixtures/deep-value.firth` may have 33,333 records inside each other. This
+  holds for `--stack` (64), and for the starting stack and the expected stack of a case
+  (66), with the message "a value nests deeper than 100000 levels". So a case whose result is
+  deeper cannot pass. A value that a run makes has no such limit, and a sequence written in
+  a program stops at 32 levels. On Linux `--stack` ends earlier, since the system takes no
+  argument of 128 KiB or more. The limit is by design (`src/runtime/vm/target-spec.md`,
+  section 2): the compiler and the Lean runners go into a value by recursion. Done is a
+  decision that keeps it, or runners that need no limit.
 - Open: a program that `--fuel` stops says only `firth: step-limit`, without the
   number, the option or the place, where a word on a stack says the first two.
 - Open: an interrupted run loses the output that the VM still holds, up to 64 KiB.
