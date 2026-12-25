@@ -95,6 +95,13 @@ the VM quadratic time to decode before it refuses the image; only a direct calle
 that is loaded by the VM. Its request takes 1,711,062 bytes, which `firth` can now
 send.
 
+Two more fixed limits of an image, which the compiler and the VM share and which row R5
+of `docs/roadmap.md` names: 4096 instructions in the body of a word or of a
+quotation, and 32 levels of quotations written inside each other. A program over one is
+refused with `firth.compile.target-bound-exceeded`. Quotations that a run builds can nest
+deeper. Done is that a program of any size its memory allows compiles and loads, or a
+decision that keeps the limits and gives the largest program they are meant for.
+
 ## Traceability
 
 Raised in review of PR #268 (text values). `Text` literals make the gap

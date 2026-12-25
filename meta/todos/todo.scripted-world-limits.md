@@ -56,5 +56,7 @@ by hand in 27 s. Worlds were measured by hand up to 16 MiB of text and 8 MiB of 
   failure (`dec.firth-test-limits`, point 2).
 - A world of 16 MiB that is not UTF-8 is judged in at most 4 GB. The executors
   exchange such bytes as JSON numbers, about 200 bytes of memory for each.
+- A case may take more than 1,000,000,000 steps, the most its `fuel` can give, or the
+  decision accepts that cap for good (`dec.firth-test-limits`).
 - The available memory is known on macOS too, or the decision accepts that it is
   not.
