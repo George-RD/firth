@@ -126,6 +126,10 @@ LATER = [("locals", ["x", "m"], [("lit", 3), ("ref", "x"), ("lit", 6), ("ref", "
                                  ("atom", "call"), ("atom", "call"), ("prim", "-")])]
 
 
+# A word that returns a quotation with a value of its own in it.
+ADDER = [("locals", ["n"], [("quot", [("ref", "n"), ("prim", "+")])])]
+
+
 def callback_type(shape: tuple[int, int]) -> str:
     takes = " ".join(f"a{n}:Int" for n in range(shape[0]))
     leaves = " ".join(f"r{n}:Int" for n in range(shape[1]))
@@ -206,7 +210,9 @@ def step(item: tuple, stack: list, env: dict) -> None:
     elif kind == "quot":
         stack.append(Closure(item[1], env))
     elif kind == "word":
-        run(LATER if item[1] == "later" else HELPERS[item[1]][-1], stack, {})
+        run({"later": LATER, "adder": ADDER}.get(item[1]) or HELPERS[item[1]][-1], stack, {})
+    elif kind == "misplaced":
+        pass  # where a planted bug leaves two values in each other's places
     elif kind == "locals":
         names = item[1]
         if len(stack) < len(names):
@@ -263,6 +269,8 @@ def render(items: list) -> str:
             out.append(literal(item[1]))
         elif kind == "prim":
             out.append(f"prim {item[1]}")
+        elif kind == "misplaced":
+            out.append("swap")
         elif kind in ("atom", "ref", "word"):
             out.append(item[1])
         elif kind == "quot":
@@ -494,6 +502,57 @@ class Generator:
         return [("locals", names, body)]
 
 
+class Reusing(Generator):
+    """Words with a quotation in a local that is used two or three times, with
+    what the uses before left, other locals and itself on the stack. It is
+    written there, with or without a local in it, returned by a word or by a
+    quotation, or chosen by an `if`. With `planted`, a use leaves its result
+    in the place of the value below it."""
+
+    def __init__(self, rng: random.Random, planted: bool = False):
+        super().__init__(rng)
+        self.planted = planted
+
+    def choose(self, stack: list, env: dict, nesting: int):
+        if nesting < 3 and len(stack) < MAX_DEPTH and len(self.callbacks) < 2 and \
+                self.rng.random() < 0.5 / (nesting + 1):
+            return self.reused(stack, env, nesting)
+        return super().choose(stack, env, nesting)
+
+    def made(self, env: dict) -> tuple[tuple[int, int], list]:
+        """A quotation, as what it takes and leaves and the items that push it."""
+        rng = self.rng
+        way = rng.choice(["written", "written", "capturing", "word", "quotation", "chosen"])
+        if way == "capturing":
+            return (1, 1), [("quot", [*self.integers(1, env), ("prim", rng.choice("+-*"))])]
+        if way == "word":
+            return (1, 1), [*self.integers(1, env), ("word", "adder")]
+        if way == "quotation":
+            return (1, 1), [*self.integers(1, env), ("quot", rng.choice(MAKERS)), ("atom", "call")]
+        shape = rng.choice(sorted(CALLBACKS))
+        if way == "chosen":
+            return shape, [*self.integers(2, env), ("prim", "<"),
+                           *(("quot", [("quot", body)]) for body in CALLBACKS[shape][:1] * 2), ("atom", "if")]
+        return shape, [("quot", rng.choice(CALLBACKS[shape]))]
+
+    def reused(self, stack: list, env: dict, nesting: int) -> list:
+        shape, items = self.made(env)
+        trial = list(stack)
+        run(items, trial, env)
+        name = "q" if "q" not in self.callbacks else "p"
+        inner, body = {**env, name: trial.pop()}, []
+        self.callbacks[name] = shape
+        for _ in range(self.rng.randint(2, 3)):
+            use = self.callback(trial, inner, nesting + 1)
+            run(use, trial, inner)
+            body += use
+            if self.planted and [type_name(value) for value in trial[-2:]] == ["Int", "Int"]:
+                body.append(("misplaced",))
+            body += self.sequence(trial, inner, 2, nesting + 1)
+        del self.callbacks[name]
+        return [*items, ("locals", [name], body)]
+
+
 # What only a word that makes its own closures needs.
 CLOSING = ("call", "dip", "compose", "quote")
 
@@ -639,6 +698,32 @@ def branching_program(rng: random.Random, index: int, planted: str | None = None
     return source, inputs, stack, items, plain
 
 
+def reusing_program(rng: random.Random, index: int, planted: str | None = None):
+    """Like `program`, for a word that `Reusing` makes."""
+    arity = rng.randint(1, 3)
+    inputs = [random_input(rng) for _ in range(arity)]
+    names = rng.sample(NAMES, arity)
+    env = dict(zip(names, inputs))
+    generator = Reusing(rng, planted is not None)
+    try:
+        stack: list = []
+        body = generator.reused(stack, env, 0)
+        run(body, stack, env)
+        items = [("locals", names, body + generator.sequence(stack, env, 4, 0))]
+        stack = list(inputs)
+        run(items, stack, {})
+    except (Stuck, RecursionError):
+        return None
+    types = [type_name(value) for value in stack]
+    if None in types or any(isinstance(v, int) and abs(v) > 2**62 for v in stack):
+        return None
+    takes = " ".join(f"i{n}:{type_name(value)}^many" for n, value in enumerate(inputs))
+    leaves = " ".join(f"o{n}:{kind}^many" for n, kind in enumerate(types))
+    source = (f": w{index} (forall ρ; ρ {takes} -- ρ {leaves})\n  {render(items)};\n" + helper_source()
+              + f": adder (forall ρ; ρ n:Int -- ρ f:{callback_type((1, 1))})\n  {render(ADDER)};\n")
+    return source, inputs, stack, items
+
+
 def random_input(rng: random.Random) -> int | None:
     return None if rng.random() < 0.15 else rng.randint(-9, 9)
 
@@ -709,21 +794,27 @@ def main(argv: list[str] | None = None) -> int:
                      help="give the generated words quotations to run")
     cli.add_argument("--branches", action="store_true",
                      help="generate words that are mostly `if`s using different locals")
-    cli.add_argument("--planted-bug", nargs="?", const="once", choices=[*sorted(PLANTED), "swapped-join", "unequal-units"],
-                     help="compile this helper (with --callbacks) or the code after an `if` (with "
-                          "--branches) wrongly, or take two units to differ (with neither), and "
-                          "pass only if it is reported")
+    cli.add_argument("--reused", action="store_true",
+                     help="generate words that use a quotation in a local more than once")
+    cli.add_argument("--planted-bug", nargs="?", const="once",
+                     choices=[*sorted(PLANTED), "swapped-join", "misplaced-result", "unequal-units"],
+                     help="compile this helper (with --callbacks), the code after an `if` (with "
+                          "--branches) or a use of a quotation (with --reused) wrongly, or take two "
+                          "units to differ (with none of them), and pass only if it is reported")
     cli.add_argument("--artifacts", type=Path, default=None,
                      help="directory to keep failing programs in")
     args = cli.parse_args(argv)
-    if args.branches and args.callbacks:
-        cli.error("--branches and --callbacks are two campaigns")
+    if args.branches + args.callbacks + args.reused > 1:
+        cli.error("--branches, --callbacks and --reused are three campaigns")
     if args.planted_bug == "unequal-units":
-        if args.branches or args.callbacks:
-            cli.error("--planted-bug unequal-units is for the campaign with neither --callbacks nor --branches")
+        if args.branches or args.callbacks or args.reused:
+            cli.error("--planted-bug unequal-units is for the campaign with none of --callbacks, "
+                      "--branches and --reused")
         UNITS_EQUAL[:] = [False]
-    elif args.planted_bug and not (args.branches if args.planted_bug == "swapped-join" else args.callbacks):
-        cli.error("--planted-bug needs --callbacks, or --branches for swapped-join")
+    elif args.planted_bug and not {"swapped-join": args.branches, "misplaced-result": args.reused}.get(
+            args.planted_bug, args.callbacks):
+        cli.error("--planted-bug needs --callbacks, --branches for swapped-join, or --reused for "
+                  "misplaced-result")
     seeds = args.seed or [0]
     gate.build_toolchain()
     counts = {"closed": 0, "agreed": 0, "refused": 0, "mismatched": 0, "errored": 0}
@@ -735,6 +826,7 @@ def main(argv: list[str] | None = None) -> int:
         while made < args.cases and attempts < args.cases * 50:
             attempts += 1
             generated = branching_program(rng, made, args.planted_bug) if args.branches else \
+                reusing_program(rng, made, args.planted_bug) if args.reused else \
                 program(rng, made, args.callbacks, args.planted_bug)
             if generated is None:
                 continue

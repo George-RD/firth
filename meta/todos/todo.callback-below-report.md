@@ -1,6 +1,6 @@
 ---
 node: firth.language.types
-status: open
+status: done
 created: 2026-12-23
 ---
 
@@ -38,6 +38,15 @@ its own type (`src/elaborator/Firth/StackEffect.lean`, where the reasons
   the quotation again.
 - Both are planted cases, with one of a word that is not generated.
 - A quotation that needs a type that does not lie below keeps today's report.
+
+## Resolution
+
+Both programs are accepted (`moved` and `moved-by-word` in
+`examples/programs/reused-quotation.firth`, with results): each use of the
+local now runs on the word's stack (`dec.quotation-in-locals`). The second
+program's quotation given to the same word is a case of
+`src/elaborator/FirthQuotationTest.lean`, and so is one that needs an `Int`
+where a `Bool` lies, which keeps its report.
 
 ## Traceability
 

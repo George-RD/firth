@@ -141,8 +141,23 @@ word was given with one that takes or leaves another number of values costs a
 few steps more in the same way, when the result runs. So does an `if` whose
 branches reach to different depths when the shallower one runs such a
 quotation, and a word given one that takes fewer values than it declares.
+A quotation written in the word, or returned to it, can also be used more than
+once as a local (`reused-quotation.firth`). Where two uses lie above different
+values, each is run in the same way and at the same price: `x q call q call`
+takes 13 steps with `[ 1 prim + ]` for `q`.
 Some valid programs are still refused, each with a way out:
 
+- A quotation in a local can't be returned to run on any stack and also be run
+  in the word (`refused/quotation-two-stacks.firth`) or returned a second time
+  (`refused/quotation-returned-twice.firth`). Write it again in place of one use
+  (`todo.returned-quotation-reuse`).
+- Where a quotation in a local leaves another one, what it leaves can't be run
+  straight away at each use (`refused/quotation-left-twice.firth`). Name each
+  one, as `left-twice` does in `reused-quotation.firth`
+  (`todo.returned-quotation-reuse`).
+- A quotation in a local works on one type of value, even if its text would work
+  on any (`refused/quotation-two-types.firth`). Write it again for the other type
+  (`todo.returned-quotation-reuse`).
 - A quotation left by another quotation has to take exactly the values its
   declared type gives it if it runs a quotation that the word was given. Let
   it name the ones it does not need and put them back first, as in
