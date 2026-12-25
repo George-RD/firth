@@ -1002,11 +1002,11 @@ def rowValues (signature : Signature) (stack : List StackEntry) : Option Nat :=
   else if anchoredOutput signature then rowExtra signature stack
   else none
 
-/-- The usage of the output at `index`, declared as `declared`: of an output
-of a variable type, the usage of the value given for that type. -/
-def outputUsage (signature : Signature) (stack : List StackEntry) (declared : Usage) (index : Nat) :
-    Usage :=
-  match (signature.outputVariables[index]?).join with
+/-- The usage of an output declared as `declared`. Where its type is a variable,
+`output`, it is the usage of the value given for that type. -/
+def outputUsage (signature : Signature) (stack : List StackEntry) (declared : Usage)
+    (output : Option String) : Usage :=
+  match output with
   | none => declared
   | some name =>
       if (signature.inputVariables.zip stack).any fun (given, entry) =>
@@ -1017,10 +1017,12 @@ top first. A quotation among them has the effect its type declares. One at
 the word's own row is anchored, and takes what that row starts with too. One
 at another row runs on any stack: the call chooses that row. -/
 def outputEntries (signature : Signature) (stack : List StackEntry) : List StackEntry :=
-  let known := declaredValues (rowValues signature stack) true signature.outputShapes
+  -- Arrays, as a word may leave many values.
+  let known := (declaredValues (rowValues signature stack) true signature.outputShapes).toArray
+  let variables := signature.outputVariables.toArray
   signature.output.zipIdx.map fun (usage, index) =>
     { (known[index]?.elim { usage } Carried.entry : StackEntry) with
-        usage := outputUsage signature stack usage index }
+        usage := outputUsage signature stack usage (variables[index]?).join }
 
 private def initialState (effect : StackEffect) : State :=
   let row := rowOfItems effect.input
@@ -2511,12 +2513,17 @@ private partial def workOf (depths : Std.HashMap Nat Nat) (program : KernelProgr
   let deepest := program.foldl (init := 0) fun most item => max most (depths.getD item.span.start.offset 0)
   program.foldl (init := program.length * (deepest + 1)) fun work item => work + workOf depths item.children
 
-/-- Keeps the runs of held quotations for `ErasureResult.split`, and how many
-values there are for `ErasureResult.work`. -/
-private def noteRuns (env : EffectEnv) (state : State) (item : Item) : EraseM Unit :=
-  modify (fun tried =>
+/-- Keeps how many values there are at `item`, before it or after, for
+`ErasureResult.work`. -/
+private def noteDepth (state : State) (item : Item) : EraseM Unit :=
+  modify fun tried =>
     let here := (itemSpan item).start.offset
-    { tried with depths := tried.depths.insert here (max (tried.depths.getD here 0) state.stack.length) }) >>= fun _ =>
+    { tried with depths := tried.depths.insert here (max (tried.depths.getD here 0) state.stack.length) }
+
+/-- Keeps the runs of held quotations for `ErasureResult.split`, and how many
+values there are. -/
+private def noteRuns (env : EffectEnv) (state : State) (item : Item) : EraseM Unit :=
+  noteDepth state item >>= fun _ =>
   if state.untracked || state.inexact then pure () else
   match (runsOf env state.stack item).filterMap fun (entry, below) => entry.slot.bind fun slot =>
       if entry.exact && !entry.anchored then some (LocatedName.key ⟨slot.name, slot.origin⟩, below.map (·.effect)) else none with
@@ -2550,6 +2557,7 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
               evidence := .itemsIf foundEq head.evidence tail.evidence }
         | none =>
           eraseSubjectWithProof depth env (.item item visible (rest :: after)) state >>= fun head =>
+          noteDepth head.final item >>= fun _ =>
           eraseSubjectWithProof depth env (.items rest visible after) head.final >>= fun tail => pure {
               program := head.program ++ tail.program
               final := tail.final

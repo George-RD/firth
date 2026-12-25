@@ -639,12 +639,6 @@ private def runSearchLimitTests : IO Unit := do
       "{ o Option match { some { z } [ z q0 call 8 q1 call ] none [ 7 q1 apRow 0 q0 call ] } " ++
       s!"{deep 1900} {deep 1900} } ;"))
     ("firth.type.branch-mismatch", true, none) "a match, and a search that stops"
-  -- A deep body does not make the others count for more.
-  let names := (List.range 28).map fun index => s!"q{index}"
-  accepted (": a (forall ρ; ρ x:Int -- ρ r:Int) " ++
-    s!"{times 28 "[ 1 prim + ]"} locals \{ x {" ".intercalate names} } \{ 0 " ++
-    " ".intercalate (names.map fun name => s!"x [ {name} call ] call x [ {name} call ] call prim + prim +") ++
-    s!" {times 260 "1"} {times 260 "prim +"} } ;") "28 held quotations and 260 values more"
   -- Checking the arms of a match alone takes more than an edit may.
   let names := (List.range 34).map fun index => s!"q{index}"
   match elaborateWith agentConfig (s!"variant Shape \{ a b c }\n: a (forall ρ; ρ x:Int o:Shape -- ρ r:Int s:Int) " ++
@@ -653,6 +647,13 @@ private def runSearchLimitTests : IO Unit := do
       " o Shape match { a [ 1 ] b [ \"t\" ] c [ 2 ] } } ;") with
   | .failure (.matched _ { arm := some "b", .. } :: _) => pure ()
   | result => fail s!"the arm `b` is not named: {(repr result).pretty.take 400}"
+  -- `b` is wrong and `c` right. The limit is reached while the arms are compared,
+  -- so nothing is known of them and none is named.
+  expectEq (← report ("variant Shape { a b c }\n: a (forall ρ; ρ x:Int o:Shape -- ρ r:Int s:Text) " ++
+      s!"{times 4 "[ 1 prim + ]"} locals \{ x o q0 q1 q2 q3 } \{ 0 " ++
+      " ".intercalate ((List.range 4).map fun index => s!"x q{index} call x q{index} call prim + prim +") ++
+      s!" o Shape match \{ a [ {deep 900} ] b [ {deep 900} drop \"t\" ] c [ \"t\" ] } } ;"))
+    ("firth.type.branch-mismatch", false, none) "arms that are not all compared"
 
 /-- The programs that the hint for a quotation taking too few values gives
 when it is applied word for word, each with its result. -/

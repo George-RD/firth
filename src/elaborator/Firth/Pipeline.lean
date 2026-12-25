@@ -526,8 +526,7 @@ programs it checks. It is counted and not timed, so a word is accepted or refuse
 alike everywhere. The first check of the word is not counted. -/
 def searchLimit : Nat := 20000000
 
-/-- That for a word with an edit made only to say in a report what it does, and
-the least for one with a single arm of a `match` in its place. -/
+/-- That for a word with an edit made only to say in a report what it does. -/
 private def editSearchLimit : Nat := searchLimit / 10
 
 /-- A search with the work it may still do, or `none` once it had to stop. -/
@@ -709,9 +708,11 @@ private def twoStacks (env : EffectEnv) (typing : Env) (word : WordDefinition) (
 given by their declared effects only, so an error of theirs is never charged
 to `word`. One whose declared effect is no type scheme is left out of typing:
 its own report says so, and collecting the schemes would otherwise fail on it
-before `word` is checked. -/
-private def firstErrorAlone (config : PipelineConfig) (words : List WordDefinition)
-    (word : WordDefinition) (limit : Nat := editSearchLimit) : Option PipelineDiagnostic :=
+before `word` is checked. It takes what its search does from the work that is left,
+and says nothing of the word where that did not suffice. -/
+private def firstErrorWithin (config : PipelineConfig) (words : List WordDefinition)
+    (word : WordDefinition) : SearchM (Option PipelineDiagnostic) := do
+  let some limit ← get | pure none
   let others := words.filter (·.name != word.name)
   let typed := others.filter fun other => (schemeIn config.typingEnv other.effect).toOption.isSome
   let check (typing : Env) (erased : ErasureResult) : Except StackEffect.Diagnostic Unit :=
@@ -725,10 +726,17 @@ private def firstErrorAlone (config : PipelineConfig) (words : List WordDefiniti
     | .error diagnostic =>
         if diagnostic.word.isSome && diagnostic.word != some word.name then .ok () else .error diagnostic
   match settle limit (makeErasureEnv config (word :: others)) config.typingEnv word check with
-  | .error error => some (.erasure word.name error)
-  | .ok { result := .ok (), .. } => none
-  | .ok { result := .error diagnostic, left, .. } =>
-      some (.stackEffect { diagnostic with searchStopped := left.isNone })
+  | .error error => pure (some (.erasure word.name error))
+  | .ok { result, left, .. } =>
+      set left
+      pure <| match result with
+        | .ok () => none
+        | .error diagnostic => some (.stackEffect diagnostic)
+
+/-- `firstErrorWithin` the limit for an edit. -/
+private def firstErrorAlone (config : PipelineConfig) (words : List WordDefinition)
+    (word : WordDefinition) : Option PipelineDiagnostic :=
+  (firstErrorWithin config words word).run' (some editSearchLimit)
 
 /-- What erasure and the type checker make of `word` among `words`: `none`
 when it is accepted, else where in the source its first error is, as the
@@ -1737,45 +1745,39 @@ checked from the inside out. So each arm is checked in the match's place, in
 the order of the source, and the first that fails by itself is at fault. An arm
 that only lacks a type, as `none [ Option.none ]` may when nothing after the
 match says it, is not: the other arms give it one. When none fails, the arms are compared, and the first that is not like most of them
-is. -/
+is. All these checks take from the work that is left, and once it is spent no arm
+is named. -/
 private partial def matchError (config : PipelineConfig) (source : String) (words : List WordDefinition)
     (word : WordDefinition) (error : ErasureError ⊕ StackEffect.Diagnostic) :
-    Option (MatchFault ⊕ (ErasureError ⊕ StackEffect.Diagnostic)) :=
+    SearchM (Option (MatchFault ⊕ (ErasureError ⊕ StackEffect.Diagnostic))) := do
   let value := match error with
     | .inl error => matchValueFault word.matches_ error
     | .inr diagnostic => matchValueTypeFault word.matches_ diagnostic
-  if let some fault := value then some (.inl fault) else do
-  let info ← matchAt word.matches_ (placeOf error)
+  if let some fault := value then return some (.inl fault)
+  let some info := matchAt word.matches_ (placeOf error) | return none
   let arms := ((info.arms.zip info.bodies).map fun ((name, span), items) => (name, span, items)).mergeSort
     fun (_, left, _) (_, right, _) => left.start.offset ≤ right.start.offset
-  -- The arms share the limit of a word, so that many of them take no longer.
-  let limit := max editSearchLimit (searchLimit / arms.length)
-  let checked (items : List Item) : WordDefinition × Option (ErasureError ⊕ StackEffect.Diagnostic) :=
+  let checked (items : List Item) : SearchM (WordDefinition × Option (ErasureError ⊕ StackEffect.Diagnostic)) := do
     let word := { word with body := replaceMatch info items word.body }
-    (word, match firstErrorAlone config words word limit with
+    pure (word, match ← firstErrorWithin config words word with
       | some (.erasure _ error) => some (.inl error)
       | some (.stackEffect diagnostic) => some (.inr diagnostic)
       | _ => none)
   let undetermined : ErasureError ⊕ StackEffect.Diagnostic → Bool
     | .inr diagnostic => diagnostic.code == "firth.type.undetermined-type-argument"
     | .inl _ => false
-  let results := arms.map fun (name, span, items) =>
-    let (alone, inside) := checked items
-    (name, span, alone, inside.filter fun inside => undetermined error || !undetermined inside)
-  -- An arm whose search had to stop may be right, so none is blamed.
-  let stopped : ErasureError ⊕ StackEffect.Diagnostic → Bool
-    | .inr diagnostic => diagnostic.searchStopped
-    | .inl _ => false
-  if results.any (·.2.2.2.any stopped) then none else
-  let own := results.findSome? fun (name, span, result) => match result with
-    | (alone, some inside) =>
-        let at_ := placeOf inside
-        if !span.contains at_ || at_ == span || info.bodySpans.contains at_ then none else
-        some <| (matchError config source words alone inside).getD <| match underflow? inside with
-          | some operation => .inl { type := info.type, arm := some name, primary := at_, reason := .short operation }
-          | none => .inr inside
-    | _ => none
-  if let some found := own then some found else
+  let results ← arms.mapM fun (name, span, items) => do
+    let (alone, inside) ← checked items
+    pure (name, span, alone, inside.filter fun inside => undetermined error || !undetermined inside)
+  -- With no work left, an arm that seems wrong may be right, so none is blamed.
+  if (← get).isNone then return none
+  for (name, span, alone, inside) in results do
+    let some inside := inside | continue
+    let at_ := placeOf inside
+    if !span.contains at_ || at_ == span || info.bodySpans.contains at_ then continue
+    return some <| (← matchError config source words alone inside).getD <| match underflow? inside with
+      | some operation => .inl { type := info.type, arm := some name, primary := at_, reason := .short operation }
+      | none => .inr inside
   -- In a quotation the types of what an arm is given may be known only where
   -- the quotation runs, and an arm that is wrong for them fails there. It is
   -- at fault when another arm does not.
@@ -1787,27 +1789,39 @@ private partial def matchError (config : PipelineConfig) (source : String) (word
         if span.contains moved.primary && moved.primary != span && !info.bodySpans.contains moved.primary &&
             !word.matches_.any (·.keyword == moved.primary) then some moved else none
     | _ => none
-  if let some found := later then some (.inr (.inr found)) else
-  let compared (one other : String × Span × List Item) : Option (ErasureError ⊕ StackEffect.Diagnostic) :=
+  if let some found := later then return some (.inr (.inr found))
+  let compared (one other : String × Span × List Item) : SearchM (Option (ErasureError ⊕ StackEffect.Diagnostic)) := do
     let span := one.2.1
-    match checked [.literal { span, value := .boolean true } span, .quotation one.2.2 span,
-        .quotation other.2.2 other.2.1, .atom "if" info.span] with
-    | (_, some error) =>
-        -- The other places are the arms, where one does not use a local.
-        if !stopped error && (placeOf error == info.span || placeOf error == span || placeOf error == other.2.1) then
-          some error else none
-    | _ => none
-  -- The arms in groups that agree, each with its first arm.
-  let groups := arms.foldl (init := ([] : List (List (String × Span × List Item)))) fun groups arm =>
-    match groups.findIdx? fun group => group.head?.any fun first => (compared arm first).isNone with
-    | some index => groups.modify index (· ++ [arm])
-    | none => groups ++ [[arm]]
+    let (_, error) ← checked [.literal { span, value := .boolean true } span, .quotation one.2.2 span,
+      .quotation other.2.2 other.2.1, .atom "if" info.span]
+    -- The other places are the arms, where one does not use a local.
+    pure <| error.filter fun error => placeOf error == info.span || placeOf error == span || placeOf error == other.2.1
+  -- The arms in groups that agree, each with its first arm, and what was found of
+  -- an arm that is unlike the first of a group.
+  let mut groups : List (List (String × Span × List Item)) := []
+  let mut unlike : List ((String × String) × (ErasureError ⊕ StackEffect.Diagnostic)) := []
+  for arm in arms do
+    let mut like := none
+    for (group, index) in groups.zipIdx do
+      let some first := group.head? | continue
+      match ← compared arm first with
+      | none => like := some index; break
+      | some error => unlike := ((arm.1, first.1), error) :: unlike
+    groups := match like with
+      | some index => groups.modify index (· ++ [arm])
+      | none => groups ++ [[arm]]
   let most := groups.foldl (init := []) fun most group => if group.length > most.length then group else most
   let odd := arms.find? fun (name, _) => !most.any (·.1 == name)
-  match odd, most.head? with
-  | some arm, some first => (compared arm first).map fun error => .inl {
-      type := info.type, arm := some arm.1, primary := arm.2.1, reason := armsReason (most.map (·.1)) error }
-  | _, _ => some (.inl { type := info.type, primary := info.keyword, reason := .unlike })
+  let some (arm, first) := odd.bind fun arm => most.head?.map (arm, ·)
+    | return if (← get).isNone then none else
+        some (.inl { type := info.type, primary := info.keyword, reason := .unlike })
+  let error ← match unlike.lookup (arm.1, first.1) with
+    | some error => pure (some error)
+    | none => compared arm first
+  -- A comparison that had to stop says nothing of its arms.
+  if (← get).isNone then return none
+  pure <| error.map fun error => .inl {
+    type := info.type, arm := some arm.1, primary := arm.2.1, reason := armsReason (most.map (·.1)) error }
 where
   placeOf : ErasureError ⊕ StackEffect.Diagnostic → Span
     | .inl error => erasureSpan error
@@ -1905,7 +1919,7 @@ private def checkWord (config : PipelineConfig) (source : String)
     checkSites typing (← declared) erased.program word.effect.span
   match settle searchLimit env typing word check with
   | .error error =>
-      match matchError config source words word (.inl error) with
+      match (matchError config source words word (.inl error)).run' (some searchLimit) with
       | some (.inl fault) => .refused [.matched word.name fault]
       | some (.inr (.inr diagnostic)) => mistyped diagnostic
       | some (.inr (.inl error)) | none =>
@@ -1919,7 +1933,7 @@ private def checkWord (config : PipelineConfig) (source : String)
       -- What the first check says of a match may be only that the search is needed.
       if left.isNone then stopped (first.getD diagnostic) else
       let diagnostic := { diagnostic with word := some word.name }
-      match matchError config source words word (.inr diagnostic) with
+      match (matchError config source words word (.inr diagnostic)).run' (some searchLimit) with
       | some (.inl fault) => .refused [.matched word.name fault]
       | some (.inr (.inr diagnostic)) => mistyped diagnostic
       | some (.inr (.inl error)) => uncounted error

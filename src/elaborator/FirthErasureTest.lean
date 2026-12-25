@@ -143,6 +143,16 @@ private def comparing : EffectEnv :=
       if name == "+" || name == "<" then some { input := [.many, .many], output := [.many] } else none }
 
 def main : IO Unit := do
+  -- The work of a check: each body's operations, times one more than the most
+  -- values on its own stack, those that its last operation leaves included.
+  for (body, expected) in
+      [ ("1 2 3", 3 * 4), ("[ 1 2 3 ] drop", 2 * 2 + 3 * 4), ("1 [ drop 2 ] call", 3 * 3 + 2 * 2),
+        ("[ 1 2 ] drop 1 2 3 4", 6 * 5 + 2 * 3) ] do
+    let word ← parsed s!": w ( -- ) {body} ;"
+    match erase arithmetic word.effect word.body with
+    | .ok result =>
+        if result.work != expected then fail s!"work of `{body}`: {result.work}, expected {expected}"
+    | .error error => fail s!"`{body}` is refused: {repr error}"
   -- Refusing a chain of `if`s takes work in proportion to its square at
   -- most: an `if` inside another tells its own error, and the ones around it
   -- do not try again to tell it, which would double the work at each level.
