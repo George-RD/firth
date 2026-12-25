@@ -40,7 +40,7 @@ needed: it moves the values in its way off the stack around the call and back
    is **parked**: each of its uses runs on the stack below all that the word (or
    the quotation around the block) took or made, with the values above that
    moved away and back as for an input quotation.
-   Where erasure sees more than four such locals run on two stacks, they are
+   Where erasure sees more than eight such locals run on two stacks, they are
    parked together first. Which others to park is searched for, always from the place of the error,
    so the order in which a block names its locals decides nothing. The rule is
    in `spec/surface/syntax.md` section 5.
@@ -88,16 +88,29 @@ needed: it moves the values in its way off the stack around the call and back
   refuses, each checked against every choice of up to nine of its locals, one
   was: a quotation captured in three places, to be parked in two of them. It
   keeps the checker's own report.
-- **A refused word takes longer.** After each local that has to be parked the
-  word is erased and checked again, up to about 25 times where nothing helps,
-  and some dozens of times more to find the two uses to report. Each of those
-  takes as long as the word itself, which grows with its uses and with the
-  values it moves. A word with 24 held quotations, each used twice, and one
-  mistake at the end takes 0.1 to 1 s against 0.07 s before, and one with 48
-  up to about 5 s. An error between two values that are no quotations ends the search
-  at once. A word that calls other refused words is checked again for each of
-  them, but the two uses are looked for only once: with 12 held quotations and
-  6 refused callees, under 1 s.
+- **A word that needs parking takes longer to check, whether it is accepted or
+  refused.** The word is erased and checked again after each step of the search,
+  up to about 33 times where nothing helps, and some dozens of times more to find
+  the two uses to report. Each of those takes as long as the word itself, which
+  grows with its uses and with the values it moves. Parking many at once and
+  asking first whether two stacks can be to blame keeps most words to a few
+  checks. An error between two values of different known types ends the search at
+  once. Measured with `firth check` on a shared machine, each quotation used
+  twice (before: 0.05 to 0.3 s for all of these, as the first use was refused):
+
+  | Word | 24 held | 48 held |
+  |---|---|---|
+  | accepted, `x q call x q call prim + prim +` for each | 1.0 s | 4.3 s, then past a limit of the compiler |
+  | the same with a wrong value at the end | 0.3 s | 1.9 s |
+  | results left on the stack, a wrong value at the end | 1.0 s | 12 s |
+  | `if` whose branches leave different stacks at the end | 2.0 s | 18 s |
+  | a quotation also returned (`firth.type.quotation-two-stacks`) | 2.1 s | 25 s |
+
+  A word that calls other refused words is checked again for each of them, but the
+  two uses are looked for only once: with 12 held quotations and 6 refused
+  callees 0.3 to 4.2 s, with 24 and 3 callees 1.7 s.
+- Parking many at once can park one that need not be, which costs its uses the
+  steps of the moves. It is done only above eight locals.
 - That bound can cost a better report: in a word with many held quotations the
   checker's own report may stand where the new code would apply.
 

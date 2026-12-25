@@ -46,8 +46,8 @@ copy: `3 adder locals { q } { 1 q call q }`. The way out is to call the word aga
 The search for the locals to run on one stack does not try every choice, so it can
 refuse a word that another choice makes acceptable, and in rarer cases then names
 two uses that are not to blame (`dec.quotation-in-locals` has the numbers). It also
-takes time with many held quotations: up to 5 s for a word with 24 of them, and
-more than 20 s with 48.
+takes time with many held quotations: about 2 s for a word with 24 of them, and up to
+25 s with 48.
 
 A quotation whose effect erasure does not know, such as one chosen by an `if`
 whose branches leave quotations of different effects, or one that never

@@ -832,7 +832,7 @@ A quotation in a local has one type, and so one stack below what it takes
 above different values. A word is erased as above first, and that is its
 program when the checker accepts it. Where the checker refuses it, locals that
 hold a `many` quotation of known effect are *parked*, until the word is accepted
-or nothing helps (`dec.quotation-in-locals`). When erasure sees more than four of
+or nothing helps (`dec.quotation-in-locals`). When erasure sees more than eight of
 them run on stacks that differ in depth or in where they hold quotations, those
 are parked first, together, if that gets the check further. From there each step
 takes the first of these that does: one more local parked, one that several

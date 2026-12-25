@@ -523,7 +523,7 @@ quotation in a local has one row, while two uses of the local can lie on two
 stacks. A word the checker accepts as it is erased first is left so. Where it
 refuses the word, the locals that hold a quotation of known effect are parked
 (`EffectEnv.parked`): first, together, those that erasure saw run on two
-stacks (`ErasureResult.split`), when they are more than four and that gets the
+stacks (`ErasureResult.split`), when they are more than eight and that gets the
 check further. Then the first of these that gets the check further is
 gone on from: one more of them, one captured by several quotations in all of
 them, all of them, all that are parked but one, all of them but one. Those used
@@ -590,7 +590,7 @@ private def settle (env : EffectEnv) (typing : Env) (word : WordDefinition)
   let start := match first.2.2 with
     | .ok _ => first
     | .error diagnostic =>
-        if aboutValues diagnostic || first.2.1.split.length ≤ 4 then first else
+        if aboutValues diagnostic || first.2.1.split.length ≤ 8 then first else
         match attempt first.2.1.split with
         | .ok found => if getsPast word diagnostic found.2.2 then found else first
         | .error _ => first

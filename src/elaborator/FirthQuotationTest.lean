@@ -512,12 +512,14 @@ private def runReuseTests : IO Unit := do
         (one, "[ 1 prim + ] locals { x q } { x 100 q dip locals { h } { q call h swap prim - 1 prim - } }", [int 9, int 5], [int 9, int 92]),
         -- One that swaps its input with the one below it, twice: 10 - 5.
         ("ρ x:Int y:Int -- ρ r:Int", "[ locals { k v } { v k } ] locals { x y q } { x y q apply q apply prim - }", [int 9, int 10, int 5], [int 9, int 5]),
-        -- Six locals that all need it, parked together: twice 5 + i for i from
-        -- 1 to 6, so 2 * (30 + 21).
-        (one, "[ 1 prim + ] [ 2 prim + ] [ 3 prim + ] [ 4 prim + ] [ 5 prim + ] [ 6 prim + ] " ++
-          "locals { x a b c d e f } { 0 x a call x a call prim + prim + x b call x b call prim + prim + " ++
+        -- Ten locals that all need it, parked together: twice 5 + i for i from
+        -- 1 to 10, so 2 * (50 + 55).
+        (one, "[ 1 prim + ] [ 2 prim + ] [ 3 prim + ] [ 4 prim + ] [ 5 prim + ] " ++
+          "[ 6 prim + ] [ 7 prim + ] [ 8 prim + ] [ 9 prim + ] [ 10 prim + ] " ++
+          "locals { x a b c d e f g h i j } { 0 x a call x a call prim + prim + x b call x b call prim + prim + " ++
           "x c call x c call prim + prim + x d call x d call prim + prim + x e call x e call prim + prim + " ++
-          "x f call x f call prim + prim + }", [int 9, int 5], [int 9, int 102]),
+          "x f call x f call prim + prim + x g call x g call prim + prim + x h call x h call prim + prim + " ++
+          "x i call x i call prim + prim + x j call x j call prim + prim + }", [int 9, int 5], [int 9, int 210]),
         -- Two locals, each used twice: ((5 + 1) * 2 + 1) * 2.
         (one, "[ 1 prim + ] [ 2 prim * ] locals { x q r } { x q call r call q call r call }", [int 9, int 5], [int 9, int 26]),
         -- One that runs another, and both used again: (5 + 1) * 2 = 12,
