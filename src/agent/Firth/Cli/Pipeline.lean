@@ -522,18 +522,24 @@ A closed standard output is replaced by a pipe that nobody reads: Rust's
 start-up would open `/dev/null` there, and the program's output would be lost
 with status 0. A write to the pipe fails, so the VM ends with 141, and a
 program that writes nothing keeps its status. (The test copies the stream to
-another number, since `dash` lets `>&1` pass when 1 is closed. `command` keeps
-a failed `exec` from ending the shell with status 2.) -/
+another number, since `dash` lets `>&1` pass when 1 is closed.)
+
+A shell ends when `exec` cannot open a file, with 2 or 1, which a program could
+return; the trap makes that 125. `command exec`, which would let the shell go on,
+is not used: bash 3.2, the `/bin/sh` of macOS, then keeps a copy of each
+descriptor it replaces, open in the VM too, so that neither FIFO ever closes, and
+loops for ever at a later `exit`. -/
 def programScript : String :=
+  "trap 'exit 125' 0\n" ++
   "if ! (: 4>&1) 2>/dev/null; then\n" ++
-  "  mkfifo -- \"$1/closed\" && command exec 4<>\"$1/closed\" 1>\"$1/closed\" 4>&- || exit 125\nfi\n" ++
-  "if [ -e \"$1/image\" ]; then command exec 3<\"$1/image\" || exit 125; else exec 3<&-; fi\n" ++
-  "command exec 6<\"$1/args\" 4<>\"$1/alive\" 5<\"$1/alive\" 4>&- || exit 125\n" ++
+  "  mkfifo -- \"$1/closed\" && exec 4<>\"$1/closed\" 1>\"$1/closed\" 4>&- || exit 125\nfi\n" ++
+  "if [ -e \"$1/image\" ]; then exec 3<\"$1/image\" || exit 125; else exec 3<&-; fi\n" ++
+  "exec 6<\"$1/args\" 4<>\"$1/alive\" 5<\"$1/alive\" 4>&- || exit 125\ntrap - 0\n" ++
   "rm -rf -- \"$1\"\nvm=$2\nshift 2\n" ++
   "\"$vm\" exec </dev/null >/dev/null 2>&1 3<&- 5<&- 6<&-\n" ++
   "case $? in 64) ;; 126|127) exit 126 ;; *) exit 124 ;; esac\n" ++
   "{ trap '' HUP INT QUIT TERM; read _ <&5 || kill -KILL $$; } </dev/null >/dev/null 2>&1 3<&- 6<&- &\n" ++
-  "exec \"$vm\" \"$@\" 5<&-\n"
+  "exec 5<&-\nexec \"$vm\" \"$@\"\n"
 
 /-- The exact bytes of a program's arguments. Lean decodes the command line
 and puts U+FFFD for what is not UTF-8, so an argument with that character may

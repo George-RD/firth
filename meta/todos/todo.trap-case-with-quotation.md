@@ -17,7 +17,12 @@ for it cannot be run:
 tool failure: a final stack holds a quotation; body/capture equivalence is not implemented
 ```
 
-`firth run` shows the trap. Every loop that takes a quotation has the same gap.
+`firth run` shows the trap. The word at fault here holds the quotation itself:
+`text.place-where` keeps `wanted` below the place that `prim text.at` refuses. A fault
+inside the quotation that a loop runs is judged, where the loop does not hold it on the
+stack then: so it is for `seq.each`, `seq.map`, `seq.fold`, `seq.filter`, `seq.any?`,
+`seq.sort` and `text.place-where`, and for a loop over the lines of a `World`
+(24 December 2026, b82df89).
 
 ## Acceptance criteria
 
