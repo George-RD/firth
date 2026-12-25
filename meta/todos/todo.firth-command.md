@@ -230,7 +230,8 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   4096-event cap, because each reference trace event carries the residual
   program and the whole stack, quotation bodies included
   (`todo.reference-trace-residual-program`, with measurements).
-- Open: only Linux is tested, in CI and by hand, though
+- Open: `firth` is tested in full on Linux only. On macOS a job of CI, which blocks
+  nothing (`.github/workflows/macos.yml`), runs the VM's tests and some programs, though
   `docs/getting-started.md` tells a macOS user what to install. Done is
   `firthCliTest`, or a part of it that covers all four commands, passing on
   macOS, or a statement that only Linux is supported. A trial on macOS 15 (24 December
@@ -250,10 +251,9 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   an output name that is not UTF-8 cannot read its output there; and what `firthCliTest`
   needs of Linux (`timeout`, `setsid`, `prlimit`, `/proc`, `setxattr`, GNU `sed -i` and the
   words of GNU `mktemp`), without which the checks of access lists (7), of `mktemp`'s
-  message (4) and of a FIFO in place of the VM's status do not run there. The VM's own test
-  `writing_the_file_a_stream_goes_to_writes_to_the_stream` fails too (127ae99, job
-  159758398855): `io.write-file` to `/dev/stdout` gives `false`. Both trials ran the code
-  of main ad07563, before #356.
+  message (4) and of a FIFO in place of the VM's status do not run there. Both trials ran the code
+  of main ad07563, before #356. The VM's own tests pass on macOS 15 since `io.write-file`
+  to `/dev/stdout` writes there (3919fe3, job 159865924963).
 - Open, small: `firth build <file> -o nodir/calc`, where `nodir` is missing, writes
   `firth: cannot write nodir/calc: no such file or directory (error code: 2)\u000a  file:
   nodir/.firth-build-19967-4462258382722.tmp`: a line feed shown as its escape, and the
@@ -268,7 +268,9 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   bash 5 then give 127, which `firth` reports as a VM that could not be started (69), but
   bash 3.2, the `/bin/sh` of macOS, gives 1 where the new file's interpreter is missing,
   which a program could return. Done is 69 there too, and a comment on `programScript`
-  that says what a failed last `exec` gives.
+  that says what a failed last `exec` gives. Two guards were tried under bash 3.2, and
+  both still give 1: `trap "exit 126" 0` before that `exec`, and
+  `command exec ... || exit 126`.
 - Open, small: a case file that is not JSON gets `case file: not valid JSON`, with no
   line or column.
 - Open: `firth run` and `firth test` need programs of the system: both `/bin/sh` and
