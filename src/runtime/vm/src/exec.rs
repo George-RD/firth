@@ -145,6 +145,19 @@ fn reason<I: std::io::Read, O: Write, E: Write>(host: &RealHost<I, O, E>) -> Str
 }
 
 pub fn exec(args: &[OsString]) -> u8 {
+    let status = exec_really(args);
+    #[cfg(target_os = "macos")]
+    if std::env::var_os("TRY").is_some() {
+        eprintln!(
+            "live-peak {} checks {}",
+            firth_vm_macos_memory::peak(),
+            firth_vm::CHECKS.load(std::sync::atomic::Ordering::Relaxed)
+        );
+    }
+    status
+}
+
+fn exec_really(args: &[OsString]) -> u8 {
     let Some(request) = parse(args) else {
         let _ = writeln!(std::io::stderr().lock(), "{USAGE}");
         return EXIT_USAGE;

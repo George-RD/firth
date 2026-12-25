@@ -86,6 +86,24 @@ pub fn limit_held_memory(bytes: u64) {
     MOST_HELD.store(bytes, core::sync::atomic::Ordering::Relaxed);
 }
 
+#[cfg(all(feature = "std", target_os = "macos"))]
+pub static CHECKS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+#[cfg(all(feature = "std", target_os = "macos"))]
+fn trial() -> Option<u64> {
+    use firth_vm_macos_memory as m;
+    static HOW: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    CHECKS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    let held = m::held()?;
+    Some(match HOW.get_or_init(|| std::env::var("TRY").unwrap_or_default()).as_str() {
+        "stats" => held.max(m::in_use()),
+        "count" => held.max(m::live()),
+        "resident" => { let d = m::detail(); held.max(d[0] + d[3]) }
+        "sum" => { let d = m::detail(); d[4] + d[2] }
+        _ => held,
+    })
+}
+
 /// The real memory of this process in bytes: its footprint on macOS and its
 /// resident pages on Linux. `None` where the system does not say.
 #[cfg(feature = "std")]
@@ -93,7 +111,7 @@ pub fn limit_held_memory(bytes: u64) {
 #[must_use]
 pub fn held_memory() -> Option<u64> {
     #[cfg(target_os = "macos")]
-    let held = firth_vm_macos_memory::held();
+    let held = trial();
     #[cfg(target_os = "linux")]
     let held = std::fs::read_to_string("/proc/self/status")
         .ok()

@@ -21,6 +21,90 @@ pub fn held() -> Option<u64> {
     (status == 0).then_some(usage.ri_phys_footprint)
 }
 
+extern crate std;
+use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
+
+/// The system's allocator, which counts.
+pub struct Count;
+fn rounded(size: usize) -> u64 {
+    ((size + 15) & !15) as u64
+}
+fn add(size: usize) {
+    let live = LIVE.fetch_add(rounded(size), Relaxed) + rounded(size);
+    if live > PEAK.load(Relaxed) {
+        PEAK.store(live, Relaxed);
+    }
+}
+// SAFETY: every call goes to the system's allocator as it is.
+#[allow(clippy::undocumented_unsafe_blocks)]
+unsafe impl std::alloc::GlobalAlloc for Count {
+    unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 {
+        let p = unsafe { std::alloc::System.alloc(l) };
+        if !p.is_null() {
+            add(l.size());
+        }
+        p
+    }
+    unsafe fn alloc_zeroed(&self, l: std::alloc::Layout) -> *mut u8 {
+        let p = unsafe { std::alloc::System.alloc_zeroed(l) };
+        if !p.is_null() {
+            add(l.size());
+        }
+        p
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) {
+        unsafe { std::alloc::System.dealloc(p, l) };
+        LIVE.fetch_sub(rounded(l.size()), Relaxed);
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: std::alloc::Layout, n: usize) -> *mut u8 {
+        let q = unsafe { std::alloc::System.realloc(p, l, n) };
+        if !q.is_null() {
+            add(n);
+            LIVE.fetch_sub(rounded(l.size()), Relaxed);
+        }
+        q
+    }
+}
+#[must_use]
+pub fn live() -> u64 {
+    LIVE.load(Relaxed)
+}
+#[must_use]
+pub fn peak() -> u64 {
+    PEAK.load(Relaxed)
+}
+
+/// What the allocator says is in use.
+#[must_use]
+pub fn in_use() -> u64 {
+    // SAFETY: integers only.
+    let mut said: libc::malloc_statistics_t = unsafe { core::mem::zeroed() };
+    // SAFETY: a null zone means all of them.
+    unsafe { libc::malloc_zone_statistics(core::ptr::null_mut(), &raw mut said) };
+    said.size_in_use as u64
+}
+
+/// `TASK_VM_INFO`: resident, internal, reusable, compressed, footprint.
+#[allow(deprecated)]
+#[must_use]
+pub fn detail() -> [u64; 5] {
+    let mut said = [0u64; 20];
+    let mut count = 40;
+    // SAFETY: the kernel writes at most `count` 32-bit integers.
+    let status = unsafe {
+        libc::task_info(
+            libc::mach_task_self(),
+            22,
+            said.as_mut_ptr().cast(),
+            &raw mut count,
+        )
+    };
+    assert!(status == 0 && count >= 38);
+    [said[2], said[6], said[10], said[15], said[18]]
+}
+
 /// The memory in bytes that nobody uses, or that the kernel can take back without
 /// compressing it or writing it out: free pages, those of files and purgeable
 /// ones. The kernel may answer with numbers up to about a second old.

@@ -32,6 +32,10 @@ const EXIT_OUTPUT_CLOSED: u8 = 141;
 /// Reads at most one byte past `limit`, so an oversize or unbounded
 /// source is classified by the decoder as `InputTooLarge` instead of being
 /// buffered in full first.
+#[cfg(all(target_os = "macos", not(plain)))]
+#[global_allocator]
+static COUNT: firth_vm_macos_memory::Count = firth_vm_macos_memory::Count;
+
 fn read_bounded(source: impl Read, limit: usize) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     source

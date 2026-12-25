@@ -33,8 +33,22 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      - name: The allocator and the footprint
+        run: |
+          cc -O2 -o "$RUNNER_TEMP/probe" experiment/macos/reuse/probe.c
+          sw_vers -productVersion; sysctl hw.memsize hw.pagesize
+          for setting in none 0; do
+            [ "$setting" = none ] || export MallocLargeCache=$setting
+            echo "== MallocLargeCache $setting"
+            for size in 48 512 1024 4096 20480 102400 1048576 4194304 16777216 67108864; do "$RUNNER_TEMP/probe" $size 1; done
+            for size in 48 512 4096; do "$RUNNER_TEMP/probe" $size 4; done
+          done
       - name: Measure
+        if: success() || failure()
         run: |
           mkdir -p "$RUNNER_TEMP/p"
-          (cd src/runtime/vm && cargo build --release --locked && DUMP="$RUNNER_TEMP/p" cargo test --locked --test zz_large)
-          python3 experiment/macos/large.py src/runtime/vm/target/release/firth-vm "$RUNNER_TEMP/p/large"
+          cd src/runtime/vm
+          DUMP="$RUNNER_TEMP/p" cargo test --locked --test zz_large
+          RUSTFLAGS="--cfg plain" cargo build --release --locked --target-dir "$RUNNER_TEMP/plain"
+          cargo build --release --locked
+          python3 ../../../experiment/macos/large.py target/release/firth-vm "$RUNNER_TEMP/plain/release/firth-vm" "$RUNNER_TEMP/p"
