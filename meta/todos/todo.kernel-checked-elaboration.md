@@ -115,7 +115,19 @@ What is missing:
   that loop.
 - A generic word that nothing uses at a type has no kernel program and is not
   checked. Row R7 has to say so.
-- The sentence in row R7.
+- Row R7 of `docs/roadmap.md` has to be put right, and not only added to. It still
+  gives as what keeps the row open: "the elaborator's output is not checked against
+  the kernel's typing judgement. `firth check` and the compiler both use the
+  elaborator's own checker, and the dictionaries that run give each word a
+  placeholder type, so preservation and progress are not shown to apply to a
+  program that `firth check` accepts". The first statement is no longer true, and
+  the second leaves out that `compileWords` now runs the kernel check as well, as
+  `docs/status.md` says. The
+  reference runner's dictionary still has the placeholder type, and
+  `compileWords_run_safe` holds under it, from a stack that `checkStart` accepts:
+  what is left of the last statement is the starting stack, above. "No theorem
+  connects the checker to the kernel's typing" in the same row stays true of the
+  elaborator's own checker, and needs `compileWords_wellTyped` next to it.
 
 The coordinating agent's answers of 25 December 2026 to the questions the first
 part left open:
