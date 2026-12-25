@@ -77,8 +77,8 @@ private def checkoutRoot : IO System.FilePath := do
   let some root ← checkout | throw <| IO.userError "cannot locate the checkout"
   pure root
 
-/-- What a check does not try on macOS is said, with the reason, never passed
-over: these lines and those of `skip` are what a run there does not cover. -/
+/-- What a run on macOS leaves out it says, with the reason, in a line that starts with
+`skip`, so that nothing is passed over in silence. -/
 private def onMac : Bool := System.Platform.isOSX
 
 private def linuxOnly (what why : String) : IO Unit :=
@@ -1866,7 +1866,7 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
   if onMac then
     expect "arguments that are UTF-8 are passed as they are"
       "\"$1\" run examples/io/echo.firth -- 'é' '' z | od -An -v -tx1 | tr -d ' \\n'" 0 "c3a920207a0a" ""
-    -- A gap (`todo.firth-command`): refused, and not passed on altered.
+    -- A gap (`todo.real-host-limits`): refused, and not passed on altered.
     for argument in ["a\\377b", "\\357\\277\\275"] do
       expect s!"an argument whose bytes this system does not show is refused: {argument}"
         s!"\"$1\" run examples/io/echo.firth -- \"$(printf '{argument}')\"" 64 "" lostBytes
@@ -3268,7 +3268,7 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
   let given := dir / "given"
   let telling := dir / "telling-vm.sh"
   if onMac then
-    linuxOnly "an endless recursion, the size of an answer and a VM's own limit with `ulimit`" "macOS limits no address space"
+    linuxOnly "an endless recursion, the size of an answer and a VM's own limit with `ulimit`" "macOS takes no limit so low"
     -- There the VM says how much is free. The planted fault: one that is not asked
     -- stops at the 2^20 frames of a run whose memory nobody knows.
     let ran ← expectRun counter "an endless recursion in the free memory" ["run", endless, "--entry", "levels", "--stack", "[0]"] 70
@@ -3293,6 +3293,10 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
         ("in a built program", ["run", built.toString], "before\n", s!"firth: memory-limit at levels@2: {allowed}")] do
       let _ ← expectRun counter s!"an endless recursion {name}" (args ++ ["--vm", small.toString]) 70
         (stdout := some stdout) (stderr := some stderr)
+    -- `small` sets 292 MiB, which `firth` does not see, so it does not say that 2000 is the limit.
+    let _ ← expectRun counter "an endless recursion on a stack with --memory and a VM that sets less" ["run", endless,
+      "--entry", "levels", "--stack", "[0]", "--memory", "2000", "--vm", small.toString] 70 (stdout := some "")
+      (stderr := some s!"{endless}: `levels` reached its memory limit at levels@2: {cause}; `--memory` lets it have at most 2000 MiB, and the VM that was named, or a `ulimit`, may set less\n")
     -- `firth` holds an answer in what it has left of its own limits, most of which the
     -- stacks of its threads take: 32 texts of 2 MiB are refused, and 31, which are just
     -- under 64 MiB.
@@ -3346,7 +3350,8 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
       (ran.stderr.startsWith start && ran.stderr.endsWith stated) ran.stderr
   let ran ← expectRun counter "an endless recursion on a stack with --memory and --vm" ["run", endless, "--entry", "levels",
     "--stack", "[0]", "--memory", "64", "--vm", ← findVm none] 70 (stdout := some "")
-  expectThat counter "an endless recursion on a stack with --memory and --vm names --memory" (ran.stderr.endsWith stated) ran.stderr
+  expectThat counter "an endless recursion on a stack with --memory and --vm says the most it can have"
+    (ran.stderr.endsWith s!": {cause}; `--memory` lets it have at most 64 MiB, and the VM that was named, or a `ulimit`, may set less\n") ran.stderr
   -- With `--memory` the VM gets that number and no limit of address space.
   IO.FS.writeFile telling s!"#!/bin/sh\necho \"$(ulimit -v) $*\" >{shq given.toString}\nexec {shq (← findVm none)} \"$@\"\n"
   IO.setAccessRights telling { user := { read := true, write := true, execution := true } }
@@ -3376,6 +3381,16 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
     (match found.limit, found.measured with
       | some (bytes, told), some mib => mib == bytes / 1048576 && bytes ≤ free && bytes ≥ (if onMac then 32 * 1048576 else free / 2) && (told.splitOn "7/8 of the memory that was free").length == 2
       | _, _ => false) s!"{found.limit} {found.measured} {free}"
+  -- The least that a VM can be given, 32 MiB, is what is said too where 7/8 of the free
+  -- memory is less, or just not: of 36 MiB it is 31.5, and of 37 it is 32.375.
+  for (free, mib, told) in [(16, 32, "it may have 32 MiB, the least that a run gets"), (36, 32, "it may have 32 MiB, the least that a run gets"),
+      (37, 32, "it may have 32 MiB, 7/8 of the memory that was free"), (800, 700, "it may have 700 MiB, 7/8 of the memory that was free")] do
+    let vm := dir / "free-vm.sh"
+    IO.FS.writeFile vm s!"#!/bin/sh\necho {free * 1048576}\n"
+    IO.setAccessRights vm { user := { read := true, write := true, execution := true } }
+    let found ← Pipeline.wordMemory vm.toString none unknown
+    expectThat counter s!"the memory of a word on a stack where {free} MiB are free"
+      (found.measured == some mib && found.limit.any fun (bytes, text) => bytes / 1048576 == mib && text.startsWith told) s!"{found.limit} {found.measured}"
   for (name, body) in [("knows no such command", "exit 2"), ("does not know", "echo 8000000000; exit 69"), ("says no number", "echo much")] do
     let vm := dir / "free-vm.sh"
     IO.FS.writeFile vm s!"#!/bin/sh\n{body}\n"

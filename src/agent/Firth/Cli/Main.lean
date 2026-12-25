@@ -717,9 +717,8 @@ def run (options : Options) : CliM UInt32 := do
             pure (← (← member at' "word") |> asStr?, ← (← member at' "pc") |> asInt?)) with
           | some (word, pc) => s!" at {shownWord elaboration word}@{pc}"
           | none => ""
-        -- What `--memory` gives is passed on to any VM, so then the limit is known.
-        let named := memory.isNone && (options.vm.isSome || (← IO.getEnv "FIRTH_VM").isSome)
-        warn s!"{loaded.display loaded.main.path}: `{entry}` reached its memory limit{place}: {memoryLimitText named limit}"
+        let named := options.vm.isSome || (← IO.getEnv "FIRTH_VM").isSome
+        warn s!"{loaded.display loaded.main.path}: `{entry}` reached its memory limit{place}: {memoryLimitText named limit memory}"
         return exitTrapped
       -- `expectProduction` has checked the fault name or the limit; each
       -- value is checked as a portable value, a quotation apart, which is
