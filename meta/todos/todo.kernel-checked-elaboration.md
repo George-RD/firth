@@ -93,31 +93,48 @@ The checker, its proofs and a run over the corpus (`dec.kernel-checked-elaborati
   `examples/tools/` (R6) are accepted. Elaborators with a planted fault, and wrong
   programs and declared types made from the corpus, are refused. The checker
   agrees with the elaborator's on small bodies over every kind of atom but a
-  call to a word and a pushed value (three primitives stand for all), and a generic word with no instance fails the test
-  unless it is listed there.
+  call to a word and a pushed value (three primitives stand for all). A generic
+  word with no instance fails the test unless it is listed there.
 - Linearity applies in the same way (`checked_run_linear`), so it needs no todo.
+- `Lowering.compileWords` runs it after `recheckWords`, so every road to an image
+  goes through it: `firth check`, `build`, `run` and `test`, `firthCompile` and the
+  exports. (`tools/loop/firth_run.py check` only elaborates, and makes no image.)
+  `compileWords_wellTyped`
+  (`src/compiler/Firth/LoweringFacts.lean`) proves that the words of every image are
+  a well typed dictionary. A refusal is reported as a defect of the toolchain with
+  both types, and a search that reaches its limit as that, each with its own code
+  (`docs/compiler-admission.md`), and planted faults show both.
+- The one word known that the elaborator accepted and the kernel does not type is
+  refused by the elaborator (`todo.linear-meet-unsolved`, done).
 
 What is missing:
 
-- `firth check` does not run the checker yet. `Lowering.compileWords` calls it
-  after `recheckWords`, with a theorem that every image is of a dictionary that
-  is well typed, and a refusal is reported with both types.
 - The starting stack is not checked: `checkStart` is proved
   (`checkStart_sound`) and nothing calls it. The reference runner has a loop of
   its own, not `run`, so `step_keeps` and `typed_safeAt` have to be carried to
   that loop.
 - A generic word that nothing uses at a type has no kernel program and is not
   checked. Row R7 has to say so.
-- `todo.linear-meet-unsolved`, a word that the elaborator accepts and the
-  kernel does not type.
-- The sentence in row R7.
+- Row R7 of `docs/roadmap.md` has to be put right, and not only added to. It still
+  gives as what keeps the row open: "the elaborator's output is not checked against
+  the kernel's typing judgement. `firth check` and the compiler both use the
+  elaborator's own checker, and the dictionaries that run give each word a
+  placeholder type, so preservation and progress are not shown to apply to a
+  program that `firth check` accepts". The first statement is no longer true, and
+  the second leaves out that `compileWords` now runs the kernel check as well, as
+  `docs/status.md` says. The
+  reference runner's dictionary still has the placeholder type, and
+  `compileWords_run_safe` holds under it, from a stack that `checkStart` accepts:
+  what is left of the last statement is the starting stack, above. "No theorem
+  connects the checker to the kernel's typing" in the same row stays true of the
+  elaborator's own checker, and needs `compileWords_wellTyped` next to it.
 
-The coordinating agent's answers of 25 December 2026 to the questions this left
-open:
+The coordinating agent's answers of 25 December 2026 to the questions the first
+part left open:
 
 - Row R7 may state the limit on generic words that nothing uses at a type.
 - `StackEffect.unifyUsage` (`todo.linear-meet-unsolved`) is repaired in the pull
-  request that puts the check into `compileWords`, after #361 has merged.
+  request that puts the check into `compileWords`, after #361 has merged. Done so.
 - A kernel refusal ends `firth check` with status 65 until the macOS work on the
   command has landed. Status 69 is considered then.
 

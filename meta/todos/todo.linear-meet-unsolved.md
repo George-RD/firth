@@ -1,6 +1,6 @@
 ---
 node: firth.toolchain.elaborator
-status: open
+status: done
 created: 2026-12-25
 ---
 
@@ -37,6 +37,26 @@ help to the author.
   accepted, and so is the corpus.
 - The two checkers agree on `k` and on a hand-written set of words like it, in
   `firthKernelCorpusTest`.
+
+## Done
+
+- `StackEffect.lean` keeps an equation between usages with a `compose` in it that
+  the usages known do not decide (`InferState.pending`), and looks at all that are
+  kept whenever a usage is solved. After each unification it works out whether
+  they still have a solution (`lowestUsages`), and refuses the operation that
+  leaves none. When the body is done `settleUsages` solves what is left, `many`
+  where it can be. `k` is refused at its `call` with
+  `firth.linearity.usage-mismatch`, and the message says what the `compose` has to
+  do with it (`ElaboratorDiagnosticsTest.lean`).
+- `k` with `b` a `^linear` parameter is refused in the same way. A call may choose
+  `many` for `b`, and that instance has no kernel typing. Such a `b` handed to `g`
+  directly was refused before.
+- `k2`, `k3` and the corpus are accepted. So are words with two meets that have to
+  be equal, such as `[ pick 1 compose ] dup compose`: the kernel types them, and
+  the checker refused them.
+- `checkMeets` in `firthKernelCorpusTest` has `k`, `k2`, `k3` and words like them
+  with a verdict by hand, which both checkers give, and a planted checker that
+  forgets the equation, which it finds.
 
 ## Traceability
 
