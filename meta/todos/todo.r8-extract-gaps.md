@@ -35,7 +35,8 @@ Also:
    does not leave such an extract alone. A file put there by hand would pass.
 6. The search for a language reads the harness's field `serverClassifierContext`,
    which holds the path of the working directory and the name of the repository.
-   No author is shown it, so every sample needs a ruling for nothing
+   The evidence, which is indirect, says that no author is shown it, so every
+   sample needs a ruling that should not be needed
    (`eval/s7/programs/pre-registration.md`, "Additions"). `item` in the trial's
    driver prints only the message of such a line, and not the field.
 

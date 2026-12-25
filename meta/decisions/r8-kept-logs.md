@@ -90,9 +90,10 @@ forms of them in review, and no pattern finds a private sentence.
    **Added on 24 December 2026, after the first author of pool 1 in Python and before the second.** The harness's logs hold a field
    `serverClassifierContext` beside the result of some calls, with the path of the working directory and the name of the repository's remote,
    `George-RD/firth`. The search reads it, because it reads every field but `cwd` and `gitBranch`. Nothing shows that an author sees it, and
-   the growth of the input in other sessions speaks against it. So it is a record beside the conversation and no text that an author is shown, and
-   this is no third exception to what an author may be shown. The source is left in the session. A sample is kept in this respect only if a
-   test finds nothing else in its log, and each sample is ruled on by itself, in both languages alike. The test, the evidence, its limits and what
+   the growth of the input in other sessions speaks against it. So it is taken as a record beside the conversation and not as a text that an
+   author is shown, and this is no third exception to what an author may be shown. The source is left in the session. A sample is kept in this respect only if a
+   test shows that the search finds nothing else in its log, and each sample is ruled on by itself, in both languages alike. If the log is gone before the
+   test has read it, the sample is void, and point 5 does not apply to this item. The test, the evidence, its limits and what
    follows if this proves wrong are in the addition of the same day to `eval/s7/programs/pre-registration.md`. The coordinating
    session approved this.
 8. **An author that was killed.** If the machine or the harness ends an author, its log stops in an open turn: the last line is a
