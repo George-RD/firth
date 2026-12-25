@@ -3383,7 +3383,7 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
       | _, _ => false) s!"{found.limit} {found.measured} {free}"
   -- The least that a VM can be given, 32 MiB, is what is said too where 7/8 of the free
   -- memory is less, or just not: of 36 MiB it is 31.5, and of 37 it is 32.375.
-  for (free, mib, told) in [(16, 32, "it may have 32 MiB, the least that a run gets"), (36, 32, "it may have 32 MiB, the least that a run gets"),
+  for (free, mib, told) in [(16, 32, "it may have 32 MiB, the least that a run gets, since 7/8 of the memory that was free when it started is less; "), (36, 32, "it may have 32 MiB, the least that a run gets, since 7/8 of the memory that was free when it started is less; "),
       (37, 32, "it may have 32 MiB, 7/8 of the memory that was free"), (800, 700, "it may have 700 MiB, 7/8 of the memory that was free")] do
     let vm := dir / "free-vm.sh"
     IO.FS.writeFile vm s!"#!/bin/sh\necho {free * 1048576}\n"

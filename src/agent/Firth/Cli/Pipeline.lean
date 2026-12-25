@@ -1127,7 +1127,7 @@ def wordMemory (vm : String) (given : Option Nat) (known : IO (Option Nat) := fr
   match runMemory (← vmFreeMemory vm) none none with
   | some (bytes, told) =>
       if bytes / mib ≥ leastMemory then pure { limit := some (bytes, told), measured := some (bytes / mib) }
-      else pure { limit := some (leastMemory * mib, s!"it may have {leastMemory} MiB, the least that a run gets, since less was free when it started; with more free it gets more, and `--memory <MiB>` sets another limit"), measured := some leastMemory }
+      else pure { limit := some (leastMemory * mib, s!"it may have {leastMemory} MiB, the least that a run gets, since 7/8 of the memory that was free when it started is less; with more free it gets more, and `--memory <MiB>` sets another limit"), measured := some leastMemory }
   | none => pure { limit := none, measured := none }
 
 /-- Runs the Lean target semantics on the request the VM ran. -/

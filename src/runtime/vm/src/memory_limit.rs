@@ -319,6 +319,22 @@ mod linux {
 mod tests {
     use super::{Limit, Source, explained, lowest, share};
 
+    /// The footprint does not show memory that was never written to, so only the count of
+    /// what is allocated can. Other tests may give a little back meanwhile.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn memory_that_is_allocated_and_not_written_is_held() {
+        const MIB: u64 = 1 << 20;
+        let before = firth_vm::held_memory().expect("what is held");
+        let room = std::hint::black_box(std::vec::Vec::<u8>::with_capacity(256 << 20));
+        let with = firth_vm::held_memory().expect("what is held");
+        drop(room);
+        assert!(
+            with >= before + 240 * MIB,
+            "{before} and then {with}, with 256 MiB more allocated"
+        );
+    }
+
     #[test]
     fn the_message_of_the_default_limit_names_the_way_to_change_it() {
         assert_eq!(
