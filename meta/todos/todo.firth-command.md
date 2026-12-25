@@ -221,11 +221,24 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   has not. For the limit of the run `firth` asks the VM what is free (`wordMemory`), and
   it does not for the answer.
 - Open: `firth` reads an answer by native recursion over its nesting, as Lean's own
-  `Json.parse` does, on the 1 GiB of stack that Lean gives a program. Made-up answers
-  with quotations nested 1,600,000 deep, and nodes 3,000,000 deep, were read; nodes
-  6,000,000 deep ended `firth` with a stack overflow (24 December 2026). `firth run`
-  lets an answer hold that much only with about 50 GB of memory free, and `firth test`
-  with about 10 GB.
+  `Json.parse` does, on the 1 GiB of stack that Lean gives a program. With 15 GB
+  of memory free, `deep` of the program below printed its value for 2,000,000 on Linux.
+  For 2,500,000, an answer of 20 MB, `firth` ended with "Stack overflow detected", status
+  134, and no result (25 December 2026). It was not run on macOS or under `firth test`,
+  which reads its answers in the same way. A made-up answer with quotations nested
+  1,600,000 deep was read (24 December 2026).
+
+  ```firth
+  record Nest { k:Seq Nest }
+
+  : grow (forall ρ; ρ t:Nest n:Int -- ρ r:Nest)
+    dup 0 prim =
+    [ drop ]
+    [ 1 prim - swap prim seq.empty swap prim seq.push Nest.pack swap grow ] if;
+
+  : deep (forall ρ; ρ n:Int -- ρ r:Nest)
+    prim seq.empty Nest.pack swap grow;
+  ```
 - Open: a program that `--fuel` stops says only `firth: step-limit`, without the
   number, the option or the place, where a word on a stack says the first two.
 - Open: an interrupted run loses the output that the VM still holds, up to 64 KiB.
