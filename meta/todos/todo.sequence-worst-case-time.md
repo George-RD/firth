@@ -31,9 +31,10 @@ to drop.
 **Read.** `seq.at` takes the sequence. Where the program keeps another copy it frees
 nothing, but a read that is the last use of a sequence frees all of it in that step
 (`seq_at` in `src/runtime/vm/src/primitives.rs`, and `*sequence = item` in
-`production_fast.rs`). That takes time in proportion to the length, unless the
-elements are integers or booleans, whose memory is given back at once. This was found
-by reading and was not timed.
+`production_fast.rs`). That can take time that grows with the length. Texts, sequences
+and nodes are freed one by one. Integers and booleans are freed as one block, but giving
+its pages back takes time too: Rust's `Vec<i64>` alone, timed as above, took 0.3
+microseconds at 2^20, 1,150 at 2^23 and 8,200 at 2^26. In the VM it was not timed.
 
 ## Acceptance criteria
 

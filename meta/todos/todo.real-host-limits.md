@@ -58,10 +58,11 @@ accepts it for good and the row says so.
   `firthCliTest`, and blocks nothing. Not covered there: the programs that
   `src/diffharness/worlds.py` generates; the cases of the tools `count`, `csv`,
   `inventory` and `json` (`examples/tools/`), and `examples/programs/data.cases.json`,
-  `calc`'s `deep.cases.json`, and those of `stdlib/` and `examples/library/`, which passed
-  in trials of 24 December 2026 (c2d0d16, job 159767171998, and 1a37d14, job
-  159782308874) and have not run there since; and
-  `/dev/fd/<n>` for another descriptor that is open on a file.
+  `calc`'s `deep.cases.json`, and those of `stdlib/`, but for `decimal`, and of
+  `examples/library/`, which passed in trials of 24 December 2026 (c2d0d16, job
+  159767171998, and 1a37d14, job 159782308874) and have not run there since; the cases of `greet`, `greet-twice` and
+  `word-count` in `examples/io/` and of `examples/mvp/choose-increment`, which have never
+  run there; and `/dev/fd/<n>` for another descriptor that is open on a file.
 - **Names.** Two names can stand for one file (`f` and `./f`, a link), so a
   write to one changes the other. In the reference they are two files. Another hard
   link to a file that is replaced keeps the old contents.
