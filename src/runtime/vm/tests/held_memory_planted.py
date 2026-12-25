@@ -36,6 +36,11 @@ DEFECTS = {
         "    std::io::Read::read_to_end(&mut file, out)?;\n    let size = file.metadata()",
         "a_file_larger_than_the_limit_is_not_read_whole", "of its limit"),
 }
+if sys.platform == "darwin":
+    DEFECTS["only the footprint counts"] = (
+        "src/memory.rs", ".map(|held| held.max(firth_vm_macos_memory::allocated()))", "",
+        "memory_that_is_used_again_counts", "again, 1 per MiB, cache None: firth: step-limit",
+        "again, 1 per MiB, cache Some(\"0\"): firth: step-limit")
 
 failed = False
 for name in sys.argv[1:] or DEFECTS:

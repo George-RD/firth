@@ -86,14 +86,16 @@ pub fn limit_held_memory(bytes: u64) {
     MOST_HELD.store(bytes, core::sync::atomic::Ordering::Relaxed);
 }
 
-/// The real memory of this process in bytes: its footprint on macOS and its
-/// resident pages on Linux. `None` where the system does not say.
+/// The real memory of this process in bytes: its resident pages on Linux, and on
+/// macOS its footprint, or what it has allocated if that is more, since the footprint
+/// misses memory that was freed and is used again. `None` where the system does not say.
 #[cfg(feature = "std")]
 #[doc(hidden)]
 #[must_use]
 pub fn held_memory() -> Option<u64> {
     #[cfg(target_os = "macos")]
-    let held = firth_vm_macos_memory::held();
+    let held =
+        firth_vm_macos_memory::held().map(|held| held.max(firth_vm_macos_memory::allocated()));
     #[cfg(target_os = "linux")]
     let held = std::fs::read_to_string("/proc/self/status")
         .ok()

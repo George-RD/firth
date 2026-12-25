@@ -24,6 +24,11 @@ const USAGE: &str = "usage: firth-vm --smoke | firth-vm run <image-path> [--fuel
      [--memory <MiB>] [--args-file <path> | -- <arg>...] | \
      firth-vm write-replacement <new-path> <old-path>";
 
+/// Counts what is allocated, which the footprint of macOS misses in part.
+#[cfg(all(feature = "std", target_os = "macos"))]
+#[global_allocator]
+static ALLOCATOR: firth_vm_macos_memory::Counting = firth_vm_macos_memory::Counting;
+
 // The statuses every command shares (`target-spec.md`, "Running a program");
 // `exec` has more, and the others use 1 for a failure and 2 for usage.
 const EXIT_TOOL_FAILURE: u8 = 69;

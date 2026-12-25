@@ -24,6 +24,11 @@ struct Run {
 /// Runs `firth-vm` with `args` over 400 MB of lines, and measures it: resident
 /// pages on Linux and the footprint on macOS.
 fn measured(args: &[&str]) -> Run {
+    measured_with(None, args)
+}
+
+/// The same with a setting of the allocator of macOS, `MallocLargeCache`.
+fn measured_with(cache: Option<&str>, args: &[&str]) -> Run {
     let measure: &[&str] = if cfg!(target_os = "macos") {
         &["/usr/bin/time", "-l"]
     } else {
@@ -37,7 +42,12 @@ fn measured(args: &[&str]) -> Run {
              sys.exit(status)",
         ]
     };
-    let output = Command::new("/bin/sh")
+    let mut shell = Command::new("/bin/sh");
+    shell.env_remove("MallocLargeCache");
+    if let Some(cache) = cache {
+        shell.env("MallocLargeCache", cache);
+    }
+    let output = shell
         .args([
             "-c",
             "yes 2>/dev/null | head -c 400000000 2>/dev/null | \"$@\"",
@@ -65,17 +75,24 @@ fn measured(args: &[&str]) -> Run {
 /// Runs an image that needs more memory than `LIMIT_MIB`, and checks that it ends
 /// there.
 fn ends_at_the_limit(name: &str, image: &str, steps: u64, long: &str) {
-    let run = measured(&[
-        "exec",
-        image,
-        "--memory",
-        &LIMIT_MIB.to_string(),
-        "--fuel",
-        &steps.to_string(),
-        "--",
-        "abc",
-        long,
-    ]);
+    ends_at_the_limit_with(None, name, image, steps, long);
+}
+
+fn ends_at_the_limit_with(cache: Option<&str>, name: &str, image: &str, steps: u64, long: &str) {
+    let run = measured_with(
+        cache,
+        &[
+            "exec",
+            image,
+            "--memory",
+            &LIMIT_MIB.to_string(),
+            "--fuel",
+            &steps.to_string(),
+            "--",
+            "abc",
+            long,
+        ],
+    );
     #[allow(clippy::cast_precision_loss)]
     let share = run.most as f64 / (LIMIT_MIB << 20) as f64;
     println!("{name}: {share:.3} of the limit");
@@ -203,6 +220,42 @@ fn a_large_write_into_room_that_was_there_must_fit() {
         ),
     ]);
     ends_at_the_limit("large write", &image, 100_000, "");
+}
+
+/// Each round fills 40 MiB and drops them, and then keeps 20 MiB in the same memory.
+/// macOS does not charge a process again for memory its allocator uses again, so a
+/// limit on the footprint alone lets these programs go on: the steps are enough for
+/// 1.6 times the limit. `MallocLargeCache=0` makes macOS 26 give more memory back.
+#[test]
+fn memory_that_is_used_again_counts() {
+    let scratch = Scratch::new("reuse");
+    for (doublings, texts, steps) in [(17, 1, 9_500), (14, 8, 75_000)] {
+        let main = format!(
+            "pushi:0 prim:io.arg drop prim:io.write-out pushv:text:{} {} prim:seq.empty[Text] \
+             word:round",
+            "61".repeat(8),
+            "dup prim:text.concat ".repeat(doublings)
+        );
+        let round = format!(
+            "pick:1 prim:seq.empty[Text] pushi:{} word:fill drop drop pushi:{} word:fill \
+             word:round",
+            40 * texts,
+            20 * texts
+        );
+        let image = scratch.image(&[
+            ("main", &main),
+            ("round", &round),
+            (
+                "fill",
+                "dup pushi:0 prim:eq[Int] pushq:[ drop ] pushq:[ pushi:1 prim:int.sub swap \
+                 pick:2 pushv:text:61 prim:text.concat prim:seq.push[Text] swap word:fill ] if",
+            ),
+        ]);
+        for cache in [None, Some("0")] {
+            let name = format!("again, {texts} per MiB, cache {cache:?}");
+            ends_at_the_limit_with(cache, &name, &image, steps, "");
+        }
+    }
 }
 
 /// A file is not read whole before it is counted, whether it says how large it is
