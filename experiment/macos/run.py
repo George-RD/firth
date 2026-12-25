@@ -105,7 +105,7 @@ def start(vm):
 
 def traces(vm):
     off = dict([OFF.split("=")])
-    for name, limit, more in (("extended", GIB // 4, off), ("frag", GIB // 4, off), ("sizes", GIB // 4, off)):
+    for name, limit, more in (("extended", GIB // 4, {}), ("extended", GIB // 4, off), ("frag", GIB // 4, {}), ("frag", GIB // 4, off), ("sizes", GIB // 4, off)):
         image = next(p for p in (IMAGES / f"{name}.image", HERE / f"{name}.image") if p.exists())
         status, _, err, _ = run(VMS / vm, image, limit, PROTO_TRACE="1", **more)
         lines = [line for line in err.splitlines() if line.startswith(("trace", "proto"))]
@@ -188,11 +188,15 @@ def speed(vms, **more):
 
 
 off = dict([OFF.split("=")])
-for more in ({}, off):
-    print(f"\n## the probe's blocks, {more}", flush=True)
-    subprocess.run([PROBE], env={"ONLY_FALLS": "1", **more}, check=True)
+deep("check")
+small("check")
+for more in ({}, {"PROTO_MARGIN": "16"}, off):
+    if "PROTO_MARGIN" not in more:
+        print(f"\n## the probe's blocks, {more}", flush=True)
+        subprocess.run([PROBE], env={"ONLY_FALLS": "1", **more}, check=True)
     accuracy("check", **more)
     refill("check", **more)
     speed(["base", "check"], **more)
+full("check")
 start("base")
 traces("check")

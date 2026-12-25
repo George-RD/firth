@@ -105,6 +105,14 @@ fn past_limit(more: usize) -> bool {
     }
     READS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     let now = held();
+    let more = more.saturating_add(margin());
+    #[cfg(target_os = "macos")]
+    if tracing() {
+        let before = LAST.swap(now, core::sync::atomic::Ordering::Relaxed);
+        if now > before.saturating_add(MEMORY_LEFT) {
+            std::eprintln!("trace rose: held {} KiB at the check before, {} now, wants {}", before >> 10, now >> 10, more >> 10);
+        }
+    }
     #[cfg(target_os = "macos")]
     if tracing() {
         let most = footprint::most().unwrap_or(0) as usize;
@@ -125,6 +133,14 @@ fn past_limit(more: usize) -> bool {
     now.saturating_add(more) > limit
 }
 
+#[cfg(all(feature = "std", target_os = "macos"))]
+static LAST: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+/// What more than `MEMORY_LEFT` a check leaves: `PROTO_MARGIN` MiB.
+#[cfg(feature = "std")]
+fn margin() -> usize {
+    static MARGIN: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *MARGIN.get_or_init(|| std::env::var("PROTO_MARGIN").ok().and_then(|text| text.parse().ok()).unwrap_or(0) << 20)
+}
 #[cfg(all(feature = "std", target_os = "macos"))]
 static MOST: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 /// How often freed memory was given back.
