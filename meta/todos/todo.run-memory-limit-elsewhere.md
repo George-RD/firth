@@ -42,3 +42,9 @@ systems. The step "Run to the limit of memory" of `.github/workflows/macos.yml` 
 two cases, on a stack and as a program. What stays open is that a program which keeps a few
 small values from many large lists can hold more than its limit on macOS
 (`todo.macos-uncharged-pages`).
+
+## For the pull request of the roadmap's rows
+
+Rows R4 and R5 of `docs/roadmap.md` still say that a run on macOS stops at 2^20 frames
+or 2^22 stack values and that its memory is not limited. That is no longer so. The rows
+are corrected in a pull request of their own (rule 1 of `AGENTS.md`).

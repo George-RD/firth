@@ -153,7 +153,9 @@ run     Checks and compiles the program and runs <word> on the Rust VM. What
         an endless recursion, exits 70 and says so. This is so for one run at a time: several at once
         can use up the machine, so give each --memory. Where nobody watches, give --fuel: a run that
         it stops writes out what the program wrote, and an interrupt loses up to
-        64 KiB of it. Where
+        64 KiB of it. On macOS a
+        run may pass its limit by about 5 %, and by more in one case (see
+        docs/getting-started.md). Where
         nothing says how much is free, a run stops at 2^20
         frames or 2^22 stack values instead. At --fuel and at those two the
         stack before the step that would pass the limit is shown. The VM refuses a body over 4096

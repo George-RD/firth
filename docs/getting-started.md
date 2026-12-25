@@ -532,9 +532,12 @@ or a sequence that grows is copied to a larger place first. `firth` itself, thou
 not the VM, takes about 4.5 GiB of address space that it does not use, and `ulimit -d`
 counts it too, so a lower `ulimit` leaves `firth` nothing.
 
-On macOS both the 7/8 and `--memory` are a limit on the memory that a run holds, and
-it can pass that by up to about 5 % before it is stopped, or by more if it keeps a few
-small values from each of many large lists. `ulimit -v` does not help there.
+On macOS a run's limit is 7/8 of the free memory or its `--memory` too; `ulimit -v` does
+not help there. Two numbers are watched: what macOS charges the process for, and what the
+VM has allocated. A run is stopped and reported before the larger one passes the limit by
+more than about 5 %. One case is not covered: a program that drops many values and keeps a
+few small ones among them can hold whole pages that neither number shows. In the worst
+case measured, a process held 2.9 times what was counted, and more rounds would hold more.
 
 A run that reaches a limit exits 70 and names it. On a stack, `firth` shows the
 stack before the step that would have passed the limit, unless the limit was
