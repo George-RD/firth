@@ -49,10 +49,11 @@ Also:
 - points 3 and 5 in `analysis`, on a ruling beside a second digest and on a cut log beside an extract of one round and of two;
 - point 6 in `published_test`, which also still runs the test that the pre-registration publishes. The driver of the trial is not
   in this repository, and what its `item` prints still has to be changed there;
-- point 4 is a wording in `dec.r8-kept-logs`, point 9, dated and proposed for approval there. Point 5 needed none.
+- point 4 is a wording in `dec.r8-kept-logs`, point 9, dated and approved there. Point 5 needed none.
 
 Two things from pool 1 went in with them: the harness's note about a turn of the session around the author is known by its whole
 text (`recorded_turn`), and the fixed reply of a `Write` with the answer's own path is no match for the six words (`extracted`).
+A third came from the work on the driver of the next part: a results file keeps the end of a long output too (`long_outputs`).
 
 The change takes effect with the next pin of the scripts, which a dated addition to the pre-registration names.
 

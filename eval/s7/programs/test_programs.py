@@ -228,6 +228,38 @@ def planted_programs(chain) -> None:
     check(not none["passed"] and none["cases"][0]["cause"] == "no answer", "no program is a failed answer")
 
 
+def long_outputs(chain) -> None:
+    """An output that is too long keeps its start and its end, and is judged and shown to its author as before."""
+    n, length = programs.KEEP, 2 * programs.KEEP
+    check(programs.text_of(b"x" * n) == "x" * n, "an output of the most bytes kept is kept whole")
+    data = b"a" * n + b"b" * (n - 5) + b"\nend\n"
+    got = programs.text_of(data)
+    check(got == {"first": "a" * n, "last": "b" * 495 + "\nend\n", "length": length, "sha256": hashlib.sha256(data).hexdigest()},
+          "a longer one keeps its first 20,000 and its last 500 bytes, its length and its digest", got)
+    end = "\u00e9".encode() * 250 + b"\n"  # the last 500 bytes start inside a character
+    check(programs.text_of(b"a" * n + end).get("last") == {"bytes": list(end[-500:])}, "an end that is no UTF-8 is kept as bytes")
+    check(programs.show(got) == f"{length} bytes, of which the first {n}:\n{programs.show('a' * n)}",
+          "an author is shown the start alone, as before")
+    # A program that writes much to standard error and then meets the memory limit: the end says which limit it was.
+    say = "x" * 3999 + "\\n"
+    firth = (": main (w:World^linear -- w:World^linear)\n  " + f'"{say}" prim io.write-err ' * 6 + "\"x\" grow;\n: grow\n" + GROW
+             + "  dup prim text.concat grow;\n")
+    python = f"import sys\nsys.stderr.write('{say}' * 6)\nsys.stderr.flush()\n" + PY["growth without end"][0]
+    for lang, source, message in (("firth", firth, "memory-limit"), ("python", python, "MemoryError")):
+        got = one(source, lang, case(), chain)
+        err = got["got"]["stderr"]
+        check(got["cause"] == "memory" and message not in str(err["first"]) and message in str(err.get("last")),
+              f"{lang}: a memory limit met behind 24,000 bytes of standard error is still named in what is kept", got["cause"])
+        if lang == "firth":
+            check("it may have" in str(err.get("last")), "firth: and so is which limit it was, the trial's or the machine's", err.get("last"))
+    # The judging reads the whole output: one wrong byte between the two parts that are kept is a failure.
+    want = "x" * 30_000
+    for source, right in ((f"print('{'x' * 30_000}', end='')\n", True), (f"print('{'x' * 25_000}y{'x' * 4_999}', end='')\n", False)):
+        got = one(source, "python", case(stdout=want), chain)
+        check(got["ok"] == right, f"a long output is judged whole: {'right' if right else 'one byte wrong in the part that is left out'}",
+              got["cause"])
+
+
 # Half a second of work or more, and then `ok`.
 KEEP_BUSY = (": main (w:World^linear -- w:World^linear)\n  10000000 down \"ok\\n\" prim io.write-out;\n"
              ": down (forall ρ; ρ n:Int -- ρ)\n  dup 0 prim = [ drop ] [ 1 prim - down ] if;\n")
@@ -2252,6 +2284,7 @@ def main() -> int:
         one_line(tmp / "line")
         analysis(tmp)
         planted_programs(chain)
+        long_outputs(chain)
         broken_tools(chain)
         none_left()
         texts(chain, tmp)

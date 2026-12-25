@@ -74,6 +74,7 @@ STARTS = 3  # how often a start is tried
 KILLED = b"unshare: sigprocmask unblock failed: Invalid argument\n"  # what is left of a program killed from outside
 FEEDBACK_CHARS = 20_000
 KEEP = 20_000  # bytes of each output kept in a results file
+KEEP_LAST = 500  # and of its end, where a tool says why it stopped, when the output is longer
 BUILD_SECONDS = 600
 AGREE_SECONDS, AGREE_BYTES, AGREE_FUEL = 120, 8 * 1024, 1_000_000
 PROGRAM = {"firth": "main.image", "python": "main.py"}
@@ -92,9 +93,11 @@ def octets(text) -> bytes:
 
 
 def text_of(data: bytes):
-    """DATA as a text of a case file, cut at KEEP bytes and then marked."""
+    """DATA as a text of a case file. Of more than KEEP bytes, only the first KEEP and the last KEEP_LAST, marked as cut.
+    `run_case` judges the whole output, and `show` gives an author the first part alone."""
     if len(data) > KEEP:
-        return {"first": text_of(data[:KEEP]), "length": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        return {"first": text_of(data[:KEEP]), "last": text_of(data[-KEEP_LAST:]), "length": len(data),
+                "sha256": hashlib.sha256(data).hexdigest()}
     try:
         return data.decode()
     except UnicodeDecodeError:
