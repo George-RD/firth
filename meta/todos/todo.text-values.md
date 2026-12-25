@@ -1,6 +1,6 @@
 ---
 node: firth.language.types
-status: open
+status: done
 created: 2026-12-15
 ---
 
@@ -51,6 +51,19 @@ allocator on ID strings (`todo.real-programs`).
 Carries the first acceptance item of `todo.language-text-values` (2 October
 2026), which this replaces as the working todo. Its second item moved to
 `todo.first-class-data` and its third to `todo.real-programs`.
+
+## Closed
+
+24 December 2026: every criterion is met, on main since #268. "Progress" has the
+evidence for each. What it left as the next step for `firth` is done too: `firth run
+--stack` takes a text, and `{"bytes": [...]}` for one that is not UTF-8, prints both, and
+refuses a lone surrogate (64); the 61 cases of `examples/programs/text.firth` pass under
+`firth test`.
+
+What it left open goes on elsewhere: generated text values in the differential harness
+in `todo.diffharness-text`, and the cost of a text primitive in
+`todo.bulk-primitive-cost`. Memory is the limit of a doubling text under `firth run` on
+Linux (`dec.run-memory-limit`, `todo.run-memory-limit-elsewhere`).
 
 ## Progress
 
