@@ -44,7 +44,7 @@ rejected:
 * Runs of more than 4096 steps over a `World` with 1 MB of input, through a body
   of 4000 instructions, and over a quotation of 4000 instructions: each has a
   memory limit, which a trace that repeats any of them passes. And a world case
-  that writes 10,000 lines, with a time limit.
+  that writes 25,000 lines, with a time limit.
 * `qovf.cases.json`: an i64 overflow is a fault every executor agrees on, and
   cannot be judged with a quotation on the stack (69). Given to `classify`
   directly, a reference that succeeds where the VM and the target trap with a
@@ -1124,6 +1124,16 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
   expectThat counter "test on a VM answer with a duplicate member is a tool failure"
     ((dup.stdout.splitOn "\n").contains "ERROR fact 5: tool failure: vm-run: response has a duplicate JSON member") dup.stdout
 
+/-- A process that `ps` does not show counts as gone in `vmProcesses`, so `ps` must show
+one that is alive: the shell that asks. -/
+private def stateShown (counter : IO.Ref Nat) : IO Unit := do
+  let shows (path : Option String) : IO Bool := do
+    let out ← IO.Process.output { cmd := "/bin/sh", args := #["-c", "ps -o stat= -p $$"],
+                                  env := if path.isSome then #[("PATH", path)] else #[] }
+    return !out.stdout.trimAscii.isEmpty
+  expectThat counter "`ps` shows the state of a process that is alive" (← shows none)
+  expectThat counter "planted: a `ps` that is not there shows no state" (!(← shows (some "/nonexistent")))
+
 /-- The VM process: deadlines, answer size, and what the VM leaves behind. -/
 private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   -- What is stopped would last 120 s, and what must come at once has 60 s for it, so that
@@ -1165,7 +1175,8 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
      | .ok _ => false) (match quit with | .error error => toString error | .ok _ => "ok")
   -- Processes a VM starts in its process group are killed with it. `gone`
   -- waits up to 60 s for a process to end: no such process, or a zombie
-  -- (killed, and not yet reaped by its new parent).
+  -- (killed, and not yet reaped by its new parent). One that ends between `kill -0` and
+  -- `ps` shows as nothing, and so would each without `ps`: `stateShown` looks at that.
   let gone (pidFile : System.FilePath) (limitMs := 60000) : IO Bool := do
     let text ← try IO.FS.readFile pidFile catch _ => pure ""
     let pids := (text.trimAscii.toString.splitOn " ").filter (!·.isEmpty)
@@ -1661,8 +1672,10 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
   | _ =>
       if (← IO.getEnv "CI").isNone then IO.println "skip build: a directory's group: this user has one group"
       else expectThat counter "build: a directory's group can be tested here" false
-  -- A group that whoever builds is not in. Only root can make the file.
-  if groups.stdout == "4321 1234\n" then
+  -- A group that whoever builds is not in. Only root can make the file, and `setpriv`,
+  -- the capabilities and the sysctl below are of Linux.
+  if onMac then linuxOnly "build and write-file: a group that cannot be kept, and another owner" "`setpriv` and capabilities"
+  else if groups.stdout == "4321 1234\n" then
     expect "build: a file whose group cannot be kept lets in nobody of the new group"
       ("cd \"$2\" && mkdir foreign && cp echo.image foreign/old && chmod 640 foreign/old && chown -R 1234:4321 foreign && chmod 755 foreign\n" ++
         "echo new | setpriv --reuid 1234 --regid 1234 --clear-groups \"$3\" write-replacement foreign/new foreign/old; r=$?; ls -n foreign/new | cut -d' ' -f1,3,4; exit $r")
@@ -3492,6 +3505,7 @@ def main (args : List String) : IO UInt32 := do
   tests counter
   executors counter
   largerWorlds counter
+  stateShown counter
   vmProcesses counter
   closedStreams counter
   commands counter
