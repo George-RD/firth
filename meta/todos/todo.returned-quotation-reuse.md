@@ -66,6 +66,24 @@ A quotation whose effect erasure does not know, such as one chosen by an `if`
 whose branches leave quotations of different effects, or one that never
 returns, is not covered by the first part either (`todo.chosen-quotation-depths`).
 
+Two smaller faults, found in the review of the pull request that added the search:
+
+- A report of `firth.type.quotation-two-stacks` that comes from a call keeps that
+  call's sentence, which speaks of the called word's own quotation and does not
+  show the other use of the local. The code and the hint are right.
+
+      : apply (forall ρ; ρ x:Int f:[ x:Int -- y:Int ] -- ρ y:Int) call ;
+      : accept (forall ρ ρ1; ρ ref:[ ρ1 x:Int -- ρ1 y:Int ] f:[ ρ1 x:Int -- ρ1 y:Int ] -- ρ)
+        drop drop ;
+      : a (forall ρ ρ1; ρ x:Int ref:[ ρ1 x:Int -- ρ1 y:Int ] -- ρ y:Int)
+        [ 1 prim + ] locals { x ref q } { x q apply ref q accept } ;
+
+- `spec/surface/syntax.md` section 5 says that the search ends at once at an error
+  between two known values of different types. It does so for the inputs of a
+  primitive or a word and for a declared effect, not for a quotation's inputs
+  (`firth.type.quotation-input-mismatch`), where it goes on and gives the same
+  report.
+
 ## Acceptance criteria
 
 - `used-then-returned`, `returned-twice`, `left-twice` and `two-types` are
@@ -83,6 +101,8 @@ returns, is not covered by the first part either (`todo.chosen-quotation-depths`
   words refused so have a todo of their own.
 - The work of the search has a stated limit, so that a refusal costs a bounded
   time and memory.
+- The report for `a` above names both uses of `q`, and section 5 and the search
+  agree on where the search ends.
 - A decision says what the copy means for section 2.2 of
   `spec/types/type-system.md`, which does not generalise local quotations.
 - No program accepted before changes its result. One that needs no parking
