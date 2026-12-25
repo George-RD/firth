@@ -6,7 +6,7 @@ testDriver = "firthAllTest"
 [[lean_lib]]
 name = "Firth"
 srcDir = "src/interpreter"
-roots = ["Firth", "Firth.SpecTyping", "Firth.SpecRules", "FirthReferenceRun", "FirthLogicTest", "FirthDataLogicTest", "FirthTypingTest", "FirthSpecTypingTest", "FirthSpecRulesTest", "FirthPrimitivesTest", "FirthDeclaredDataTest", "FirthWorldTest"]
+roots = ["Firth", "Firth.SpecTyping", "Firth.SpecRules", "Firth.KernelCheck", "Firth.KernelComplete", "Firth.KernelSafety", "Firth.KernelLinear", "Firth.KernelSearch", "FirthReferenceRun", "FirthLogicTest", "FirthDataLogicTest", "FirthTypingTest", "FirthSpecTypingTest", "FirthSpecRulesTest", "FirthKernelCheckTest", "FirthPrimitivesTest", "FirthDeclaredDataTest", "FirthWorldTest"]
 
 [[lean_lib]]
 name = "FirthElaborator"
@@ -16,7 +16,7 @@ roots = ["elaborator.Firth.TypeSyntax", "elaborator.Firth.Types", "elaborator.Fi
 [[lean_lib]]
 name = "FirthCompiler"
 srcDir = "src"
-roots = ["compiler.Firth.Digest", "compiler.Firth.Target", "compiler.Firth.WordType", "compiler.Firth.Lowering", "compiler.Firth.LoweringFacts", "compiler.Firth.LoweringMutants", "compiler.Firth.TargetSemantics", "compiler.Firth.TargetSemanticsExamples", "compiler.Firth.TargetRun", "compiler.Firth.LoweringCorrect", "compiler.Firth.LoweringPrimitives", "compiler.Firth.LoweringSimulation", "compiler.Firth.LoweringWorlds", "compiler.Firth.LoweringSimulationMutants", "compiler.Firth.ContractTarget", "compiler.Firth.Compile", "compiler.Firth.ExportLean", "compiler.Firth.ProofRecords", "compiler.Firth.AxiomAudit"]
+roots = ["compiler.Firth.Digest", "compiler.Firth.Target", "compiler.Firth.WordType", "compiler.Firth.KernelTyping", "compiler.Firth.Lowering", "compiler.Firth.LoweringFacts", "compiler.Firth.LoweringMutants", "compiler.Firth.TargetSemantics", "compiler.Firth.TargetSemanticsExamples", "compiler.Firth.TargetRun", "compiler.Firth.LoweringCorrect", "compiler.Firth.LoweringPrimitives", "compiler.Firth.LoweringSimulation", "compiler.Firth.LoweringWorlds", "compiler.Firth.LoweringSimulationMutants", "compiler.Firth.ContractTarget", "compiler.Firth.Compile", "compiler.Firth.ExportLean", "compiler.Firth.ProofRecords", "compiler.Firth.AxiomAudit"]
 
 [[lean_lib]]
 name = "FirthExports"
