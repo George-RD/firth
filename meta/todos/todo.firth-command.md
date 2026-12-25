@@ -203,7 +203,9 @@ by hand) and `firth test examples/programs/cases.json` unless named.
 - Open: under `firth test` with a `ulimit`, a case with a very large stack can end
   `firth` with status 1 and `INTERNAL PANIC: out of memory`, not 69 (a `Seq Int` of
   20 MB at `ulimit -v 6000000`). An answer may have 64 MiB there whatever `firth` has
-  left, and the reference runs in the same process.
+  left, and the reference runs in the same process. On macOS, where the system does
+  not say what is free, 64 MiB and 12 bytes for each byte of the case's files are the most
+  that an answer may have (`largestAnswer`), and `firth test` does not ask the VM.
 - Open: `firth` should read an answer in memory near its own size, which makes the
   limits of an answer in `firth run` and `firth test` (a share of the memory, measured
   and not derived) unnecessary. `firth run` held 39 bytes for each
@@ -224,6 +226,11 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   whose result is that deep (`deep` for 2,500,000, on Linux, 25 December 2026). It reads
   the answers as `firth run` does, but the reference and the comparison go into a value by
   recursion. Done is a verdict, or a tool failure with a message.
+- Open: under a low `ulimit -v`, `firth` ends at its start with an abort, status 134, and
+  "failed to create thread", since the stacks of Lean's threads take the address space.
+  On a machine with 4 cores `firth run` did so at 4,400,000 KiB and ran at 4,500,000, and
+  `firth check` did so at 2,500,000 and ran at 3,300,000 (Linux, 25 December 2026). Done
+  is that it runs there, or a message that names the limit, with status 69.
 - Open: a program that `--fuel` stops says only `firth: step-limit`, without the
   number, the option or the place, where a word on a stack says the first two.
 - Open: an interrupted run loses the output that the VM still holds, up to 64 KiB.
