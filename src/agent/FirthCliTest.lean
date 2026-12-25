@@ -1052,6 +1052,13 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
     let vm ← planted name sed
     let _ ← expectRun counter s!"run on a planted VM answer ({name})" ["run", "examples/mvp/double.firth",
       "--entry", "main", "--stack", "[21]", "--vm", vm.toString] 69 (stdout := some "") (stderr := some message)
+  -- A final stack with a quotation is shown in a message, once the values beside it are checked.
+  let leaves := "src/agent/cli-fixtures/leaves-quotation.firth"
+  let _ ← expectRun counter "run that leaves a quotation" ["run", leaves, "--entry", "main"] 69 (stdout := some "")
+    (stderr := some "firth: `main` finished, but its final stack holds a quotation, which has no JSON form: [\"<quotation>\", 42]\n")
+  let vm ← planted "beside-quotation" "s/\"value\":42}/\"value\":true}/"
+  let _ ← expectRun counter "run on a planted VM answer (a wrong value beside a quotation)" ["run", leaves, "--entry", "main",
+    "--vm", vm.toString] 69 (stdout := some "") (stderr := some "firth: firth-vm stack[1]: integer payload must be a signed 64-bit integer\n")
   -- Text. The expected results in `text.cases.json` are written by hand.
   let _ ← expectRun counter "test the Text cases" ["test", "--trace", "src/agent/cli-fixtures/text.cases.json"] 0
   let text := "src/agent/cli-fixtures/text.firth"
@@ -3025,20 +3032,24 @@ private def peakKb (pid : UInt32) : IO (Option Nat) := do
     else none
 
 /-- Runs a command within `limitMb` of memory, and within `limitMs` when it is
-given. The peak is read every 5 ms, and a process that passes a limit is killed.
+given. `look` reads the peak every 5 ms, and a process that passes a limit is killed.
 Gives the exit status, `none` if it was killed, the peak in kB and the time in ms. -/
 private def runWithinMemory (cmd : String) (args : Array String) (limitMb : Nat)
-    (limitMs : Option Nat := none) : IO (Option UInt32 × Nat × Nat) := do
+    (limitMs : Option Nat := none) (look : UInt32 → IO (Option Nat) := peakKb) :
+    IO (Option UInt32 × Nat × Nat) := do
   let start ← IO.monoMsNow
   let child ← IO.Process.spawn { cmd, args, cwd := ← checkoutRoot, stdin := .null, stdout := .null }
   let mut peak := 0
   let mut ended := none
   repeat
-    if let some kb ← peakKb child.pid then peak := max peak kb
+    let starting := (← IO.monoMsNow) - start < 1000
+    if let some kb ← look child.pid then peak := max peak kb
     if peak > limitMb * 1024 then
-      -- Until it is the command, the new process shows the peak of this one.
+      -- Until it is the command, the new process shows the peak of this one. Later a
+      -- lower number takes nothing back: on macOS it only says that memory was given up.
+      if !starting then break
       IO.sleep 200
-      if let some kb ← peakKb child.pid then peak := kb
+      if let some kb ← look child.pid then peak := kb
       if peak > limitMb * 1024 then break
     if limitMs.any (· < (← IO.monoMsNow) - start) then break
     ended ← child.tryWait
@@ -3101,6 +3112,23 @@ private def longRuns (counter : IO.Ref Nat) : IO Unit := do
     #["-c", "import time; held = b'x' * 200000000; time.sleep(20)"] 100
   expectThat counter "planted: a process that holds more than its limit is stopped"
     (ended.isNone && peak > 100 * 1024) s!"{ended} {peak} kB"
+  -- What `ps` may show on macOS: 200 MB once, 1.2 s after the start, and then 1 MB.
+  let start ← IO.monoMsNow
+  let shown ← IO.mkRef false
+  let (ended, peak, _) ← runWithinMemory "sleep" #["3"] 100 (look := fun _ => do
+    if (← IO.monoMsNow) - start < 1200 || (← shown.get) then return some 1024
+    shown.set true
+    return some (200 * 1024))
+  expectThat counter "planted: a process that gives its memory up again is stopped too"
+    (ended.isNone && peak == 200 * 1024) s!"{ended} {peak} kB"
+  -- What this process holds, before the new one is the command.
+  let shown ← IO.mkRef false
+  let (ended, peak, _) ← runWithinMemory "sleep" #["1"] 100 (look := fun _ => do
+    if ← shown.get then return some 1024
+    shown.set true
+    return some (200 * 1024))
+  expectThat counter "the memory of the test itself is not taken for that of a command"
+    (ended == some 0 && peak == 1024) s!"{ended} {peak} kB"
   for (kind, held) in [("world", "a World with 1 MB of input"), ("quotation", "a quotation of 4000 instructions")] do
     expectWithinMemory counter s!"4200 reference steps with {held} on the stack"
       (← IO.appPath).toString #["reference-run", kind] 400
@@ -3570,7 +3598,7 @@ empty one beside each, which takes the most memory for its size that was found. 
 before, which go into a value by recursion and make more copies, and `before` all of them. -/
 private def readAnswer (shape how : String) : IO UInt32 := do
   let (literal, value) := if shape == "deep" then ("\"node\",\"name\":\"Nest\"", nestValue 1000000)
-    else if shape == "many" then ("\"node\",\"name\":\"Many\"", let levels := 46000
+    else if shape == "many" then ("\"node\",\"name\":\"Many\"", let levels := 52000
       String.join (List.replicate levels ("{\"k\":" ++ "".pushn '[' 30)) ++ "{\"k\":[]}" ++
         String.join (List.replicate levels ("]" ++ String.join (List.replicate 29 ",[]]") ++ "}")))
     else ("\"seq\",\"element\":\"Seq(Int)\"", "[" ++ ",".intercalate (List.replicate 2000000 "[0]") ++ "]")
@@ -3617,11 +3645,12 @@ private def answers (counter : IO.Ref Nat) : IO Unit := do
     let ran ← IO.Process.output { cmd := self, args := #["answer", "deep", how], env := #[("LEAN_STACK_SIZE_KB", some "8192")] }
     -- An overflow ends the process by a signal, which is no status of `readAnswer`.
     expectThat counter name (if how == "now" then ran.exitCode == 0 else ran.exitCode > 2) s!"{ran.exitCode} {ran.stderr.take 300}"
-  -- 8 MB, which may take 45 bytes for each byte, beside 80 MB for the process. That is less than half of the 100
-  -- that `memoryPerRunAnswerByte` allows, and less than the reader before this one took.
-  for (shape, name) in [("wide", "2000000 small sequences"), ("many", "sequences 1380000 deep in a record")] do
+  -- 8 MB each, which may take about 48 bytes for each byte, beside 80 MB for the process:
+  -- 440 MiB. That is less than half of the 100 that `memoryPerRunAnswerByte` allows, and
+  -- less than the reader before this one took.
+  for (shape, name) in [("wide", "2000000 small sequences"), ("many", "sequences 1560000 deep in a record")] do
     let ended := (← runWithinMemory self #["answer", shape, "now"] 440)
-    expectThat counter s!"an answer of {name} is read within 45 bytes for each of its bytes" (ended.1 == some 0) s!"{ended}"
+    expectThat counter s!"an answer of {name} is read within about 48 bytes for each of its bytes" (ended.1 == some 0) s!"{ended}"
     let ended := (← runWithinMemory self #["answer", shape, "before"] 440)
     expectThat counter s!"planted: the reader before takes more for {name}" (ended.1.isNone) s!"{ended}"
   -- The reader takes what Lean's parser takes, but no number with two spellings.

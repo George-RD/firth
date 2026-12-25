@@ -73,12 +73,15 @@ conditions:
 - The share leaves room for that peak with a margin: at least 2 for 1/100 on Linux, and at
   least 1.5 for the least that an answer may have on macOS, for a VM that works.
 - A reader that needs what the one before needed fails a test.
-- Whatever limit then ends such a run ends it with a message and a status. (What was tried
-  is below, "Under a `ulimit`", with what is known to be outside this.)
+- Whatever limit then ends such a run ends it with a message and status 69 or 70. (What was
+  tried is below, "Under a `ulimit`", with what is known to be outside this.)
 - Point 3 is amended by a dated section that says what changed and why.
 - The approval holds only once an independent reviewer has agreed.
 
-Approval: not given yet (the approver, the date and the reviewed commit go here).
+Approved by the coordinating session
+(https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K) under
+`dec.real-software-direction` on 25 December 2026, with the conditions as worded here, after
+the independent review of fff5ddc.
 
 **What holds now.** An answer of a word on a stack may have
 
@@ -115,7 +118,7 @@ stand-in VM gave the answers, on Linux, 25 December 2026:
 | `[0]`, many times | 98 | 15 | 17 |
 | a text that is not UTF-8, as its bytes | 54 | 10 | 11 |
 | one text of U+007F, which is printed as six characters each | 60 | 4 | 4 |
-| one text, plain, or all escapes, U+0080 or U+2028 | 50 | 4 to 6 | |
+| one text, plain, or all escapes, U+0080 or U+2028 | 50 | at most 6 | |
 | from a VM that does not work: arrays inside each other as the `kind` of a value | | 25 | 25 |
 
 A is the worst that was found, of about sixty shapes, printed, refused and shown at a trap.
@@ -123,16 +126,18 @@ At 88 MB it took 39 too, and B took 36 at 72 MB. So 1/100 leaves 2.5 times the w
 was found, and 1/75 leaves 1.9 times. This is measured, not proved, and another shape may
 take more.
 
-On macOS 15 and 26 only the version before the last one was measured, which still held the
-whole printed form: B took 32 and 37 at 17 and 36 MB, refused 40 and 41, and `Nest` 30 and
-34 (jobs 160219156757 and 160219156363, 38aafa8 on `claude/macos-job`; the script printed
+On macOS 15 and 26 the peak was measured only for an earlier version (38aafa8), which still
+held the whole printed form: B took 32 and 37 at 17 and 36 MB, refused 40 and 41, and `Nest` 30 and
+34 (jobs 160219156757 and 160219156363 on `claude/macos-job`; the script printed
 1,024 times that, since macOS gives a peak in bytes where Linux gives KiB). Answers of
-63 MB were refused there, with 3.6 to 3.9 GB free. A, and this version, were not measured
-on macOS: the trial for it (run 51842169211) got no runner. That version took on Linux
-what it took on macOS, to about one byte, so the 1.9 is expected there and not measured.
+63 MB were refused there, with 3.6 to 3.9 GB free. That version took on Linux what it took
+on macOS, to about one byte. The CI job of fff5ddc passed `firthCliTest` on macOS 15, where
+an A of 7 MB was read, checked and printed without `ps` showing more than 440 MiB, which is
+about 54 bytes for each byte of it. `ps` gives what is held at the moment, so a short peak
+can be missed. So the 1.9 is still expected there and not measured.
 
 `firthCliTest` checks on both systems that two answers of 8 MB, A and `[0]` many times, are
-read, checked and printed within 45 bytes for each byte. The reader before was not.
+read, checked and printed within about 48 bytes for each byte. The reader before was not.
 
 **Under a `ulimit`** the limit is on address space, and there the allocator (mimalloc)
 reserves 1 GiB more for each block of some tens of megabytes that finds no room in what it

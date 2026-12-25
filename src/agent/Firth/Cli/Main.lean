@@ -732,9 +732,16 @@ def run (options : Options) : CliM UInt32 := do
   if let .error error := validatePureWorld (Json.mkObj [("states", .arr #[])])
       ((member observation "world_observation").getD .null) s!"`{entry}`" then
     stop exitToolFailure s!"firth-vm: {error}"
+  -- Each value is checked as a portable value, a quotation apart, which is shown as a marker.
+  let checkBesideQuotations (label : String) : CliM Unit := do
+    for (value, index) in ((asArray? finalStack).getD []).zipIdx do
+      if !(member value "kind" == some (.str "quotation")) then
+        if let .error error := validatePortableStack (.arr #[value]) label (decls := decls) then
+          stop exitToolFailure (shown elaboration <| (shortened error).replace "stack[0]" s!"stack[{index}]")
   match member observation "status" with
   | some (.str "success") =>
       if holdsQuotation finalStack then
+        checkBesideQuotations "firth-vm"
         -- As `statusOf` prints a message.
         warnStack s!"firth: {printableLine s!"`{entry}` finished, but its final stack holds a quotation, which has no JSON form: "}" finalStack
         return exitToolFailure
@@ -751,14 +758,9 @@ def run (options : Options) : CliM UInt32 := do
         let named := options.vm.isSome || (← IO.getEnv "FIRTH_VM").isSome
         warn s!"{loaded.display loaded.main.path}: `{entry}` reached its memory limit{place}: {memoryLimitText named limit memory}"
         return exitTrapped
-      -- `expectProduction` has checked the fault name or the limit; each
-      -- value is checked as a portable value, a quotation apart, which is
-      -- shown as a marker.
+      -- `expectProduction` has checked the fault name or the limit.
       let stopped := if status == some (.str "limit") then "firth-vm limit" else "firth-vm trap"
-      for (value, index) in ((asArray? finalStack).getD []).zipIdx do
-        if !(member value "kind" == some (.str "quotation")) then
-          if let .error error := validatePortableStack (.arr #[value]) stopped (decls := decls) then
-            stop exitToolFailure (shown elaboration <| (shortened error).replace "stack[0]" s!"stack[{index}]")
+      checkBesideQuotations stopped
       let trap := ((member observation "trap").bind asStr?).getD "?"
       let subcode := match (member observation "trap_subcode").bind asStr? with
         | some code => if code.isEmpty then "" else s!" ({code})"

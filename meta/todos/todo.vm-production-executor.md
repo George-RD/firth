@@ -250,7 +250,8 @@ it, so the change was not taken.
   each one around it, which was a second square; it now writes at the end of one text.
 - Open: the answer to `firth run` holds every level, about 100 bytes each, though
   `firth` prints only `"<quotation>"`. The most an answer may have follows from
-  the free memory (1/100), so 300,000 deep needs about 3.3 GB free. With less the run
+  the free memory. Where 1/100 of it is the limit, 300,000 deep needs about 3.3 GB free;
+  macOS may allow it with less, and a `ulimit` may need more. Past the limit the run
   ends with 69 and `output-too-large`, not with a crash.
 - Open: a trace shows the whole stack at each step, so its size grows with the
   depth times the steps, and `firth test --trace` refuses it past 64 MiB
