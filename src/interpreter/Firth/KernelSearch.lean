@@ -9,6 +9,10 @@ unification over stack types with unknown rows and types, and Horn clauses for
 usages. Nothing here is proved, no theorem mentions it, and nothing rests on
 it: the checker refuses wrong choices. What a fault here can do is make a
 typed program be refused.
+
+The search counts its steps and stops at a limit (`workLimit`), since a short
+word can have types of any size. It says so (`Stop.limit`), so that a word it
+gave up on is not taken for one that has no typing.
 -/
 
 namespace Firth.Interpreter.Search
@@ -37,6 +41,18 @@ end
 def MType.usage : MType → MUsage
   | .base _ u | .quotation _ _ u | .var _ u => u
 
+/-- Why a search has no choices for the whole program. -/
+inductive Stop where
+  /-- Two types that have to be equal are not. -/
+  | noTyping (reason : String)
+  /-- It took all the steps it may take. -/
+  | limit
+  deriving Repr, BEq
+
+/-- The steps a search may take, one for each part of a type it looks at.
+The largest word of the repository takes under 4,096. -/
+def workLimit : Nat := 100000000
+
 structure S where
   next : Nat := 0
   rows : Std.HashMap Nat MStack := {}
@@ -45,8 +61,31 @@ structure S where
   usages : Array (MUsage × MUsage) := #[]
   /-- The choices, in the order the checker takes them. -/
   choices : Array MStack := #[]
+  /-- The steps left. -/
+  work : Nat := workLimit
 
-abbrev M := StateT S (Except String)
+/-- What was found stays when the search stops at a fault: the choices up to
+there take the checker to the atom that has no typing. They still have to be read
+with the steps that are left (`search`), so a search that has spent them all
+gives no choices. -/
+abbrev M := ExceptT Stop (StateM S)
+
+/-- Takes one step. -/
+def tick : M Unit := do
+  if (← get).work == 0 then throw .limit
+  modify fun s => { s with work := s.work - 1 }
+
+/-- A walk through types that counts its steps: none when there are not enough,
+and then they are all spent. -/
+abbrev Walk := StateT Nat Option
+
+def Walk.step : Walk Unit := fun left => if left == 0 then none else some ((), left - 1)
+
+def walked (walk : S → Walk α) : M α := do
+  let s ← get
+  match walk s s.work with
+  | none => modify fun s => { s with work := 0 }; throw .limit
+  | some (found, work) => modify fun s => { s with work }; return found
 
 def fresh : M Nat := modifyGet fun s => (s.next, { s with next := s.next + 1 })
 def freshRow : M MStack := return .var (← fresh)
@@ -69,50 +108,56 @@ partial def walkT (s : S) : MType → MType
   | t => t
 
 mutual
-partial def occursT (s : S) (id : Nat) (t : MType) : Bool := match walkT s t with
-  | .var other _ => other == id
-  | .quotation i o _ => occursS s id i || occursS s id o
-  | .base .. => false
-partial def occursS (s : S) (id : Nat) (t : MStack) : Bool := match walkS s t with
-  | .var other => other == id
-  | .row _ => false
-  | .snoc r v => occursS s id r || occursT s id v
+partial def occursT (s : S) (id : Nat) (t : MType) : Walk Bool := do
+  Walk.step
+  match walkT s t with
+  | .var other _ => return other == id
+  | .quotation i o _ => if ← occursS s id i then return true else occursS s id o
+  | .base .. => return false
+partial def occursS (s : S) (id : Nat) (t : MStack) : Walk Bool := do
+  Walk.step
+  match walkS s t with
+  | .var other => return other == id
+  | .row _ => return false
+  | .snoc r v => if ← occursS s id r then return true else occursT s id v
 end
 
 def sameUsage (a b : MUsage) : M Unit := do
   if a == b then return
   match a, b with
-  | .known x, .known y => if x == y then return else throw "usage"
+  | .known x, .known y => if x == y then return else throw (.noTyping "usage")
   | _, _ => modify fun s => { s with usages := s.usages.push (a, b) }
 
 mutual
 partial def unifyT (a b : MType) : M Unit := do
+  tick
   let s ← get
   match walkT s a, walkT s b with
   | .var x u, .var y v => if x == y then return else
       sameUsage u v; modify fun s => { s with types := s.types.insert x (.var y v) }
   | .var x u, t | t, .var x u =>
-      if occursT s x t then throw "occurs" else
+      if ← walked (occursT · x t) then throw (.noTyping "occurs") else
       sameUsage u t.usage; modify fun s => { s with types := s.types.insert x t }
-  | .base x u, .base y v => if x == y then sameUsage u v else throw "types differ"
+  | .base x u, .base y v => if x == y then sameUsage u v else throw (.noTyping "types differ")
   | .quotation i o u, .quotation i' o' u' => sameUsage u u'; unifyS i i'; unifyS o o'
-  | _, _ => throw "types differ"
+  | _, _ => throw (.noTyping "types differ")
 partial def unifyS (a b : MStack) : M Unit := do
+  tick
   let s ← get
   match walkS s a, walkS s b with
   -- The younger unknown points at the older, so chains stay short.
   | .var x, .var y => if x == y then return else modify fun s => { s with rows := s.rows.insert (max x y) (.var (min x y)) }
   | .var x, t | t, .var x =>
-      if occursS s x t then throw "occurs" else modify fun s => { s with rows := s.rows.insert x t }
-  | .row x, .row y => if x == y then return else throw "rows differ"
+      if ← walked (occursS · x t) then throw (.noTyping "occurs") else modify fun s => { s with rows := s.rows.insert x t }
+  | .row x, .row y => if x == y then return else throw (.noTyping "rows differ")
   | .snoc r v, .snoc r' v' => unifyS r r'; unifyT v v'
-  | _, _ => throw "stacks differ"
+  | _, _ => throw (.noTyping "stacks differ")
 end
 
 def pop (stack : MStack) : M (MStack × MType) := do
   match walkS (← get) stack with
   | .snoc r v => return (r, v)
-  | .row _ => throw "underflow"
+  | .row _ => throw (.noTyping "underflow")
   | t => do
       let r ← freshRow; let v ← freshType
       unifyS t (.snoc r v); return (r, v)
@@ -141,7 +186,7 @@ partial def inferProgram (Γ : Gamma) (D : Dictionary) : Program → MStack → 
 
 partial def inferValue (Γ : Gamma) (D : Dictionary) : Value → M MType
   | .literal l => match Γ.literalType l with
-    | some b => return .base b (.known .many) | none => throw "literal"
+    | some b => return .base b (.known .many) | none => throw (.noTyping "literal")
   | .world _ => return .base .world (.known .linear)
   | .quotation body _ => do
       let input ← freshRow
@@ -190,10 +235,10 @@ partial def inferAtom (Γ : Gamma) (D : Dictionary) (atom : Atom) (stack : MStac
       return o
   | .word name => match D name with
       | some entry => instantiated entry.type.input entry.type.output stack
-      | none => throw "unknown word"
+      | none => throw (.noTyping "unknown word")
   | .prim key => match Γ.primitive key with
       | some spec => instantiated spec.input spec.output stack
-      | none => throw "unknown primitive"
+      | none => throw (.noTyping "unknown primitive")
 end
 
 /-! Usages: `many` is true, a meet is a conjunction, so every constraint is a
@@ -224,31 +269,56 @@ instance : Inhabited ValueType := ⟨.base .unit .many⟩
 instance : Inhabited StackType := ⟨.row "ρ"⟩
 
 mutual
-partial def readT (s : S) (many : Std.HashSet Nat) (t : MType) : ValueType := match walkT s t with
-  | .base b u => .base b (usageAt many u)
-  | .quotation i o u => .quotation (readS s many i) (readS s many o) (usageAt many u)
-  | .var _ u => .base .int (usageAt many u)
-partial def readS (s : S) (many : Std.HashSet Nat) (t : MStack) : StackType := match walkS s t with
-  | .row name => .row name
-  | .var _ => .row "ρ"
-  | .snoc r v => .snoc (readS s many r) (readT s many v)
+partial def readT (s : S) (many : Std.HashSet Nat) (t : MType) : Walk ValueType := do
+  Walk.step
+  match walkT s t with
+  | .base b u => return .base b (usageAt many u)
+  | .quotation i o u => return .quotation (← readS s many i) (← readS s many o) (usageAt many u)
+  | .var _ u => return .base .int (usageAt many u)
+partial def readS (s : S) (many : Std.HashSet Nat) (t : MStack) : Walk StackType := do
+  Walk.step
+  match walkS s t with
+  | .row name => return .row name
+  | .var _ => return .row "ρ"
+  | .snoc r v => return .snoc (← readS s many r) (← readT s many v)
 end
 
-/-- The choices for `body` on `input`, or why the search has none. The output
-type settles choices that the body leaves open, so it is given where it is
-known. -/
-def find (Γ : Gamma) (D : Dictionary) (body : Program) (input : StackType)
-    (output : Option StackType := none) : Except String Choices :=
-  let search : M Unit := do
+/-- What a search found: the choices, up to the atom where it stopped if it
+found a fault there. When the steps run out while the choices are read, none are
+left and `stopped` is `.limit`, also after a fault was found: without the choices
+the checker would refuse an atom before the one at fault, so all that can be said
+is that the search gave up. -/
+structure Found where
+  choices : Choices
+  stopped : Option Stop := none
+
+/-- Searches the choices for `body` on `input`. The output type settles
+choices that the body leaves open, so it is given where it is known. -/
+def search (Γ : Gamma) (D : Dictionary) (body : Program) (input : StackType)
+    (output : Option StackType := none) (limit : Nat := workLimit) : Found :=
+  let types : M Unit := do
     let found ← inferProgram Γ D body (ofStack [] input)
     if let some output := output then unifyS found (ofStack [] output)
-  match search.run {} with
-  | .error reason => .error reason
-  | .ok ((), s) => .ok (s.choices.toList.map (readS s (settle s.usages {})))
+  let (ended, s) := types.run.run { work := limit }
+  let stopped := match ended with
+    | .ok () => none
+    | .error stop => some stop
+  let many := settle s.usages {}
+  match (s.choices.toList.mapM (readS s many)).run s.work with
+  | some (choices, _) => { choices, stopped }
+  | none => { choices := [], stopped := some .limit }
 
-/-- The choices for a word at its declared type; none if the search fails, and
-the checker then refuses the word unless it needs none. -/
+/-- The choices for `body` on `input`, or why the search has none. -/
+def find (Γ : Gamma) (D : Dictionary) (body : Program) (input : StackType)
+    (output : Option StackType := none) : Except Stop Choices :=
+  let found := search Γ D body input output
+  match found.stopped with
+  | some stop => .error stop
+  | none => .ok found.choices
+
+/-- The choices for a word at its declared type. Those of a search that
+stopped take the checker to the atom that it refuses. -/
 def forEntry (Γ : Gamma) (D : Dictionary) (entry : WordEntry) : Choices :=
-  ((find Γ D entry.body entry.type.input entry.type.output).toOption).getD []
+  (search Γ D entry.body entry.type.input entry.type.output).choices
 
 end Firth.Interpreter.Search

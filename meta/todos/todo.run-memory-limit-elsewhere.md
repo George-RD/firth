@@ -38,8 +38,8 @@ An ordinary run has no fixed depth cap on any system `firth` is built for (row R
 
 Met (`dec.run-memory-limit-macos`). `firth-vm exec` measures what it holds, and for a word
 on a stack `firth` asks the VM how much is free. `firth run --memory` works on both
-systems. The step "Run to the limit of memory" of `.github/workflows/macos.yml` runs the
-two cases, on a stack and as a program. What stays open is that a program which keeps a few
+systems. `firthCliTest` runs the two cases, on a stack and as a program, there in
+`.github/workflows/macos.yml`. What stays open is that a program which keeps a few
 small values from many large lists can hold more than its limit on macOS
 (`todo.macos-uncharged-pages`).
 

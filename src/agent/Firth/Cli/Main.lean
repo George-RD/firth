@@ -65,6 +65,10 @@ check   Checks the program and every file it imports, then compiles every
         `^linear` quotation parameter) is checked once, for whatever type
         or quotation usage a caller may choose, and compiled for each choice
         the program makes.
+        Compiling a word also types it by the rules of the kernel, with a
+        checker that is proved sound. A word that only this check refuses
+        (firth.compile.kernel-check-refused) shows a defect of the toolchain and
+        not an error in the program: please report it.
         --json prints, compact on one line on stdout, the checker's answer
         (its diagnostic envelopes) or the compiler's answer (its
         compile_error), or on success
@@ -151,7 +155,8 @@ run     Checks and compiles the program and runs <word> on the Rust VM. What
         `ulimit -v` or `ulimit -d` allows if that is less
         (`firth` itself needs 4.5 GiB of either). One that needs more, such as
         an endless recursion, exits 70 and says so. This is so for one run at a time: several at once
-        can use up the machine, so give each --memory. Where nobody watches, give --fuel: a run that
+        can use up the machine, so give each --memory. So can one whose --memory is
+        above what is free. Where nobody watches, give --fuel: a run that
         it stops writes out what the program wrote, and an interrupt loses up to
         64 KiB of it. On macOS a
         run may pass its limit by about 5 %, and by more in one case (see
@@ -712,7 +717,8 @@ def run (options : Options) : CliM UInt32 := do
             pure (← (← member at' "word") |> asStr?, ← (← member at' "pc") |> asInt?)) with
           | some (word, pc) => s!" at {shownWord elaboration word}@{pc}"
           | none => ""
-        let named := options.vm.isSome || (← IO.getEnv "FIRTH_VM").isSome
+        -- What `--memory` gives is passed on to any VM, so then the limit is known.
+        let named := memory.isNone && (options.vm.isSome || (← IO.getEnv "FIRTH_VM").isSome)
         warn s!"{loaded.display loaded.main.path}: `{entry}` reached its memory limit{place}: {memoryLimitText named limit}"
         return exitTrapped
       -- `expectProduction` has checked the fault name or the limit; each

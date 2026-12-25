@@ -8,11 +8,11 @@ import compiler.Firth.WordType
 `check decls words` types every word's kernel program at the word's declared
 type, by the kernel's own rules, and `check_sound` proves what its acceptance
 gives: `DictionaryWellTyped`, the premise of preservation and progress, of the
-dictionary with the declared types. `check_run_safe` says it of a run. The elaborator has a checker of its own
-(`StackEffect`), which no theorem connects to the kernel, so a program the
+dictionary with the declared types. `check_run_safe` says it of a run. The
+elaborator has a checker of its own (`StackEffect`), which no theorem connects to the kernel, so a program the
 elaborator accepts and this refuses shows a defect of the toolchain
-(`dec.kernel-checked-elaboration`). Nothing calls it yet but its tests
-(`todo.kernel-checked-elaboration`).
+(`dec.kernel-checked-elaboration`). `Lowering.compileWords` calls it, so every
+image is of words it accepted.
 
 **Signatures with no row.** Every stack type of the kernel ends in a row, and
 source can write one that has none: `core.example ( -- result:Int )` is typed
@@ -76,10 +76,13 @@ inductive Error where
   | noKernelType (word : String)
   /-- The kernel's rules do not give the word its declared type. -/
   | illTyped (word : String) (declared : WordType) (refusal : Refusal)
+  /-- The search for the word's typing took all the steps it may take, so
+  nothing is known of the word. -/
+  | gaveUp (word : String) (limit : Nat)
   deriving Repr
 
 def Error.word : Error → String
-  | .noKernelType word | .illTyped word _ _ => word
+  | .noKernelType word | .illTyped word _ _ | .gaveUp word _ => word
 
 private def usageText : Usage → String
   | .many => "^many"
@@ -117,6 +120,8 @@ private def atomText : Atom → String
   | .prim key => s!"`prim {key.surfaceName}`"
 
 def Error.message : Error → String
+  | .gaveUp _ limit =>
+      s!"its types are so large that the search for them stopped after {limit} steps. A word that does the same in smaller parts may pass"
   | .noKernelType word => s!"the type declared for `{word}` has no kernel type"
   | .illTyped word declared refusal =>
       let place := match refusal.atom with
@@ -131,22 +136,25 @@ def Error.message : Error → String
 
 /-- Types every word at its declared type and gives the dictionary checked, or
 the first word refused. The choices come from an unproved search
-(`Search.forEntry`); the acceptance is the checker's. -/
-def check (decls : Decls) (words : List Word) : Except Error Entries :=
+(`Search.search`), which takes up to `limit` steps for each word; the
+acceptance is the checker's. -/
+def check (decls : Decls) (words : List Word) (limit : Nat := Search.workLimit) : Except Error Entries :=
   match words.mapM entryOf with
   | none => .error (.noKernelType (((words.find? fun word => (entryOf word).isNone).map (·.1)).getD ""))
   | some entries =>
       let D := Entries.dictionary entries
-      let certificate := entries.map fun (name, entry) => (name, Search.forEntry (standardGamma decls) D entry)
-      match checkDictionary (standardGamma decls) (fun name => (certificate.lookup name).getD []) entries with
+      let found := entries.map fun (name, entry) =>
+        (name, Search.search (standardGamma decls) D entry.body entry.type.input entry.type.output limit)
+      match checkDictionary (standardGamma decls) (fun name => ((found.lookup name).map (·.choices)).getD []) entries with
       | .ok _ => .ok entries
       | .error (name, refusal) =>
+          if ((found.lookup name).bind (·.stopped)) == some .limit then .error (.gaveUp name limit) else
           .error (.illTyped name (((entries.lookup name).map (·.type)).getD ⟨[], refusal.stack, refusal.stack⟩) refusal)
 
 /-- What `check` accepts is a dictionary well typed in the kernel, whose
 entries are the words given, each at its declared type. -/
-theorem check_sound {decls : Decls} {words : List Word} {entries : Entries}
-    (accepted : check decls words = .ok entries) :
+theorem check_sound {decls : Decls} {words : List Word} {entries : Entries} {limit : Nat}
+    (accepted : check decls words limit = .ok entries) :
     DictionaryWellTyped (standardGamma decls) entries.dictionary ∧ words.mapM entryOf = some entries := by
   simp only [check] at accepted
   split at accepted
@@ -156,13 +164,13 @@ theorem check_sound {decls : Decls} {words : List Word} {entries : Entries}
     · rename_i checked
       cases accepted
       exact ⟨checkDictionary_sound checked, mapped⟩
-    · cases accepted
+    · split at accepted <;> cases accepted
 
 /-- So a run from a checked start is safe, under any dictionary with the
 programs of the words given. -/
 theorem check_run_safe {decls : Decls} {words : List Word} {entries : Entries} {config : Config}
-    {choices : Choices} {output : StackType} {D : Dictionary} (costs : CostTable)
-    (accepted : check decls words = .ok entries)
+    {choices : Choices} {output : StackType} {D : Dictionary} {limit : Nat} (costs : CostTable)
+    (accepted : check decls words limit = .ok entries)
     (start : checkStart (standardGamma decls) entries.dictionary config choices = .ok output)
     (sameBodies : D.bodies = entries.dictionary.bodies) (fuel : Nat) :
     SafeEnd (standardGamma decls) entries.dictionary costs output

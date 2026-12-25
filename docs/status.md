@@ -113,8 +113,13 @@ and, under a well-typed dictionary, no run of the reference `Γ` from a well-typ
 configuration duplicates a linear value or consumes one twice
 (`standardGamma_run_linear`).
 Goal S1 in the [roadmap](roadmap.md) is met on this evidence, and its row lists
-the gaps that remain. No theorem connects the checker to the
-kernel's judgement: that a word it accepts is well typed is tested, not proved
+the gaps that remain. The compiler types every word again by the kernel's rules,
+with a checker that is proved sound, before it makes an image: the words of every
+image that the compiler makes are well typed in the kernel
+(`compileWords_wellTyped` in `src/compiler/Firth/LoweringFacts.lean`). An image
+made before and given to `firth run <image>` is not checked. `firth check`
+compiles, so it does so too. A generic word is typed only at the types it is used
+at, and the starting stack is not yet checked by the same rules
 (`todo.kernel-checked-elaboration`). The program proofs above run over the reference
 interpreter, and `src/proofs/records.json` binds each one to the digests of
 the word bodies it covers.
@@ -238,14 +243,16 @@ eval README.
   charges it for, or what the VM has allocated, passes it by more than about 5 %. One case
   is not covered: a program that drops many values and keeps a few small ones among them
   can hold whole pages that neither number shows. In the worst case measured, a process
-  held 2.9 times what was counted, and more rounds would hold more
+  held 2.9 times the most that had been counted at any time before, and more rounds would hold more
   (`todo.macos-uncharged-pages`).
 - No package manager or language server. The standard library is small:
   [the agent guide's section 2](firth-agent-guide.md#2-lexical-rules-and-source-files)
   lists all of it.
-- Linux is tested in full, in CI on Ubuntu 24.04. On macOS 15 CI builds and tests the VM and
-  runs some programs and their cases, without blocking a merge; `firthCliTest` does not run there
-  (`todo.firth-command`).
+- Linux is tested in full, in CI on Ubuntu 24.04. On macOS 15 CI tests the VM, the `firth`
+  command (`firthCliTest`) and some programs, without blocking a merge. It does not test
+  the libraries and tools there, nor what only Linux has: `ulimit -v`, access control
+  lists of its kind, and files of another owner. An argument after `--` that is not UTF-8,
+  or holds U+FFFD, is refused on macOS (`todo.real-host-limits`).
 - Most goals are open, among them S2 (sustained differential fuzzing), S3 (live
   patching), S6 (a third-party VM) and S7 (measured machine authorship against a
   mainstream-language baseline). The [roadmap](roadmap.md) has the status of all.

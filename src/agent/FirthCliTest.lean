@@ -1232,7 +1232,10 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   -- by writing its pid. Python, since macOS has no `setsid` command.
   let scratch := root / ".lake" / "build" / "firth-cli-test-vm"
   IO.FS.createDirAll scratch
-  let escaper ← wrapper "escaping" ("python3 -c 'import os, sys\nos.setsid()\n" ++
+  -- On macOS `firth` first asks a VM how much memory is free, so these two pass on
+  -- every command but the run (`asked`).
+  let asked := s!"[ \"$1\" = vm-run ] || exec {shq real} \"$@\"\n"
+  let escaper ← wrapper "escaping" (asked ++ "python3 -c 'import os, sys\nos.setsid()\n" ++
     "with open(sys.argv[1], \"w\") as file: print(os.getpid(), file=file)\n" ++
     s!"os.execvp(\"sleep\", [\"sleep\", \"30\"])' {shq pidFile} &\n" ++
     s!"until [ -s {shq pidFile} ]; do sleep 0.1; done\nexec {shq real} vm-run\n")
@@ -1300,7 +1303,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   -- A FIFO where the VM's status is recorded: firth learns the status from
   -- the file's name and never opens it, so it cannot block there. The
   -- answer is the real VM's.
-  let statusFifo ← wrapper "status-fifo" (s!"{shq real} vm-run\nd=$(dirname \"{answerFile}\")\n" ++
+  let statusFifo ← wrapper "status-fifo" (asked ++ s!"{shq real} vm-run\nd=$(dirname \"{answerFile}\")\n" ++
     "mkfifo \"$d/status.0\"\nexec sleep 30\n")
   let started ← IO.monoMsNow
   let statusRun ← shellWithin scratch s!"{double} --vm {shq statusFifo}"
@@ -1862,7 +1865,7 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
   -- the same: each reaches the program as it was given.
   if onMac then
     expect "arguments that are UTF-8 are passed as they are"
-      "\"$1\" run examples/io/echo.firth -- 'é' '' z | od -An -v -tx1 | tr -s ' '" 0 " c3 a9 20 20 7a 0a\n" ""
+      "\"$1\" run examples/io/echo.firth -- 'é' '' z | od -An -v -tx1 | tr -d ' \\n'" 0 "c3a920207a0a" ""
     -- A gap (`todo.firth-command`): refused, and not passed on altered.
     for argument in ["a\\377b", "\\357\\277\\275"] do
       expect s!"an argument whose bytes this system does not show is refused: {argument}"
@@ -3341,6 +3344,9 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
       (stdout := some stdout)
     expectThat counter s!"an endless recursion {name} names --memory"
       (ran.stderr.startsWith start && ran.stderr.endsWith stated) ran.stderr
+  let ran ← expectRun counter "an endless recursion on a stack with --memory and --vm" ["run", endless, "--entry", "levels",
+    "--stack", "[0]", "--memory", "64", "--vm", ← findVm none] 70 (stdout := some "")
+  expectThat counter "an endless recursion on a stack with --memory and --vm names --memory" (ran.stderr.endsWith stated) ran.stderr
   -- With `--memory` the VM gets that number and no limit of address space.
   IO.FS.writeFile telling s!"#!/bin/sh\necho \"$(ulimit -v) $*\" >{shq given.toString}\nexec {shq (← findVm none)} \"$@\"\n"
   IO.setAccessRights telling { user := { read := true, write := true, execution := true } }
@@ -3376,6 +3382,22 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
     IO.setAccessRights vm { user := { read := true, write := true, execution := true } }
     let found ← Pipeline.wordMemory vm.toString none unknown
     expectThat counter s!"the memory of a word on a stack with a VM that {name}" (found.limit.isNone && found.measured.isNone)
+  -- One that hangs, or that leaves a process with its output open, does not hold `firth`
+  -- up, and what it started ends with the question.
+  for (name, body) in [("hangs", "echo 8000000000; wait"), ("leaves a process", "echo 8000000000")] do
+    let vm := dir / "free-vm.sh"
+    let pid := dir / "free-vm.pid"
+    IO.FS.writeFile vm s!"#!/bin/sh\nsleep 20 &\necho $! >{shq pid}\n{body}\n"
+    IO.setAccessRights vm { user := { read := true, write := true, execution := true } }
+    let started ← IO.monoMsNow
+    let found ← Pipeline.vmFreeMemory vm.toString (timeoutMs := 2000)
+    let took := (← IO.monoMsNow) - started
+    let ended ← IO.Process.output { cmd := "/bin/sh", args := #["-c",
+      "for turn in 1 2 3 4 5 6 7 8 9 10; do case $(ps -o stat= -p \"$1\") in Z*|'') exit 0 ;; esac; sleep 0.2; done; exit 1",
+      "sh", (← IO.FS.readFile pid).trimAscii.toString] }
+    expectThat counter s!"the free memory, asked of a VM that {name}"
+      (found == (if name == "hangs" then none else some 8000000000) && took < 5000 && ended.exitCode == 0)
+      s!"{found} after {took} ms, its process ended: {ended.exitCode == 0}"
   let found ← Pipeline.wordMemory "/nonexistent/vm" (some 40) unknown
   expectThat counter "the memory of a word on a stack with --memory asks nobody"
     (found.limit.map (·.1) == some 41943040 && found.measured == some 40)

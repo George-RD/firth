@@ -1,15 +1,16 @@
 ---
 id: dec.run-memory-limit-macos
 nodes: [firth.runtime.vm, firth.toolchain.agent]
-status: proposed
+status: accepted
 related: [dec.run-memory-limit, dec.vm-system-calls, dec.real-software-direction]
 date: 2026-12-25
 ---
 # On macOS, and with `--memory`, the VM measures the memory it holds
 
-Proposed. The mechanism, the option and the limits of the promise were decided by the
-coordinating session (https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K) before
-the work; the record waits for its approval after an independent review.
+Approved by the coordinating session
+(https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K) under
+`dec.real-software-direction`, 25 December 2026, after an independent review of 42944d1,
+which found the mechanism right and whose findings are in this text.
 
 ## Context
 
@@ -38,8 +39,8 @@ runners of CI was 401,126 MiB on macOS 15 (job 159767172526) and 425,130 MiB on 
    for, and what the VM has allocated. A program is stopped and reported before the larger
    one passes the limit by more than about 5 %. One case is not covered: a program that
    drops many values and keeps a few small ones among them can hold whole pages that
-   neither number shows. In the worst case measured, a process held 2.9 times what was
-   counted, and more rounds would hold more (see "Consequences"). The worst of the two
+   neither number shows. In the worst case measured, a process held 2.9 times the
+   most that had been counted at any time before, and more rounds would hold more (see "Consequences"). The worst of the two
    numbers seen in programs is 1.000 of the limit. The tests hold the footprint to 1.05.
    They bound what is allocated only by a number of steps, at about 1.6 times the limit.
 4. **What the VM has allocated is counted**, by an allocator that passes every call on to
@@ -63,7 +64,7 @@ runners of CI was 401,126 MiB on macOS 15 (job 159767172526) and 425,130 MiB on 
    that the process had already (`ulimit`) still holds. On `vm-run` it holds for the
    production executor. This takes up the option that `dec.run-memory-limit` rejected for
    the time being. `firth run --memory` passes it on, for a program and for a word on a
-   stack, and the message at the limit names it in both.
+   stack, and the message at the limit names it in both, also with `--vm`.
 7. **Where nothing can be read.** If the free memory or what the process holds cannot be
    read at the start, the counts of 2^20 frames and 2^22 values stay. If what the process
    holds cannot be read, `--memory` is refused (69, and 1 for `vm-run`), since it could
@@ -112,7 +113,7 @@ All on Apple silicon, on the runners of CI, from the branch `claude/macos-job`.
 - **A block above 32 KiB takes whole pages.** The same C program kept every block. In
   blocks of 33,000 bytes that held 1,152 MiB it had 1,716 MiB of pages in use on macOS 15:
   1.49 times the larger of the footprint and the bytes asked for. With such sizes counted
-  as whole pages it is 1.00, and so for eight other sizes from 32,769 bytes to 16 MiB,
+  as whole pages it is at most 1.00, and so for eight other sizes from 32,769 bytes to 16 MiB,
   with `MallocLargeCache=0` and without, on macOS 15 and 26 (6e6cb66, jobs 160035963788
   and 160042235661).
   `the_pages_of_a_large_text_count` tests it.
@@ -170,6 +171,7 @@ hardly matter there, and the test does not see them on macOS 15.
 - `firth-vm-macos-memory` and `libc` join the trusted base on macOS
   (`specs/tcb-boundary.toml`).
 - macOS is tested by a job that blocks nothing, since a runner is not always to be had.
+  It stays so when `firth run --memory` lands.
   The ordinary CI on Linux lints the code for macOS, so a change that does not compile
   there is stopped.
 
