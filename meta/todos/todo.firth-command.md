@@ -236,9 +236,15 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   macOS, or a statement that only Linux is supported. A trial on macOS 15 (24 December
   2026, branch `claude/macos-job` at c2d0d16, job 159767171998): `firth test --trace`
   passed 729 cases of `examples/programs`, `stdlib` and `examples/library`, and
-  `examples/io/wc.firth` ran from its source and from its built file. `firthCliTest`
-  was stopped after 20 minutes without a result; what it hung on or was slow in is not
-  known. The tools in `examples/tools/` were not tried.
+  `examples/io/wc.firth` ran from its source and from its built file. A second trial
+  (1a37d14, job 159782308874) passed the 523 cases of the five tools. `firthCliTest`,
+  with stand-ins for `setsid` and `timeout`, passed 916 checks and failed 15, and then
+  hung in "a VM without `exec`": `firth run` had not ended after 6 minutes. To fix or to
+  accept: that hang; "standard output closed" gives 0 and not 141, and the output is
+  lost; a FIFO where the VM's status is recorded makes `firth` wait. The VM's own test
+  `writing_the_file_a_stream_goes_to_writes_to_the_stream` fails too (127ae99, job
+  159758398855): `io.write-file` to `/dev/stdout` gives `false`. Both trials ran the code
+  of main ad07563, before #356.
 - Open, small: `firth build <file> -o nodir/calc`, where `nodir` is missing, writes
   `firth: cannot write nodir/calc: no such file or directory (error code: 2)\u000a  file:
   nodir/.firth-build-19967-4462258382722.tmp`: a line feed shown as its escape, and the
