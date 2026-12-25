@@ -5,13 +5,14 @@ import compiler.Firth.KernelTyping
 
 `checkEntry` types the word `entry` on a starting stack, by the kernel's (WORD):
 the stack must be an instance of the input the word declares.
-`checkEntry_sound` proves what its acceptance gives, that the word's body on that
-stack is a typed configuration, from which a run is safe (`execute_safe` in
+`checkEntry_sound` proves what its acceptance gives: the stack is an instance of the
+declared input, and the word's body on it is a typed configuration at that instance
+of the declared output (`Fits`), from which a run is safe (`execute_safe` in
 `Firth/ReferenceLoop.lean`).
 
 The reference runner asks it of every request with `typing` (`startOf` in
-`FirthReferenceRun.lean`), and `firth run`, `firth build` and `firth test` before
-they compile (`Pipeline.checkStart`). `validate_initial_stack` in
+`FirthReferenceRun.lean`). `firth run` and `firth build` ask it before they compile,
+and `firth test` after that and before any executor starts (`Pipeline.checkStart`). `validate_initial_stack` in
 `mvp_agent_gate.py` is a check of its own that no theorem is about: the Python
 tools run the reference after it and before any other executor.
 -/
@@ -93,11 +94,34 @@ private theorem append_empty : (program : Program) → program.append .empty = p
   | .empty => rfl
   | .cons _ rest => by simp only [Program.append, append_empty rest]
 
-/-- What `checkEntry` accepts: the entry's body on this stack is typed. -/
+/-- `stack` is an instance of the input that `type` declares, and `output` is the
+declared output at the same instance: the same types for its rows. -/
+def Fits (Γ : Gamma) (D : Dictionary) (type : WordType) (stack : Stack) (output : StackType) : Prop :=
+  ∃ σ : RowSubst, StackTyping Γ D stack (type.input.subst σ) ∧ type.output.subst σ = output
+
+private theorem fits_of_enter {Γ : Gamma} {D : Dictionary} {entry : String} {word : WordEntry} {stack : Stack}
+    {output : StackType} (known : D entry = some word)
+    (start : TypedConfigAt Γ D { stack, program := enter entry } output) : Fits Γ D word.type stack output := by
+  obtain ⟨input, typed, program⟩ := start
+  simp only [enter] at program
+  cases program with
+  | cons first rest =>
+      cases rest
+      cases first with
+      | word called =>
+          obtain ⟨found, σ, here, taken, given⟩ := called
+          rw [known] at here
+          cases here
+          subst taken
+          exact ⟨σ, typed, given⟩
+
+/-- What `checkEntry` accepts: the stack fits the entry's declared type, and the
+entry's body on it is typed. -/
 theorem checkEntry_sound {decls : Decls} {typed : Entries} {entry : String} {stack : Stack} {limit : Nat}
     {output : StackType} (wellTyped : DictionaryWellTyped (standardGamma decls) typed.dictionary)
     (accepted : checkEntry decls typed entry stack limit = .ok output) :
     ∃ word, typed.dictionary entry = some word ∧
+      Fits (standardGamma decls) typed.dictionary word.type stack output ∧
       TypedConfigAt (standardGamma decls) typed.dictionary { stack, program := word.body } output := by
   simp only [checkEntry] at accepted
   split at accepted
@@ -111,7 +135,7 @@ theorem checkEntry_sound {decls : Decls} {typed : Entries} {entry : String} {sta
         simp [enter, step, known]
       have after := step_keeps wellTyped rfl (checkStart_sound started) moved
       rw [append_empty] at after
-      exact ⟨word, known, after⟩
+      exact ⟨word, known, fits_of_enter known (checkStart_sound started), after⟩
     · split at accepted <;> cases accepted
 
 private theorem checkStack_literals {Γ : Gamma} {D D' : Dictionary} : ∀ {stack : Stack} {choices : Choices},
@@ -135,7 +159,8 @@ theorem checkEntry_of_type {decls : Decls} {typed shell : Entries} {entry : Stri
     (known : typed.dictionary entry = some word) (shown : shell.dictionary entry = some shape)
     (same : shape.type = word.type) (plain : ∀ value ∈ stack, value.isQuotation = false)
     (accepted : checkEntry decls shell entry stack limit = .ok output) :
-    TypedConfigAt (standardGamma decls) typed.dictionary { stack, program := word.body } output := by
+    Fits (standardGamma decls) typed.dictionary word.type stack output ∧
+      TypedConfigAt (standardGamma decls) typed.dictionary { stack, program := word.body } output := by
   simp only [checkEntry, shown] at accepted
   split at accepted
   · rename_i started
@@ -146,12 +171,12 @@ theorem checkEntry_of_type {decls : Decls} {typed shell : Entries} {entry : Stri
     have here := started
     simp only [checkStart, enter, checkProgram, checkAtom, shown, same,
       checkStack_literals (D' := typed.dictionary) plain] at here
-    have after := step_keeps wellTyped rfl
-      (checkStart_sound (Γ := standardGamma decls) (D := typed.dictionary)
-        (config := { stack, program := enter entry }) (output := output)
-        (by simp only [checkStart, enter, checkProgram, checkAtom, known]; exact here)) moved
+    have entered := checkStart_sound (Γ := standardGamma decls) (D := typed.dictionary)
+      (config := { stack, program := enter entry }) (output := output)
+      (by simp only [checkStart, enter, checkProgram, checkAtom, known]; exact here)
+    have after := step_keeps wellTyped rfl entered moved
     rw [append_empty] at after
-    exact after
+    exact ⟨fits_of_enter known entered, after⟩
   · split at accepted <;> cases accepted
 
 /-- Types every word at its declared type, and then `entry` on `stack`. -/
@@ -167,6 +192,7 @@ theorem checkRun_sound {decls : Decls} {words : List Word} {entry : String} {sta
     {typed : Entries} (accepted : checkRun decls words entry stack limit = .ok typed) :
     DictionaryWellTyped (standardGamma decls) typed.dictionary ∧ words.mapM entryOf = some typed ∧
       ∃ word output, typed.dictionary entry = some word ∧
+        Fits (standardGamma decls) typed.dictionary word.type stack output ∧
         TypedConfigAt (standardGamma decls) typed.dictionary { stack, program := word.body } output := by
   simp only [checkRun] at accepted
   split at accepted
@@ -176,8 +202,8 @@ theorem checkRun_sound {decls : Decls} {words : List Word} {entry : String} {sta
     split at accepted
     · rename_i started
       cases accepted
-      obtain ⟨word, known, typedStart⟩ := checkEntry_sound wellTyped started
-      exact ⟨wellTyped, mapped, word, _, known, typedStart⟩
+      obtain ⟨word, known, fits, typedStart⟩ := checkEntry_sound wellTyped started
+      exact ⟨wellTyped, mapped, word, _, known, fits, typedStart⟩
     · cases accepted
 
 end Firth.Compiler.KernelTyping

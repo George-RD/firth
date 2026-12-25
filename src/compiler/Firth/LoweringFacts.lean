@@ -295,7 +295,8 @@ theorem compileWords_run_safe {decls : Decls} {words : List CheckedWord} {image 
 
 /-- Type safety of the reference runner on a compiled program: a compiled word
 started on a stack that `checkEntry` accepts at the word's declared type, as the
-commands ask it (`Pipeline.checkStart`), ends with a stack of one output type, or
+commands ask it (`Pipeline.checkStart`), ends with a stack of its declared output,
+at the instance at which the starting stack fits its declared input (`Fits`), or
 at a fault of a primitive declared partial, or when its fuel is spent
 (`SafeExecution`). It has no other trap. `D` is any dictionary with the programs
 that were compiled, whatever types it gives them. -/
@@ -305,8 +306,9 @@ theorem compileWords_start_safe {decls : Decls} {words : List CheckedWord} {imag
     {stack : Stack} (plain : ∀ value ∈ stack, value.isQuotation = false) {output : StackType}
     (accepted : KernelTyping.checkEntry decls [shape] word.name stack = .ok output) :
     ∃ typed : Entries, KernelTyping.check decls (words.map (·.kernelWord)) = .ok typed ∧
+      KernelTyping.Fits (standardGamma decls) typed.dictionary shape.2.type stack output ∧
       ∀ {D : Dictionary}, D.bodies = typed.dictionary.bodies → ∀ traced fuel,
-        SafeExecution (standardGamma decls) typed.dictionary D output
+        SafeExecution (standardGamma decls) typed.dictionary D output fuel
           (execute (standardGamma decls) D traced fuel { stack, program := word.program }) := by
   obtain ⟨typed, checked, wellTyped, found⟩ := compileWords_wellTyped h
   obtain ⟨entry, entryIs, known⟩ := found word member
@@ -316,9 +318,9 @@ theorem compileWords_start_safe {decls : Decls} {words : List CheckedWord} {imag
     simp only [inputIs, outputIs, Option.some.injEq] at shown
     cases shown
     cases entryIs
-    have here := KernelTyping.checkEntry_of_type wellTyped known
+    obtain ⟨fits, here⟩ := KernelTyping.checkEntry_of_type wellTyped known
       (shape := { type := _, body := .empty }) (by simp [Entries.dictionary, List.lookup]) rfl plain accepted
-    exact ⟨typed, checked, fun same traced fuel => execute_safe wellTyped same here traced fuel⟩
+    exact ⟨typed, checked, fits, fun same traced fuel => execute_safe wellTyped same here traced fuel⟩
   · cases entryIs
 
 end Firth.Compiler.Lowering

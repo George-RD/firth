@@ -218,6 +218,28 @@ class LiveAgreement(unittest.TestCase):
         self.assertEqual(labels[-1], "start reference-run")
         self.assertFalse([label for label in labels if label.endswith(("vm-run", "target-run"))])
 
+    def test_the_vm_names_a_fault_whose_reference_answer_is_too_large(self) -> None:
+        """A recursion that never ends: the reference's trace of 4096 steps passes
+        64 MiB, and the VM stops at its limit of frames, which is what to report.
+        A reference failure is still raised when the VM has nothing to report."""
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "up.firth"
+            source.write_text(": up (forall ρ; ρ n:Int -- ρ m:Int ) dup 1 prim + up prim + ;", encoding="utf-8")
+            entry = {"name": "up", "entry": "up", "source": str(source), "source_path": source.name}
+            work = Path(directory) / "work"
+            work.mkdir()
+            with self.assertRaisesRegex(gate.GateError, "up vm-run: status 'trap'.*'call-depth-exceeded'"):
+                gate.rebuild(entry, work, stack=[1], fuel=4096)
+        adapter = gate.adapter
+
+        def failing(command, request, workspace, label):
+            if label.endswith("reference-run"):
+                raise gate.GateError("the response is larger than 67108864 bytes")
+            return adapter(command, request, workspace, label)
+        with patch.object(gate, "adapter", failing):
+            with self.assertRaisesRegex(gate.GateError, "^the response is larger"):
+                self.rebuild()
+
     def test_a_perturbed_lean_response_fails_the_gate(self) -> None:
         real = gate.adapter
 

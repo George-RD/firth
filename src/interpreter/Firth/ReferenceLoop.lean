@@ -70,14 +70,15 @@ instruction. A finished program needs none. -/
 def execute (gamma : Gamma) (dictionary : Dictionary) (traced : Bool) (fuel : Nat) (config : Config) : Execution :=
   loop gamma dictionary (if traced then traceLimit else 0) fuel config [] 0 0
 
-/-- The three ways a run from a typed start can end, at the output type
-`output`. `typed` is the dictionary with the declared types, and `dictionary`
+/-- The three ways a run from a typed start with this `fuel` can end, at the
+output type `output`: it finished, it took as many steps as it had fuel for and
+is still typed, or it is at a fault of a primitive declared partial. `typed` is the dictionary with the declared types, and `dictionary`
 the one that runs. -/
-def SafeExecution (gamma : Gamma) (typed dictionary : Dictionary) (output : StackType)
+def SafeExecution (gamma : Gamma) (typed dictionary : Dictionary) (output : StackType) (fuel : Nat)
     (execution : Execution) : Prop :=
   (execution.status = "success" ∧ execution.trap = none ∧
     execution.config.program = .empty ∧ StackTyping gamma typed execution.config.stack output) ∨
-  (execution.status = "trap" ∧ execution.trap = some "fuel-exhausted" ∧
+  (execution.status = "trap" ∧ execution.trap = some "fuel-exhausted" ∧ execution.steps = fuel ∧
     TypedConfigAt gamma typed execution.config output) ∨
   (execution.status = "trap" ∧ execution.trap = some "primitive-fault" ∧
     TypedConfigAt gamma typed execution.config output ∧
@@ -93,7 +94,7 @@ theorem trap_of_fault {gamma : Gamma} {dictionary : Dictionary} {costs : CostTab
 theorem loop_safe {decls : Decls} {typed dictionary : Dictionary} {output : StackType} {limit : Nat}
     (wellTyped : DictionaryWellTyped (standardGamma decls) typed) (sameBodies : dictionary.bodies = typed.bodies) :
     ∀ fuel config trace steps cost, TypedConfigAt (standardGamma decls) typed config output →
-      SafeExecution (standardGamma decls) typed dictionary output
+      SafeExecution (standardGamma decls) typed dictionary output (steps + fuel)
         (loop (standardGamma decls) dictionary limit fuel config trace steps cost) := by
   have stuckEnd : ∀ config final, TypedConfigAt (standardGamma decls) typed config output →
       step (standardGamma decls) dictionary defaultCosts config = .stuck final →
@@ -122,8 +123,8 @@ theorem loop_safe {decls : Decls} {typed dictionary : Dictionary} {output : Stac
         rcases typed_safeAt defaultCosts wellTyped sameBodies here with ⟨_, stack⟩ | ⟨more, _⟩
         · exact .inl ⟨rfl, rfl, empty, stack⟩
         · exact absurd empty more
-      · exact .inr (.inl ⟨rfl, rfl, here⟩)
-      · exact .inr (.inl ⟨rfl, rfl, here⟩)
+      · exact .inr (.inl ⟨rfl, rfl, rfl, here⟩)
+      · exact .inr (.inl ⟨rfl, rfl, rfl, here⟩)
   | succ fuel ih =>
       intro config trace steps cost here
       unfold loop
@@ -138,14 +139,17 @@ theorem loop_safe {decls : Decls} {typed dictionary : Dictionary} {output : Stac
         obtain ⟨rfl, fault⟩ := stuckEnd _ _ here stopped
         exact .inr (.inr ⟨rfl, congrArg some (trap_of_fault fault), here, fault⟩)
       · rename_i moved
+        rw [show steps + (fuel + 1) = steps + 1 + fuel by omega]
         exact ih _ _ _ _ (step_keeps wellTyped sameBodies here moved)
 
 /-- Type safety of the reference runner's own loop. -/
 theorem execute_safe {decls : Decls} {typed dictionary : Dictionary} {output : StackType}
     (wellTyped : DictionaryWellTyped (standardGamma decls) typed) (sameBodies : dictionary.bodies = typed.bodies)
     {config : Config} (start : TypedConfigAt (standardGamma decls) typed config output) (traced : Bool) (fuel : Nat) :
-    SafeExecution (standardGamma decls) typed dictionary output
-      (execute (standardGamma decls) dictionary traced fuel config) :=
-  loop_safe wellTyped sameBodies fuel config [] 0 0 start
+    SafeExecution (standardGamma decls) typed dictionary output fuel
+      (execute (standardGamma decls) dictionary traced fuel config) := by
+  have safe := loop_safe (limit := if traced then traceLimit else 0) wellTyped sameBodies fuel config [] 0 0 start
+  rw [Nat.zero_add] at safe
+  exact safe
 
 end Firth.ReferenceRun

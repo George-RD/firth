@@ -285,23 +285,30 @@ def startOf (request : Request) : Except String Start :=
 def Start.run (start : Start) (request : Request) : Execution :=
   execute (standardGamma request.decls) start.dictionary request.traced request.fuel start.config
 
-/-- Type safety of the runner: a run of a request with `typing` ends with a
-stack of one output type, or at a fault of a primitive declared partial, or when
-its fuel is spent (`SafeExecution`). Nothing is assumed of the request. -/
+/-- Type safety of the runner: a request with `typing` runs the dictionary with the
+types it declares, from a stack that fits the entry's declared input, and the run
+ends with a stack of the entry's declared output at the same instance (`Fits`), or
+at a fault of a primitive declared partial, or when its fuel is spent
+(`SafeExecution`). Nothing is assumed of the request. -/
 theorem startOf_safe {request : Request} {typing : String × List KernelTyping.Word} {start : Start}
     (typed : request.typing = some typing) (accepted : startOf request = .ok start) :
-    ∃ output, DictionaryWellTyped (standardGamma request.decls) start.dictionary ∧
-      SafeExecution (standardGamma request.decls) start.dictionary start.dictionary output (start.run request) := by
+    ∃ (entries : Entries) (word : WordEntry) (output : StackType),
+      typing.2.mapM KernelTyping.entryOf = some entries ∧ start.dictionary = entries.dictionary ∧
+      start.dictionary typing.1 = some word ∧
+      DictionaryWellTyped (standardGamma request.decls) start.dictionary ∧
+      KernelTyping.Fits (standardGamma request.decls) start.dictionary word.type request.stack output ∧
+      SafeExecution (standardGamma request.decls) start.dictionary start.dictionary output request.fuel
+        (start.run request) := by
   obtain ⟨entry, words⟩ := typing
   simp only [startOf, typed] at accepted
   split at accepted
   · cases accepted
   · cases accepted
   · rename_i checked
-    obtain ⟨wellTyped, _, word, output, known, here⟩ := KernelTyping.checkRun_sound checked
+    obtain ⟨wellTyped, mapped, word, output, known, fits, here⟩ := KernelTyping.checkRun_sound checked
     rw [known] at accepted
     cases accepted
-    exact ⟨output, wellTyped, execute_safe wellTyped rfl here request.traced request.fuel⟩
+    exact ⟨_, word, output, mapped, rfl, known, wellTyped, fits, execute_safe wellTyped rfl here request.traced request.fuel⟩
 
 private def quote (value : String) : String := (Json.str value).compress
 private def obj (values : List (String × String)) : String := "{" ++ String.intercalate "," (values.map fun (key, value) => quote key ++ ":" ++ value) ++ "}"
