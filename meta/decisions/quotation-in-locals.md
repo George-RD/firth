@@ -115,9 +115,10 @@ needed: it moves the values in its way off the stack around the call and back
   | the row above with one quotation also returned | 4 to 6 s | 72 to 74 s |
 
   Other shapes can take longer: a word with 24 held, made to be slow, took 20 s. The
-  sixth row takes about 14 s with 32. The longest check seen is the 111 s above.
-  Each word measured with 12 held or fewer that calls no refused word took well
-  under a second.
+  sixth row takes about 14 s with 32. The longest of these is the 111 s above. With 12 held and all of them used in
+  each of four quotations, a word took 1 to 2 s and about 400 MB. A longer chain
+  of such quotations can use up the memory, which is not new
+  (`todo.quotation-type-size`).
 
   A word that calls other refused words is checked again for each of them, but the
   two uses are looked for only once. Measured with callees of the caller's own

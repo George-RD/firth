@@ -52,7 +52,7 @@ is accepted or refused. Measured examples, in processor time: `x q call drop` fo
 each and then for each again, with one also returned, takes 4 to 5 s with 24 held,
 about 14 s with 32 and 79 to 100 s with 48. `x [ q call ] call x [ q call ] call
 prim + prim +` for each is accepted in 5 to 7 s with 24, and with 48 it is refused
-after 111 s at a limit of the compiler, the longest seen. Other shapes can take
+after 111 s at a limit of the compiler, the longest of these. Other shapes can take
 longer: one made to be slow took 20 s with 24. Memory grows too: `x q call` for each and then for
 each again, the results left on the stack and one also returned, takes 93 MB with
 12 held, 376 MB with 24, 916 MB with 32 and 4,032 MB with 48, where main refused
