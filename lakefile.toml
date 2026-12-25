@@ -1,6 +1,6 @@
 name = "firth"
 version = "0.1.0"
-defaultTargets = ["Firth", "FirthProofs", "FirthProofTests", "firthProofRecords", "firthAxiomAudit", "firthTest", "firthParserTest", "firthCompilerTest", "firthElaborateTest", "firthErasureTest", "firthStackEffectTest", "firthAgentDiagnosticTest", "firthPipelineTest", "firthQuotationTest", "firthGenericTest", "firthDataTest", "firthNamesTest", "firthImportsTest", "firthReferenceRunTest", "firthExportsTest", "firthExportLean", "firthSources", "firth", "inventoryHost", "firthAllTest"]
+defaultTargets = ["Firth", "FirthProofs", "FirthProofTests", "firthProofRecords", "firthAxiomAudit", "firthTest", "firthParserTest", "firthCompilerTest", "firthElaborateTest", "firthErasureTest", "firthStackEffectTest", "firthAgentDiagnosticTest", "firthPipelineTest", "firthQuotationTest", "firthGenericTest", "firthDataTest", "firthNamesTest", "firthImportsTest", "firthReferenceRunTest", "firthExportsTest", "firthKernelCorpusTest", "firthExportLean", "firthSources", "firth", "inventoryHost", "firthAllTest"]
 testDriver = "firthAllTest"
 
 [[lean_lib]]
@@ -136,6 +136,11 @@ srcDir = "src"
 [[lean_exe]]
 name = "firthExportsTest"
 root = "compiler.FirthExportsTest"
+srcDir = "src"
+
+[[lean_exe]]
+name = "firthKernelCorpusTest"
+root = "compiler.FirthKernelCorpusTest"
 srcDir = "src"
 
 [[lean_exe]]
