@@ -1,4 +1,6 @@
 import compiler.Firth.Lowering
+import compiler.Firth.KernelStart
+import Firth.ReferenceLoop
 
 /-!
 What `compileWords` guarantees about the image it emits, stated so a proof
@@ -11,7 +13,9 @@ about the lowering can be carried to the dictionary the VM runs.
   the map gives it.
 * `compileWords_wellTyped`: there is an image only of words that are well typed
   in the kernel at their declared types, which the kernel check decides and not
-  the elaborator's checker. `compileWords_run_safe` says it of a run.
+  the elaborator's checker. `compileWords_run_safe` says it of a run, and
+  `compileWords_start_safe` of a run in the reference runner's own loop, from a
+  stack that the commands accept.
 
 So a `CALL_WORD` that `lowerAtom` emits for a source word resolves, in the
 emitted dictionary, to exactly the lowering of that word's body.
@@ -20,6 +24,7 @@ emitted dictionary, to exactly the lowering of that word's body.
 namespace Firth.Compiler.Lowering
 
 open Firth.Interpreter
+open Firth.ReferenceRun (SafeExecution execute execute_safe)
 
 /-- Two lists of equal length related element by element, in order. -/
 inductive ListRel {α β : Type} (R : α → β → Prop) : List α → List β → Prop where
@@ -287,5 +292,33 @@ theorem compileWords_run_safe {decls : Decls} {words : List CheckedWord} {image 
             (run (standardGamma decls) D costs fuel config) := by
   obtain ⟨typed, accepted, _⟩ := compileWords_wellTyped h
   exact ⟨typed, accepted, fun costs start same fuel => KernelTyping.check_run_safe costs accepted start same fuel⟩
+
+/-- Type safety of the reference runner on a compiled program: a compiled word
+started on a stack that `checkEntry` accepts at the word's declared type, as the
+commands ask it (`Pipeline.checkStart`), ends with a stack of one output type, or
+at a fault of a primitive declared partial, or when its fuel is spent
+(`SafeExecution`). It has no other trap. `D` is any dictionary with the programs
+that were compiled, whatever types it gives them. -/
+theorem compileWords_start_safe {decls : Decls} {words : List CheckedWord} {image : List Target.WordEntry}
+    (h : compileWords words decls = .ok image) {word : CheckedWord} (member : word ∈ words)
+    {shape : String × WordEntry} (shown : KernelTyping.entryOf (word.name, word.scheme, .empty) = some shape)
+    {stack : Stack} (plain : ∀ value ∈ stack, value.isQuotation = false) {output : StackType}
+    (accepted : KernelTyping.checkEntry decls [shape] word.name stack = .ok output) :
+    ∃ typed : Entries, KernelTyping.check decls (words.map (·.kernelWord)) = .ok typed ∧
+      ∀ {D : Dictionary}, D.bodies = typed.dictionary.bodies → ∀ traced fuel,
+        SafeExecution (standardGamma decls) typed.dictionary D output
+          (execute (standardGamma decls) D traced fuel { stack, program := word.program }) := by
+  obtain ⟨typed, checked, wellTyped, found⟩ := compileWords_wellTyped h
+  obtain ⟨entry, entryIs, known⟩ := found word member
+  simp only [KernelTyping.entryOf, CheckedWord.kernelWord] at entryIs shown
+  split at entryIs
+  · rename_i input output inputIs outputIs
+    simp only [inputIs, outputIs, Option.some.injEq] at shown
+    cases shown
+    cases entryIs
+    have here := KernelTyping.checkEntry_of_type wellTyped known
+      (shape := { type := _, body := .empty }) (by simp [Entries.dictionary, List.lookup]) rfl plain accepted
+    exact ⟨typed, checked, fun same traced fuel => execute_safe wellTyped same here traced fuel⟩
+  · cases entryIs
 
 end Firth.Compiler.Lowering

@@ -197,6 +197,27 @@ class LiveAgreement(unittest.TestCase):
     def test_real_responses_agree(self) -> None:
         self.assertEqual(self.rebuild()["cost"], 63)
 
+    def test_an_ill_typed_start_is_refused_before_any_executor(self) -> None:
+        """Planted: `validate_initial_stack`, which no theorem is about, lets a
+        `Bool` pass for an `Int`. The reference refuses it by the kernel's rules
+        and the VM never starts."""
+        labels = []
+        adapter = gate.adapter
+
+        def recorded(command, request, workspace, label):
+            labels.append(label)
+            return adapter(command, request, workspace, label)
+        source = gate.ROOT / "examples" / "mvp" / "double.firth"
+        entry = {"name": "start", "entry": "main", "source": str(source), "source_path": source.name}
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(gate, "adapter", recorded), \
+                    patch.object(gate, "validate_initial_stack", lambda *_: None):
+                with self.assertRaisesRegex(gate.GateError, "request.initial_stack: the starting stack is "
+                                            r"`ρ Bool\^many`, but `main` takes `ρ Int\^many`"):
+                    gate.rebuild(entry, Path(directory), stack=[True])
+        self.assertEqual(labels[-1], "start reference-run")
+        self.assertFalse([label for label in labels if label.endswith(("vm-run", "target-run"))])
+
     def test_a_perturbed_lean_response_fails_the_gate(self) -> None:
         real = gate.adapter
 
@@ -373,20 +394,21 @@ class LiveAgreement(unittest.TestCase):
             {"name": "end", "fields": []}, {"name": "link", "fields": [{"name": "next", "type": "@Chain"}]}]}]
         checked = {"checking_state": "checked", "proof_state": "available"}
         words = {"main": {**checked, "program": nothing + make(0)}, "grow": {**checked, "program": make(1, GROW)}}
+        word_types = [{"word": name, "type": item(name)} for name in words]
         common = {"request_id": "p", "gamma_version": gate.GAMMA_VERSION}
         with tempfile.TemporaryDirectory() as directory:
             compiled = gate.adapter([str(gate.LEAN_BIN / "firthCompile")], {
                 **common, "entry": "main", "target_version": gate.TARGET_VERSION, "types": types,
                 "checked_words": [{"name": name, **word} for name, word in words.items()],
-                "erased_word_types": [{"word": name, "type": item(name)} for name in words]},
-                Path(directory), "deep")
+                "erased_word_types": word_types}, Path(directory), "deep")
             for command, request in (
                     (BINARIES[0], {
                         "target_program": compiled["target_program"],
                         "image": {"image_version": 1, "gamma_version": gate.TARGET_GAMMA_VERSION}}),
                     (gate.LEAN_BIN / "firthReferenceRun", {
                         "checked_kernel": {**words["main"], "gamma_version": gate.GAMMA_VERSION},
-                        "dictionary": words, "types": types})):
+                        "dictionary": words, "types": types,
+                        "typing": {"entry": "main", "word_types": word_types}})):
                 with self.subTest(command=command.name):
                     # The answer nests too deep for `json.loads`, which the
                     # gate reports, so it is looked at as text.
@@ -407,17 +429,19 @@ class LiveAgreement(unittest.TestCase):
         checked = {"checking_state": "checked", "proof_state": "available", "program": program}
         common = {"request_id": "p", "gamma_version": gate.GAMMA_VERSION}
         fuel = {"fuel": 100_000}
+        word_types = [{"word": "main", "type": {
+            "row_variables": ["r"], "input": row if stack else {"row": "r", "items": []},
+            "output": {"row": "r", "items": row["items"] * outputs}}}]
         compiled = gate.adapter([str(gate.LEAN_BIN / "firthCompile")], {
             **common, "entry": "main", "target_version": gate.TARGET_VERSION, "types": types,
             "checked_words": [{"name": "main", **checked}],
-            "erased_word_types": [{"word": "main", "type": {
-                "row_variables": ["r"], "input": row if stack else {"row": "r", "items": []},
-                "output": {"row": "r", "items": row["items"] * outputs}}}]},
+            "erased_word_types": word_types},
             Path(directory), "bounds")
         target = {"target_program": compiled["target_program"],
                   "image": {"image_version": 1, "gamma_version": gate.TARGET_GAMMA_VERSION}}
         kernel = {"checked_kernel": {**checked, "gamma_version": gate.GAMMA_VERSION},
-                  "dictionary": {}, "types": types}
+                  "dictionary": {"main": checked}, "types": types,
+                  "typing": {"entry": "main", "word_types": word_types}}
         answers = []
         for name, command, request in (
                 ("VM", [str(gate.VM_BINARY), "vm-run"], {**target, **fuel}),

@@ -1061,6 +1061,13 @@ def declared_types(elaboration: dict[str, Any]) -> dict[str, Any]:
     return {"types": elaboration["types"]} if "types" in elaboration else {}
 
 
+def run_typing(elaboration: dict[str, Any], entry: str) -> dict[str, Any]:
+    """The member `typing` of a reference request: the word that runs and the
+    declared type of every word. By it the runner types the program and the
+    starting stack before it runs (`Firth.ReferenceRun.startOf`)."""
+    return {"entry": entry, "word_types": elaboration["erased_word_types"]}
+
+
 def firth_type(item: dict[str, Any]) -> str:
     """An erased boundary item as a stack effect writes its type."""
     if item.get("kind") == "base" and isinstance(item.get("name"), str):
@@ -1287,6 +1294,27 @@ def rebuild(entry: dict[str, Any], workspace: Path, *,
     )
     expect_status(target_program, "success", f"{name} compile")
 
+    # The reference runs first: it types the starting stack by the kernel's rules,
+    # and refuses the request when it cannot.
+    reference = adapter(
+        [str(LEAN_BIN / "firthReferenceRun")],
+        {
+            "request_id": name,
+            "checked_kernel": {
+                **dictionary[entry_word],
+                "gamma_version": GAMMA_VERSION,
+            },
+            "initial_stack": initial_stack,
+            "dictionary": dictionary,
+            "typing": run_typing(elaboration, entry_word),
+            **declared_types(elaboration),
+            "gamma_version": GAMMA_VERSION,
+            "fuel": fuel,
+        },
+        scratch,
+        f"{name} reference-run",
+    )
+
     vm_request = {
         "request_id": name,
         "target_program": target_program["target_program"],
@@ -1315,23 +1343,6 @@ def rebuild(entry: dict[str, Any], workspace: Path, *,
     )
     compare_target_semantics(vm, semantics, name)
 
-    reference = adapter(
-        [str(LEAN_BIN / "firthReferenceRun")],
-        {
-            "request_id": name,
-            "checked_kernel": {
-                **dictionary[entry_word],
-                "gamma_version": GAMMA_VERSION,
-            },
-            "initial_stack": initial_stack,
-            "dictionary": dictionary,
-            **declared_types(elaboration),
-            "gamma_version": GAMMA_VERSION,
-            "fuel": fuel,
-        },
-        scratch,
-        f"{name} reference-run",
-    )
     expect_status(reference, run_status, f"{name} reference-run")
 
     trace_comparison = compare(reference, vm, name, fuel, expected_trap=expected_trap)

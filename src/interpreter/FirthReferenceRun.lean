@@ -1,4 +1,7 @@
 import Firth.Primitives
+import Firth.ReferenceLoop
+import compiler.Firth.KernelStart
+import compiler.Firth.WordTypeJson
 import agent.Firth.Agent.JsonMembers
 import agent.Firth.Agent.DataJson
 import agent.Firth.Agent.WorldJson
@@ -7,6 +10,7 @@ import Lean.Data.Json
 namespace Firth.ReferenceRun
 open Lean
 open Firth.Interpreter
+open Firth.Compiler
 
 private def err (s : String) : Except String α := .error s
 private def field (name : String) : List (String × Json) → Option Json
@@ -104,8 +108,13 @@ mutual
     | _ => err s!"unsupported atom kind {kind}"
 end
 
-private structure Request where
+/-- A decoded request. -/
+structure Request where
   requestId : String
+  /-- The word that runs, and every word of the dictionary at its declared type.
+  None for a request that says `"typing": null`, which nothing is known of: it
+  runs whatever its types. -/
+  typing : Option (String × List KernelTyping.Word)
   program : Program
   stack : Stack
   dictionary : Dictionary
@@ -120,13 +129,13 @@ private def marker (context : String) (values : List (String × Json)) : Except 
   if (← reqStr context "checking_state" values) != "checked" then err s!"{context}: checking unavailable"
   if (← reqStr context "proof_state" values) != "available" then err s!"{context}: proof unavailable"
 
-/-- The type every dictionary entry carries in the reference runner. `step`
-and `run` never read an entry's type, only its body; typing was already
-checked by the elaborator and is rechecked by the compiler. -/
+/-- The type every dictionary entry carries in an export and in a run with no
+`typing`. `step` and `run` never read an entry's type, only its body
+(`step_bodies`). -/
 def adapterWordType : WordType :=
   { rowVariables := ["ρ"], input := .row "ρ", output := .row "ρ" }
 
-private def decodeDictionary (decls : Decls) (value : Json) : Except String (Dictionary × List Program) := do
+private def decodeDictionary (decls : Decls) (value : Json) : Except String (Dictionary × List (String × Program)) := do
   let entries ← fields "dictionary" value
   let rec go : List (String × Json) → Except String (List (String × WordEntry))
 
@@ -141,7 +150,7 @@ private def decodeDictionary (decls : Decls) (value : Json) : Except String (Dic
         pure ((name, { type := adapterWordType, body := body }) :: tail)
   let entries ← go entries
   let dictionary : Dictionary := fun name => entries.find? (fun (entry, _) => entry == name) |>.map (·.2)
-  pure (dictionary, entries.map (fun (_, entry) => entry.body))
+  pure (dictionary, entries.map fun (name, entry) => (name, entry.body))
 
 /-- Refuses a literal holding an integer outside the signed 64-bit range, as the
 target does (the compiler's `firth.compile.unsupported-literal` and the target
@@ -176,6 +185,26 @@ mutual
     | _ => pure ()
 end
 
+/-- The member `typing`: `null`, or the word that runs and the elaborator's
+`erased_word_types`, which has to give every word of the dictionary a type. The
+word's body has to be the program the request runs. -/
+private def decodeTyping (program : Program) (bodies : List (String × Program)) (value : Json) :
+    Except String (Option (String × List KernelTyping.Word)) := do
+  if value.isNull then return none
+  let values ← object "request.typing" value ["entry", "word_types"] ["entry", "word_types"]
+  let entry ← reqStr "request.typing" "entry" values
+  let types ← (← array "request.typing.word_types" (← required "request.typing" "word_types" values)).mapM
+    WordTypeJson.decodeErasedType
+  if types.length != bodies.length then err "request.typing.word_types does not cover the dictionary"
+  let words ← bodies.mapM fun (name, body) => match types.lookup name with
+    | some scheme => pure (name, scheme, body)
+    | none => err s!"request.typing.word_types is missing {name}"
+  match bodies.lookup entry with
+  | none => err s!"request.typing.entry: unknown dictionary word {entry}"
+  | some body =>
+      if body != program then err s!"request.typing.entry: the program is not the body of {entry}"
+  pure (some (entry, words))
+
 /-- Decodes a run request. The runner executes under `standardGamma` of
 the types the request declares, which is `Firth.Logic.int64Gamma` when it declares
 none (`Firth/Primitives.lean`): every primitive whose result can leave the signed
@@ -183,10 +212,10 @@ none (`Firth/Primitives.lean`): every primitive whose result can leave the signe
 starting value outside that range is refused (`validateLiteral`). Gamma 0.10 is the first
 version run this way; a request for an earlier version, whose integers were
 unbounded, is refused rather than run differently. -/
-private def decodeRequest (value : Json) : Except String Request := do
+def decodeRequest (value : Json) : Except String Request := do
   let values ← object "request" value
-    ["request_id", "checked_kernel", "initial_stack", "dictionary", "gamma_version", "fuel", "types", "trace"]
-    ["request_id", "checked_kernel", "initial_stack", "dictionary", "gamma_version", "fuel"]
+    ["request_id", "checked_kernel", "initial_stack", "dictionary", "typing", "gamma_version", "fuel", "types", "trace"]
+    ["request_id", "checked_kernel", "initial_stack", "dictionary", "typing", "gamma_version", "fuel"]
   let requestId ← nonempty "request_id" =<< reqStr "request" "request_id" values
   let version ← reqStr "request" "gamma_version" values
   if version != "0.15" then err "unsupported gamma version"
@@ -204,7 +233,8 @@ private def decodeRequest (value : Json) : Except String Request := do
     | item :: rest => .cons <$> decodeValue decls item <*> stack rest
   let decodedStack ← stack jsonStack
   let initialStack := decodedStack.reverse
-  let (dictionary, dictionaryBodies) ← decodeDictionary decls (← required "request" "dictionary" values)
+  let (dictionary, bodies) ← decodeDictionary decls (← required "request" "dictionary" values)
+  let dictionaryBodies := bodies.map (·.2)
   let rec validateStack : Stack → Except String Unit
     | [] => pure ()
     | value :: rest => do
@@ -224,58 +254,54 @@ private def decodeRequest (value : Json) : Except String Request := do
   validateProgram gamma dictionary body
   for dictionaryBody in dictionaryBodies do
     validateProgram gamma dictionary dictionaryBody
+  let typing ← decodeTyping body bodies (← required "request" "typing" values)
   let fuel ← reqNat "request" "fuel" values
   let traced ← match field "trace" values with
     | none => pure true
     | some (.bool traced) => pure traced
     | some _ => err "request.trace: expected boolean"
-  pure { requestId, program := body, stack := initialStack, dictionary, decls, fuel, traced }
+  pure { requestId, typing, program := body, stack := initialStack, dictionary, decls, fuel, traced }
 
-/-- One recorded step: the stack before it, and its charge. -/
-private structure TraceEntry where
-  stack : Stack
-  cost : Nat
-private structure Execution where
-  status : String
-  trap : Option String
+/-- What runs: a dictionary and the configuration it starts from. -/
+structure Start where
+  dictionary : Dictionary
   config : Config
-  trace : List TraceEntry
-  steps : Nat
-  cost : Nat
-private def trap (gamma : Gamma) (dictionary : Dictionary) : Config → String
-  | { program := .cons atom _, .. } => match atom with
-    | .word name => if dictionary name |>.isSome then "stack-fault" else "unknown-word"
-    | .prim name => if gamma.primitive name |>.isSome then "primitive-fault" else "unknown-primitive"
-    | .lit _ | .quotation _ => "type-fault"
-    | _ => "stack-fault"
-  | _ => "stack-fault"
-/-- The most trace entries a run records, the VM's `MAX_TRACE_EVENTS`. Later
-steps still run and are charged; only their entries are not kept, so the
-output stays bounded whatever the fuel budget. -/
-def traceLimit : Nat := 4096
 
-/-- Runs a request. Every step needs a unit of fuel, a step that faults
-included: a budget spent when a step is still to be taken is
-`fuel-exhausted`, whether or not that step would have faulted, as on the VM
-and the target semantics, which check their fuel before they validate an
-instruction. A finished program needs none. -/
-private def execute (request : Request) : Execution :=
-  let limit := if request.traced then traceLimit else 0
-  let rec go (fuel : Nat) (config : Config) (trace : List TraceEntry) (steps cost : Nat) : Execution :=
-    -- A function, so that the trace is reversed once, when the run ends.
-    let exhausted (_ : Unit) : Execution :=
-      { status := "trap", trap := some "fuel-exhausted", config, trace := trace.reverse, steps, cost }
-    match step (standardGamma request.decls) request.dictionary defaultCosts config with
-    | .terminal final => { status := "success", trap := none, config := final, trace := trace.reverse, steps, cost }
-    | .stuck final => match fuel with
-      | 0 => exhausted ()
-      | _ + 1 => { status := "trap", trap := some (trap (standardGamma request.decls) request.dictionary final), config := final, trace := trace.reverse, steps, cost }
-    | .stepped next charge => match fuel with
-      | 0 => exhausted ()
-      | fuel + 1 =>
-        let trace := if steps < limit then { stack := config.stack, cost := charge } :: trace else trace
-        go fuel next trace (steps + 1) (cost + charge)
-  go request.fuel { stack := request.stack, program := request.program } [] 0 0
+/-- What a request runs. One with `typing` runs only what the kernel's rules
+type: every word at its declared type, and the entry on the starting stack
+(`KernelTyping.checkRun`). -/
+def startOf (request : Request) : Except String Start :=
+  match request.typing with
+  | none => pure { dictionary := request.dictionary, config := { stack := request.stack, program := request.program } }
+  | some (entry, words) =>
+      match KernelTyping.checkRun request.decls words entry request.stack with
+      | .error (.words error) => err s!"request.typing: {(KernelTyping.StartError.words error).message}"
+      | .error error => err s!"request.initial_stack: {error.message}"
+      | .ok typed => match typed.dictionary entry with
+          | some word => pure { dictionary := typed.dictionary, config := { stack := request.stack, program := word.body } }
+          | none => err s!"unknown dictionary word {entry}"
+
+/-- Runs a request from its start. -/
+def Start.run (start : Start) (request : Request) : Execution :=
+  execute (standardGamma request.decls) start.dictionary request.traced request.fuel start.config
+
+/-- Type safety of the runner: a run of a request with `typing` ends with a
+stack of one output type, or at a fault of a primitive declared partial, or when
+its fuel is spent (`SafeExecution`). Nothing is assumed of the request. -/
+theorem startOf_safe {request : Request} {typing : String × List KernelTyping.Word} {start : Start}
+    (typed : request.typing = some typing) (accepted : startOf request = .ok start) :
+    ∃ output, DictionaryWellTyped (standardGamma request.decls) start.dictionary ∧
+      SafeExecution (standardGamma request.decls) start.dictionary start.dictionary output (start.run request) := by
+  obtain ⟨entry, words⟩ := typing
+  simp only [startOf, typed] at accepted
+  split at accepted
+  · cases accepted
+  · cases accepted
+  · rename_i checked
+    obtain ⟨wellTyped, _, word, output, known, here⟩ := KernelTyping.checkRun_sound checked
+    rw [known] at accepted
+    cases accepted
+    exact ⟨output, wellTyped, execute_safe wellTyped rfl here request.traced request.fuel⟩
 
 private def quote (value : String) : String := (Json.str value).compress
 private def obj (values : List (String × String)) : String := "{" ++ String.intercalate "," (values.map fun (key, value) => quote key ++ ":" ++ value) ++ "}"
@@ -384,7 +410,7 @@ def runRequest (input : String) (maxResponse : Nat := Firth.Agent.maxResponseByt
   validateJsonMembers input
   let json ← match Json.parse input with | .ok value => pure value | .error error => err s!"malformed JSON: {error}"
   let request ← decodeRequest json
-  let execution := execute request
+  let execution := (← startOf request).run request
   Firth.Agent.boundedResponse maxResponse (takeExecution request.decls execution) fun _ => output request execution
 
 def main (args : List String) : IO Unit := do

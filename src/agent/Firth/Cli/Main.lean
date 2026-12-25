@@ -916,7 +916,6 @@ def runExecutors (vm : String) (trace : Bool) (compiled elaboration : Json) (wor
       else text)
   let decls ← IO.ofExcept (declaredTypes elaboration)
   let world := case.world.map Firth.Agent.worldJson
-  let dictionary ← checkedDictionary elaboration
   -- The conformance executor and the target semantics take no larger budget.
   let request := vmRequest compiled stack (min case.fuel maxFuel) "case" world trace
   -- The case's `fuel` bounds every run here, and the reference has no other
@@ -928,7 +927,7 @@ def runExecutors (vm : String) (trace : Bool) (compiled elaboration : Json) (wor
   expectRun "vm-run" vmObservation world.isSome decls trace
   let target ← answer (runTarget request "case" largest)
   expectRun "target-run" target world.isSome decls trace
-  let reference ← answer (runReference dictionary word stack case.fuel "case" world decls trace largest)
+  let reference ← answer (runReference elaboration word stack case.fuel "case" world decls trace largest)
   expectRun "reference-run" reference world.isSome decls trace
   let outcome (verdict : Verdict) (judged : Agreement → Outcome) : Outcome := match verdict with
     -- What the executors answered names a type as the dictionary does.
