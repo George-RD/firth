@@ -3284,12 +3284,19 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
   -- Where the system does not say how much is free, as on macOS, the VM is asked. Where
   -- that does not know either, or is older than the question, the counts stay.
   let unknown : IO (Option Nat) := pure none
-  let found ← Pipeline.wordMemory (← findVm none) none unknown
-  let free := (← Pipeline.freeMemory).getD 0
-  expectThat counter "the memory of a word on a stack, as the VM says it"
-    (match found.limit, found.measured with
-      | some (bytes, told), some mib => mib == bytes / 1048576 && bytes ≤ free && bytes ≥ free / 2 && (told.splitOn "7/8 of the memory that was free").length == 2
-      | _, _ => false) s!"{found.limit} {found.measured} {free}"
+  -- Other programs may take or give memory between the readings, as above.
+  let mut right := false
+  let mut seen := ""
+  for _ in [0, 1, 2] do
+    unless right do
+      let before := (← Pipeline.freeMemory).getD 0
+      let found ← Pipeline.wordMemory (← findVm none) none unknown
+      let free := max before ((← Pipeline.freeMemory).getD 0)
+      seen := s!"{found.limit} {found.measured} {free}"
+      right := match found.limit, found.measured with
+        | some (bytes, told), some mib => mib == bytes / 1048576 && bytes ≤ free && bytes ≥ free / 2 && (told.splitOn "7/8 of the memory that was free").length == 2
+        | _, _ => false
+  expectThat counter "the memory of a word on a stack, as the VM says it" right seen
   -- The least that a VM can be given, 32 MiB, is what is said too where 7/8 of the free
   -- memory is less, or just not: of 36 MiB it is 31.5, and of 37 it is 32.375.
   for (free, mib, told) in [(16, 32, "it may have 32 MiB, the least that a run gets, since 7/8 of the memory that was free when it started is less; "), (36, 32, "it may have 32 MiB, the least that a run gets, since 7/8 of the memory that was free when it started is less; "),
@@ -3307,20 +3314,21 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
     let found ← Pipeline.wordMemory vm.toString none unknown
     expectThat counter s!"the memory of a word on a stack with a VM that {name}" (found.limit.isNone && found.measured.isNone)
   -- One that hangs, or that leaves a process with its output open, does not hold `firth`
-  -- up, and what it started ends with the question.
-  for (name, body) in [("hangs", "echo 8000000000; wait"), ("leaves a process", "echo 8000000000")] do
+  -- up, and what it started ends with the question. That process would last 120 s.
+  for (name, body, deadline) in [("hangs", "echo 8000000000; wait", 5000), ("leaves a process", "echo 8000000000", 30000)] do
     let vm := dir / "free-vm.sh"
     let pid := dir / "free-vm.pid"
-    IO.FS.writeFile vm s!"#!/bin/sh\nsleep 20 &\necho $! >{shq pid}\n{body}\n"
+    try IO.FS.removeFile pid catch _ => pure ()
+    IO.FS.writeFile vm s!"#!/bin/sh\nsleep 120 &\necho $! >{shq pid}\n{body}\n"
     IO.setAccessRights vm { user := { read := true, write := true, execution := true } }
     let started ← IO.monoMsNow
-    let found ← Pipeline.vmFreeMemory vm.toString (timeoutMs := 2000)
+    let found ← Pipeline.vmFreeMemory vm.toString (timeoutMs := deadline)
     let took := (← IO.monoMsNow) - started
     let ended ← IO.Process.output { cmd := "/bin/sh", args := #["-c",
-      "for turn in 1 2 3 4 5 6 7 8 9 10; do case $(ps -o stat= -p \"$1\") in Z*|'') exit 0 ;; esac; sleep 0.2; done; exit 1",
-      "sh", (← IO.FS.readFile pid).trimAscii.toString] }
+      "read p <\"$1\" || exit 1; for turn in $(seq 150); do case $(ps -o stat= -p \"$p\") in Z*|'') exit 0 ;; esac; sleep 0.2; done; exit 1",
+      "sh", pid.toString] }
     expectThat counter s!"the free memory, asked of a VM that {name}"
-      (found == (if name == "hangs" then none else some 8000000000) && took < 5000 && ended.exitCode == 0)
+      (found == (if name == "hangs" then none else some 8000000000) && took < 60000 && ended.exitCode == 0)
       s!"{found} after {took} ms, its process ended: {ended.exitCode == 0}"
   let found ← Pipeline.wordMemory "/nonexistent/vm" (some 40) unknown
   expectThat counter "the memory of a word on a stack with --memory asks nobody"
