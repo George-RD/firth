@@ -40,13 +40,13 @@ jobs:
           for setting in none 0; do
             [ "$setting" = none ] || export MallocLargeCache=$setting
             echo "== MallocLargeCache $setting"
-            for size in 48 96 256 1008 2048 4096; do for keep in 4 16 64; do for grow in 0 $((size / 4 / 16 * 16 + 16)); do echo "grow $grow"; "$RUNNER_TEMP/probe" $size $keep $grow; done; done; done
+            for size in 48 256; do for keep in 4; do for grow in 0 $((size / 4 / 16 * 16 + 16)); do echo "grow $grow"; "$RUNNER_TEMP/probe" $size $keep $grow; done; done; done
           done
       - name: Lint and test the VM
         if: success() || failure()
         working-directory: src/runtime/vm
         run: |
-          cargo test --locked --workspace --no-fail-fast
+          perl -e "alarm 420; exec @ARGV" cargo test --locked --workspace --no-fail-fast
           cargo test --locked --test held_memory -- --nocapture
       - name: Planted defects
         if: success() || failure()
