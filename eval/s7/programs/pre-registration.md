@@ -552,10 +552,10 @@ in 3 the output. No change to the scripts alters how an answer is compared with 
 | `dba9edc` (#363) | `firth run` starts the VM by a script that the shell of macOS runs too | `todo.firth-command`. The hang on macOS: `f2c24a7`, 25 December 00:45, before the result |
 | `d6850c6` (#364) | a proved type checker for the kernel, not yet used by `firth` | `todo.kernel-checked-elaboration`: `763006d`, 16 December |
 | `e593261` (#365) | `io.write-file` to `/dev/stdout` works on macOS | `todo.real-host-limits`. This fault: `1157798`, 25 December 00:31, before the result |
-| `71ec492` (#361) | a quotation held in a local can be used more than once. **Programs that were refused are accepted, and the guide and `examples/programs/README.md` say so** | `todo.returned-quotation-reuse`: `c772280`, 22 December, with the wider cases in `118f8e1`, 24 December. The work began on 24 December and its pull request was opened at 00:07 on the 25th. A good part of it was written after the result |
+| `71ec492` (#361) | a quotation held in a local can be used more than once. **Programs that were refused are accepted, and the guide and `examples/programs/README.md` say so** | `todo.callback-below-report`: `36ca66c`, 23 December. `todo.returned-quotation-reuse`: `c772280`, 22 December, with the wider cases in `118f8e1`, 24 December. The work began on 24 December and its pull request was opened at 00:07 on the 25th. A good part of it was written after the result |
 | `adb51b7` (#366) | a memory limit on macOS, and `firth-vm --memory`. **`docs/getting-started.md` changes** | `todo.run-memory-limit-elsewhere`: `b82df89`, 24 December. The option was not in it before the result. `dec.run-memory-limit` had left it for later |
 | `6fca6e5` (#367) | the compiler refuses a word that the kernel does not type. **One kind of word is refused that was accepted, and some are accepted that were refused** | `todo.kernel-checked-elaboration`, as above. Also `todo.linear-meet-unsolved`, **which came after the result**: `d6850c6`, 04:15. The work on #364 had found it |
-| `224248c` (#368) | `firth run --memory`, and the memory limit for a word on a stack on macOS. **`docs/getting-started.md` changes** | `todo.run-memory-limit-elsewhere`, as above. The option came into it **after the result**, with `adb51b7` |
+| `224248c` (#368) | `firth run --memory`, and the memory limit for a word on a stack on macOS, and what `firth` says and returns when the VM does not start. **`docs/getting-started.md` changes** | `todo.run-memory-limit-elsewhere`, as above. The option came into it **after the result**, with `adb51b7`. Also two items of `todo.firth-command`, **which came after the result**: `e593261`, 05:02 |
 | `04be13f` (#369) | the starting stack is typed by the kernel's rules before a run | `todo.kernel-checked-elaboration`, as above |
 | `FREEZE_CHANGES_REST` | | |
 
@@ -656,7 +656,8 @@ numbers that clear a pool and the comparison of an answer with a case are as the
 | `background-note` is a known item | softer | neither, as far as is known: no Python sample was lost through the note |
 | The harness's reply to a `Write` is not searched for private words | softer | neither: a find changes no status by itself |
 | The kept rows of a read are searched for private words | stricter | neither, for the same reason |
-| Another sample's label in two places voids, and the name of a task is ruled on | stricter | Python, whose logs were not searched for them |
+| Another sample's label in the field or on the note's line voids, and the name of the sample's task in the field is ruled on | as before, now by the pinned scripts | neither |
+| The name of the sample's task on the rest of the note's line, and a coined name of any task on any line of the harness's, is ruled on | stricter | Python, if either: its logs had no such search |
 | An item compared by digest is ruled on by its digest | stricter | Python, if either |
 | `cut-log.json` is refused when the extract shows both messages | stricter | Python, if either: there is one way less to a replacement |
 | The end of a long output is kept, so the machine's memory limit can be seen there and the run repeated | softer | Firth. Only its VM names that limit |
