@@ -150,7 +150,7 @@ private def str (label : String) (value : Option Json) : Except String (Option S
       -- U+2028 and U+2029. That is every separator Python's `splitlines`
       -- knows. A name made up from a case, and the values `firth test`
       -- prints, escape the ones a JSON string can hold
-      -- (`Pipeline.printable`).
+      -- (`printable`).
       if text.trimAscii.isEmpty || text.toList.any (fun c =>
           c.toNat < 32 || (127 ≤ c.toNat && c.toNat ≤ 0x9F) || c.toNat == 0x2028 || c.toNat == 0x2029) then
         fail s!"{label}: expected a non-empty string with no control characters or line separators"
@@ -283,7 +283,7 @@ private def decodeCase (dir : String) (defaultSource : Option String) (legacy : 
   let shown := (member written "world").getD stack
   let (name, generated) ← match ← str s!"{label}.name" (member value "name") with
     | some name => pure (name, false)
-    | none => pure (s!"{source.take 256} {entry.take 256} {(Firth.Cli.Pipeline.printable shown.compress).take 256}", true)
+    | none => pure (s!"{source.take 256} {entry.take 256} {(printable shown.compress).take 256}", true)
   pure ({ name, source, entry, stack, world, fuel, expect }, generated)
 
 /-- The members of a `world` or an `expect_world` that hold bytes a file beside
@@ -349,7 +349,7 @@ def decode (dir text : String) : Except String Suite := do
   | .ok () => pure ()
   | .error .duplicate => fail "case file: duplicate JSON member"
   | .error .malformed => fail "case file: not valid JSON"
-  if let .error error := integerNumbersOnly text then fail s!"case file: {error}"
+  if let .error error := integerNumbersOnly text.toUTF8 then fail s!"case file: {error}"
   let json ← match Json.parse text with
     | .ok json => pure json
     | .error error => fail s!"case file: not valid JSON ({error})"

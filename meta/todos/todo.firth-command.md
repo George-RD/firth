@@ -206,39 +206,24 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   left, and the reference runs in the same process.
 - Open: `firth` should read an answer in memory near its own size, which makes the
   limits of an answer in `firth run` and `firth test` (a share of the memory, measured
-  and not derived) unnecessary. In `firth run` the answer of a word on a stack may take
-  1/320 of the memory that `firth` itself can still take, and a larger one is a tool
-  failure (69). Now `validatePortableStack` (`Firth/Cli/Compare.lean`)
-  decodes a text, and a sequence other than `Seq Int` and `Seq Bool`, and encodes it
-  again to compare: `decodeTextJson`
-  (`Firth/Agent/JsonMembers.lean`) turns a text into an array of 8 bytes for each byte
-  and then a list of more, `textJson` makes an array again, and `decodeDataAt` and
-  `dataItemsJson` (`Firth/Agent/DataJson.lean`) build an array and lists of the items
-  of a sequence.
-- Open: on macOS the answer of a word on a stack may have 64 MiB (`vmOutputLimit`),
-  however much memory is free and whatever `--memory` says, and a larger one is a tool
-  failure (69). `remainingMemory` (`Firth/Cli/Pipeline.lean`) reads `/proc`, which macOS
-  has not. For the limit of the run, where `--memory` gives none and the system does
-  not say what is free, `firth` asks the VM (`wordMemory`), and it does not for the answer.
-- Open: `firth` reads an answer by native recursion over its nesting, as Lean's own
-  `Json.parse` does, on the 1 GiB of stack that Lean gives a program. With 15 GB
-  of memory free, `deep` of the program below printed its value for 2,000,000 on Linux.
-  For 2,500,000, an answer of 20 MB, `firth` ended with "Stack overflow detected", status
-  134, and no result (25 December 2026). It was not run on macOS or under `firth test`,
-  which reads its answers in the same way. A made-up answer with quotations nested
-  1,600,000 deep was read (24 December 2026).
-
-  ```firth
-  record Nest { k:Seq Nest }
-
-  : grow (forall ρ; ρ t:Nest n:Int -- ρ r:Nest)
-    dup 0 prim =
-    [ drop ]
-    [ 1 prim - swap prim seq.empty swap prim seq.push Nest.pack swap grow ] if;
-
-  : deep (forall ρ; ρ n:Int -- ρ r:Nest)
-    prim seq.empty Nest.pack swap grow;
-  ```
+  and not derived) unnecessary. `firth run` held 39 bytes for each
+  byte of an answer of the worst shape that was found, so an answer may have 1/100 of the free memory, or 1/320 of what a
+  `ulimit` leaves, and a larger one is a tool failure (69; `dec.run-memory-limit`,
+  "Amendment"). Most of the 39 is Lean's `Json` and the list of what
+  is still to be checked.
+- Open: `firth run` checks a value of an answer only against the type that the answer
+  itself names, not against the declared outputs of the word. A VM that answered with
+  `true`, or with an empty stack, for a word that leaves an `Int` and a record had that
+  printed with status 0 (a stand-in VM, 25 December 2026). It needs a faulty VM. Done is a
+  tool failure (69).
+- Met: `firth run` prints a value of any depth that the memory holds, and on macOS an
+  answer may have a share of the free memory in place of 64 MiB. `deep` in
+  `src/agent/cli-fixtures/deep-value.firth` ended `firth` with a stack overflow for
+  2,500,000 levels, and prints 5,000,000 in `firthCliTest`.
+- Open: `firth test` still ends with "Stack overflow detected", status 134, on a case
+  whose result is that deep (`deep` for 2,500,000, on Linux, 25 December 2026). It reads
+  the answers as `firth run` does, but the reference and the comparison go into a value by
+  recursion. Done is a verdict, or a tool failure with a message.
 - Open: a program that `--fuel` stops says only `firth: step-limit`, without the
   number, the option or the place, where a word on a stack says the first two.
 - Open: an interrupted run loses the output that the VM still holds, up to 64 KiB.

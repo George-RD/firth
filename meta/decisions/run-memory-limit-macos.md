@@ -86,7 +86,8 @@ runners of CI was 401,126 MiB on macOS 15 (job 159767172526) and 425,130 MiB on 
 9. **What `firth` knows on macOS.** For a word on a stack `firth` chooses the limit, and
    macOS does not tell it what is free. It asks the VM, with `firth-vm free-memory`, and
    gives `vm-run` 7/8 of that as `--memory`, in whole MiB. Where the VM has no such command
-   the counts stay. On Linux `firth` reads the numbers itself, as before.
+   the counts stay. On Linux `firth` reads the numbers itself, as before. Since 25 December
+   2026 it asks for the size of an answer too (`dec.run-memory-limit`, "Amendment").
 
 ## Evidence
 
