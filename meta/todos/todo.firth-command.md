@@ -221,7 +221,7 @@ by hand) and `firth test examples/programs/cases.json` unless named.
 - Met: `firth run` prints a value of any depth that the memory holds, and on macOS an
   answer may have a share of the free memory in place of 64 MiB. `deep` in
   `src/agent/cli-fixtures/deep-value.firth` ended `firth` with a stack overflow for
-  2,500,000 levels, and prints 5,000,000 in `firthCliTest`.
+  2,500,000 records inside each other, and prints 5,000,000 in `firthCliTest`.
 - Open: `firth test` still ends with "Stack overflow detected", status 134, on a case
   whose result is that deep (`deep` for 2,500,000, on Linux, 25 December 2026). It reads
   the answers as `firth run` does, but the reference and the comparison go into a value by
@@ -235,7 +235,8 @@ by hand) and `firth test examples/programs/cases.json` unless named.
 - Open: a value that a person gives may nest at most 100,000 levels, a sequence counting
   one and a value of a declared type two (`maxValueNesting` in
   `src/interpreter/Firth/Data.lean`). So a value of `Nest` in
-  `src/agent/cli-fixtures/deep-value.firth` may have 33,333 records inside each other. This
+  `src/agent/cli-fixtures/deep-value.firth` may have 33,333 records inside each other.
+  (The numbers given for `deep` in this file count its records, not these levels.) This
   holds for `--stack` (64), and for the starting stack and the expected stack of a case
   (66), with the message "a value nests deeper than 100000 levels". So a case whose result is
   deeper cannot pass. A value that a run makes has no such limit, and a sequence written in
