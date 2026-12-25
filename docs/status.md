@@ -115,10 +115,11 @@ configuration duplicates a linear value or consumes one twice
 Goal S1 in the [roadmap](roadmap.md) is met on this evidence, and its row lists
 the gaps that remain. The compiler types every word again by the kernel's rules,
 with a checker that is proved sound, before it makes an image: the words of every
-image are well typed in the kernel (`compileWords_wellTyped` in
-`src/compiler/Firth/LoweringFacts.lean`). `firth check` compiles, so it does so
-too. A generic word is typed only at the types it is used at, and the starting
-stack is not yet checked by the same rules
+image that the compiler makes are well typed in the kernel
+(`compileWords_wellTyped` in `src/compiler/Firth/LoweringFacts.lean`). An image
+made before and given to `firth run <image>` is not checked. `firth check`
+compiles, so it does so too. A generic word is typed only at the types it is used
+at, and the starting stack is not yet checked by the same rules
 (`todo.kernel-checked-elaboration`). The program proofs above run over the reference
 interpreter, and `src/proofs/records.json` binds each one to the digests of
 the word bodies it covers.

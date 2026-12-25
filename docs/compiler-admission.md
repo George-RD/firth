@@ -14,8 +14,10 @@ checker is proved sound, so there is a theorem about every image that
 `Lowering.compileWords` makes: the words it was made from are well typed in the
 kernel at the types they declare, whatever the first checker says
 (`compileWords_wellTyped` in `src/compiler/Firth/LoweringFacts.lean`). Preservation and
-progress then apply to a run of them in the reference semantics, from a stack
-that is checked too (`compileWords_run_safe`). The two checkers are meant to
+progress then apply to a run of them in the reference semantics
+(`compileWords_run_safe`), on the premise that the kernel's rules type the
+starting stack too. No runner checks that premise yet
+(`todo.kernel-checked-elaboration`). The two checkers are meant to
 agree, so this one has two codes of its own, and neither ever passes in
 silence:
 

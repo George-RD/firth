@@ -228,6 +228,16 @@ def searched (output : ValueType) (limit : Nat) : List StackType × Option Searc
 #guard (searched I 5).2 == some .limit
 #guard searched B Search.workLimit == ([stack [I]], some (.noTyping "types differ"))
 
+/-- The stop and the steps left of a walk through a type of three parts. -/
+def walkedWith (work : Nat) : Option Search.Stop × Nat :=
+  let part : Search.MType := .quotation (.row "a") (.row "b") (.known .many)
+  let (ended, s) := (Search.walked (Search.occursT · 0 part)).run.run { work }
+  (match ended with | .ok _ => none | .error stop => some stop, s.work)
+
+-- A walk that runs out has spent every step, so none is left to read choices with.
+#guard walkedWith 4 == (none, 1)
+#guard walkedWith 2 == (some .limit, 0)
+
 /-! ## Planted: a search that guesses usages
 
 The search leaves unification with usages it has not settled. The mutant takes

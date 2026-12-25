@@ -64,8 +64,10 @@ structure S where
   /-- The steps left. -/
   work : Nat := workLimit
 
-/-- What was found stays when the search stops: the choices up to there take
-the checker to the atom that has no typing. -/
+/-- What was found stays when the search stops at a fault: the choices up to
+there take the checker to the atom that has no typing. They still have to be read
+with the steps that are left (`search`), so a search that has spent them all
+gives no choices. -/
 abbrev M := ExceptT Stop (StateM S)
 
 /-- Takes one step. -/
@@ -73,7 +75,8 @@ def tick : M Unit := do
   if (← get).work == 0 then throw .limit
   modify fun s => { s with work := s.work - 1 }
 
-/-- A walk through types that counts its steps: none when there are not enough. -/
+/-- A walk through types that counts its steps: none when there are not enough,
+and then they are all spent. -/
 abbrev Walk := StateT Nat Option
 
 def Walk.step : Walk Unit := fun left => if left == 0 then none else some ((), left - 1)
@@ -81,7 +84,7 @@ def Walk.step : Walk Unit := fun left => if left == 0 then none else some ((), l
 def walked (walk : S → Walk α) : M α := do
   let s ← get
   match walk s s.work with
-  | none => throw .limit
+  | none => modify fun s => { s with work := 0 }; throw .limit
   | some (found, work) => modify fun s => { s with work }; return found
 
 def fresh : M Nat := modifyGet fun s => (s.next, { s with next := s.next + 1 })
@@ -281,7 +284,10 @@ partial def readS (s : S) (many : Std.HashSet Nat) (t : MStack) : Walk StackType
 end
 
 /-- What a search found: the choices, up to the atom where it stopped if it
-did. -/
+found a fault there. When the steps run out while the choices are read, none are
+left and `stopped` is `.limit`, also after a fault was found: without the choices
+the checker would refuse an atom before the one at fault, so all that can be said
+is that the search gave up. -/
 structure Found where
   choices : Choices
   stopped : Option Stop := none
