@@ -1,9 +1,15 @@
 //! The memory a program may take: what is free when it starts, less a part for
-//! others, or a lower limit that the user has set.
+//! others, or a lower limit that the user has set, or what `--memory` gives.
+//!
+//! On Linux the system enforces it, on address space. On macOS, whose limit of
+//! address space cannot be set low enough, and with `--memory` on both, the VM
+//! measures the real memory it holds (`memory.rs`).
 
 /// Where the limit of a run comes from.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Source {
+    /// `--memory`.
+    Given,
     /// The memory that was free.
     Free,
     /// The limit of address space the process had already (`ulimit -v`).
@@ -31,11 +37,16 @@ pub fn explained(limit: Option<Limit>) -> String {
             Source::Free => {
                 text.push_str(
                     "7/8 of the memory that was free when it started; with more free it gets \
-                     more, and `ulimit -v <KiB>` sets a lower limit, of which `firth` itself \
-                     needs 4.5 GiB",
+                     more, and ",
                 );
+                text.push_str(if cfg!(target_os = "macos") {
+                    "`firth-vm exec --memory <MiB>` sets another limit"
+                } else {
+                    "`ulimit -v <KiB>` sets a lower limit, of which `firth` itself needs 4.5 GiB"
+                });
                 return text;
             }
+            Source::Given => "--memory",
             Source::Space => "ulimit -v",
             Source::Data => "ulimit -d",
         };
@@ -46,18 +57,61 @@ pub fn explained(limit: Option<Limit>) -> String {
     text
 }
 
-/// The lowest of the part of the `free` memory that a program may take and the
-/// limits of address `space` and of `data` that are set already.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn lowest(free: Option<u64>, space: Option<u64>, data: Option<u64>) -> Option<Limit> {
-    [
-        (space, Source::Space),
-        (data, Source::Data),
-        (free.map(|free| free - free / 8), Source::Free),
-    ]
-    .into_iter()
-    .filter_map(|(bytes, source)| bytes.map(|bytes| Limit { bytes, source }))
-    .min_by_key(|limit| limit.bytes)
+/// The least that `--memory` takes, in MiB: 16 are kept for what cannot fail, and
+/// the VM and its image need the rest.
+pub const LEAST_GIVEN_MIB: u64 = 32;
+
+/// The bytes of a `--memory` of `mebibytes`, or what is wrong with it.
+pub fn given_bytes(mebibytes: u64) -> Result<u64, String> {
+    if mebibytes < LEAST_GIVEN_MIB {
+        return Err(format!(
+            "--memory {mebibytes} is too little: the least is {LEAST_GIVEN_MIB}, in MiB"
+        ));
+    }
+    Ok(mebibytes.saturating_mul(1 << 20))
+}
+
+/// What a caller of `limit_given` says of its `None`.
+pub const NOT_MEASURED: &str =
+    "--memory needs a system that says how much memory a process holds, and this one does not";
+
+/// The part of the `free` memory that a program may take.
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
+fn share(free: u64) -> Limit {
+    Limit {
+        bytes: free - free / 8,
+        source: Source::Free,
+    }
+}
+
+/// The lowest of a program's `own` limit and the limits of address `space` and of
+/// `data` that are set already.
+fn lowest(own: Option<Limit>, space: Option<u64>, data: Option<u64>) -> Option<Limit> {
+    [(space, Source::Space), (data, Source::Data)]
+        .into_iter()
+        .filter_map(|(bytes, source)| bytes.map(|bytes| Limit { bytes, source }))
+        .chain(own)
+        .min_by_key(|limit| limit.bytes)
+}
+
+/// Limits the real memory of this process to `bytes`, whatever is free. A limit
+/// that the system enforces already stays. Says which is the lower, or `None`
+/// where the system does not tell what a process holds.
+pub fn limit_given(bytes: u64) -> Option<Limit> {
+    firth_vm::held_memory()?;
+    firth_vm::limit_held_memory(bytes);
+    #[cfg(target_os = "linux")]
+    let [space, data] = {
+        use rustix::process::{Resource, getrlimit};
+        [Resource::As, Resource::Data].map(|limit| getrlimit(limit).current)
+    };
+    #[cfg(not(target_os = "linux"))]
+    let [space, data] = [None, None];
+    let own = Limit {
+        bytes,
+        source: Source::Given,
+    };
+    lowest(Some(own), space, data)
 }
 
 /// Limits this process, or says that this system does not tell how much
@@ -67,7 +121,7 @@ pub fn limit() -> Option<Limit> {
     use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
     let had = getrlimit(Resource::As);
     let limit = lowest(
-        linux::free(std::path::Path::new("/")),
+        linux::free(std::path::Path::new("/")).map(share),
         had.current,
         getrlimit(Resource::Data).current,
     )?;
@@ -81,7 +135,15 @@ pub fn limit() -> Option<Limit> {
     Some(limit)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+pub fn limit() -> Option<Limit> {
+    firth_vm::held_memory()?;
+    let limit = share(firth_vm_macos_memory::free()?);
+    firth_vm::limit_held_memory(limit.bytes);
+    Some(limit)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn limit() -> Option<Limit> {
     None
 }
@@ -249,25 +311,49 @@ mod linux {
 
 #[cfg(test)]
 mod tests {
-    use super::{Limit, Source, lowest};
+    use super::{Limit, Source, explained, lowest, share};
+
+    /// On Linux a run without `--memory` has the limit it had before that option.
+    #[test]
+    fn the_message_of_the_default_limit_names_the_way_to_change_it() {
+        let changed = if cfg!(target_os = "macos") {
+            "`firth-vm exec --memory <MiB>` sets another limit"
+        } else {
+            "`ulimit -v <KiB>` sets a lower limit, of which `firth` itself needs 4.5 GiB"
+        };
+        assert_eq!(
+            explained(Some(share(8 << 30))),
+            format!(
+                "a recursion that never ends is a usual cause, or a value that only grows; it \
+                 may have 7168 MiB, 7/8 of the memory that was free when it started; with more \
+                 free it gets more, and {changed}"
+            )
+        );
+    }
 
     #[test]
     fn a_lower_limit_that_is_set_is_kept() {
         let limit = |bytes, source| Some(Limit { bytes, source });
-        assert_eq!(lowest(Some(800), None, None), limit(700, Source::Free));
         assert_eq!(
-            lowest(Some(800), Some(701), Some(702)),
+            lowest(Some(share(800)), None, None),
             limit(700, Source::Free)
         );
         assert_eq!(
-            lowest(Some(800), Some(699), None),
+            lowest(Some(share(800)), Some(701), Some(702)),
+            limit(700, Source::Free)
+        );
+        assert_eq!(
+            lowest(Some(share(800)), Some(699), None),
             limit(699, Source::Space)
         );
         assert_eq!(
-            lowest(Some(800), Some(699), Some(698)),
+            lowest(Some(share(800)), Some(699), Some(698)),
             limit(698, Source::Data)
         );
         assert_eq!(lowest(None, Some(5), Some(6)), limit(5, Source::Space));
         assert_eq!(lowest(None, None, None), None);
+        let given = limit(900, Source::Given);
+        assert_eq!(lowest(given, None, Some(901)), given);
+        assert_eq!(lowest(given, Some(899), None), limit(899, Source::Space));
     }
 }

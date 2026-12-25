@@ -1863,6 +1863,11 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
   expect "a killed VM" "printf '#!/bin/sh\\n[ $# -gt 1 ] || exit 64\\nkill -KILL $$\\n' > \"$2/killed\"; chmod +x \"$2/killed\"; \"$1\" run examples/io/echo.firth --vm \"$2/killed\"" 137 "" ""
   let ran ← shell scratch "printf '#!/bin/sh\\n[ $# -gt 1 ] || exit 64\\nexit 65\\n' > \"$2/old\"; chmod +x \"$2/old\"; \"$1\" run examples/io/echo.firth --vm \"$2/old\""
   expectThat counter "program: a VM that refuses the image is a tool failure" (ran.status == 69) s!"{ran.status} {ran.stderr}"
+  -- On macOS the VM gets a setting of the allocator, unless the user has set it.
+  let setting := "printf '#!/bin/sh\\n[ $# -gt 1 ] || exit 64\\necho ${MallocLargeCache-none}\\n' > \"$2/setting\"; chmod +x \"$2/setting\"; "
+  expect "the setting of the allocator" (setting ++ "unset MallocLargeCache; \"$1\" run examples/io/echo.firth --vm \"$2/setting\"") 0
+    (if System.Platform.isOSX then "0\n" else "none\n") ""
+  expect "a setting of the allocator that is there stays" "MallocLargeCache=1 \"$1\" run examples/io/echo.firth --vm \"$2/setting\"" 0 "1\n" ""
   -- A VM from before `exec`: usage and status 2, which a program can return.
   let ran ← shellWithin scratch "printf '#!/bin/sh\\necho usage: firth-vm --smoke >&2\\nexit 2\\n' > \"$2/older\"; chmod +x \"$2/older\"; \"$1\" run examples/io/echo.firth --vm \"$2/older\" -- hi"
   expectThat counter "program: a VM without exec is a tool failure that says how to build one"
