@@ -1,0 +1,71 @@
+# What works on macOS. It reports and blocks nothing: it is no required check,
+# since a runner is not always to be had, and it is apart from ci.yml, so that
+# neither a failure nor the wait for a runner holds that up.
+name: macOS trial
+
+on:
+  push:
+    branches: [claude/macos-job]
+    paths: &code
+      - '.github/workflows/macos-trial.yml'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: firth-macos-trial-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS (reports only)
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install pinned Lean toolchain
+        uses: leanprover/lean-action@50fcf42d2e460296f1a34b402e990d1b24f8b596
+        with:
+          auto-config: 'false'
+          build: 'false'
+          test: 'false'
+          lint: 'false'
+          use-mathlib-cache: 'false'
+          use-github-cache: 'false'
+      - name: Build the firth command and its VM
+        run: |
+          (cd src/runtime/vm && cargo build --release --locked)
+          lake build firth
+      # Each step runs whatever the one before it found, so that one run shows all.
+      - name: Lint the VM
+        if: success() || failure()
+        working-directory: src/runtime/vm
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Test the VM
+        if: success() || failure()
+        working-directory: src/runtime/vm
+        run: cargo test --locked --no-fail-fast
+      - name: Check, build, run and test programs
+        if: success() || failure()
+        run: |
+          firth=$PWD/.lake/build/bin/firth
+          "$firth" check examples/tools/calc/calc.firth
+          "$firth" build examples/tools/calc/calc.firth -o "$RUNNER_TEMP/calc"
+          # 3 * 1250 = 3750, and a fifth of that more is 4500.
+          for program in examples/tools/calc/calc.firth "$RUNNER_TEMP/calc"; do
+            test "$(printf 'net = 3 * 1250\nnet + net / 5\n' | "$firth" run "$program")" = 4500
+          done
+          "$firth" test --trace examples/programs/cases.json | tail -1
+          "$firth" test --trace examples/tools/calc/calc.cases.json | tail -1
+      - name: Check that a planted wrong expected value fails
+        if: success() || failure()
+        run: |
+          status=0
+          .lake/build/bin/firth test --trace examples/tools/calc/planted.cases.json || status=$?
+          test "$status" -eq 66
