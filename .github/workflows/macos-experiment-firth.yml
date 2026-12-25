@@ -41,13 +41,10 @@ jobs:
           use-github-cache: 'false'
       - name: Build
         run: |
+          python3 experiment/macos/firth/script.py
           (cd src/runtime/vm && cargo build --release --locked)
           time lake build firth firthCliTest
           du -sh .lake; df -h .
-      - name: The five tools
-        timeout-minutes: 15
-        continue-on-error: true
-        run: experiment/macos/firth/tools.sh
       - name: Pieces of firth run
         timeout-minutes: 5
         continue-on-error: true

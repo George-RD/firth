@@ -11,6 +11,14 @@ for old, new in (
         ("s=$(cut -d' ' -f3 /proc/$p/stat 2>/dev/null)", "s=$(ps -o stat= -p $p 2>/dev/null | cut -c1)"),
         ("$(cat /proc/$PPID/task/$PPID/children)", "$(pgrep -P $PPID)"),
         ("readlink /proc/$$/fd/1", "lsof -a -p $$ -d 1 -Fn | sed -n s/^n//p"),
+        ("sed -i 's/", "perl -pi -e 's/"),
+        ("""  let out ← IO.Process.output { cmd := "/bin/sh", cwd := root, args := #["-c", script, "sh",
+    (root / ".lake" / "build" / "bin" / "firth").toString, scratch.toString, ← findVm none] }
+  pure {""", """  let vm ← findVm none
+  let out ← try IO.Process.output { cmd := "/bin/sh", cwd := root, args := #["-c", script, "sh",
+      (root / ".lake" / "build" / "bin" / "firth").toString, scratch.toString, vm] }
+    catch error => pure { exitCode := 999, stdout := "", stderr := toString error }
+  pure {"""),
         ('"--default-signal=TERM,INT,HUP", ', ""),
         ("""  let .ok status ← (IO.FS.readFile s!"/proc/{pid}/status").toBaseIO | return none
   return (status.splitOn "\\n").findSome? fun line =>

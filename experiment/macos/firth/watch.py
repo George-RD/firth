@@ -65,6 +65,14 @@ while test.poll() is None:
 
 text = open("cli.txt", errors="replace").read().splitlines()
 print(f"\nstatus {test.returncode} after {time.monotonic() - began:.0f} s, {killed} times killed what ran")
-print("\n".join(line[:900] for line in text if not line.startswith(("ok", "start ")))[:120000])
+shown, last = [], ""
+for line in text:
+    if line.startswith("start "):
+        last = line
+    elif not line.startswith("ok"):
+        if line.startswith("FAIL"):
+            shown.append(last[:120])
+        shown.append(line[:900])
+print("\n".join(shown)[:120000])
 print("passed:", sum(line.startswith("ok") for line in text), "failed:", sum(line.startswith("FAIL") for line in text))
 sys.exit(test.returncode != 0)
