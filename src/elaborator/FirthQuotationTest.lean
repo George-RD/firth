@@ -639,6 +639,14 @@ private def runSearchLimitTests : IO Unit := do
   accepted (apply ++ ": a (forall ρ; ρ -- ρ o:Int p:Int q:Int r:Int) [ 1 prim + ] [ 1 prim + ] locals { q0 q1 } " ++
     "{ true [ true [ 2 q0 call 8 q1 call ] [ 7 q1 apRow 0 q0 call ] if ] [ 4 8 q0 apI ] if " ++
     s!"{deep 1200} {deep 1200} } ;") "a word that fits the limit"
+  -- The same values count alike at the end of a `locals` block.
+  let big := s!": big (forall ρ; ρ -- ρ {" ".intercalate ((List.range 1000).map (s!"o{·}:Int"))}) {times 1000 "1"} ;\n"
+  let held := (List.range 8).map (s!"q{·}")
+  for (last, label) in [("0 drop big", "a last call"), ("0 locals { z } { big }", "a last call in a block")] do
+    let source := big ++ s!": a (forall ρ; ρ x:Int -- ρ r:Int) {times 8 "[ 1 prim + ]"} locals \{ x {" ".intercalate held} } \{ 0 " ++
+      " ".intercalate (held.map fun name => s!"x {name} call x {name} call prim + prim +") ++
+      s!" [ {times 1750 "1 drop"} {last} ] drop } ;"
+    expectEq (← report source) ("firth.type.occurs-check", true, none) label
   -- A match that is right is not blamed where the search stops. Only `b` and `c`
   -- need it: each arm alone is accepted, and so is each beside `a`.
   let chosen (count : Nat) := "variant Shape { a b c }\n" ++ apply ++

@@ -297,6 +297,14 @@ structure Diagnostic where
   ofComposed : Bool := false
   deriving Repr, BEq, Nonempty
 
+/-- A report at another operation of the same word than `diagnostic`, with `state`
+the stack there. It is made new and not changed from `diagnostic`, so that nothing
+said of the old operation is said of this one: only what is known of the word stays. -/
+def Diagnostic.movedTo (diagnostic : Diagnostic) (code : String) (primary : Span) (state : AStack)
+    (subject : String) : Diagnostic :=
+  { code, primary, state, subject := some subject, word := diagnostic.word
+    linearQuotations := diagnostic.linearQuotations, implicitRows := diagnostic.implicitRows }
+
 structure TypedHole where
   span : Span
   state : AStack

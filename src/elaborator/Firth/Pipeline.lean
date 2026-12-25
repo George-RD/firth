@@ -356,45 +356,22 @@ private def withFirstMisfed (config : PipelineConfig) (source : String)
     if isIf && !(branchSpans diagnostic.primary word.body).any (fun (onTrue, onFalse) =>
         account.span.stop.offset ≤ onTrue.start.offset || ownFault onTrue || ownFault onFalse) then none else
     let subject := ((account.operation.drop 1).dropEnd 1).toString
+    let stack (types : List AType) : AStack := types.foldl AStack.snoc (.row (.mvar 0))
     if account.missing > 0 then
-      pure { diagnostic with
-             code := "firth.type.stack-underflow"
-             primary := account.span
-             subject := some subject
-             expected := none
-             actual := none
-             callAccount := some account
-             branchOutputs := none
-             branchInput := none
-             ifAccount := none } else
+      let state := stack (account.types.map (·.getD (.mvar 0 .many)))
+      pure { diagnostic.movedTo "firth.type.stack-underflow" account.span state subject with
+             callAccount := some account } else
     let primitive := account.operation.startsWith "`prim "
     let wanted := account.inputs.map (·.type)
-    let stack (types : List AType) : AStack := types.foldl AStack.snoc (.row (.mvar 0))
     if let some fault := Account.quotationFault account then
       let got ← account.types.mapM id
-      pure { diagnostic with
-        code := fault.reason.code
-        primary := account.span
-        state := stack got
-        expected := some (stack wanted)
-        actual := some (stack got)
-        subject := some subject
-        callback := some fault
-        branchOutputs := none
-        branchInput := none
-        ifAccount := none } else
+      pure { diagnostic.movedTo fault.reason.code account.span (stack got) subject with
+        expected := some (stack wanted), actual := some (stack got), callback := some fault } else
     let got ← account.types.mapM fun (type : Option AType) => type.filter (·.isKnown)
     if !wanted.all (·.isKnown) then none else
-    pure { diagnostic with
-      code := if primitive then "firth.type.primitive-input-mismatch" else "firth.type.word-input-mismatch"
-      primary := account.span
-      state := stack got
-      expected := some (stack wanted)
-      actual := some (stack got)
-      subject := some subject
-      branchOutputs := none
-      branchInput := none
-      ifAccount := none }
+    let code := if primitive then "firth.type.primitive-input-mismatch" else "firth.type.word-input-mismatch"
+    pure { diagnostic.movedTo code account.span (stack got) subject with
+      expected := some (stack wanted), actual := some (stack got) }
   found.getD diagnostic
 
 /-- An erasure report as the author should see it. Erasure knows a value's
@@ -697,10 +674,10 @@ private def twoStacks (env : EffectEnv) (typing : Env) (word : WordDefinition) (
     let shared := (renewedUses each).filter fun (span, _) => span != here && span != other
     if ← choices.anyM fun parked => past (parked ++ others local_) shared then pure none else
     -- What the checker says of the call it was at is not about these two uses.
-    pure <| some { diagnostic with
-      code := "firth.type.quotation-two-stacks", primary := here
-      callback := none, closedCall := none, typeArgument := none
-      subject := some local_.binding.name, word := some word.name
+    -- The stacks shown stay those of the checker's report: no others are known.
+    let moved := diagnostic.movedTo "firth.type.quotation-two-stacks" here diagnostic.state local_.binding.name
+    pure <| some { moved with
+      expected := diagnostic.expected, actual := diagnostic.actual, word := some word.name
       twoStacks := some { held := local_.binding.name, other } }
 
 /-- What checking a word within a limit came to. A search that stopped is no

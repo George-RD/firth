@@ -239,6 +239,12 @@ private def runUndecidedEditTests : IO Unit := do
   for (code, source, hint) in [
       ("firth.type.word-input-mismatch", program "ρ" s!"{quotations} \{ 3 \"t\" sub {search} }",
         "write `\"t\" 3` in place of `3 \"t\"` on line 7." ++ stopped),
+      -- What fills the stack may be only the uses of a local.
+      ("firth.type.word-input-mismatch",
+        program "ρ i:Int" ("locals { i } { 3 \"t\" sub " ++
+          s!"{quotations} \{ true [ 7 q0 call 8 q1 call ] [ 7 q1 apRow 0 q0 call ] if " ++
+          s!"[ [ {" ".intercalate (List.replicate 900 "i")} ] drop ] drop } }"),
+        "write `\"t\" 3` in place of `3 \"t\"` on line 7." ++ stopped),
       ("firth.type.stack-underflow", program "ρ" s!"{quotations} \{ 3 add 4 {search} }",
         "Write `4 add` in place of `add 4` on line 7." ++ stopped),
       ("firth.type.branch-mismatch",
@@ -262,6 +268,17 @@ private def runUndecidedEditTests : IO Unit := do
         if hint.isEmpty && (got.splitOn "in place of").length > 1 then
           fail s!"undecided edit: the hint names an edit: {got}"
     | _ => fail s!"undecided edit: expected a refusal: {hint}"
+  let many (text : String) := " ".intercalate (List.replicate 1300 text)
+  -- The first report of the stopped search is of a quotation given to `apRow`. Moved
+  -- to `take`, which lacks a value and takes no quotation, it says nothing of one.
+  match elaboratePipeline pipelineContext (program "ρ n:Int" (s!"[ {quotations.replace "{ q0" "{ n q0"} \{ true take drop " ++
+      "2 q1 apRow drop true [ 0 q1 apRow q0 apRow ] [ 7 q1 apRow 0 q1 call prim + ] if " ++
+      s!"[ 1 {many "1"} {many "prim +"} ] call drop 1 1 } ] call")) agentConfig with
+  | .failure (envelope :: _) =>
+      let text := encode envelope
+      unless (text.splitOn "`take` in `a` takes 2 values (n:Int, b:Bool), bottom to top, but only 1 value is on the stack before it").length > 1 do
+        fail s!"undecided edit: the value `take` lacks is not reported: {text}"
+  | _ => fail "undecided edit: expected a refusal of `take`"
   -- So the hint may not speak of an error: with the first edit made there is none.
   match elaboratePipeline pipelineContext (program "ρ" s!"{quotations} \{ \"t\" 3 sub {search} }") agentConfig with
   | .success .. => pure ()

@@ -48,11 +48,18 @@ print(": w (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) " + "[ 1 prim 
       + f"locals {{ x {' '.join(names)} }} {{ 0 {uses} q0 }} ;")
 ```
 
+Erasing a long body that uses locals many times takes time that grows about with
+the square of its length, as each use looks for the later uses of its local. `x drop`
+written 1,000 times before such a word (28 held, without the 30 levels) makes the
+refusal take 4 to 5 s, and 2,000 times about 12 s, both inside the limit. With
+`1 drop` 2,000 times it is under 2 s.
+
 ## Acceptance criteria
 
 - The program above with 20 levels takes at most four times as long as with
   10, and with 10 it takes under 0.5 s where the table's 7 levels take 0.17 s.
 - The word with 28 held quotations above gets the same report in under 5 s.
+- 2,000 times `x drop` takes at most twice as long to refuse as 2,000 times `1 drop`.
 - The number of values a body takes is found without erasing the quotations
   inside it again for each try.
 - The programs accepted and the code given for them do not change, shown by
