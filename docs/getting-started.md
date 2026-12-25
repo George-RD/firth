@@ -546,7 +546,7 @@ A run that reaches a limit exits 70 and names it. On a stack, `firth` shows the
 stack before the step that would have passed the limit, unless the limit was
 memory. An answer larger than 1/100 of the free memory, or than 1/320 of what `firth`'s
 own `ulimit` leaves, is a tool failure (69). On macOS the VM says what is free, and an
-answer may have at least 64 MiB if that is no more than 1/75 of it. A final stack that
+answer may have at least 64 MiB, or 1/75 of it if that is less. A final stack that
 needs more memory to print than the run had is a tool failure too, except on macOS or
 under `--memory`, where what the printing takes is not counted. `test` uses it too, with the three other executors ("Saved
 regression tests"). Each case's `fuel` (0 to 1,000,000,000, default 100,000) is

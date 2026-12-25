@@ -48,6 +48,9 @@ S={
  'm30 pairs':lambda:'{"type":"node","name":"Mm","value":'+('{"k":'+'[[],'*29+'[')*(size//153)+'{"k":[]}'+(']'*30+'}')*(size//153)+'}',
  'v30':lambda:'{"type":"node","name":"Va","value":'+('{"c":{"value":'+'['*30)*(size//77)+'{"a":{}}'+(']'*30+'}}')*(size//77)+'}',
  'enums':lambda:'{"type":"node","name":"Va","value":{"c":{"value":'+'['*29+items('{"a":{}}',size//9)+']'*29+'}}}',
+ 't30':lambda:'{"type":"node","name":"Mm","value":'+('{"k":'+'['*30)*(size//153)+'{"k":[]}'+(']'+',[]]'*29+'}')*(size//153)+'}',
+ 't30 bad':lambda:'{"type":"node","name":"Mm","value":'+('{"k":'+'['*30)*(size//153)+'{"k":[7]}'+(']'+',[]]'*29+'}')*(size//153)+'}',
+ 'one text u007f':lambda:'{"type":"text","value":"'+'\x7f'*size+'"}',
  'm30 bad':lambda:'{"type":"node","name":"Mm","value":'+('{"k":'+'['*30)*(size//66)+'7'+(']'*30+'}')*(size//66)+'}',
  'chain':lambda:'{"type":"node","name":"Chain","value":'+'{"next":{"value":'*(size//19)+'{"stop":{}}'+'}}'*(size//19)+'}',
 }
@@ -61,7 +64,7 @@ def run(lit,pre=None):
         p=subprocess.Popen([firth,'run',D+'/shapes.firth','--root',D,'--entry','chain','--stack','[3]','--vm',vm],stdout=out,stderr=subprocess.PIPE,env={**os.environ,'FAKE':ans},preexec_fn=pre)
         err=p.stderr.read(); _,st,ru=os.wait4(p.pid,0); p.returncode=0
     o=os.path.getsize(name); os.remove(name); os.remove(ans)
-    return n,o,os.waitstatus_to_exitcode(st),ru.ru_maxrss*1024,time.time()-t,err[-200:]
+    return n,o,os.waitstatus_to_exitcode(st),ru.ru_maxrss*(1 if sys.platform=="darwin" else 1024),time.time()-t,err[-200:]
 if __name__=='__main__':
     base=run('{"type":"int","value":0}')[3]; print(f'base {base/1e6:.0f} MB')
     for k in want or S:

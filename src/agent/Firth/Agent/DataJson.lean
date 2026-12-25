@@ -315,6 +315,34 @@ private def Path.parts : Path → List String → List String
   | .item count up, rest => up.parts (List.replicate count "[]" ++ rest)
   | .field name up, rest => up.parts (("." ++ name) :: rest)
 
+/-- The path without its `count` innermost parts. -/
+private def Path.up : Path → Nat → Path
+  | path, 0 => path
+  | .value, _ => .value
+  | .item own path, count => if count < own then .item (own - count) path else path.up (count - own)
+  | .field _ path, count + 1 => path.up count
+
+/-- The `count` innermost parts of a path. -/
+private def Path.last : Path → Nat → Path
+  | _, 0 => .value
+  | .value, _ => .value
+  | .item own path, count => if count ≤ own then .item count .value else .item own (path.last (count - own))
+  | .field name path, count + 1 => .field name (path.last count)
+
+private def Path.length (path : Path) : Nat := go path 0
+where
+  go : Path → Nat → Nat
+    | .value, sum => sum
+    | .item count path, sum => go path (sum + count)
+    | .field _ path, sum => go path (sum + 1)
+
+/-- The parts of a path and then `rest`, as a message has them: of more than 40, the first
+and the last 20, since a value can have some millions of levels. -/
+private def Path.shown (path : Path) (rest : List String) : List String :=
+  let count := path.length + rest.length
+  if count ≤ 40 then path.parts rest
+  else (path.up (path.length - 20)).parts (" ... " :: (path.last (20 - rest.length)).parts rest)
+
 /-- The part of a value that is still to be checked, innermost first, with the path to it. -/
 private inductive Rest where
   /-- The items of a sequence from the index `next`. -/
@@ -333,7 +361,7 @@ private structure Found where
 errors are those of `decodeDataAt`. -/
 private def lookAt (decls : Decls) (type : DataType) (json : Json) (path : Path) (found : Found) :
     Except (List String) (Found × Option Rest) :=
-  let wrong (parts : List String) : Except (List String) (Found × Option Rest) := .error (path.parts parts)
+  let wrong (parts : List String) : Except (List String) (Found × Option Rest) := .error (path.shown parts)
   match type, json with
   | .int, .num { mantissa, exponent := 0 } =>
       .ok (if InInt64 mantissa then found else { found with outOfRange := true }, none)
@@ -355,9 +383,9 @@ private def lookAt (decls : Decls) (type : DataType) (json : Json) (path : Path)
             match json with
             | .obj members =>
                 match members.toList.find? fun (given, _) => !case.fields.any (·.1 == given) with
-                | some (given, _) => .error (path.parts [s!": {name} has no field {given} here"])
+                | some (given, _) => .error (path.shown [s!": {name} has no field {given} here"])
                 | none => .ok (found, some (.fields case.fields members path))
-            | _ => .error (path.parts [s!": expected an object of the fields of {name}"])
+            | _ => .error (path.shown [s!": expected an object of the fields of {name}"])
           match decl.cases with
           | [case] => fields case json path
           | cases =>
@@ -388,7 +416,7 @@ private partial def lookInside (decls : Decls) (found : Found) : List Rest → E
   | .fields [] _ _ :: rest => lookInside decls found rest
   | .fields ((name, type) :: left) members path :: rest =>
       match members.get? name with
-      | none => .error (path.parts [s!": missing field {name}"])
+      | none => .error (path.shown [s!": missing field {name}"])
       | some value =>
           match lookAt decls type value (.field name path) found with
           | .error error => .error error
@@ -424,9 +452,7 @@ def checkLiteral (decls : Decls) (context : String) (ranges : Bool) (json : Json
     lookInside decls found inside.toList
   match read with
   | .error parts =>
-      -- The path to a place some millions of levels deep is cut in the middle.
-      let shown := if parts.length ≤ 40 then parts else parts.take 20 ++ " ... " :: parts.drop (parts.length - 20)
-      .error (malformed (String.join (s!"{context}.value" :: shown)))
+      .error (malformed (String.join (s!"{context}.value" :: parts)))
   | .ok found =>
       if found.otherForm then .error otherForm
       if ranges && found.outOfRange then

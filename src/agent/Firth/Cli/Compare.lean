@@ -1,5 +1,6 @@
 import Lean.Data.Json
 import agent.Firth.Agent.DataJson
+import agent.Firth.Cli.Print
 
 /-!
 The agreement checks `firth test` applies to the four executors of one case:
@@ -144,7 +145,7 @@ def validatePortableStack (stack : Json) (label : String) (ranges : Bool := true
     if kind == .str "quotation" then
       fail s!"{field}: unsupported quotation result; body/capture equivalence is not implemented"
     if kind != .str "literal" then
-      fail s!"{field}: unsupported result value kind {canonical kind}"
+      fail s!"{field}: unsupported result value kind {startOf kind}"
     if !hasExactly value ["kind", "literal"] then fail s!"{field}: malformed result value envelope"
     let some literal := member value "literal" | fail s!"{field}: malformed result literal"
     let some (.str literalType) := member literal "type" | fail s!"{field}: malformed result literal"
@@ -741,12 +742,13 @@ def decide (vm target production reference : Json) (name : String) (fuel : Nat)
 uses, reads such a token as a float, which is never a portable integer; Lean's
 `Json.parse` would read `2e0` as the integer 2. So every executor answer, case
 file and `--stack` value is checked with this before it is parsed. -/
-def integerNumbersOnly (text : String) : Except String Unit :=
-  -- A fold over the characters, not `text.toList`: a list cell per character
-  -- would need about forty bytes for every byte of an executor's answer.
+def integerNumbersOnly (text : ByteArray) : Except String Unit :=
+  -- A fold over the bytes, not over a list or a text of them, which would be a copy of
+  -- the answer. All that is looked for is ASCII, and no byte of another character is.
   -- State: in a string, after a backslash in one, in a number, refused.
-  let step : Bool × Bool × Bool × Bool → Char → Bool × Bool × Bool × Bool :=
-    fun (inString, escaped, inNumber, refused) c =>
+  let step : Bool × Bool × Bool × Bool → UInt8 → Bool × Bool × Bool × Bool :=
+    fun (inString, escaped, inNumber, refused) byte =>
+      let c := Char.ofNat byte.toNat
       if refused then (inString, escaped, inNumber, true)
       else if inString then
         if escaped then (true, false, false, false)

@@ -2483,9 +2483,9 @@ private def classification (counter : IO.Ref Nat) : IO Unit := do
   for (name, text) in [("an exponent", "{\"request_id\":\"r\",\"n\":2e0}"),
       ("a fraction", "{\"request_id\":\"r\",\"n\":2.0}"),
       ("a duplicate member", "{\"request_id\":\"r\",\"n\":1,\"n\":1}")] do
-    let parsed ← (Pipeline.parseResponse "unit" "r" text).toBaseIO
+    let parsed ← (Pipeline.parseResponse "unit" "r" text.toUTF8).toBaseIO
     expectThat counter s!"parseResponse: refuses {name}" (parsed matches .error _)
-  let parsed ← (Pipeline.parseResponse "unit" "r" "{\"request_id\":\"r\",\"s\":\"1e5 \\\" 2.0\",\"n\":-20}").toBaseIO
+  let parsed ← (Pipeline.parseResponse "unit" "r" "{\"request_id\":\"r\",\"s\":\"1e5 \\\" 2.0\",\"n\":-20}".toUTF8).toBaseIO
   expectThat counter "parseResponse: reads integers, and exponents inside strings" (parsed matches .ok _)
 
 /-- The case format refuses what it does not define. -/
@@ -3358,7 +3358,8 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
         ("-v 6000000", "held", "[1, 2]", some (two.utf8ByteSize, two)),
         ("-v 5600000", "held", "[20, 1]", none), ("-v 5800000", "zeros", "[6600000]", none), ("-v 6000000", "nested", "[8000000]", none),
         ("-v 6000000", "zeros", "[4100000]", some (8200004, "[[0,0,")),
-        -- Printing this one once took the allocator past the limit (`printAnswer`).
+        -- Printing these two once took the allocator past the limit (`writeJson`).
+        ("-v 5600000", "deletes", "[7182000]", some (43092005, "[\"\\u007f\\u007f")),
         ("-v 9000000", "not-utf8", "[8400000]", some (16800018, "[{\"bytes\":[255,0,0,")),
         ("-v 6000000", "nested", "[2000000]", some (8000004, "[[[0],[0],")),
         ("-v 6000000", "deep", "[1000000]", some (8000011, "[{\"k\":[{\"k\":[")), ("-v 6000000", "deep", "[2500000]", none)] do
@@ -3371,6 +3372,15 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
           ran.exitCode == 0 && ran.stdout.utf8ByteSize == size && ran.stdout.startsWith start
         else ran.exitCode == 69 && ran.stdout.isEmpty && (ran.stderr.splitOn "larger than").length == 2)
         s!"{ran.exitCode} {ran.stdout.take 100} {ran.stderr.take 500}"
+    let ran ← IO.Process.output
+      { cmd := "/bin/sh"
+        cwd := some root
+        args := #["-c", "ulimit -v 5600000; exec .lake/build/bin/firth run src/agent/cli-fixtures/zeros.firth --entry deletes-then-trap --stack '[7182000]'"] }
+    let start := "src/agent/cli-fixtures/zeros.firth: `deletes-then-trap` trapped with primitive-fault"
+    expectThat counter "the stack at a trap, 43 MB when printed, with `ulimit -v 5600000`"
+      (ran.exitCode == 70 && ran.stdout.isEmpty && ran.stderr.startsWith start &&
+        ran.stderr.endsWith "\\u007f\\u007f\", 1, 0]\n" && ran.stderr.utf8ByteSize > 43092005 && ran.stderr.utf8ByteSize < 43092300)
+      s!"{ran.exitCode} {ran.stderr.utf8ByteSize} {ran.stderr.take 300}"
     -- A word on a stack gets the limit too: the VM's own, as the VM finds it.
     IO.FS.writeFile telling s!"#!/bin/sh\nulimit -v >{shq given.toString}\nexec {shq (← findVm none)} \"$@\"\n"
     IO.setAccessRights telling { user := { read := true, write := true, execution := true } }
@@ -3546,18 +3556,23 @@ answer has it. -/
 private def nestValue (levels : Nat) : String :=
   String.join (List.replicate levels "{\"k\":[") ++ "{\"k\":[]}" ++ String.join (List.replicate levels "]}")
 
+/-- A value as `firth` prints it, as one text. -/
+private def printed (json : Json) : String :=
+  let (last, text) := (writeJson (m := StateM String) (fun piece => modify (· ++ piece)) "" json).run ""
+  text ++ last
+
 /-- What `main` does with the arguments `answer <shape> <how>`: makes an answer as text, and
 reads, checks and prints it as `firth run` does. `deep` is a value 1,000,000 levels deep. It
 is run with `LEAN_STACK_SIZE_KB=8192`, which gives a thread of Lean 8 MiB of stack and not
 1 GiB: 8 bytes for a level, less than any call takes. `wide` is 2,000,000 sequences of one
-integer, and `many` a value with thirty sequences inside each other at each level, which
-takes the most memory for its size that was found. `duplicates`, `parser` and `form` put back one of the three parts that `firth` had
+integer, and `many` a value with thirty sequences inside each other at each level and an
+empty one beside each, which takes the most memory for its size that was found. `duplicates`, `parser` and `form` put back one of the three parts that `firth` had
 before, which go into a value by recursion and make more copies, and `before` all of them. -/
 private def readAnswer (shape how : String) : IO UInt32 := do
   let (literal, value) := if shape == "deep" then ("\"node\",\"name\":\"Nest\"", nestValue 1000000)
-    else if shape == "many" then ("\"node\",\"name\":\"Many\"", let levels := 127000
+    else if shape == "many" then ("\"node\",\"name\":\"Many\"", let levels := 46000
       String.join (List.replicate levels ("{\"k\":" ++ "".pushn '[' 30)) ++ "{\"k\":[]}" ++
-        String.join (List.replicate levels ("".pushn ']' 30 ++ "}")))
+        String.join (List.replicate levels ("]" ++ String.join (List.replicate 29 ",[]]") ++ "}")))
     else ("\"seq\",\"element\":\"Seq(Int)\"", "[" ++ ",".intercalate (List.replicate 2000000 "[0]") ++ "]")
   let answer := "{\"request_id\":\"test\",\"stack\":[{\"kind\":\"literal\",\"literal\":{\"type\":" ++ literal ++
     ",\"value\":" ++ value ++ "}}]}"
@@ -3567,7 +3582,7 @@ private def readAnswer (shape how : String) : IO UInt32 := do
   let read : IO UInt32 := do
     if put "duplicates" then
       if let .error _ := Firth.Agent.rejectDuplicateMembers answer then return 2
-    let observation ← if put "parser" then IO.ofExcept (Json.parse answer) else Pipeline.parseResponse "vm-run" "test" answer
+    let observation ← if put "parser" then IO.ofExcept (Json.parse answer) else Pipeline.parseResponse "vm-run" "test" answer.toUTF8
     let stack := (member observation "stack").getD .null
     if put "form" then
       let some [value] := asArray? stack | return 2
@@ -3575,7 +3590,17 @@ private def readAnswer (shape how : String) : IO UInt32 := do
       let value ← IO.ofExcept (Firth.Agent.decodeLiteral decls "" literal)
       if Firth.Agent.literalJson decls value != literal then return 2
     else IO.ofExcept (Compare.validatePortableStack stack "firth-vm" (decls := decls))
-    return if plainStack stack == "[" ++ value ++ "]" then 0 else 1
+    -- Each piece is compared and dropped, as `firth run` writes it and drops it.
+    let expected := "[" ++ value ++ "]"
+    let seen ← IO.mkRef 0
+    let same ← IO.mkRef true
+    let check (piece : String) : IO Unit := do
+      let start ← seen.get
+      let stop := start + piece.utf8ByteSize
+      if String.Pos.Raw.extract expected ⟨start⟩ ⟨stop⟩ != piece then same.set false
+      seen.set stop
+    check (← writeStack check "" stack)
+    return if (← same.get) && (← seen.get) == expected.utf8ByteSize then 0 else 1
   IO.ofExcept (← IO.wait (← IO.asTask read .dedicated))
 
 /-- How `firth` reads an answer of the VM: a value of any depth, in memory in proportion to
@@ -3594,14 +3619,14 @@ private def answers (counter : IO.Ref Nat) : IO Unit := do
     expectThat counter name (if how == "now" then ran.exitCode == 0 else ran.exitCode > 2) s!"{ran.exitCode} {ran.stderr.take 300}"
   -- 8 MB, which may take 45 bytes for each byte, beside 80 MB for the process. That is less than half of the 100
   -- that `memoryPerRunAnswerByte` allows, and less than the reader before this one took.
-  for (shape, name) in [("wide", "2000000 small sequences"), ("many", "sequences 3800000 deep in a record")] do
+  for (shape, name) in [("wide", "2000000 small sequences"), ("many", "sequences 1380000 deep in a record")] do
     let ended := (← runWithinMemory self #["answer", shape, "now"] 440)
     expectThat counter s!"an answer of {name} is read within 45 bytes for each of its bytes" (ended.1 == some 0) s!"{ended}"
     let ended := (← runWithinMemory self #["answer", shape, "before"] 440)
     expectThat counter s!"planted: the reader before takes more for {name}" (ended.1.isNone) s!"{ended}"
   -- The reader takes what Lean's parser takes, but no number with two spellings.
-  let shown (text : String) : String := match Firth.Agent.parseAnswer text with
-    | .ok json => Firth.Agent.printAnswer json
+  let shown (text : String) : String := match Firth.Agent.parseAnswer text.toUTF8 with
+    | .ok json => printed json
     | .error .duplicate => "duplicate"
     | .error .malformed => "malformed"
   for (text, expected) in [("0", "0"), ("-12", "-12"), (" [ ] ", "[]"), ("{}", "{}"), ("[ [ ] , { } ]", "[[],{}]"),
@@ -3617,6 +3642,15 @@ private def answers (counter : IO.Ref Nat) : IO Unit := do
       ("01", "malformed"), ("-", "malformed"), ("-0", "0"), ("1.0", "malformed"), ("1e0", "malformed"), ("tru", "malformed"),
       ("nulls", "malformed"), ("\"a", "malformed"), ("\"\\ud800\"", "malformed"), ("\"\\q\"", "malformed")] do
     expectThat counter s!"an answer is read: {text}" (shown text == expected) (shown text)
+  -- A text longer than a piece (64 KiB), with an escape, a pair of them or a character of
+  -- several bytes at the end of one.
+  let wrong := (List.range 16).filter fun more =>
+    let start := "".pushn 'a' (65520 + more)
+    let read := match Firth.Agent.parseAnswer (s!"[\"{start}é\\ud83d\\ude00\\u0001€\\n\\u007f{start}\"]").toUTF8 with
+      | .ok (.arr #[.str text]) => text == s!"{start}é😀\x01€\n\x7f{start}"
+      | _ => false
+    !read || printed (.arr #[.str s!"{start}é😀\x01€\n\x7f{start}"]) != s!"[\"{start}é😀\\u0001€\\n\\u007f{start}\"]"
+  expectThat counter "a text longer than a piece is read and printed whole" wrong.isEmpty s!"{wrong}"
   -- The form of a value, with the place of what is wrong. The last two are read,
   -- but are not as `firth-vm` writes them.
   let decls : Interpreter.Decls :=
@@ -3628,6 +3662,12 @@ private def answers (counter : IO.Ref Nat) : IO Unit := do
   -- A long path is cut in the middle: 30 levels, of which the first ten and the last ten are shown.
   let times (n : Nat) (text : String) := String.join (List.replicate n text)
   let deep := "{\"type\":\"node\",\"name\":\"Chain\",\"value\":" ++ times 30 "{\"next\":{\"value\":" ++ "7" ++ times 30 "}}" ++ "}"
+  let found := match (Json.parse ("[{\"kind\":" ++ times 300 "[" ++ times 300 "]" ++ "}]")).bind
+      (Compare.validatePortableStack · "v" (decls := decls)) with
+    | .ok () => "ok"
+    | .error error => error
+  expectThat counter "the form of an answer: a kind that is a long value is cut"
+    (found == "v stack[0]: unsupported result value kind " ++ times 240 "[" ++ "...") found
   let found := match (Json.parse ("[{\"kind\":\"literal\",\"literal\":" ++ deep ++ "}]")).bind
       (Compare.validatePortableStack · "v" (decls := decls)) with
     | .ok () => "ok"

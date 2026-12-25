@@ -68,6 +68,35 @@ private def decodeKey (raw : ByteArray) : Except MemberScanError String :=
     | .ok (.str key) => .ok key
     | _ => .error .malformed
 
+/-- The position after the piece of a string body that starts at `pos`: 64 KiB or a little
+more, so that no escape and no character is cut, or less at `stop`. -/
+private partial def pieceEnd (input : ByteArray) (start pos stop : Nat) : Nat :=
+  if pos ≥ stop then stop
+  else if pos ≥ start + 65536 && input.get! pos &&& 0xC0 != 0x80 then pos
+  else if !byteIs input pos '\\' then pieceEnd input start (pos + 1) stop
+  else if !byteIs input (pos + 1) 'u' then pieceEnd input start (pos + 2) stop
+  -- `scanStringBody` has seen that a high surrogate has its low one.
+  else if (hexQuad input (pos + 2)).any fun code => 0xD800 ≤ code && code < 0xDC00 then pieceEnd input start (pos + 12) stop
+  else pieceEnd input start (pos + 6) stop
+
+/-- The text of the string token from `pos` to `stop`, which `scanString` accepted. A long
+one is decoded in pieces into room that is made once: Lean's decoder needs copies of its
+token and builds the text by doubling. -/
+private partial def decodeString (input : ByteArray) (pos stop : Nat) : Except MemberScanError String :=
+  if stop - pos ≤ 65536 then decodeKey (input.extract pos stop)
+  else go (pos + 1) (ByteArray.emptyWithCapacity (stop - pos))
+where
+  go (at' : Nat) (out : ByteArray) : Except MemberScanError String :=
+    if at' + 1 ≥ stop then
+      match String.fromUTF8? out with
+      | some text => .ok text
+      | none => .error .malformed
+    else
+      let next := pieceEnd input at' at' (stop - 1)
+      match decodeKey (((ByteArray.empty.push '"'.toUInt8) ++ input.extract at' next).push '"'.toUInt8) with
+      | .error error => .error error
+      | .ok text => go next (out ++ text.toUTF8)
+
 private def scalarDelimiter (byte : UInt8) : Bool :=
   whitespace byte || byte == ','.toUInt8 || byte == ']'.toUInt8 || byte == '}'.toUInt8
 
@@ -163,7 +192,7 @@ private def readScalar (input : ByteArray) (pos : Nat) : Except MemberScanError 
 
 private def readString (input : ByteArray) (pos : Nat) : Except MemberScanError (String × Nat) := do
   let stop ← scanString input pos
-  return (← decodeKey (input.extract pos stop), stop)
+  return (← decodeString input pos stop, stop)
 
 /-- The name of a member and the position of its value, from that of the name. -/
 private def readKey (input : ByteArray) (pos : Nat) (members : Std.TreeMap.Raw String Json) :
@@ -223,58 +252,9 @@ name no member twice, as `rejectDuplicateMembers` and Lean's `Json.parse` do one
 the other. Those go into a value by native recursion, so one nested some millions deep
 would overflow the stack; this does not, however deep it is. The numbers from 0 to 255
 are shared, which a text's bytes are. -/
-def parseAnswer (source : String) : Except MemberScanError Json := do
-  let input := source.toUTF8
+def parseAnswer (input : ByteArray) : Except MemberScanError Json := do
   let (value, stop) ← readJson input 0 [] none
   if stop == input.size then pure value else throw .malformed
-
-/-- What is not printed yet of an array, from the index `next`, or of an object, and how
-many are open when it goes on. -/
-private inductive Unprinted where
-  | items (depth : Nat) (all : Array Json) (next : Nat)
-  | members (depth : Nat) (left : List (String × Json))
-
-/-- A loop that writes `value` after `out`, or without one goes on after a value. `ends`
-holds the brackets to close, the innermost last. What has nothing left but its bracket
-is not in `left`, so a level that holds one value takes one item of `ends`. -/
-private partial def printJson (out : String) (ends : Array Char) (left : List Unprinted) :
-    Option Json → String
-  | some (.arr all) =>
-      if h : 0 < all.size then
-        let left := if 1 < all.size then .items (ends.size + 1) all 1 :: left else left
-        printJson (out.push '[') (ends.push ']') left (some all[0])
-      else printJson (out ++ "[]") ends left none
-  | some (.obj members) =>
-      match members.toList with
-      | [] => printJson (out ++ "{}") ends left none
-      | (key, value) :: rest =>
-          let left := if rest.isEmpty then left else .members (ends.size + 1) rest :: left
-          printJson ((Json.renderString key (out.push '{')).push ':') (ends.push '}') left (some value)
-  | some (.str text) => printJson (Json.renderString text out) ends left none
-  | some scalar => printJson (out ++ scalar.compress) ends left none
-  | none =>
-      let close (_ : Unit) : String := match ends.back? with
-        | none => out
-        | some last => printJson (out.push last) ends.pop left none
-      match left with
-      | .items depth all next :: rest =>
-          if depth != ends.size then close () else
-          if h : next < all.size then
-            let left := if next + 1 < all.size then .items depth all (next + 1) :: rest else rest
-            printJson (out.push ',') ends left (some all[next])
-          else printJson out ends rest none
-      | .members depth ((key, value) :: more) :: rest =>
-          if depth != ends.size then close () else
-          let left := if more.isEmpty then rest else .members depth more :: rest
-          printJson ((Json.renderString key (out.push ',')).push ':') ends left (some value)
-      | .members _ [] :: rest => printJson out ends rest none
-      | [] => close ()
-
-/-- `Json.compress`, which gives the same text. That keeps an array of every item of an
-array it prints, up to some hundred megabytes in one piece for an answer that `firth` reads,
-and under a `ulimit` such a piece can cost far more address space than its size
-(`spacePerRunAnswerByte`). -/
-def printAnswer (json : Json) : String := printJson "" #[] [] (some json)
 
 /-- The JSON form of a text value, which every host shares: a JSON string when
 the bytes are valid UTF-8, and otherwise `{"bytes": [b0, b1, ...]}` with each
@@ -316,7 +296,7 @@ def checkTextJson (context : String) (json : Json) : Except String Bool := do
         | some out, .num { mantissa := .ofNat value, exponent := 0 } =>
             if value < 256 then some (out.push (UInt8.ofNat value)) else none
         | _, _ => none
-      if let some bytes := bytes then return (String.fromUTF8? bytes).isNone
+      if let some bytes := bytes then return !bytes.validateUTF8
   return textJson (← decodeTextJson context json) == json
 
 end Firth.Agent

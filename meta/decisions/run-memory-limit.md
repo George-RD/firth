@@ -46,7 +46,8 @@ machine, or end the VM with an abort that lost its buffered output.
    times the size of an answer to read it; where the system does not say how much
    memory is free, the limit is 64 MiB. The share is measured, not derived: under a
    `ulimit` an answer below it could still end `firth` itself with status 1, though none
-   tried did. (The share is changed by "Amendment, 25 December 2026" below.)
+   tried did. (The share, and the statement that none did, are changed by
+   "Amendment, 25 December 2026" below.)
 4. No small allocation, which Rust cannot let fail, meets the end of the memory: each
    one whose size a program chooses during the run can fail and is counted, and after
    32,768 steps or 7 MiB counted the VM checks that 16 MiB can still be had
@@ -69,12 +70,15 @@ conditions:
 
 - The peak of `firth` is measured with the answer's text, the parsed value and the printed
   one alive together, on the worst shapes, and is stated here for each byte of an answer.
-- The share leaves room for that peak with a margin: about 2 for 1/100, and at least 1.5
-  for the least that an answer may have on macOS.
+- The share leaves room for that peak with a margin: at least 2 for 1/100 on Linux, and at
+  least 1.5 for the least that an answer may have on macOS, for a VM that works.
 - A reader that needs what the one before needed fails a test.
-- Whatever limit ends such a run ends it with a message and a status, never with an abort.
+- Whatever limit then ends such a run ends it with a message and a status. (What was tried
+  is below, "Under a `ulimit`", with what is known to be outside this.)
 - Point 3 is amended by a dated section that says what changed and why.
 - The approval holds only once an independent reviewer has agreed.
+
+APPROVAL-PENDING: approver, date and reviewed commit, to be filled in by the coordinator.
 
 **What holds now.** An answer of a word on a stack may have
 
@@ -88,54 +92,59 @@ conditions:
 
 **Why.** `firth` read an answer by recursion, and made several copies of it. That took up
 to 118 bytes for each byte of the answer, and a value 2,500,000 levels deep, an answer of
-20 MB, ended `firth` with a stack overflow and no result. It now reads, checks and prints
-one in loops that keep what is open on the heap. So the depth has no cap but memory, and
-the share can be larger.
+20 MB, ended `firth` with a stack overflow and no result. It now reads and checks one in
+loops that keep what is open on the heap, and writes the printed form in pieces of about
+64 KiB, so it never holds all of that. So the depth has no cap but memory, and the share
+can be larger. All checks of an answer come before the first piece is written.
 
 **The peak.** This is the most that `firth` held at any time, less the 80 MB or so that it
-holds for a small answer, for each byte of the answer. The answer's text, the value read
-from it and the text printed from that are in it, as far as they are alive together. A
+holds for a small answer, for each byte of the answer. The answer's bytes, the value read
+from it and what is printed from that are in it, as far as they are alive together. A
 stand-in VM gave the answers, on Linux, 25 December 2026:
 
-| Answer | Before, 17 MB | Now, 17 MB | Now, 67 to 72 MB | Now, 105 MB |
-| --- | --- | --- | --- | --- |
-| a record with a field of 30 sequences inside each other, which hold the record again | 92, then a stack overflow | 32 | 40 | 37 |
-| the same, with a wrong value at the bottom, which is refused | | 40 | 44 | |
-| 8 bytes a level (`record Nest { k:Seq Nest }`) | 118 | 29 | 39 | 37 |
-| `0` in 20 sequences, one in the other, many times | 96 | 27 | 31 | |
-| `[-1]`, many times | 87 | 25 | 31 | 29 |
-| `"a"`, many times | | 21 | 27 | |
-| `-1`, many times | 32 | 22 | 29 | |
-| `[0]`, many times | 98 | 18 | | |
-| a text that is not UTF-8, as its bytes | 54 | 12 | | |
-| one text, plain or all escapes | 50 | 5 to 13 | | |
+| Answer | Before, 17 MB | Now, 17 MB | Now, 67 MB |
+| --- | --- | --- | --- |
+| A: a record with a field of 30 sequences inside each other, which hold the record again, with an empty sequence beside each (`[X,[]]`) | 109 | 37 | 39 |
+| A, refused for a wrong value at the bottom, or shown at a trap | | 37 | 39 |
+| B: the same record without the empty sequences | 92, then a stack overflow | 30 | 33 |
+| 8 bytes a level (`record Nest { k:Seq Nest }`) | 118 | 30 | 32 |
+| `0` in 20 sequences, one in the other, many times | 96 | 24 | 24 |
+| `[-1]`, many times | 87 | 24 | 23 |
+| `-1`, many times | 32 | 20 | 21 |
+| `"a"`, many times | 78 | 19 | 21 |
+| `[0]`, many times | 98 | 15 | 17 |
+| a text that is not UTF-8, as its bytes | 54 | 10 | 11 |
+| one text of U+007F, which is printed as six characters each | 60 | 4 | 4 |
+| one text, plain, or all escapes, U+0080 or U+2028 | 50 | 4 to 6 | |
+| from a VM that does not work: arrays inside each other as the `kind` of a value | | 25 | 25 |
 
-The first row is the worst that follows from what `firth` keeps. A level of `[` and `]` is
-two bytes of the answer. Its value takes 48 (an array of one item, 32, and its `Json`, 16),
-which is 24 for each byte, and nothing else that a byte of an answer can say takes as much:
-an integer such as `-1` takes 40 and its place in an array, for three bytes, and a record
-of one field about 150, for eight. The list of brackets to close takes 12 more for each
-byte while it grows, and the two texts the rest. About forty shapes were tried. So 1/100
-leaves 2.5 times the most that was measured for a value that is printed and 2.2 times that
-for a refused one, and 1/75 leaves 1.8 and 1.7 times. This is measured, not proved.
-`firthCliTest` checks on both systems that two shapes of 8 MB, the first of the table and
-`[0]` many times, are read within 45 bytes for each byte. The reader before was not.
+A is the worst that was found, of about sixty shapes, printed, refused and shown at a trap.
+At 88 MB it took 39 too, and B took 36 at 72 MB. So 1/100 leaves 2.5 times the worst that
+was found, and 1/75 leaves 1.9 times. This is measured, not proved, and another shape may
+take more.
+
+MACOS
+
+`firthCliTest` checks on both systems that two answers of 8 MB, A and `[0]` many times, are
+read, checked and printed within 45 bytes for each byte. The reader before was not.
 
 **Under a `ulimit`** the limit is on address space, and there the allocator (mimalloc)
 reserves 1 GiB more for each block of some tens of megabytes that finds no room in what it
 has. At 1/100 of what was left, an answer of 13 MB of zeros ended `firth` with "INTERNAL
-PANIC: out of memory" and status 1. At 1/320 one of 16.8 MB still did, a text of the byte
-255 and 8,400,000 zeros under `ulimit -v 9000000`, and did before this change too. Lean's
-printer of `Json` was the cause: it copies every array it prints into another that grows
-by doubling. `firth` now prints with a loop of its own that makes no such copy, and
-that program is in `firthCliTest`.
+PANIC: out of memory" and status 1. At 1/320 two others did, before this change too: a text
+of the byte 255 and 8,400,000 zeros under `ulimit -v 9000000`, since Lean's printer of `Json`
+copies every array it prints, and a text of 7,182,000 characters U+007F under `ulimit -v
+5600000`, since its printed form is six times the answer and was held as a whole. `firth` now
+reads an answer into room that is made once, decodes a long text in pieces, and holds
+neither copy. Both programs, and the second one's text at a trap, are in `firthCliTest`.
 
-SPACE
+ULIMIT
+
 **Rejected.** A larger native stack: that is one line, but it only moves the depth, and R4
 asks for no cap. One share for both kinds of limit: 1/320 refuses answers that fit, and
-1/100 can end `firth` under a `ulimit`. A smaller share under a `ulimit` in place of the
-new printer: one number, but every answer there would have been smaller for a copy that
-nobody needs.
+1/100 can end `firth` under a `ulimit`. A smaller share under a `ulimit`, or one that counts
+the printed size, in place of printing in pieces: less code, but it refuses answers there
+for copies that nobody needs.
 
 **What is left.** `firth test` reads an answer in the same way, but the reference and the
 comparison still go into a value by recursion, so a result some millions of levels deep

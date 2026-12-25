@@ -19,3 +19,9 @@
 : not-utf8 (forall ρ; ρ n:Int^many -- ρ r:Text)
   [ { 255 } prim text.from-bytes ] dip
   [ { 0 } prim text.from-bytes 24 double-text 0 ] dip prim text.slice prim text.concat ;
+
+\ `n` characters U+007F, each one byte of an answer and six where it is printed.
+: deletes (forall ρ; ρ n:Int^many -- ρ r:Text)
+  [ { 127 } prim text.from-bytes 24 double-text 0 ] dip prim text.slice ;
+
+: deletes-then-trap (forall ρ; ρ n:Int^many -- ρ r:Text q:Int) deletes 1 0 prim div ;

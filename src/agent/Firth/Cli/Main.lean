@@ -147,7 +147,7 @@ run     Checks and compiles the program and runs <word> on the Rust VM. What
         firth is interrupted, or once its answer or error output is larger than
         1/100 of the free memory, or 1/320 of what a `ulimit` leaves firth
         itself, or 64 MiB where neither the system nor the VM says. On
-        macOS it may be up to 64 MiB if that is no more than 1/75. It
+        macOS it may be at least 64 MiB, or 1/75 if that is less. It
         makes a temporary directory under $TMPDIR (else $TMP, $TEMP, /tmp)
         per run. run uses the VM's production executor, which keeps no trace,
         so its answer does not grow with the number of steps. Its limits:
@@ -306,18 +306,24 @@ abbrev CliM := ExceptT Stop IO
 
 private def stop (status : UInt32) (message : String) : CliM α := throw { status, message }
 
-/-- Prints a line on standard output. If it cannot be written (the reader
+/-- Prints on standard output. If it cannot be written (the reader
 has gone, or the stream is closed), the command ends with 141. -/
-def say (line : String) : CliM Unit := do
-  let write : IO Unit := do let out ← IO.getStdout; out.putStrLn line; out.flush
+def sayWith (print : IO.FS.Stream → IO Unit) : CliM Unit := do
+  let write : IO Unit := do let out ← IO.getStdout; print out; out.flush
   match ← write.toBaseIO with
   | .ok () => pure ()
   | .error _ => throw { status := exitStdoutClosed, message := "standard output was closed" }
 
-/-- Prints a line on standard error, best effort: a failure to write it is
+/-- Prints a line on standard output, as `sayWith` does. -/
+def say (line : String) : CliM Unit := sayWith (·.putStrLn line)
+
+/-- Prints on standard error, best effort: a failure to write is
 ignored, and the command's own status stands. -/
-def warn (line : String) : IO Unit := do
-  try (do let err ← IO.getStderr; err.putStrLn line; err.flush) catch _ => pure ()
+def warnWith (print : IO.FS.Stream → IO Unit) : IO Unit := do
+  try (do let err ← IO.getStderr; print err; err.flush) catch _ => pure ()
+
+/-- Prints a line on standard error, as `warnWith` does. -/
+def warn (line : String) : IO Unit := warnWith (·.putStrLn line)
 
 /-- Runs an `IO` step, reporting any error it throws as a tool failure. -/
 def tool (action : IO α) : CliM α := do
@@ -374,15 +380,44 @@ def findVm (explicit : Option String) : IO String := do
 
 /-! ## Printing values -/
 
-/-- The plain JSON of a portable value, as `--stack` takes it; a quotation is
+/-- Writes `out` and then the plain JSON of each value of a stack, as `--stack` takes it,
+in pieces (`writeJson`), and gives the last piece, which is not written. A quotation is
 shown as a marker, since it has no plain form. -/
-def plainValue (value : Json) : String :=
-  match member value "literal" with
-  | some literal => printable (Firth.Agent.printAnswer ((member literal "value").getD .null))
-  | none => if member value "kind" == some (.str "world") then "\"<world>\"" else "\"<quotation>\""
+def writeStack {m : Type → Type} [Monad m] (write : String → m Unit) (out : String) (stack : Json) : m String := do
+  let mut out := out ++ "["
+  let mut first := true
+  for value in (asArray? stack).getD [] do
+    if !first then out := out ++ ", "
+    first := false
+    -- `writeJson` does this for a value, but a marker of a quotation is none.
+    if out.utf8ByteSize ≥ 65536 then
+      write out
+      out := ""
+    match member value "literal" with
+    | some literal => out ← writeJson write out ((member literal "value").getD .null)
+    | none => out := out ++ (if member value "kind" == some (.str "world") then "\"<world>\"" else "\"<quotation>\"")
+  return out ++ "]"
 
+/-- What `writeStack` writes, as one text: for `firth test`. -/
 def plainStack (stack : Json) : String :=
-  "[" ++ ", ".intercalate (((asArray? stack).getD []).map plainValue) ++ "]"
+  let (last, text) := (writeStack (m := StateM String) (fun piece => modify (· ++ piece)) "" stack).run ""
+  text ++ last
+
+/-- Prints a line on standard output that ends with a stack, which is not held as a whole
+in its printed form. What can be wrong with the stack is to be found before: once a part of
+it is written, the only other end is that of `say`. -/
+def sayStack (stack : Json) : CliM Unit := sayWith fun out => do
+  out.putStrLn (← writeStack out.putStr "" stack)
+
+/-- The same on standard error, after `start`, with the rule of `warn`. -/
+def warnStack (start : String) (stack : Json) : IO Unit := warnWith fun err => do
+  err.putStrLn (← writeStack err.putStr start stack)
+
+/-- An error without its middle if it is very long, as it is when a part of a malformed
+answer is in it: before it is gone through for names, which makes copies of it. -/
+def shortened (error : String) : String :=
+  if error.utf8ByteSize ≤ 4000 then error
+  else s!"{error.take 2000} ... {error.takeEnd 2000}"
 
 /-! ## check -/
 
@@ -500,7 +535,7 @@ through: a number with a fraction or an exponent, a duplicate member, and a
 string with a lone surrogate escape, which names no bytes (Lean's reader would
 turn it into U+FFFD). -/
 def parseStack (text : String) : CliM Json := do
-  if let .error error := integerNumbersOnly text then stop exitUsage s!"--stack: {error}"
+  if let .error error := integerNumbersOnly text.toUTF8 then stop exitUsage s!"--stack: {error}"
   match Firth.Agent.rejectDuplicateMembers text with
   | .ok () => pure ()
   | .error .duplicate => stop exitUsage "--stack: a JSON object has a duplicate member"
@@ -700,10 +735,12 @@ def run (options : Options) : CliM UInt32 := do
   match member observation "status" with
   | some (.str "success") =>
       if holdsQuotation finalStack then
-        stop exitToolFailure s!"`{entry}` finished, but its final stack holds a quotation, which has no JSON form: {plainStack finalStack}"
+        -- As `statusOf` prints a message.
+        warnStack s!"firth: {printableLine s!"`{entry}` finished, but its final stack holds a quotation, which has no JSON form: "}" finalStack
+        return exitToolFailure
       if let .error error := validatePortableStack finalStack "firth-vm" (decls := decls) then
-        stop exitToolFailure (shown elaboration error)
-      say (plainStack finalStack)
+        stop exitToolFailure (shown elaboration (shortened error))
+      sayStack finalStack
       return exitOk
   | status =>
       if member observation "trap_subcode" == some (.str "allocation-failure") then
@@ -721,7 +758,7 @@ def run (options : Options) : CliM UInt32 := do
       for (value, index) in ((asArray? finalStack).getD []).zipIdx do
         if !(member value "kind" == some (.str "quotation")) then
           if let .error error := validatePortableStack (.arr #[value]) stopped (decls := decls) then
-            stop exitToolFailure (shown elaboration <| error.replace "stack[0]" s!"stack[{index}]")
+            stop exitToolFailure (shown elaboration <| (shortened error).replace "stack[0]" s!"stack[{index}]")
       let trap := ((member observation "trap").bind asStr?).getD "?"
       let subcode := match (member observation "trap_subcode").bind asStr? with
         | some code => if code.isEmpty then "" else s!" ({code})"
@@ -732,9 +769,9 @@ def run (options : Options) : CliM UInt32 := do
           | "step-limit" => s!"reached the limit of {fuel} steps that --fuel gave"
           | "frame-limit" => "reached the VM's frame budget (frame-limit)"
           | _ => "reached the VM's value-stack budget (stack-limit)"
-        warn s!"{loaded.display loaded.main.path}: `{entry}` {what}\n  stack before the step that would pass it, bottom to top: {plainStack finalStack}"
+        warnStack s!"{loaded.display loaded.main.path}: `{entry}` {what}\n  stack before the step that would pass it, bottom to top: " finalStack
       else
-        warn s!"{loaded.display loaded.main.path}: `{entry}` trapped with {trap}{subcode}\n  stack at the trap, bottom to top: {plainStack finalStack}"
+        warnStack s!"{loaded.display loaded.main.path}: `{entry}` trapped with {trap}{subcode}\n  stack at the trap, bottom to top: " finalStack
       return exitTrapped
 
 /-! ## test -/
