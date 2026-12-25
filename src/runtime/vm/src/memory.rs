@@ -7,7 +7,8 @@
 // 1. An allocation whose size the program chooses is made by `reserve`, or by
 //    a host that counts it (`memory_counted`). It can fail, and it is counted.
 //    What a dropped value needs is not: it is given back at once, and a drop
-//    does without it where there is none (`queue_dropped`).
+//    does without it where there is none (`queue_dropped`). Nor is it checked
+//    against a limit on real memory, which it can pass for that time.
 // 2. The others take at most `SMALL_PER_STEP` bytes in one step: a boxed value,
 //    or a quotation built by `QUOTE` with its two short lists. A linear literal
 //    can hold many quotations, one in the other, and each that a push copies
@@ -86,8 +87,8 @@ pub fn limit_held_memory(bytes: u64) {
     MOST_HELD.store(bytes, core::sync::atomic::Ordering::Relaxed);
 }
 
-/// The real memory of this process in bytes: its resident pages on Linux, and on
-/// macOS its footprint, or what it has allocated if that is more, since the footprint
+/// The real memory of this process in bytes: on Linux its pages that are resident or
+/// swapped out, and on macOS its footprint, or what it has allocated if that is more, since the footprint
 /// misses memory that was freed and is used again. `None` where the system does not say.
 #[cfg(feature = "std")]
 #[doc(hidden)]
@@ -100,11 +101,13 @@ pub fn held_memory() -> Option<u64> {
     let held = std::fs::read_to_string("/proc/self/status")
         .ok()
         .and_then(|status| {
-            let line = status
-                .lines()
-                .find_map(|line| line.strip_prefix("VmRSS:"))?;
-            let kibibytes: u64 = line.trim().strip_suffix("kB")?.trim().parse().ok()?;
-            kibibytes.checked_mul(1024)
+            let kibibytes = |name: &str| -> Option<u64> {
+                let line = status.lines().find_map(|line| line.strip_prefix(name))?;
+                line.trim().strip_suffix("kB")?.trim().parse().ok()
+            };
+            // A kernel without swap may leave the second line out.
+            let swapped = kibibytes("VmSwap:").unwrap_or(0);
+            kibibytes("VmRSS:")?.checked_add(swapped)?.checked_mul(1024)
         });
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let held = None;

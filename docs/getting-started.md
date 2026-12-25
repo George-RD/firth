@@ -468,7 +468,7 @@ as success.
 | 66 | `test`: a case failed, including an invalid case (an unknown entry or a stack of the wrong type for it) and fuel that ran out |
 | 67 | `test`: the executors disagreed on a case |
 | 69 | tool failure: a file or case file could not be read, a program imports from a standard library that is not there, the VM is missing or failed (its message is shown after `firth-vm:`), the memory of the machine did not suffice for the VM, its answer or a case, no temporary directory could be made, an executor's answer was malformed, a run the comparison cannot judge, or an internal error |
-| 70 | `run`: the program trapped, reached a limit (the memory it may take, the `--fuel` step limit, or, on macOS, the VM's frame or stack budget) or returned a status outside 0 to 63 |
+| 70 | `run`: the program trapped, reached a limit (the memory it may take, the `--fuel` step limit, or, for a word on a stack on macOS, the VM's frame or stack budget) or returned a status outside 0 to 63 |
 | 74 | `run`: a host error: standard input, output or error failed under a program |
 | 141 | a write to standard output failed because it was closed, for example when the output is piped into `head`; a command that writes nothing there, such as a `run` that traps, keeps its own status |
 
@@ -531,11 +531,16 @@ not the VM, takes about 4.5 GiB of address space that it does not use, and `ulim
 counts it too, so for less than that limit the memory of the process with a control group
 (`systemd-run --scope -p MemoryMax=1G firth run ...`), or give `--vm` a script that
 sets `ulimit -v` and starts the VM (the message for a word on a stack then does not
-say how much the run could have). On macOS a program's limit is 7/8 of the free memory
-too, but on the memory it holds, and it can pass that by up to about 5 % before it is
-stopped, or by more if it keeps a few small values from each of many large lists; `ulimit -v` does not help there, and `firth-vm exec --memory <MiB>` sets
-another limit. A word on a stack stops there at 2^20 frames or 2^22 stack values
-instead, and its memory is not limited.
+say how much the run could have).
+
+On macOS a program's limit is 7/8 of the free memory too, and `firth-vm exec --memory
+<MiB>` sets another; `ulimit -v` does not help there. Two numbers are watched: what macOS
+charges the process for, and what the VM has allocated. A program is stopped and reported
+before the larger one passes the limit by more than about 5 %. One case is not covered: a
+program that drops many values and keeps a few small ones among them can hold whole pages
+that neither number shows. In the worst case measured, a process held 2.9 times what was
+counted, and more rounds would hold more. A word on a stack stops on macOS at 2^20 frames
+or 2^22 stack values instead, and its memory is not limited.
 
 A run that reaches a limit exits 70 and names it. On a stack, `firth` shows the
 stack before the step that would have passed the limit, unless the limit was

@@ -2,7 +2,9 @@
 //! a program that needs more is stopped and reported before the process holds
 //! more than 5 % over it (`meta/decisions/run-memory-limit-macos.md`). Each run
 //! has a step limit too, or an end to its input, far enough that a VM without the
-//! limit passes the bound, and yet stops.
+//! limit passes the bound, and yet stops. On macOS the 5 % are tested on the
+//! footprint. What the VM has allocated is bounded there by the steps alone, at
+//! about 1.6 times the limit, in `memory_that_is_used_again_counts`.
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use std::process::{Command, Stdio};
@@ -256,6 +258,80 @@ fn memory_that_is_used_again_counts() {
             ends_at_the_limit_with(cache, &name, &image, steps, "");
         }
     }
+}
+
+/// A text of 33,000 bytes takes three pages of macOS, 48 KiB. 2,300 of them are
+/// dropped, and then 3,140 kept, partly in the same memory, which macOS does not
+/// charge again. They hold 147 MiB, and their bytes alone are 99.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_pages_of_a_large_text_count() {
+    let scratch = Scratch::new("pages");
+    let image = scratch.image(&[
+        (
+            "main",
+            "pushi:0 prim:io.arg drop prim:io.write-out pushi:1 prim:io.arg drop \
+             prim:seq.empty[Text] pushi:2300 word:fill drop \
+             prim:seq.empty[Text] pushi:3140 word:fill drop drop",
+        ),
+        (
+            "fill",
+            "dup pushi:0 prim:eq[Int] pushq:[ drop ] pushq:[ pushi:1 prim:int.sub swap \
+             pick:2 pushv:text:61 prim:text.concat prim:seq.push[Text] swap word:fill ] if",
+        ),
+    ]);
+    let long = "a".repeat(32_999);
+    for cache in [None, Some("0")] {
+        let name = format!("pages, cache {cache:?}");
+        ends_at_the_limit_with(cache, &name, &image, 1_000_000, &long);
+    }
+}
+
+/// Reading what is held needs a file descriptor. With too few the option is refused.
+/// With one more the reading fails only while the program's own file is open, and the
+/// run ends there: it never goes on without a limit.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_reading_that_fails_ends_the_run() {
+    let scratch = Scratch::new("unread");
+    let image = scratch.image(&[(
+        "main",
+        "pushi:0 prim:io.arg drop prim:io.read-file drop drop",
+    )]);
+    // More than the 7 MiB after which a check is made.
+    let file = scratch.0.join("file");
+    std::fs::write(&file, vec![b'a'; 8_000_000]).expect("written");
+    let mut seen = Vec::new();
+    for descriptors in 4..64 {
+        let output = Command::new("/bin/sh")
+            .args([
+                "-c",
+                "ulimit -n \"$1\" && exec \"$2\" exec \"$3\" --memory 128 -- \"$4\"",
+                "sh",
+                &descriptors.to_string(),
+                env!("CARGO_BIN_EXE_firth-vm"),
+                &image,
+                file.to_str().expect("UTF-8"),
+            ])
+            .stdin(Stdio::null())
+            .output()
+            .expect("sh starts");
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        let refused = said.contains("firth: --memory needs a system that says how much memory");
+        let limited = said.starts_with("firth: memory-limit at main@");
+        match output.status.code() {
+            Some(69) if refused => seen.push("refused"),
+            Some(70) if limited => seen.push("ended"),
+            Some(0) => {
+                seen.push("finished");
+                break;
+            }
+            // With fewer still the VM cannot start or read its image.
+            _ => assert!(seen.is_empty(), "{descriptors}: {said}"),
+        }
+    }
+    seen.dedup();
+    assert_eq!(seen, ["refused", "ended", "finished"]);
 }
 
 /// A file is not read whole before it is counted, whether it says how large it is

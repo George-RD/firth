@@ -929,12 +929,14 @@ other limit is memory: when it starts, `exec` limits its own address space
 that is lower (`dec.run-memory-limit`). On macOS the 7/8 are a limit on the larger
 of the footprint of the process and the bytes the VM has allocated, which the VM
 measures itself. `--memory` gives a number of MiB, at least 32, in place of the
-7/8. It has the same meaning on macOS, and on Linux it is a limit on resident
-pages. One that the process was started with still holds. The VM makes this check
-from time to time and before each large allocation, so a run can pass such a limit
-by up to about 5 % before it is stopped. On macOS a run can hold more than that if
-it keeps a few small values from many that it drops
-(`dec.run-memory-limit-macos`). Where the system does not say how much is free, or
+7/8. It has the same meaning on macOS, and on Linux it is a limit on the pages that
+are resident or swapped out. One that the process was started with still holds. The
+VM makes this check from time to time and before each large allocation, so a program
+is stopped and reported before the number it watches, on macOS the larger of the two,
+passes the limit by more than about 5 %. One case is not covered on macOS: a program
+that drops many values and keeps a few small ones among them can hold whole pages that
+neither number shows. In the worst case measured, a process held 2.9 times what was
+counted, and more rounds would hold more (`dec.run-memory-limit-macos`). Where the system does not say how much is free, or
 takes no limit, a run without `--memory` has the frame and value-stack budgets of
 `vm-run` instead. Where it does not say what the process holds, `--memory` is
 refused (69). The exit status is:

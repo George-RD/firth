@@ -40,3 +40,9 @@ rounds in a C program; "Consequences" in that decision).
 - What a program can hold beyond its limit in pages that are not charged again is
   bounded, or the decision says why it is left.
 - A test on that system shows both, through `firth run`.
+
+## For the pull request of the roadmap's rows
+
+Rows R4 and R5 of `docs/roadmap.md` still say that every run on macOS stops at 2^20 frames
+or 2^22 stack values and that its memory is not limited. That is no longer so for a
+program. The rows are corrected in a pull request of their own (rule 1 of `AGENTS.md`).
