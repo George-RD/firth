@@ -163,17 +163,14 @@ def parseResponse (label requestId : String) (output : String) : IO Json := do
   -- The number check comes first, so a float gets its own message rather
   -- than the scanner's "not JSON".
   if let .error error := integerNumbersOnly output then toolError s!"{label}: response: {error}"
-  match Firth.Agent.rejectDuplicateMembers output with
-  | .ok () => pure ()
-  | .error .duplicate => toolError s!"{label}: response has a duplicate JSON member"
-  | .error .malformed => toolError s!"{label}: response is not JSON"
-  let json ← match Json.parse output with
+  let json ← match Firth.Agent.parseAnswer output with
     | .ok json => pure json
-    | .error error => toolError s!"{label}: response is not JSON ({error})"
+    | .error .duplicate => toolError s!"{label}: response has a duplicate JSON member"
+    | .error .malformed => toolError s!"{label}: response is not JSON"
   if !(json matches .obj _) then toolError s!"{label}: response is not an object"
   if member json "request_id" != some (.str requestId) then
     toolError s!"{label}: response does not echo the request id"
-  pure (Firth.Agent.shareBytes json)
+  pure json
 
 private def runAdapter (label requestId : String) (result : Except String String) : IO Json :=
   match result with
@@ -403,9 +400,25 @@ def firthType (item : Json) : String :=
 private def base (name : String) : Json :=
   Json.mkObj [("kind", .str "base"), ("name", .str name), ("usage", .str "many")]
 
+/-- Types the entry word on its starting stack, the last value on top, by the
+kernel's rules: `type` is its declared type, and the stack has to be an instance
+of its input (`KernelTyping.checkEntry`). A run of the compiled entry from a stack
+that this accepts is safe (`compileWords_start_safe` in `LoweringFacts.lean`). -/
+def checkStart (decls : Interpreter.Decls) (entry : String) (type : Json) (stack : List Interpreter.Value) :
+    Except String Unit := do
+  let scheme ← Firth.Compiler.WordTypeJson.decodeScheme type
+  let some shape := Firth.Compiler.KernelTyping.entryOf (entry, scheme, .empty)
+    | .error s!"entry {entry}: its declared type has no kernel type"
+  match Firth.Compiler.KernelTyping.checkEntry decls [shape] entry stack.reverse with
+  | .ok _ => pure ()
+  | .error error => .error s!"entry {entry}: {error.message}"
+
 /-- Port of `initial_values` and `validate_initial_stack`: the values a person
 wrote as the entry word's starting stack, each read at the type the entry's
-erased input declares there. -/
+erased input declares there. Whether they have those types is for `checkStart` to
+say; the first value that differs is only looked for to name it. A signature with
+no row takes no more values than it declares, where the kernel would let them lie
+below (`dec.kernel-checked-elaboration`, decision 4). -/
 def startingValues (elaboration : Json) (entry : String) (values : Json) :
     Except String (List Json) := do
   let types := (((member elaboration "erased_word_types").bind asArray?).getD []).filter
@@ -424,11 +437,15 @@ def startingValues (elaboration : Json) (entry : String) (values : Json) :
   let closed := member boundary "row" == some .null
   if count < items.length || (closed && count != items.length) then
     .error s!"entry {entry}: initial stack does not match its declared input count"
-  for ((expected, type), given) in
-      (items.zip types).zip ((literalTypes decls stack).drop below.length) do
-    let some given := given | .error s!"entry {entry}: a starting value is no data value"
-    if some given != type then
-      .error s!"entry {entry}: initial stack type mismatch; the input is declared as `{firthType expected}`, but the case gives `{Firth.Agent.sourceDataName given}`"
+  let values ← stack.mapM fun value =>
+    match (member value "literal").map (Firth.Agent.decodeLiteral decls "") with
+    | some (.ok literal) => pure literal
+    | _ => .error s!"entry {entry}: a starting value is no data value"
+  if let .error error := checkStart decls entry ((member declared "type").getD .null) (values.map .literal) then
+    for ((expected, type), given) in (items.zip types).zip (values.drop below.length) do
+      if some given.dataType != type then
+        .error s!"entry {entry}: initial stack type mismatch; the input is declared as `{firthType expected}`, but the case gives `{Firth.Agent.sourceDataName given.dataType}`"
+    .error error
   pure stack
 
 /-- Makes a fresh directory, mode 0700, under `$TMPDIR` (else `$TMP`, else
@@ -464,12 +481,16 @@ inductive ProgramType where
 private def worldItem : Json :=
   Json.mkObj [("kind", .str "base"), ("name", .str "World"), ("usage", .str "linear")]
 
+/-- A word's declared type. -/
+private def declaredType (elaboration : Json) (entry : String) : Option Json :=
+  ((((member elaboration "erased_word_types").bind asArray?).getD []).find?
+    fun item => member item "word" == some (.str entry)).bind (member · "type")
+
 /-- The items of a word's declared inputs and outputs, bottom to top. -/
 private def boundaries (elaboration : Json) (entry : String) : List Json × List Json :=
-  let declared := (((member elaboration "erased_word_types").bind asArray?).getD []).find?
-    fun item => member item "word" == some (.str entry)
+  let declared := declaredType elaboration entry
   let side (key : String) : List Json :=
-    (((declared.bind (member · "type")).bind (member · key)).bind (member · "items")).bind asArray?
+    ((declared.bind (member · key)).bind (member · "items")).bind asArray?
       |>.getD []
   (side "input", side "output")
 
@@ -478,11 +499,16 @@ def takesWorld (elaboration : Json) (entry : String) : Bool :=
   (boundaries elaboration entry).1.any (member · "name" == some (.str "World"))
 
 /-- The type a program has (`target-spec.md`, "Running a program"), or why
-the entry, which takes a `World`, is not one. -/
+the entry, which takes a `World`, is not one. Its starting stack, the `World`
+alone, is typed like any other (`checkStart`), whatever the state of the `World`. -/
 def programType (elaboration : Json) (entry : String) : Except String ProgramType :=
   let (input, output) := boundaries elaboration entry
-  if input == [worldItem] && output == [worldItem] then .ok .plain
-  else if input == [worldItem] && output == [worldItem, base "Int"] then .ok .withStatus
+  let started (type : ProgramType) : Except String ProgramType := do
+    let declared := (declaredType elaboration entry).getD .null
+    checkStart (← declaredTypes elaboration) entry declared [.world { stdin := [], args := [], files := [], stdout := .ofBytes [], stderr := .ofBytes [] }]
+    pure type
+  if input == [worldItem] && output == [worldItem] then started .plain
+  else if input == [worldItem] && output == [worldItem, base "Int"] then started .withStatus
   else .error s!"`{entry}` takes a World but is not a program, which has the type `( World^linear -- World^linear )` or, to return an exit status, `( World^linear -- World^linear Int )`"
 
 /-- How a program file starts (`target-spec.md`, "Program file"). No source
@@ -859,13 +885,18 @@ def availableMemory : IO (Option Nat) := do
   let (space, data) ← ownLimits
   pure (least [← freeMemory, space, data])
 
+/-- What the limits of this process leave of what it has already. -/
+def remainingLimits : IO (Option Nat × Option Nat) := do
+  let (space, data) ← ownLimits
+  let status := (← readText "/proc/self/status").getD ""
+  pure (space.map (· - statusBytes "VmSize" status), data.map (· - statusBytes "VmData" status))
+
 /-- The memory this process itself can still take: what is free, or what its limits
 leave of what it has already. The stacks of Lean's threads alone take 4.5 GiB of its
 address space. -/
 def remainingMemory : IO (Option Nat) := do
-  let (space, data) ← ownLimits
-  let status := (← readText "/proc/self/status").getD ""
-  pure (least [← freeMemory, space.map (· - statusBytes "VmSize" status), data.map (· - statusBytes "VmData" status)])
+  let (space, data) ← remainingLimits
+  pure (least [← freeMemory, space, data])
 
 /-- What a run that needed more memory than it could have (`limit`, from `runMemory`) is
 told, after the place. A VM that the user `named` can be a script that sets another
@@ -1130,24 +1161,49 @@ def wordMemory (vm : String) (given : Option Nat) (known : IO (Option Nat) := fr
       else pure { limit := some (leastMemory * mib, s!"it may have {leastMemory} MiB, the least that a run gets, since 7/8 of the memory that was free when it started is less; with more free it gets more, and `--memory <MiB>` sets another limit"), measured := some leastMemory }
   | none => pure { limit := none, measured := none }
 
+/-- The memory that `firth run` allows for each byte of an answer. Reading, checking and
+printing one was measured to take up to 40 (`dec.run-memory-limit`). -/
+def memoryPerRunAnswerByte : Nat := 100
+
+/-- The same under a `ulimit`. There the allocator also reserves space that it does not
+use, so an answer can end `firth` that takes far less: one of 13 MB did at 1/100 of what
+was left, and one long text at 1/290. None tried did at 1/320. -/
+def spacePerRunAnswerByte : Nat := 320
+
+/-- The most bytes with which a VM may answer `firth run`, which reads the answer into its
+own memory: a share of what is `free` and of what a `ulimit` leaves (`limits`). Where the
+system says neither, as on macOS, the VM is asked what is free, and an answer gets the
+64 MiB that it has where nobody knows as long as that is no more than 1/60. -/
+def answerLimit (vm : String) (free : IO (Option Nat) := freeMemory)
+    (limits : IO (Option Nat × Option Nat) := remainingLimits) : IO Nat := do
+  let (space, data) ← limits
+  if let some bytes := least [(← free).map (· / memoryPerRunAnswerByte),
+      space.map (· / spacePerRunAnswerByte), data.map (· / spacePerRunAnswerByte)] then return bytes
+  let some free ← vmFreeMemory vm | return vmOutputLimit
+  return max (free / memoryPerRunAnswerByte) (min vmOutputLimit (free / 60))
+
 /-- Runs the Lean target semantics on the request the VM ran. -/
 def runTarget (request requestId : String) (outputLimit : Nat := vmOutputLimit) : IO Json :=
   runAdapter "target-run" requestId (Firth.Compiler.TargetRun.runRequest request outputLimit)
 
-/-- Runs the reference interpreter on the entry word's checked body. It takes
+/-- Runs the reference interpreter on the entry word's checked body. By the
+elaboration's `erased_word_types` it types every word and the starting stack
+itself before it runs (`Firth.ReferenceRun.startOf`). It takes
 the `world` on its starting stack, and shows its state on the final one; the
 answer returned here has the marker there, as the other executors' do, since
 the state is in `world_observation` too. -/
-def runReference (dictionary : Json) (entry : String) (stack : List Json) (fuel : Nat)
+def runReference (elaboration : Json) (entry : String) (stack : List Json) (fuel : Nat)
     (requestId : String) (world : Option Json := none) (decls : Interpreter.Decls := [])
     (trace : Bool := true) (outputLimit : Nat := vmOutputLimit) : IO Json := do
   let marker := Json.mkObj [("kind", .str "world")]
   let stack := (world.map (marker.setObjVal! "state" ·)).toList ++ stack
+  let dictionary ← checkedDictionary elaboration
   let some word := member dictionary entry | toolError s!"entry: unknown checked word {entry}"
   let kernel := word.setObjVal! "gamma_version" (.str gammaVersion)
   let request := Json.mkObj (Firth.Agent.typesMember decls ++
     (if trace then [] else [("trace", .bool false)]) ++ [("request_id", .str requestId), ("checked_kernel", kernel),
     ("initial_stack", .arr stack.toArray), ("dictionary", dictionary),
+    ("typing", Json.mkObj [("entry", .str entry), ("word_types", (member elaboration "erased_word_types").getD .null)]),
     ("gamma_version", .str gammaVersion), ("fuel", (fuel : Json))])
   let observation ← runAdapter "reference-run" requestId (Firth.ReferenceRun.runRequest request.compress outputLimit)
   match (member observation "stack").bind asArray? with

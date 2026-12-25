@@ -206,21 +206,18 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   left, and the reference runs in the same process.
 - Open: `firth` should read an answer in memory near its own size, which makes the
   limits of an answer in `firth run` and `firth test` (a share of the memory, measured
-  and not derived) unnecessary. In `firth run` the answer of a word on a stack may take
-  1/320 of the memory that `firth` itself can still take, and a larger one is a tool
-  failure (69). Now `validatePortableStack` (`Firth/Cli/Compare.lean`)
-  decodes a text, and a sequence other than `Seq Int` and `Seq Bool`, and encodes it
-  again to compare: `decodeTextJson`
-  (`Firth/Agent/JsonMembers.lean`) turns a text into an array of 8 bytes for each byte
-  and then a list of more, `textJson` makes an array again, and `decodeDataAt` and
-  `dataItemsJson` (`Firth/Agent/DataJson.lean`) build an array and lists of the items
-  of a sequence.
-- Open: `firth` reads an answer by native recursion over its nesting, as Lean's own
-  `Json.parse` does, on the 1 GiB of stack that Lean gives a program. Made-up answers
-  with quotations nested 1,600,000 deep, and nodes 3,000,000 deep, were read; nodes
-  6,000,000 deep ended `firth` with a stack overflow (24 December 2026). `firth run`
-  lets an answer hold that much only with about 50 GB of memory free, and `firth test`
-  with about 10 GB.
+  and not derived) unnecessary. `firth run` was measured to hold up to 40 bytes for each
+  byte of an answer, so an answer may have 1/100 of the free memory, or 1/320 of what a
+  `ulimit` leaves, and a larger one is a tool failure (69; `dec.run-memory-limit`,
+  "Amendment"). Most of the 40 is Lean's `Json`.
+- Met: `firth run` prints a value of any depth that the memory holds, and on macOS an
+  answer may have a share of the free memory in place of 64 MiB. `deep` in
+  `src/agent/cli-fixtures/deep-value.firth` ended `firth` with a stack overflow for
+  2,500,000 levels, and prints 5,000,000 in `firthCliTest`.
+- Open: `firth test` still ends with "Stack overflow detected", status 134, on a case
+  whose result is that deep (`deep` for 2,500,000, on Linux, 25 December 2026). It reads
+  the answers as `firth run` does, but the reference and the comparison go into a value by
+  recursion. Done is a verdict, or a tool failure with a message.
 - Open: a program that `--fuel` stops says only `firth: step-limit`, without the
   number, the option or the place, where a word on a stack says the first two.
 - Open: an interrupted run loses the output that the VM still holds, up to 64 KiB.

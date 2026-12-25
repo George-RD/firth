@@ -118,10 +118,14 @@ with a checker that is proved sound, before it makes an image: the words of ever
 image that the compiler makes are well typed in the kernel
 (`compileWords_wellTyped` in `src/compiler/Firth/LoweringFacts.lean`). An image
 made before and given to `firth run <image>` is not checked. `firth check`
-compiles, so it does so too. A generic word is typed only at the types it is used
-at, and the starting stack is not yet checked by the same rules
-(`todo.kernel-checked-elaboration`). The program proofs above run over the reference
-interpreter, and `src/proofs/records.json` binds each one to the digests of
+compiles, so it does so too. The starting stack of `firth run` and `firth test` is
+typed by the same rules before anything runs, and so is that of a request to
+`firthReferenceRun` that gives the declared types. A run of the reference runner from
+there ends with a stack of the output that the word declares, or at a fault of a
+primitive declared partial, or when its fuel is spent (`compileWords_start_safe`). The VM's own adapter,
+`vm-run`, takes a stack of any types (`todo.kernel-checked-elaboration`), and a
+generic word is typed only at the types it is used at. The program proofs above run
+over the reference interpreter, and `src/proofs/records.json` binds each one to the digests of
 the word bodies it covers.
 
 The compiler's lowering is proved to simulate the
@@ -249,10 +253,11 @@ eval README.
   [the agent guide's section 2](firth-agent-guide.md#2-lexical-rules-and-source-files)
   lists all of it.
 - Linux is tested in full, in CI on Ubuntu 24.04. On macOS 15 CI tests the VM, the `firth`
-  command (`firthCliTest`) and some programs, without blocking a merge. It does not test
-  the libraries and tools there, nor what only Linux has: `ulimit -v`, access control
-  lists of its kind, and files of another owner. An argument after `--` that is not UTF-8,
-  or holds U+FFFD, is refused on macOS (`todo.real-host-limits`).
+  command (`firthCliTest`) and some programs, without blocking a merge. Of the
+  case files of `stdlib/` it runs that of `decimal`, and none of `examples/library/` or
+  of the tools other than calc. It does not test what only Linux has either: `ulimit -v`,
+  access control lists of its kind, and files of another owner. An argument after `--`
+  that is not UTF-8, or holds U+FFFD, is refused on macOS (`todo.real-host-limits`).
 - Most goals are open, among them S2 (sustained differential fuzzing), S3 (live
   patching), S6 (a third-party VM) and S7 (measured machine authorship against a
   mainstream-language baseline). The [roadmap](roadmap.md) has the status of all.

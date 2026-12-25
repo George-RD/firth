@@ -145,7 +145,7 @@ def quotation_observation(mode: str, called: bool) -> None:
               for key in ("checking_state", "proof_state", "program")}
     rc, reference = invoke([str(gate.LEAN_BIN / "firthReferenceRun")], {
         "request_id": "quote-result", "checked_kernel": {**kernel, "gamma_version": "0.15"},
-        "initial_stack": [], "dictionary": {"main": kernel}, "gamma_version": "0.15", "fuel": 32,
+        "initial_stack": [], "dictionary": {"main": kernel}, "typing": gate.run_typing(request, "main"), "gamma_version": "0.15", "fuel": 32,
     })
     assert rc == 0 and reference.get("status") == "success", reference
     if called:

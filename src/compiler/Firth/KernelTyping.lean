@@ -102,7 +102,7 @@ mutual
     | .snoc rest type => stackText rest ++ " " ++ typeText type
 end
 
-private def atomText : Atom → String
+def atomText : Atom → String
   | .lit _ => "a literal"
   | .push _ => "a pushed value"
   | .quotation _ => "a quotation"

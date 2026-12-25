@@ -287,7 +287,7 @@ fields = ["request_id:string", "status:success|failure", "target_program:object"
 [schema."firth.reference-execution.v1"]
 version = "1.0"
 encoding = "json"
-fields = ["request_id:string", "checked_kernel:object", "initial_stack:array", "dictionary:object", "gamma_version:string", "fuel:nonnegative-integer"]
+fields = ["request_id:string", "checked_kernel:object", "initial_stack:array", "dictionary:object", "typing:object|null", "gamma_version:string", "fuel:nonnegative-integer"]
 
 [schema."firth.vm-execution.v1"]
 version = "1.0"
@@ -347,7 +347,7 @@ request_schema = "firth.reference-execution.v1"
 response_schema = "firth.observation.v1"
 
 [entry_point.reference_run.request]
-required = ["request_id", "checked_kernel", "initial_stack", "dictionary", "gamma_version", "fuel"]
+required = ["request_id", "checked_kernel", "initial_stack", "dictionary", "typing", "gamma_version", "fuel"]
 
 [entry_point.reference_run.response]
 required = ["request_id", "status", "stack", "trace", "cost", "trap", "world_observation"]

@@ -1,5 +1,5 @@
 \ Copies standard input to standard output with one write for each line.
-\ `firthCliTest` runs it on 10,000 lines (`longRuns`).
+\ `firthCliTest` runs it on 25,000 lines (`longRuns`).
 : main
   (w:World^linear -- w:World^linear)
   prim io.read-line

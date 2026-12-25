@@ -86,7 +86,8 @@ runners of CI was 401,126 MiB on macOS 15 (job 159767172526) and 425,130 MiB on 
 9. **What `firth` knows on macOS.** For a word on a stack `firth` chooses the limit, and
    macOS does not tell it what is free. It asks the VM, with `firth-vm free-memory`, and
    gives `vm-run` 7/8 of that as `--memory`, in whole MiB. Where the VM has no such command
-   the counts stay. On Linux `firth` reads the numbers itself, as before.
+   the counts stay. On Linux `firth` reads the numbers itself, as before. Since 25 December
+   2026 it asks for the size of an answer too (`dec.run-memory-limit`, "Amendment").
 
 ## Evidence
 
@@ -118,10 +119,12 @@ All on Apple silicon, on the runners of CI, from the branch `claude/macos-job`.
   with `MallocLargeCache=0` and without, on macOS 15 and 26 (6e6cb66, jobs 160035963788
   and 160042235661).
   The unit test of the count in `macos-memory/src/lib.rs` tests it. A program of large
-  texts (`the_pages_of_a_large_text_count`) ends at its limit too, but shows less: with
-  whole pages not counted, macOS 15 charged the memory again in 2 of 20 rounds, up to
-  117 MiB where 93 were allocated, and the footprint could end the run (3575516, job
-  160116025688). On macOS 26 that did not happen in 20 rounds (job 160116026023).
+  texts (`the_pages_of_a_large_text_count`) ends at its limit of 128 MiB too, but shows
+  less. It ran 20 times with whole pages not counted (3575516), where at most 93 MiB
+  counted as allocated, too little to end it. On macOS 26 the footprint reached 113 MiB
+  and ended it each time, and only its second run, with `MallocLargeCache=0`, showed the
+  defect (job 160116026023). On macOS 15 the footprint stayed at 104 MiB in 18 rounds,
+  was 109 in one, and 117 in one, which ended the run (job 160116025688).
 - **The count costs little**: by the fastest of 15 runs, four programs took between 5 %
   less and 3 % more user time, and one that makes many small quotations 3 to 6 % more (the
   same jobs).
@@ -138,11 +141,13 @@ pages. The fastest of 15 runs of three programs that compute took between 3.4 % 
 which is within the noise. The allocator is not compiled there.
 
 `src/runtime/vm/tests/held_memory.rs` has the bound of 1.05 and runs on both systems.
-`held_memory_planted.py` puts defects into a copy of the VM, one at a time, which that
-test must reject. Three are for both: a limit that is not set, a check that does not look
-at real memory, and a file read whole before it is counted. Two are for macOS: the
-footprint alone, and a large block that counts without the rest of its last page. Four are
-for Linux: a failed reading that is taken for one that fits, a large growth that is not
+`held_memory_planted.py` puts defects into a copy of the VM, one at a time, which a test
+must reject. Three are for both, and that test rejects them: a limit that is not set, a
+check that does not look at real memory, and a file read whole before it is counted. Two
+are for macOS: the footprint alone, and a large block that counts without the rest of its
+last page. Unit tests reject these, since the footprint can end a run in place of the
+count: `memory_that_is_allocated_and_not_written_is_held` in `src/memory_limit.rs`, and
+that of the count in `macos-memory/src/lib.rs`. Four are for Linux, for that test again: a failed reading that is taken for one that fits, a large growth that is not
 checked first, a write into room that was there already and is not counted, and a large
 one that is not checked first. On macOS room is counted when it is made, so the last three
 hardly matter there, and the test does not see them on macOS 15.

@@ -145,8 +145,8 @@ run     Checks and compiles the program and runs <word> on the Rust VM. What
         so interrupt a word that never ends. The VM, with every process it
         started that stays in its process group, is killed when it is done, when
         firth is interrupted, or once its answer or error output is larger than
-        1/320 of the memory that firth itself can still take, or 64 MiB where the
-        system does not say. It
+        1/100 of the free memory, or 1/320 of what a `ulimit` leaves firth
+        itself, or 64 MiB where neither the system nor the VM says. It
         makes a temporary directory under $TMPDIR (else $TMP, $TEMP, /tmp)
         per run. run uses the VM's production executor, which keeps no trace,
         so its answer does not grow with the number of steps. Its limits:
@@ -620,14 +620,8 @@ private def runImage (options : Options) (file : String) : CliM UInt32 := do
 
 /-- What `firth test` allows of memory for each byte of an answer. Reading one long text
 was measured to take up to 59. An answer of many small values can take more, and so can a
-long text under a `ulimit` (`memoryPerRunAnswerByte`, `todo.firth-command`). -/
+long text under a `ulimit` (`spacePerRunAnswerByte`, `todo.firth-command`). -/
 def memoryPerAnswerByte : Nat := 60
-
-/-- The same for `firth run`. Reading an answer was measured to take up to 103 bytes
-for each byte of it (a `Seq (Seq Int)` of `[0]`). Under `ulimit -v` or `-d` the allocator
-also reserves space that it does not use: one long text still ended `firth` at 1/290 of
-what was left, and no answer tried did at 1/320. -/
-def memoryPerRunAnswerByte : Nat := 320
 
 /-- The most bytes an executor may answer with under `firth test`. `named` is the size of
 the files that the case names, once for each time it names them. A run that leaves the world the
@@ -692,10 +686,9 @@ def run (options : Options) : CliM UInt32 := do
   -- there is do the VM's own limits of frames and stack values stay.
   let { limit, measured } ← tool (wordMemory vm memory)
   let request := vmProductionRequest compiled stack fuel "run" (depth := limit.map fun _ => unlimited)
-  -- `firth` reads the answer, so what it has left itself bounds that.
-  let left ← tool remainingMemory
+  let most ← tool (answerLimit vm)
   let observation ← tool (runVm vm request "run"
-    (outputLimit := (left.map (· / memoryPerRunAnswerByte)).getD vmOutputLimit) (memory := limit.map (·.1)) (memoryEnds := true)
+    (outputLimit := most) (memory := limit.map (·.1)) (memoryEnds := true)
     (measured := measured))
   tool (expectProduction observation)
   let decls ← tool (IO.ofExcept (declaredTypes elaboration))
@@ -932,7 +925,6 @@ def runExecutors (vm : String) (trace : Bool) (compiled elaboration : Json) (wor
       else text)
   let decls ← IO.ofExcept (declaredTypes elaboration)
   let world := case.world.map Firth.Agent.worldJson
-  let dictionary ← checkedDictionary elaboration
   -- The conformance executor and the target semantics take no larger budget.
   let request := vmRequest compiled stack (min case.fuel maxFuel) "case" world trace
   -- The case's `fuel` bounds every run here, and the reference has no other
@@ -944,7 +936,7 @@ def runExecutors (vm : String) (trace : Bool) (compiled elaboration : Json) (wor
   expectRun "vm-run" vmObservation world.isSome decls trace
   let target ← answer (runTarget request "case" largest)
   expectRun "target-run" target world.isSome decls trace
-  let reference ← answer (runReference dictionary word stack case.fuel "case" world decls trace largest)
+  let reference ← answer (runReference elaboration word stack case.fuel "case" world decls trace largest)
   expectRun "reference-run" reference world.isSome decls trace
   let outcome (verdict : Verdict) (judged : Agreement → Outcome) : Outcome := match verdict with
     -- What the executors answered names a type as the dictionary does.

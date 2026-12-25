@@ -46,7 +46,7 @@ machine, or end the VM with an abort that lost its buffered output.
    times the size of an answer to read it; where the system does not say how much
    memory is free, the limit is 64 MiB. The share is measured, not derived: under a
    `ulimit` an answer below it could still end `firth` itself with status 1, though none
-   tried did.
+   tried did. (The share is changed by "Amendment, 25 December 2026" below.)
 4. No small allocation, which Rust cannot let fail, meets the end of the memory: each
    one whose size a program chooses during the run can fail and is counted, and after
    32,768 steps or 7 MiB counted the VM checks that 16 MiB can still be had
@@ -60,6 +60,63 @@ machine, or end the VM with an abort that lost its buffered output.
    case that memory ends stays a tool failure (`dec.firth-test-limits`). `firth test`
    now counts control groups of version 1 and the limits of `ulimit -v` and `-d` too,
    which amends point 3 of `dec.firth-test-limits`.
+
+## Amendment, 25 December 2026: the size of an answer
+
+This changes the last two sentences of point 3. It is made under the delegation in
+`dec.real-software-direction`. The coordinating session agreed to the share on conditions
+that this section is to meet, and its approval holds from when an independent reviewer has
+agreed.
+
+**What holds now.** An answer of a word on a stack may have
+
+- 1/100 of the memory that is free, or 1/320, as before, of what a `ulimit` leaves `firth`
+  itself, whichever is less.
+- Where the system says neither (macOS), `firth` asks the VM what is free, as it does for
+  the limit of the run (`dec.run-memory-limit-macos` point 9), and an answer may have
+  1/100 of that. It may have at least the 64 MiB that it had before, as long as they are
+  no more than 1/60 of what is free, and 1/60 where they are more.
+- Where the VM does not say it either, it may have 64 MiB.
+
+**Why.** `firth` read an answer by recursion, and made several copies of it. That took up
+to 118 bytes for each byte of the answer, and a value 2,500,000 levels deep, an answer of
+20 MB, ended `firth` with a stack overflow and no result. It now reads, checks and prints
+one in loops that keep what is open on the heap. So the depth has no cap but memory, and
+the share can be larger.
+
+**The peak.** This is the most that `firth` held at any time, less the 75 MB or so that it
+holds for a small answer, for each byte of the answer. The answer's text, the value read
+from it and the text printed from that are in it, as far as they are alive together. A
+stand-in VM gave the answers, on Linux, 25 December 2026:
+
+| Answer | Before, 17 MB | Now, 17 MB | Now, 67 MB | Now, 115 MB |
+| --- | --- | --- | --- | --- |
+| 8 bytes a level (`record Nest { k:Seq Nest }`) | 118 | 34 | 38 | 38 |
+| `0` in 20 sequences, one in the other, many times | 96 | 34 | 39 | 40 |
+| `[-1]`, many times | 87 | 32 | 38 | 35 |
+| `[0]`, many times | 98 | 27 | | |
+| `-1`, many times | 32 | 28 | 35 | |
+| a text that is not UTF-8, as its bytes | 54 | 26 | 33 | |
+| `[]`, many times | | 12 | | |
+| one text, plain or all escapes | 50 | 5 to 10 | | |
+
+About thirty shapes were tried at 17 MB, and none took more than 34. A quotation nested
+300,000 deep at a fault took 13. So 1/100 leaves 2.5 times the most that was measured,
+and 1/60 leaves 1.5 times. This is measured, not proved, and was not measured on macOS.
+`firthCliTest` checks on both systems that an answer of 2,000,000 times `[0]` is read
+within 60 bytes for each byte, which the reader before was not.
+
+**Under a `ulimit`** the allocator also reserves address space that it does not use. At
+1/100 of what was left, an answer of 13 MB of zeros ended `firth` with "INTERNAL PANIC: out
+of memory". So that share stays at 1/320.
+
+**Rejected.** A larger native stack: that is one line, but it only moves the depth, and R4
+asks for no cap. One share for both kinds of limit: 1/320 refuses answers that fit, and
+1/100 can end `firth` under a `ulimit`.
+
+**What is left.** `firth test` reads an answer in the same way, but the reference and the
+comparison still go into a value by recursion, so a result some millions of levels deep
+ends it with a stack overflow (`todo.firth-command`).
 
 ## Consequences
 

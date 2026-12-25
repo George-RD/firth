@@ -135,14 +135,96 @@ def rejectDuplicateMembers (source : String) : Except MemberScanError Unit := do
 one reference for a byte, and not a number of its own. -/
 private def byteNumbers : Array Json := (Array.range 256).map fun (byte : Nat) => (byte : Json)
 
-/-- The same document, with the numbers of a text's bytes shared. -/
-partial def shareBytes : Json → Json
-  | .arr items => .arr (items.map shareBytes)
-  | .obj members => .obj (members.foldl (init := members) fun out name value =>
-      out.insert name (shareBytes value))
-  | .num { mantissa := .ofNat value, exponent := 0 } =>
-      byteNumbers[value]?.getD (.num value)
-  | json => json
+/-- What is open around the value that is read: the items of an array so far, or
+the members of an object so far and the name of the one that is read. -/
+private inductive Open where
+  | array (items : Array Json)
+  | object (members : Std.TreeMap.Raw String Json) (key : String)
+
+/-- The number of a token that `plainInteger` accepts. -/
+private def integerOf (input : ByteArray) (first stop : Nat) : Json := Id.run do
+  let negative := byteIs input first '-'
+  let mut value : Nat := 0
+  for pos in [if negative then first + 1 else first : stop] do
+    value := 10 * value + (input.get! pos - '0'.toUInt8).toNat
+  return if negative then .num { mantissa := -(value : Int), exponent := 0 }
+    else byteNumbers[value]?.getD (.num value)
+
+/-- A value with nothing in it, and the position after it. -/
+private def readScalar (input : ByteArray) (pos : Nat) : Except MemberScanError (Json × Nat) := do
+  let stop ← scanScalar input pos
+  let is (word : String) : Bool := stop - pos == word.utf8ByteSize && input.extract pos stop == word.toUTF8
+  let first := input.get! pos
+  if first == '-'.toUInt8 || digit first then return (integerOf input pos stop, stop)
+  if is "true" then return (.bool true, stop)
+  if is "false" then return (.bool false, stop)
+  if is "null" then return (.null, stop)
+  throw .malformed
+
+private def readString (input : ByteArray) (pos : Nat) : Except MemberScanError (String × Nat) := do
+  let stop ← scanString input pos
+  return (← decodeKey (input.extract pos stop), stop)
+
+/-- The name of a member and the position of its value, from that of the name. -/
+private def readKey (input : ByteArray) (pos : Nat) (members : Std.TreeMap.Raw String Json) :
+    Except MemberScanError (String × Nat) := do
+  let (key, stop) ← readString input (skipSpace input pos)
+  if members.contains key then throw .duplicate
+  let colon := skipSpace input stop
+  if !byteIs input colon ':' then throw .malformed
+  return (key, colon + 1)
+
+/-- One function that calls itself last, so it runs as a loop: `outer` holds what is
+open, and no depth of nesting takes native stack. With `done` it closes or goes on in
+the innermost, and without it reads a value at `pos`. -/
+private partial def readJson (input : ByteArray) (pos : Nat) (outer : List Open) (done : Option Json) :
+    Except MemberScanError (Json × Nat) :=
+  let pos := skipSpace input pos
+  match done with
+  | none =>
+      if byteIs input pos '{' then
+        let start := skipSpace input (pos + 1)
+        if byteIs input start '}' then readJson input (start + 1) outer (some (.obj ∅))
+        else match readKey input start ∅ with
+          | .error error => .error error
+          | .ok (key, next) => readJson input next (.object ∅ key :: outer) none
+      else if byteIs input pos '[' then
+        let start := skipSpace input (pos + 1)
+        if byteIs input start ']' then readJson input (start + 1) outer (some (.arr #[]))
+        else readJson input start (.array #[] :: outer) none
+      else if byteIs input pos '"' then
+        match readString input pos with
+        | .error error => .error error
+        | .ok (text, next) => readJson input next outer (some (.str text))
+      else match readScalar input pos with
+        | .error error => .error error
+        | .ok (value, next) => readJson input next outer (some value)
+  | some value =>
+      match outer with
+      | [] => .ok (value, pos)
+      | .array items :: outer =>
+          let items := items.push value
+          if byteIs input pos ',' then readJson input (pos + 1) (.array items :: outer) none
+          else if byteIs input pos ']' then readJson input (pos + 1) outer (some (.arr items))
+          else .error .malformed
+      | .object members key :: outer =>
+          let members := members.insert key value
+          if byteIs input pos ',' then
+            match readKey input (pos + 1) members with
+            | .error error => .error error
+            | .ok (key, next) => readJson input next (.object members key :: outer) none
+          else if byteIs input pos '}' then readJson input (pos + 1) outer (some (.obj members))
+          else .error .malformed
+
+/-- Reads a document whose numbers are integers with one spelling and whose objects
+name no member twice, as `rejectDuplicateMembers` and Lean's `Json.parse` do one after
+the other. Those go into a value by native recursion, so one nested some millions deep
+would overflow the stack; this does not, however deep it is. The numbers from 0 to 255
+are shared, which a text's bytes are. -/
+def parseAnswer (source : String) : Except MemberScanError Json := do
+  let input := source.toUTF8
+  let (value, stop) ← readJson input 0 [] none
+  if stop == input.size then pure value else throw .malformed
 
 /-- The JSON form of a text value, which every host shares: a JSON string when
 the bytes are valid UTF-8, and otherwise `{"bytes": [b0, b1, ...]}` with each
@@ -171,5 +253,20 @@ def decodeTextJson (context : String) : Json → Except String (List UInt8)
             | .error _ => .error s!"{context}: a text byte must be an integer from 0 to 255"
       | _ => .error s!"{context}: expected a string or an object with exactly the member bytes"
   | _ => .error s!"{context}: expected a string or an object with exactly the member bytes"
+
+/-- Whether a value is the one form of its text, `textJson` of its bytes, or what
+`decodeTextJson` finds wrong in it. The bytes are put in an array for this, since the list
+of `decodeTextJson` takes many times their size. -/
+def checkTextJson (context : String) (json : Json) : Except String Bool := do
+  -- A string is the one form of its own bytes.
+  if json matches .str _ then return true
+  if let .obj members := json then
+    if let [("bytes", .arr items)] := members.toList then
+      let bytes := items.foldl (init := some (ByteArray.emptyWithCapacity items.size)) fun
+        | some out, .num { mantissa := .ofNat value, exponent := 0 } =>
+            if value < 256 then some (out.push (UInt8.ofNat value)) else none
+        | _, _ => none
+      if let some bytes := bytes then return (String.fromUTF8? bytes).isNone
+  return textJson (← decodeTextJson context json) == json
 
 end Firth.Agent

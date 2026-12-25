@@ -151,13 +151,7 @@ def validatePortableStack (stack : Json) (label : String) (ranges : Bool := true
     if ["unit", "seq", "node"].contains literalType then
       -- The one form of `Firth.Agent.literalJson`, so equal values compare
       -- equal as JSON.
-      match Firth.Agent.decodeLiteral decls field literal with
-      | .error error => fail s!"{field}: malformed result literal ({error})"
-      | .ok value =>
-          if Firth.Agent.literalJson decls value != literal then
-            fail s!"{field}: a result literal is not in its one portable form"
-          if ranges && !value.inRange then
-            fail s!"{field}: a result literal holds an integer outside the signed 64-bit range"
+      Firth.Agent.checkLiteral decls field ranges literal
       continue
     if !["int", "bool", "seq-int", "seq-bool", "text"].contains literalType then
       fail s!"{field}: unsupported result literal type {literalType}"
@@ -170,18 +164,18 @@ def validatePortableStack (stack : Json) (label : String) (ranges : Bool := true
     | "int" =>
         if !inRange payload then fail s!"{field}: integer payload must be a signed 64-bit integer"
     | "seq-int" =>
-        match asArray? payload with
-        | some xs => if !xs.all inRange then
+        match payload with
+        | .arr xs => if !xs.all inRange then
             fail s!"{field}: Seq Int payload must be an array of signed 64-bit integers"
-        | none => fail s!"{field}: Seq Int payload must be an array of signed 64-bit integers"
+        | _ => fail s!"{field}: Seq Int payload must be an array of signed 64-bit integers"
     | "seq-bool" =>
-        match asArray? payload with
-        | some xs => if !xs.all (fun x => x matches .bool _) then
+        match payload with
+        | .arr xs => if !xs.all (fun x => x matches .bool _) then
             fail s!"{field}: Seq Bool payload must be an array of booleans"
-        | none => fail s!"{field}: Seq Bool payload must be an array of booleans"
+        | _ => fail s!"{field}: Seq Bool payload must be an array of booleans"
     | "text" =>
-        let canonicalText := match Firth.Agent.decodeTextJson field payload with
-          | .ok bytes => Firth.Agent.textJson bytes == payload
+        let canonicalText := match Firth.Agent.checkTextJson field payload with
+          | .ok ownForm => ownForm
           | .error _ => false
         if !canonicalText then
           fail s!"{field}: Text payload must be a UTF-8 string, or \{\"bytes\": [...]} for bytes that are not UTF-8"
