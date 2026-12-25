@@ -41,7 +41,8 @@ needed: it moves the values in its way off the stack around the call and back
    the quotation around the block) took or made, with the values above that
    moved away and back as for an input quotation.
    Where erasure sees more than eight such locals run on two stacks, they are
-   parked together first. Which others to park is searched for, always from the place of the error,
+   parked together first. Which others to park is searched for, always from the
+   place of the error,
    so the order in which a block names its locals decides nothing. The rule is
    in `spec/surface/syntax.md` section 5.
 3. A quotation around a parked local's block pays nothing: it is not itself
@@ -50,8 +51,8 @@ needed: it moves the values in its way off the stack around the call and back
 4. The new code `firth.type.quotation-two-stacks` names a local and two of its
    uses. It is given when the check gets past the error with a quotation of its
    own at every use, and no longer does once those two uses share one, wherever
-   the local is parked, with the others parked as the search left them. So it is not a guess from the shape of the error. A
-   refusal that no such pair explains keeps the checker's own report: where the
+   the local is parked, with the others parked as the search left them. So it is
+   not a guess from the shape of the error. A refusal that no such pair explains keeps the checker's own report: where the
    quotation takes or leaves a quotation, where erasure does not know its
    effect, and where the pair is not among the locals and uses nearest the
    error (four or eight locals, eight uses).
@@ -81,13 +82,14 @@ needed: it moves the values in its way off the stack around the call and back
   quotation run in the word and also returned to run on any stack, one returned
   twice, and one that leaves a quotation which is run each time, as what it
   leaves is held by no local. So is one used at two types of value, as section 2.2
-  has it: `[ some-seq ] locals { q } { 1 q call "a" q call }`. Making a copy of the quotation for each use would
-  accept them where it is written in the word.
+  has it: `[ some-seq ] locals { q } { 1 q call "a" q call }`. Making a copy of
+  the quotation for each use would accept them where it is written in the word.
 - The search does not try every choice of locals, so it can refuse a word that
-  another choice makes acceptable. Of 6,691 random words that the checker first
-  refuses, each checked against every choice of up to nine of its locals, one
-  was: a quotation captured in three places, to be parked in two of them. It
-  keeps the checker's own report.
+  another choice makes acceptable. Of 6,465 random words that the checker first
+  refuses, 5,181 of them from a generator that also writes values of an undecided
+  type (`Option.none`, `prim seq.empty`), each was checked against every choice of
+  up to nine of its locals. One was refused wrongly, and its report names two uses
+  of a local that is not to blame: two others had to be parked.
 - **A word that needs parking takes longer to check, whether it is accepted or
   refused.** The word is erased and checked again after each step of the search,
   up to about 33 times where nothing helps, and some dozens of times more to find
@@ -96,21 +98,24 @@ needed: it moves the values in its way off the stack around the call and back
   asking first whether two stacks can be to blame keeps most words to a few
   checks. An error between two values of different known types ends the search at
   once. Measured with `firth check` on a shared machine, each quotation used
-  twice (before: 0.05 to 0.3 s for all of these, as the first use was refused):
+  twice (before: 0.05 to 0.2 s for all of these, as the first use was refused):
 
   | Word | 24 held | 48 held |
   |---|---|---|
-  | accepted, `x q call x q call prim + prim +` for each | 1.0 s | 4.3 s, then past a limit of the compiler |
-  | the same with a wrong value at the end | 0.3 s | 1.9 s |
-  | results left on the stack, a wrong value at the end | 1.0 s | 12 s |
-  | `if` whose branches leave different stacks at the end | 2.0 s | 18 s |
-  | a quotation also returned (`firth.type.quotation-two-stacks`) | 2.1 s | 25 s |
+  | accepted, `x q call x q call prim + prim +` for each | 1.1 s | 3.8 s, then past a limit of the compiler |
+  | the same with a wrong value at the end | 0.2 s | 1.8 s |
+  | results left on the stack, a wrong value at the end | 0.7 s | 9 s |
+  | `if` whose branches leave different stacks at the end | 1.5 s | 21 s |
+  | a quotation also returned (`firth.type.quotation-two-stacks`) | 1.6 s | 15 s |
 
   A word that calls other refused words is checked again for each of them, but the
   two uses are looked for only once: with 12 held quotations and 6 refused
-  callees 0.3 to 4.2 s, with 24 and 3 callees 1.7 s.
+  callees 0.2 to 3.3 s, with 24 and 3 callees 0.8 to 1.3 s, and with 8, each used
+  four times, and 6 callees 3.7 s.
 - Parking many at once can park one that need not be, which costs its uses the
   steps of the moves. It is done only above eight locals.
+- In a word with more than four held locals the search can end sooner than it
+  could, with a true report of an earlier place.
 - That bound can cost a better report: in a word with many held quotations the
   checker's own report may stand where the new code would apply.
 
