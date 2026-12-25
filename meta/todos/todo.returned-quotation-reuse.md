@@ -55,9 +55,10 @@ and a word that reaches it is refused with the checker's first report, which say
 so. That can be a word that was accepted before the limit: one that needs parking
 and has some hundreds or more values on the stack, such as 8 held and 1,100 values
 or 28 held and 400. `dec.quotation-in-locals` has the shapes and sizes, and accepts
-their loss. The time of a refusal is still not bounded where quotations nest deeply,
-as erasure is not counted (`todo.nested-quotation-checking-time`), nor where their
-types grow (`todo.quotation-type-size`).
+their loss. The time of a refusal is still not bounded. The known cases are in
+`todo.nested-quotation-checking-time` (erasure is not counted),
+`todo.quotation-type-size` (nor is the size of types) and
+`todo.uncounted-checking-work` (nor are some checks and values).
 
 A quotation whose effect erasure does not know, such as one chosen by an `if`
 whose branches leave quotations of different effects, or one that never

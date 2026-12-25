@@ -54,11 +54,27 @@ written 1,000 times before such a word (28 held, without the 30 levels) makes th
 refusal take 4 to 5 s, and 2,000 times about 12 s, both inside the limit. With
 `1 drop` 2,000 times it is under 2 s.
 
+A quotation that takes many values is slow without deep nesting, as it is erased again
+for each number of values tried. This word is refused after 39 to 43 s, with 946,111 of
+the 20,000,000 that the search may use:
+
+```python
+values = " ".join(f"o{i}:Int" for i in range(1000))
+names = [f"q{i}" for i in range(8)]
+uses = " ".join(f"x [ {q} call ] call x [ {q} call ] call prim + prim +" for q in names)
+print(f": big (forall ρ; ρ -- ρ {values}) " + "1 " * 1000 + ";")
+print(f": eat (forall ρ; ρ {values} -- ρ) " + "drop " * 1000 + ";")
+print(": w (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) " + "[ 1 prim + ] " * 8
+      + f"locals {{ x {' '.join(names)} }} {{ " + "[ [ big ] call [ eat ] call ] drop " * 5
+      + f"0 {uses} q0 }} ;")
+```
+
 ## Acceptance criteria
 
 - The program above with 20 levels takes at most four times as long as with
   10, and with 10 it takes under 0.5 s where the table's 7 levels take 0.17 s.
 - The word with 28 held quotations above gets the same report in under 5 s.
+- The word above in which `eat` takes 1,000 values gets the same report in under 5 s.
 - 2,000 times `x drop` takes at most twice as long to refuse as 2,000 times `1 drop`.
 - The number of values a body takes is found without erasing the quotations
   inside it again for each try.

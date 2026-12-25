@@ -62,24 +62,29 @@ needed: it moves the values in its way off the stack around the call and back
    on every machine. The work of checking a kernel program is summed over its own body
    and that of each quotation in it: the operations there, times one more than the most
    values erasure saw on the stack of that body, those that its last operation leaves
-   included. The values count alike whatever put them there: a literal, a use of a
-   local, a call or a branch. It is a measure that a machine cannot change, not one of
-   time: a unit took from about 0.04 to 0.8 microseconds in the words measured. Erasing
-   the word again, which comes before each check, is not counted. The search may do
+   included. A value that erasure sees counts alike whether a literal, a use of a local,
+   a call or a branch put it there. It does not see the values that a word leaves whose
+   effect changes the row, so they do not count (see the known cases below). It is a
+   measure that a machine cannot change, not one of time: a unit took from about 0.04 to
+   0.8 microseconds in the words first measured, and more in those cases. Erasing the
+   word again, which comes before each check, is not counted. The search may do
    20,000,000 in all, the checks for the report of point 4 included and the first check
    not. A word that reaches it is refused with the checker's first report, which says
    that the search was stopped and what to do, and names no pair of uses, nor an arm of
-   a `match`, unless the values alone show a mistake, which is then reported instead. A
-   search that stops at a `match` is reported at the `match`, and the report says that
-   it is not known whether its arms are right. A word that is checked with an edit, only
-   to say in a report what the edit does, has a tenth of that. Where that search stops
-   past the operation that the edit is for, the report names the edit and says that the
-   word was not checked to the end, and nothing of an error that is left or that the
-   word checks. Where it stops at that operation or before it, no edit is named and the
-   report does not say why. To find which arm of a `match` is wrong, each arm is checked
-   in its place and the arms are compared in pairs. All these checks but the first of
-   each take from one more limit of the same size. Once it is spent the report is of the
-   `match`: its arms do not agree or one of them is wrong, and it does not say which.
+   a `match`, unless a mistake of the kinds that end the search at once is found, or a
+   value is missing, which is then reported instead. One kind is not seen as such yet,
+   so its report also says that the word may be right
+   (`todo.stopped-search-callback-types`). A search that stops at a `match` is reported
+   at the `match`, and the report says that it is not known whether its arms are right.
+   A word that is checked with an edit, only to say in a report what the edit does, has
+   a tenth of that. Where that search stops past the operation that the edit is for, the
+   report names the edit and says that the word was not checked to the end, and nothing
+   of an error that is left or that the word checks. Where it stops at that operation or
+   before it, no edit is named and the report does not say why. To find which arm of a
+   `match` is wrong, each arm is checked in its place and the arms are compared in
+   pairs. All these checks but the first of each take from one more limit of the same
+   size. Once it is spent the report is of the `match`: its arms do not agree or one of
+   them is wrong, and it does not say which.
 6. The kernel, `Γ`, section 2.2 and the typing rules do not change. `ErasureRel`
    has no new constructor, but it holds of more programs than before: a block
    may now mark any of the names it binds as parked, and the states it relates
@@ -174,7 +179,7 @@ needed: it moves the values in its way off the stack around the call and back
   (`dec.kernel-checked-elaboration`) takes these words too, in at most 0.2 s more.
   The coordinating session accepts this loss, and with it the exception in the last
   criterion of `todo.returned-quotation-reuse`: no program of the repository is
-  refused, and a larger limit would only move these sizes. Of
+  refused, and a larger limit would move these sizes, not remove them. Of
   9,000 words tried, most of them random, none was lost.
 
 - A word that calls other refused words is checked again for each of them, each
@@ -193,21 +198,35 @@ needed: it moves the values in its way off the stack around the call and back
   36 held and three arms, or 28 held and eight arms. It is not with 40 and three, 32 and
   eight, or 20 and 24, nor with few held and long stacks in the arms: 2 held and three
   arms, two of which have 1,100 values each, or two arms with 1,300 each. The report
-  then says that the arms do not agree or that one is wrong. The refusals took at most
-  13 s, with 60 arms too. A share of the limit for each arm named it in somewhat larger
-  words, but took 58 s with 26 held and 60 arms.
-- The limit does not bound the time of a refusal in two cases, each older than it:
+  then says that the arms do not agree or that one is wrong. The refusals measured took
+  at most 13 s, with 60 arms too, but arms that are all unlike take longer (below). A
+  share of the limit for each arm named it in somewhat larger words, but took 58 s with
+  26 held and 60 arms.
+- The limit does not bound the time of a refusal. These are the known cases, each older
+  than the limit. The list is of what was found, not a proof that there are no more:
   - Erasure is not counted, and its time multiplies with the nesting of quotations
     (`todo.nested-quotation-checking-time`). Row 9 with 28 held and each `q call`
     inside 30 more quotations is refused well inside the limit, after 20 to 30 s.
     Without nesting, what erasure takes grew with the square of what a called word
     leaves. That is repaired: 200 times `[ big ] drop`, where `big` leaves 1,000
     values, before row 9 with 28 held, took 48 s and takes 8 s, with 12 of the 20
-    million used. What is left is erasing the word once before each check, and that
-    each use of a local looks for the later uses of it, so a long body full of uses
-    takes time in the square of its length: `x drop` 2,000 times before row 9 with
-    28 held is refused after about 12 s, inside the limit, and `1 drop` 2,000 times
-    after under 2 s.
+    million used. The word is still erased once before each check, and two more
+    shapes are known to make that slow (the same todo). Each use of a local looks for
+    the later uses of it, so a long body full of uses takes time that grows about with
+    the square of its length: `x drop` 2,000 times before row 9 with 28 held is refused
+    after about 12 s, inside the limit, and `1 drop` 2,000 times after under 2 s. And a
+    quotation that takes many values is erased again for each number of values tried:
+    8 held after five times `[ [ big ] call [ eat ] call ] drop`, where `eat` takes
+    1,000 values, is refused after 39 to 43 s with 0.9 of the 20 million used.
+  - Values that erasure does not see do not count (`todo.uncounted-checking-work`).
+    A word such as `ap (forall ρ ρ2; ρ g:[ ρ -- ρ2 ] -- ρ2) call` leaves a stack that
+    its effect does not say. 28 held as in row 9 after `[ [ big ] ap ... ] drop`, with
+    `1 drop` 24,000 times in it, is refused after 99 to 105 s with 6.6 of the 20
+    million used. With `call` in place of `ap` it stops at the limit after about 4 s.
+  - The first check of each arm of a `match` and of each comparison of arms is not
+    counted (the same todo). So arms that are all unlike take time that grows about
+    with the square of their number: 60 arms after `1 drop` 2,000 times took 58 to
+    64 s, 30 arms 14 s, with no quotation held.
   - The limit counts operations and not the size of types, so it does not bound a
     check in which the types themselves grow with each quotation run
     (`todo.quotation-type-size`). A word with 12 held, all of them used in
