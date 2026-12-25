@@ -827,7 +827,7 @@ class Executor:
             return record["response"]
 
         def build(source: str) -> tuple[dict[str, Any], dict[str, Any]]:
-            """The checked dictionary and the target program of a source."""
+            """What the elaborator says of a source, and its target program."""
             text = {"source_path": "case.firth", "source_text": source, "language_version": gate.LANGUAGE_VERSION}
             (workspace / "case.firth").write_text(source, encoding="utf-8")
             elaboration = call("elaborate", (str(gate.LEAN_BIN / "firthElaborate"),),
@@ -838,7 +838,7 @@ class Executor:
                 "erased_word_types": elaboration["erased_word_types"], "gamma_version": gate.GAMMA_VERSION,
                 "target_version": gate.TARGET_VERSION, "source": text})
             gate.expect_status(compiled, "success", "compile")
-            return gate.checked_dictionary(elaboration), compiled["target_program"]
+            return elaboration, compiled["target_program"]
 
         expected = case.expected  # refuses a case that is too much work, before it is run
         with tempfile.TemporaryDirectory(prefix="firth-world-diff-") as directory:
@@ -848,10 +848,12 @@ class Executor:
                 right = build(case.source)
                 wrong = build(self.change(case.source)) if self.plant else right
                 given = {side: wrong if side in self.sides else right for side in EVERY}
-                dictionary = given["reference"][0]
+                elaboration = given["reference"][0]
+                dictionary = gate.checked_dictionary(elaboration)
                 reference = call("reference", (str(gate.LEAN_BIN / "firthReferenceRun"),), {
                     "checked_kernel": {**dictionary["main"], "gamma_version": gate.GAMMA_VERSION},
                     "initial_stack": [{"kind": "world", "state": world}], "dictionary": dictionary,
+                    "typing": gate.run_typing(elaboration, "main"),
                     "gamma_version": gate.GAMMA_VERSION, "fuel": case.fuel})
 
                 def request(side: str) -> dict[str, Any]:

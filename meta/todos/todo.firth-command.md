@@ -197,9 +197,9 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   reports a disagreement; `firth run` refuses it (69). The Python MVP gate
   still judges a truncated trace by 4096 events alone, so it labels a run of
   exactly 4096 steps as a prefix where `firth test` compares it in full.
-- Met on Linux: a run that builds ever larger values ends at its memory limit with 70,
-  or with 69 under `firth test` (`dec.run-memory-limit`). Open elsewhere
-  (`todo.run-memory-limit-elsewhere`).
+- Met: a run that builds ever larger values ends at its memory limit with 70,
+  or with 69 under `firth test` (`dec.run-memory-limit`, and for
+  macOS `dec.run-memory-limit-macos`, with one gap, `todo.macos-uncharged-pages`).
 - Open: under `firth test` with a `ulimit`, a case with a very large stack can end
   `firth` with status 1 and `INTERNAL PANIC: out of memory`, not 69 (a `Seq Int` of
   20 MB at `ulimit -v 6000000`). An answer may have 64 MiB there whatever `firth` has
@@ -246,8 +246,7 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   bash 3.2, the `/bin/sh` of macOS. With that fixed 1,248 checks passed and 17 failed on
   macOS 15 and on macOS 26 (b84b087, jobs 159843075139 and 159843075395). Still to fix or
   to accept: an argument after `--` that is not UTF-8 is refused, since its bytes are
-  read from `/proc` (2 checks); a recursion of 1,100,000 levels stops at the limit of
-  frames (2, `todo.run-memory-limit-elsewhere`); the 2 checks that `firth build` refuses
+  read from `/proc` (2 checks); the 2 checks that `firth build` refuses
   an output name that is not UTF-8 cannot read its output there; and what `firthCliTest`
   needs of Linux (`timeout`, `setsid`, `prlimit`, `/proc`, `setxattr`, GNU `sed -i` and the
   words of GNU `mktemp`), without which the checks of access lists (7), of `mktemp`'s
@@ -258,19 +257,12 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   `firth: cannot write nodir/calc: no such file or directory (error code: 2)\u000a  file:
   nodir/.firth-build-19967-4462258382722.tmp`: a line feed shown as its escape, and the
   name of a temporary file. It should say that the directory `nodir` does not exist.
-- Open, small: before a run, `programScript` starts the VM once to see whether it has
-  `exec`, and takes any status but 64, 126 and 127 for a VM without it. So a VM that
-  crashes or is killed there is reported as "it has no `exec` command, so it is an older
-  build". The status, 69, is right and the advice is not. Done is a message that names no
-  cause the script did not see, with a case for a VM that dies in that first start.
-- Open, small: when the file of the VM is replaced between that first start and the last
-  `exec` of `programScript`, the last `exec` fails after the trap is cleared. `dash` and
-  bash 5 then give 127, which `firth` reports as a VM that could not be started (69), but
-  bash 3.2, the `/bin/sh` of macOS, gives 1 where the new file's interpreter is missing,
-  which a program could return. Done is 69 there too, and a comment on `programScript`
-  that says what a failed last `exec` gives. Two guards were tried under bash 3.2, and
-  both still give 1: `trap "exit 126" 0` before that `exec`, and
-  `command exec ... || exit 126`.
+- Met: a VM that crashes or is killed in the first start that `programScript` gives it is
+  no longer reported as an older build without `exec`. The message says what was expected
+  and names no cause.
+- Met: when the last `exec` of `programScript` fails, `firth` ends with 69 in every shell.
+  Bash 3.2, the `/bin/sh` of macOS, gave 1 where the interpreter of the VM's file is
+  missing, which a program could return. `shopt -s execfail` lets it go on to an `exit 126`.
 - Open, small: a case file that is not JSON gets `case file: not valid JSON`, with no
   line or column.
 - Open: `firth run` and `firth test` need programs of the system: both `/bin/sh` and

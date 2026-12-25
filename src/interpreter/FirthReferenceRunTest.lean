@@ -26,7 +26,7 @@ private def expectRefused (name input needle : String) : IO Unit := do
 
 private def request (program stack : String) (fuel : Nat := 8) : String :=
   "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"0.15\",\"program\":"
-    ++ program ++ "},\"initial_stack\":" ++ stack ++ ",\"dictionary\":{},\"gamma_version\":\"0.15\",\"fuel\":"
+    ++ program ++ "},\"initial_stack\":" ++ stack ++ ",\"dictionary\":{},\"typing\":null,\"gamma_version\":\"0.15\",\"fuel\":"
     ++ toString fuel ++ "}"
 
 private def validRequest (program : String) (fuel : Nat := 8) : String :=
@@ -60,7 +60,53 @@ private def outputCost : IO Unit := do
       ("stdout", .str expected), ("stderr", .str expected)] then
     fail "the bytes written are not the ones observed"
 
+/-- A request to run `main`, declared `Int -- Int`, on `stack`. -/
+private def typedRequest (body stack : String) : String :=
+  let word := "{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"program\":" ++ body ++ "}"
+  let side := "{\"row\":null,\"items\":[{\"kind\":\"base\",\"name\":\"Int\",\"usage\":\"many\"}]}"
+  ((request body stack).replace "\"dictionary\":{}" ("\"dictionary\":{\"main\":" ++ word ++ "}")).replace
+    "\"typing\":null" ("\"typing\":{\"entry\":\"main\",\"word_types\":[{\"word\":\"main\",\"type\":{" ++
+      "\"row_variables\":[],\"input\":" ++ side ++ ",\"output\":" ++ side ++ "}}]}")
+
+/-- A run with `typing` starts only if the kernel's rules type its words and its
+starting stack. Planted: each ill typed request again without `typing`, the
+runner before this check, which starts it. -/
+private def typedStarts : IO Unit := do
+  let literal (type value : String) := "{\"kind\":\"literal\",\"literal\":{\"type\":\"" ++ type ++ "\",\"value\":" ++ value ++ "}}"
+  let int := literal "int" "3"
+  let bool := literal "bool" "true"
+  let double := "[{\"kind\":\"dup\"},{\"kind\":\"prim\",\"name\":\"int.add\"}]"
+  let six := "\"status\":\"success\",\"stack\":[" ++ literal "int" "6" ++ "]"
+  expectContains "a typed start" (typedRequest double s!"[{int}]") six
+  -- The declared input is at the top; the kernel lets any values lie below it.
+  expectContains "a typed start with a value below" (typedRequest double s!"[{bool},{int}]") "\"status\":\"success\""
+  let untyped (text : String) :=
+    match text.splitOn "\"typing\":", text.splitOn "\"gamma_version\":\"0.15\",\"fuel\"" with
+    | first :: _, parts => first ++ "\"typing\":null,\"gamma_version\":\"0.15\",\"fuel\"" ++ parts.getLast!
+    | [], _ => text
+  -- The empty body would keep the `Bool` and end well: only the types refuse it.
+  for (name, body, stack, found, planted) in [
+      ("a Bool for an Int", double, s!"[{bool}]", "ρ Bool^many", "\"trap\":\"primitive-fault\""),
+      ("a Bool that the body never looks at", "[]", s!"[{bool}]", "ρ Bool^many", "\"status\":\"success\""),
+      ("no value", "[]", "[]", "ρ", "\"status\":\"success\""),
+      ("the Int under a Bool", double, s!"[{int},{bool}]", "ρ Int^many Bool^many", "\"trap\":\"primitive-fault\"")] do
+    expectRefused s!"start: {name}" (typedRequest body stack)
+      s!"request.initial_stack: the starting stack is `{found}`, but `main` takes `(no row) Int^many`"
+    expectContains s!"start: {name}, not typed" (untyped (typedRequest body stack)) planted
+  expectRefused "start: words that are not typed" (typedRequest "[{\"kind\":\"drop\"}]" s!"[{int}]")
+    "request.typing: `main`"
+  expectRefused "start: a program that is not the entry's" ((typedRequest double s!"[{int}]").replace
+      ("\"gamma_version\":\"0.15\",\"program\":" ++ double) "\"gamma_version\":\"0.15\",\"program\":[]")
+    "request.typing.entry: the program is not the body of main"
+  expectRefused "start: a word with no type" ((typedRequest double s!"[{int}]").replace "\"word\":\"main\"" "\"word\":\"other\"")
+    "request.typing.word_types is missing main"
+  expectRefused "start: an entry that is no word" ((typedRequest double s!"[{int}]").replace "\"entry\":\"main\"" "\"entry\":\"other\"")
+    "request.typing.entry: unknown dictionary word other"
+  expectRefused "a request that does not say whether it is typed" ((typedRequest double s!"[{int}]").replace "\"typing\"" "\"typed\"")
+    "request"
+
 def main : IO Unit := do
+  typedStarts
   expectContains "literal execution" (validRequest "[{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":7}}]")
     "\"status\":\"success\""
   expectContains "literal stack" (validRequest "[{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":7}}]")
@@ -181,14 +227,14 @@ def main : IO Unit := do
   expectContains "a finished program needs no fuel" (validRequest "[]" 0) "\"status\":\"success\""
   expectError "malformed JSON" "{"
   expectError "unchecked kernel"
-    "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"unchecked\",\"proof_state\":\"available\",\"gamma_version\":\"0.15\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"0.15\",\"fuel\":1}"
+    "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"unchecked\",\"proof_state\":\"available\",\"gamma_version\":\"0.15\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"typing\":null,\"gamma_version\":\"0.15\",\"fuel\":1}"
   -- Gamma 0.9 ran on unbounded integers; a request for it is refused rather
   -- than run under the checked registry (`dec.int64-arithmetic`). So is one for
   -- any other registry than this one, older or newer.
   for version in ["0.9", "0.10", "0.11", "0.12", "0.13", "0.14", "0.16"] do
     expectRefused s!"unsupported Gamma {version}"
       ("{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"" ++
-        version ++ "\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"" ++
+        version ++ "\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"typing\":null,\"gamma_version\":\"" ++
         version ++ "\",\"fuel\":1}")
       "unsupported gamma version"
   -- The runner executes under `int64Gamma` (`dec.int64-arithmetic`). Each

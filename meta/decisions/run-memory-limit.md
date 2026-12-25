@@ -53,10 +53,9 @@ machine, or end the VM with an abort that lost its buffered output.
    (`src/runtime/vm/src/memory.rs` has the argument, and checks its numbers when it
    is compiled). Loading the image comes before this and is not covered.
 5. (Changed for macOS, and `--memory` added, by `dec.run-memory-limit-macos`.)
-   Where the system does not say how much memory is free, as on macOS, or the limit
+   Where the system does not say how much memory is free, or the limit
    cannot be set, the counts of 2^20 frames and 2^22 values stay, and the memory is not
-   limited. So R4's "no fixed depth cap" holds on Linux only
-   (`todo.run-memory-limit-elsewhere`).
+   limited. Linux and macOS say it.
 6. `vm-run` keeps the two counts by default for its other callers. In `firth test` a
    case that memory ends stays a tool failure (`dec.firth-test-limits`). `firth test`
    now counts control groups of version 1 and the limits of `ulimit -v` and `-d` too,

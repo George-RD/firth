@@ -403,9 +403,25 @@ def firthType (item : Json) : String :=
 private def base (name : String) : Json :=
   Json.mkObj [("kind", .str "base"), ("name", .str name), ("usage", .str "many")]
 
+/-- Types the entry word on its starting stack, the last value on top, by the
+kernel's rules: `type` is its declared type, and the stack has to be an instance
+of its input (`KernelTyping.checkEntry`). A run of the compiled entry from a stack
+that this accepts is safe (`compileWords_start_safe` in `LoweringFacts.lean`). -/
+def checkStart (decls : Interpreter.Decls) (entry : String) (type : Json) (stack : List Interpreter.Value) :
+    Except String Unit := do
+  let scheme ← Firth.Compiler.WordTypeJson.decodeScheme type
+  let some shape := Firth.Compiler.KernelTyping.entryOf (entry, scheme, .empty)
+    | .error s!"entry {entry}: its declared type has no kernel type"
+  match Firth.Compiler.KernelTyping.checkEntry decls [shape] entry stack.reverse with
+  | .ok _ => pure ()
+  | .error error => .error s!"entry {entry}: {error.message}"
+
 /-- Port of `initial_values` and `validate_initial_stack`: the values a person
 wrote as the entry word's starting stack, each read at the type the entry's
-erased input declares there. -/
+erased input declares there. Whether they have those types is for `checkStart` to
+say; the first value that differs is only looked for to name it. A signature with
+no row takes no more values than it declares, where the kernel would let them lie
+below (`dec.kernel-checked-elaboration`, decision 4). -/
 def startingValues (elaboration : Json) (entry : String) (values : Json) :
     Except String (List Json) := do
   let types := (((member elaboration "erased_word_types").bind asArray?).getD []).filter
@@ -424,11 +440,15 @@ def startingValues (elaboration : Json) (entry : String) (values : Json) :
   let closed := member boundary "row" == some .null
   if count < items.length || (closed && count != items.length) then
     .error s!"entry {entry}: initial stack does not match its declared input count"
-  for ((expected, type), given) in
-      (items.zip types).zip ((literalTypes decls stack).drop below.length) do
-    let some given := given | .error s!"entry {entry}: a starting value is no data value"
-    if some given != type then
-      .error s!"entry {entry}: initial stack type mismatch; the input is declared as `{firthType expected}`, but the case gives `{Firth.Agent.sourceDataName given}`"
+  let values ← stack.mapM fun value =>
+    match (member value "literal").map (Firth.Agent.decodeLiteral decls "") with
+    | some (.ok literal) => pure literal
+    | _ => .error s!"entry {entry}: a starting value is no data value"
+  if let .error error := checkStart decls entry ((member declared "type").getD .null) (values.map .literal) then
+    for ((expected, type), given) in (items.zip types).zip (values.drop below.length) do
+      if some given.dataType != type then
+        .error s!"entry {entry}: initial stack type mismatch; the input is declared as `{firthType expected}`, but the case gives `{Firth.Agent.sourceDataName given.dataType}`"
+    .error error
   pure stack
 
 /-- Makes a fresh directory, mode 0700, under `$TMPDIR` (else `$TMP`, else
@@ -464,12 +484,16 @@ inductive ProgramType where
 private def worldItem : Json :=
   Json.mkObj [("kind", .str "base"), ("name", .str "World"), ("usage", .str "linear")]
 
+/-- A word's declared type. -/
+private def declaredType (elaboration : Json) (entry : String) : Option Json :=
+  ((((member elaboration "erased_word_types").bind asArray?).getD []).find?
+    fun item => member item "word" == some (.str entry)).bind (member · "type")
+
 /-- The items of a word's declared inputs and outputs, bottom to top. -/
 private def boundaries (elaboration : Json) (entry : String) : List Json × List Json :=
-  let declared := (((member elaboration "erased_word_types").bind asArray?).getD []).find?
-    fun item => member item "word" == some (.str entry)
+  let declared := declaredType elaboration entry
   let side (key : String) : List Json :=
-    (((declared.bind (member · "type")).bind (member · key)).bind (member · "items")).bind asArray?
+    ((declared.bind (member · key)).bind (member · "items")).bind asArray?
       |>.getD []
   (side "input", side "output")
 
@@ -478,11 +502,16 @@ def takesWorld (elaboration : Json) (entry : String) : Bool :=
   (boundaries elaboration entry).1.any (member · "name" == some (.str "World"))
 
 /-- The type a program has (`target-spec.md`, "Running a program"), or why
-the entry, which takes a `World`, is not one. -/
+the entry, which takes a `World`, is not one. Its starting stack, the `World`
+alone, is typed like any other (`checkStart`), whatever the state of the `World`. -/
 def programType (elaboration : Json) (entry : String) : Except String ProgramType :=
   let (input, output) := boundaries elaboration entry
-  if input == [worldItem] && output == [worldItem] then .ok .plain
-  else if input == [worldItem] && output == [worldItem, base "Int"] then .ok .withStatus
+  let started (type : ProgramType) : Except String ProgramType := do
+    let declared := (declaredType elaboration entry).getD .null
+    checkStart (← declaredTypes elaboration) entry declared [.world { stdin := [], args := [], files := [], stdout := .ofBytes [], stderr := .ofBytes [] }]
+    pure type
+  if input == [worldItem] && output == [worldItem] then started .plain
+  else if input == [worldItem] && output == [worldItem, base "Int"] then started .withStatus
   else .error s!"`{entry}` takes a World but is not a program, which has the type `( World^linear -- World^linear )` or, to return an exit status, `( World^linear -- World^linear Int )`"
 
 /-- How a program file starts (`target-spec.md`, "Program file"). No source
@@ -507,10 +536,12 @@ def programImage (compiled : Json) : IO (String × ByteArray) := do
 which holds the image (unless the VM opens a file of the user's), the program's arguments and a FIFO, `$2` the VM and the rest the VM's
 arguments. The two files are opened and the directory removed before the VM starts,
 so nothing is left behind however the run ends. The VM then takes the shell's
-place, with `firth`'s own standard input, output and error. 125 says the
-shell could not open a file or start a process, and 124 that the VM has no `exec` command (without
-arguments, `exec` is a usage error, 64; a VM older than the command gives 2,
-which a program could return). A program's own status is at most 63.
+place, with `firth`'s own standard input, output and error. Before that it is started
+once with `exec` alone, which is a usage error, 64. 125 says the
+shell could not open a file or start a process, 126 or 127 that it could not start the
+VM, 124 that the VM has no `exec` command (one older than the command gives 2 in that
+first start, which a program could return), and 123 that the first start ended in any
+other way. A program's own status is at most 63.
 
 A watcher holds none of the streams and reads the FIFO, which only `firth` has
 open for writing. When the program ends, `firth` writes a line there and the
@@ -532,7 +563,14 @@ catches that. There `command exec`, which would let every shell go on, is not
 used: bash 3.2 then keeps a copy of each descriptor it replaces, open in the VM
 too, so that neither FIFO ever closes, and loops for ever at a later `exit`. It
 keeps one also for a redirection on the last `exec`, so descriptor 5 is closed in
-a step of its own. -/
+a step of its own.
+
+The trap is cleared before the last `exec`, so that a failure there is not taken for one
+of the files. When that `exec` fails (the file of the VM was replaced after the first
+start, say), `dash` ends with 127. Bash would end too, version 3.2 with 1 where the
+interpreter that the file names is missing, which a program could return, whatever trap
+or `||` stands there. `shopt -s execfail` makes every bash go on instead, to the
+`exit 126`. `dash` has no `shopt`, which does no harm there. -/
 def programScript : String :=
   "trap 'exit 125' 0\n" ++
   "if ! (: 4>&1) 2>/dev/null; then\n" ++
@@ -541,9 +579,9 @@ def programScript : String :=
   "exec 6<\"$1/args\" 4<>\"$1/alive\" 5<\"$1/alive\" 4>&- || exit 125\n" ++
   "rm -rf -- \"$1\"\nvm=$2\nshift 2\n" ++
   "\"$vm\" exec </dev/null >/dev/null 2>&1 3<&- 5<&- 6<&-\n" ++
-  "case $? in 64) ;; 126|127) trap - 0; exit 126 ;; *) trap - 0; exit 124 ;; esac\n" ++
+  "case $? in 64) ;; 2) trap - 0; exit 124 ;; 126|127) trap - 0; exit 126 ;; *) trap - 0; exit 123 ;; esac\n" ++
   "{ trap '' HUP INT QUIT TERM; read _ <&5 || kill -KILL $$; } </dev/null >/dev/null 2>&1 3<&- 6<&- &\n" ++
-  "exec 5<&-\ntrap - 0\nexec \"$vm\" \"$@\"\n"
+  "exec 5<&-\ntrap - 0\nshopt -s execfail 2>/dev/null\nexec \"$vm\" \"$@\"\nexit 126\n"
 
 /-- The exact bytes of a program's arguments. Lean decodes the command line
 and puts U+FFFD for what is not UTF-8, so an argument with that character may
@@ -570,12 +608,13 @@ def argumentBytes (commandLine : IO ByteArray) (args : List String) :
   return .error "an argument after `--` is not UTF-8, or holds U+FFFD, and this system does not show `firth` its exact bytes (they are read from /proc/self/cmdline)"
 
 /-- Runs `firth-vm exec` on an image, or on the program file at a path, on the process's own streams
-and returns its exit status. Nothing limits it but `--fuel`: a program may
+and returns its exit status. Nothing limits it but `--fuel` and its memory, which the VM
+limits, to `memory` MiB where that is given: a program may
 wait for its input as long as it likes. If `firth` is killed, the VM is too.
 The program's arguments go through a file, since Lean starts a process with
 strings, and an argument is any bytes (`argumentBytes`).
 `rebuild` says how to build a VM that fits this compiler. -/
-private def execProgram (vm : String) (program : String ⊕ (String × ByteArray)) (fuel : Option Nat)
+private def execProgram (vm : String) (program : String ⊕ (String × ByteArray)) (fuel memory : Option Nat)
     (args : List ByteArray) (rebuild : String) : IO UInt32 := do
   let given := match program with
     | .inl path => #[path]
@@ -591,7 +630,8 @@ private def execProgram (vm : String) (program : String ⊕ (String × ByteArray
       let alive ← IO.FS.Handle.mk (dir / "alive") .readWrite
       let child ← IO.Process.spawn { cmd := "/bin/sh", args :=
         #["-c", programScript, "firth-vm", dir.toString, vm, "exec"] ++ given ++
-          (match fuel with | some n => #["--fuel", toString n] | none => #[]) ++ #["--args-file", "/dev/fd/6"] }
+          (match fuel with | some n => #["--fuel", toString n] | none => #[]) ++
+          (match memory with | some mib => #["--memory", toString mib] | none => #[]) ++ #["--args-file", "/dev/fd/6"] }
       pure (alive, child)
     catch error =>
       try IO.FS.removeDirAll dir catch _ => pure ()
@@ -602,6 +642,7 @@ private def execProgram (vm : String) (program : String ⊕ (String × ByteArray
     alive.flush
   catch _ => pure ()
   match status with
+  | 123 => toolError s!"firth-vm ({vm}) did not start as it should: `{vm} exec` must say how it is used and end with status 64, and it ended in another way. Run that to see what it says"
   | 124 => toolError s!"firth-vm ({vm}) cannot run programs: it has no `exec` command, so it is an older build or not a firth-vm. Build it with {rebuild}"
   | 125 =>
       try IO.FS.removeDirAll dir catch _ => pure ()
@@ -615,9 +656,9 @@ private def execProgram (vm : String) (program : String ⊕ (String × ByteArray
   | _ => pure status
 
 /-- Runs a compiled program. -/
-def runProgram (vm : String) (compiled : Json) (fuel : Option Nat) (args : List ByteArray)
+def runProgram (vm : String) (compiled : Json) (fuel memory : Option Nat) (args : List ByteArray)
     (rebuild : String) : IO UInt32 := do
-  let status ← execProgram vm (.inr (← programImage compiled)) fuel args rebuild
+  let status ← execProgram vm (.inr (← programImage compiled)) fuel memory args rebuild
   -- `firth` has already checked what these two report, so they mean that this
   -- VM does not fit this compiler. The VM has said what it refused.
   if status == 64 || status == 65 then
@@ -626,9 +667,9 @@ def runProgram (vm : String) (compiled : Json) (fuel : Option Nat) (args : List 
 
 /-- Runs the program file at `path`, which the VM reads itself, so that what it
 says names the file. `none` when it refused the file, and has said why. -/
-def runBuilt (vm path : String) (fuel : Option Nat) (args : List ByteArray) (rebuild : String) :
+def runBuilt (vm path : String) (fuel memory : Option Nat) (args : List ByteArray) (rebuild : String) :
     IO (Option UInt32) := do
-  let status ← execProgram vm (.inl path) fuel args rebuild
+  let status ← execProgram vm (.inl path) fuel memory args rebuild
   pure (if status == 64 || status == 65 then none else some status)
 
 /-- A step, frame or stack limit that no run reaches: 2^53 steps take years, and
@@ -857,33 +898,37 @@ def remainingMemory : IO (Option Nat) := do
 
 /-- What a run that needed more memory than it could have (`limit`, from `runMemory`) is
 told, after the place. A VM that the user `named` can be a script that sets another
-limit, so then nothing is said about it.
+limit, so then no more is said than what `--memory` has `given`, in MiB: the most it can be.
 `explained` in `src/runtime/vm/src/memory_limit.rs` says the same for a program. -/
-def memoryLimitText (named : Bool) (limit : Option (Nat × String)) : String :=
+def memoryLimitText (named : Bool) (limit : Option (Nat × String)) (given : Option Nat := none) : String :=
   "a recursion that never ends is a usual cause, or a value that only grows" ++
-    match named, limit with
-    | false, some (_, told) => "; " ++ told
-    | _, _ => ""
+    match named, limit, given with
+    | false, some (_, told), _ => "; " ++ told
+    | true, _, some mib => s!"; `--memory` lets it have at most {mib} MiB, and the VM that was named, or a `ulimit`, may set less"
+    | _, _, _ => ""
 
-/-- The memory of a run without a case's `fuel`: what is free less an eighth, which
-is for others while it lasts, or the limit of address `space` or of `data` that this
+/-- The memory of a run without a case's `fuel`: what `--memory` has `given`, or what is
+free less an eighth, which is for others while the run lasts, or the limit of address `space` or of `data` that this
 process has, where that is lower. Says too what the limit is and how to change it.
 `firth-vm exec` does the same for a program
 (`src/runtime/vm/src/memory_limit.rs`). -/
-def runMemory (free space data : Option Nat) : Option (Nat × String) :=
+def runMemory (free space data : Option Nat) (given : Option Nat := none) : Option (Nat × String) :=
   let mib (bytes : Nat) := s!"it may have {bytes / (1024 * 1024)} MiB"
   let set (how : String) (bytes : Nat) :=
     (bytes, s!"{mib bytes}, the limit that was set with `{how}`; a higher one, or none, gives it more")
-  let ofFree (bytes : Nat) := (bytes, s!"{mib bytes}, 7/8 of the memory that was free when it started; with more free it gets more, and `ulimit -v <KiB>` sets a lower limit, of which `firth` itself needs 4.5 GiB")
-  let limits := [space.map (set "ulimit -v"), data.map (set "ulimit -d"), free.map fun free => ofFree (free - free / 8)]
+  let ofFree (bytes : Nat) := (bytes, s!"{mib bytes}, 7/8 of the memory that was free when it started; with more free it gets more, and `--memory <MiB>` sets another limit")
+  let own := match given with
+    | some bytes => some (set "--memory" bytes)
+    | none => free.map fun free => ofFree (free - free / 8)
+  let limits := [space.map (set "ulimit -v"), data.map (set "ulimit -d"), own]
   limits.foldl (init := none) fun lowest limit =>
     match lowest, limit with
     | some a, some b => some (if b.1 < a.1 then b else a)
     | a, b => a <|> b
 
-def availableRunMemory : IO (Option (Nat × String)) := do
-  let (space, data) ← ownLimits
-  pure (runMemory (← freeMemory) space data)
+/-- The least that `--memory` takes, in MiB (`LEAST_GIVEN_MIB` in
+`src/runtime/vm/src/memory_limit.rs`). -/
+def leastMemory : Nat := 32
 
 def mebibytes (bytes : Nat) : String := s!"{bytes / (1024 * 1024)} MiB"
 
@@ -891,8 +936,8 @@ def mebibytes (bytes : Nat) : String := s!"{bytes / (1024 * 1024)} MiB"
 request, answer and error files, `$5` the prefix of the status file's name and
 `$6` their directory. `$7` is the most memory the VM may have, in KiB, or
 empty: past it an allocation fails, so the VM ends itself, mostly with a message,
-where the system would have killed it, or something else. `$8` and `$9` are
-the limits of `vm-run`. The VM reads and writes files, not pipes, so nothing the
+where the system would have killed it, or something else. The rest are the VM's own
+arguments. The VM reads and writes files, not pipes, so nothing the
 VM leaves behind can hold up `firth`. The VM's exit status is recorded in the
 name of an empty file, `$5.<status>`, so `firth` learns it by listing the
 directory without opening anything a process in the group could have
@@ -906,7 +951,7 @@ def vmScript : String :=
   "exec 3<&0\n" ++
   "{ read _ <&3; rm -rf -- \"$6\"; kill -KILL 0; } &\n" ++
   "(if [ -n \"$7\" ] && (ulimit -v \"$7\") 2>/dev/null; then ulimit -v \"$7\"; fi\n" ++
-  "exec \"$1\" vm-run --max-request \"$8\" --max-response \"$9\") <\"$2\" >\"$3\" 2>\"$4\" 3<&-\n" ++
+  "vm=$1; shift 7; exec \"$vm\" \"$@\") <\"$2\" >\"$3\" 2>\"$4\" 3<&-\n" ++
   ": >\"$5.$?\"\nread _ || :\n"
 
 /-- Whether the file at `path` is missing, a regular file, or something else
@@ -923,20 +968,17 @@ private def fileKind (path : System.FilePath) : IO FileKind := do
 private def fileSize (path : System.FilePath) : IO Nat := do
   try pure (← path.metadata).byteSize.toNat catch _ => pure 0
 
-/-- Runs `firth-vm vm-run` on one request and returns its observation. The
-VM is the one process `firth` starts; its exit status, and the request id it
-echoes, are checked as the gate checks them.
+/-- Runs the VM with these arguments and this input, and returns its exit status, its
+answer and its error output.
 
 The VM runs under `/bin/sh` (`vmScript`), in a new session and process group
-whose leader is that shell, with its request, answer and error in files in a
+whose leader is that shell, with its input, answer and error in files in a
 fresh temporary directory (`makeTempDir`). `firth` starts no thread for it
 and reads no pipe from it, so its own exit never waits on the VM or on
 anything the VM started. `firth` checks the files every 5 ms.
 A deadline (`timeoutMs`, from the start) covers the VM's run where the caller
-gives one; no command does, so what ends a run is its step limit, its memory or
-an interrupt. The VM reads the request whole, whatever its size: it gets the memory the
-machine has to spare when it starts (`availableMemory`), and a run that needs more
-is a tool failure that says so. The process
+gives one; only the question how much memory is free has one (`vmFreeMemory`), so what
+ends a run is its step limit, its memory or an interrupt. `space` is the most address space it may have, in bytes. The process
 group is killed when the VM exits, on the deadline, and once its answer or
 its error output passes `outputLimit` bytes; the shell, which leads the
 group, is reaped only after that, so the group's id cannot be reused before
@@ -945,39 +987,31 @@ for a child started with `setsid` it signals the whole group, with
 `SIGKILL` in Lean 4.30 (its docstring says `SIGTERM`; firthCliTest pins
 `SIGKILL` with a VM that ignores `SIGTERM`). The `Child` that `takeStdin`
 returns would signal the shell alone, so the shell's standard input is never
-taken. `runVm` returns once the group is killed and the shell reaped (it
+taken. It returns once the group is killed and the shell reaped (it
 waits at most 5 s for the reap). A process that left the VM's process group
 (by `setsid`, say) is not killed and may outlive the command. It cannot
 delay `firth` by holding a file open. Each file is checked to be a regular
 file before it is read, so a FIFO put there by a process in the group is a
 tool failure; one put there by a process that left the group, between the
-check and the read, is beyond what `runVm` can guard against. If `firth` is
+check and the read, is beyond what this can guard against. If `firth` is
 interrupted while the VM runs, the watcher removes the directory and kills
 the group; interrupted just before the VM starts or just after the group is
 killed, it leaves the directory behind, since `firth` installs no signal
-handler. A run that memory ended is a tool failure, unless `memoryEnds`: then its
-answer is returned. -/
-def runVm (vm : String) (request requestId : String) (timeoutMs : Option Nat := none)
-    (outputLimit : Nat := vmOutputLimit) (memory : Option Nat := none) (memoryEnds := false) : IO Json := do
-  let memory ← match memory with
-    | some memory => pure (some memory)
-    | none => availableMemory
-  let outOfMemory : String := match memory with
-    | some memory => s!"firth-vm ran out of memory: {mebibytes memory} was free or allowed when it started, and its request takes {request.utf8ByteSize} bytes"
-    | none => "firth-vm ran out of memory"
+handler. -/
+private def vmProcess (vm : String) (args : Array String) (text : String) (timeoutMs : Option Nat)
+    (outputLimit : Nat) (space : Option Nat) : IO (UInt32 × String × String) := do
   let dir ← makeTempDir
   try
-    let input := dir / "request.json"
+    let input := dir / "input"
     let answer := dir / "answer"
     let errors := dir / "errors"
     let status := dir / "status"
-    try IO.FS.writeFile input request
+    try IO.FS.writeFile input text
       catch error => toolError s!"firth-vm: the request could not be written: {error}"
     let config : IO.Process.SpawnArgs :=
       { cmd := "/bin/sh",
         args := #["-c", vmScript, "firth-vm", vm, input.toString, answer.toString, errors.toString,
-          status.toString, dir.toString, (memory.map fun memory => toString (memory / 1024)).getD "",
-          toString request.utf8ByteSize, toString outputLimit],
+          status.toString, dir.toString, (space.map fun space => toString (space / 1024)).getD ""] ++ args,
         stdin := .piped, stdout := .null, stderr := .null, setsid := true }
     let started ← IO.monoMsNow
     let child ← try IO.Process.spawn config
@@ -1027,7 +1061,7 @@ def runVm (vm : String) (request requestId : String) (timeoutMs : Option Nat := 
     -- Read through a handle and bounded, so memory stays bounded even if a
     -- process that left the group is still writing to the file.
     -- The group is dead by now, so nothing can swap a file after the check.
-    let text (path : System.FilePath) (stream : String) : IO String := do
+    let read (path : System.FilePath) (stream : String) : IO String := do
       unless (← fileKind path) matches .regular do
         toolError s!"firth-vm: the VM's {stream} file is not a regular file"
       let handle ← try IO.FS.Handle.mk path .read
@@ -1042,51 +1076,111 @@ def runVm (vm : String) (request requestId : String) (timeoutMs : Option Nat := 
       match String.fromUTF8? bytes with
       | some text => pure text
       | none => toolError s!"firth-vm: the {stream} is not UTF-8"
-    let output ← text answer "answer"
-    let errorText ← text errors "error output"
-    if code != 0 then
-      -- The last line that says something: a Rust panic ends with a
-      -- `note: run with RUST_BACKTRACE` line after its message.
-      let said := ((if errorText.trimAscii.isEmpty then output else errorText).splitOn "\n").filter
-        fun line => !line.trimAscii.isEmpty && !line.startsWith "note: "
-      let detail := (said.getLast?.getD "").trimAscii.toString
-      -- What Rust says when an allocation fails, and `vm-run` of its request.
-      if detail.startsWith "memory allocation of " then toolError outOfMemory
-      -- Below a few MiB the system may not load the VM (126, 127) or may kill it for
-      -- want of a larger native stack (128 and the signal), and nobody says why. The
-      -- cause can be another, so the message names the limit and concludes nothing.
-      let limited := if code < 126 then "" else (memory.map fun memory =>
-        s!"; its memory was limited to {mebibytes memory}, what was free or allowed when it started").getD ""
-      toolError s!"firth-vm: exit {code}: {detail}{limited}"
-    let observation ← parseResponse "vm-run" requestId output
-    -- An allocation that failed without ending the process: of a value, or of
-    -- what a primitive of the `World` reads or writes. Nothing else gives these.
-    -- `memoryEnds` is for `firth run`, whose limit it is.
-    if member observation "trap_subcode" == some (.str "allocation") ||
-        !memoryEnds && member observation "trap_subcode" == some (.str "allocation-failure") then
-      toolError outOfMemory
-    pure observation
+    let output ← read answer "answer"
+    let errorText ← read errors "error output"
+    pure (code, output, errorText)
   finally
     try IO.FS.removeDirAll dir catch _ => pure ()
+
+/-- Runs `firth-vm vm-run` on one request (`vmProcess`) and returns its observation. The
+VM's exit status, and the request id it echoes, are checked as the gate checks them.
+The VM reads the request whole, whatever its size: it gets the memory the
+machine has to spare when it starts (`availableMemory`), and a run that needs more
+is a tool failure that says so. With `measured`, in MiB, the VM is not limited by
+`ulimit -v` but told to keep to that itself, and `memory` is only what a message says.
+A run that memory ended is a tool failure, unless `memoryEnds`: then its answer is
+returned. -/
+def runVm (vm : String) (request requestId : String) (timeoutMs : Option Nat := none)
+    (outputLimit : Nat := vmOutputLimit) (memory : Option Nat := none) (memoryEnds := false)
+    (measured : Option Nat := none) : IO Json := do
+  let memory ← match memory with
+    | some memory => pure (some memory)
+    | none => availableMemory
+  let outOfMemory : String := match memory with
+    | some memory => s!"firth-vm ran out of memory: {mebibytes memory} was free or allowed when it started, and its request takes {request.utf8ByteSize} bytes"
+    | none => "firth-vm ran out of memory"
+  let args := #["vm-run", "--max-request", toString request.utf8ByteSize, "--max-response", toString outputLimit] ++
+    (match measured with | some mib => #["--memory", toString mib] | none => #[])
+  let (code, output, errorText) ← vmProcess vm args request timeoutMs outputLimit (if measured.isSome then none else memory)
+  if code != 0 then
+    -- The last line that says something: a Rust panic ends with a
+    -- `note: run with RUST_BACKTRACE` line after its message.
+    let said := ((if errorText.trimAscii.isEmpty then output else errorText).splitOn "\n").filter
+      fun line => !line.trimAscii.isEmpty && !line.startsWith "note: "
+    let detail := (said.getLast?.getD "").trimAscii.toString
+    -- What Rust says when an allocation fails, and `vm-run` of its request.
+    if detail.startsWith "memory allocation of " then toolError outOfMemory
+    -- Below a few MiB the system may not load the VM (126, 127) or may kill it for
+    -- want of a larger native stack (128 and the signal), and nobody says why. The
+    -- cause can be another, so the message names the limit and concludes nothing.
+    let limited := if code < 126 then "" else (memory.map fun memory =>
+      s!"; its memory was limited to {mebibytes memory}, what was free or allowed when it started").getD ""
+    toolError s!"firth-vm: exit {code}: {detail}{limited}"
+  let observation ← parseResponse "vm-run" requestId output
+  -- An allocation that failed without ending the process: of a value, or of
+  -- what a primitive of the `World` reads or writes. Nothing else gives these.
+  -- `memoryEnds` is for `firth run`, whose limit it is.
+  if member observation "trap_subcode" == some (.str "allocation") ||
+      !memoryEnds && member observation "trap_subcode" == some (.str "allocation-failure") then
+    toolError outOfMemory
+  pure observation
+
+/-- The memory that is free, in bytes, as `firth-vm free-memory` says it, for a system that
+does not tell `firth` (macOS). `none` where the VM does not say either, does not know
+the command or has not answered in `timeoutMs`. It runs as any VM does (`vmProcess`), so
+one that hangs, or that leaves a process with its output open, does not hold `firth` up
+or outlive it. -/
+def vmFreeMemory (vm : String) (timeoutMs : Nat := 10000) : IO (Option Nat) := do
+  try
+    let (code, said, _) ← vmProcess vm #["free-memory"] "" (some timeoutMs) 1000 none
+    pure (if code == 0 then said.trimAscii.toString.toNat? else none)
+  catch _ => pure none
+
+/-- The memory of a word on a stack. -/
+structure WordMemory where
+  /-- The limit in bytes and what to say of it, or `none` where nobody knows one. -/
+  limit : Option (Nat × String)
+  /-- The MiB that the VM is given with `--memory`, and then measures itself. `none` where
+  `limit` is set with `ulimit -v`. -/
+  measured : Option Nat
+
+/-- The memory of a word on a stack, with the MiB that `--memory` has `given`. Without it
+the system says how much is free (`known`), or else the VM does. -/
+def wordMemory (vm : String) (given : Option Nat) (known : IO (Option Nat) := freeMemory) : IO WordMemory := do
+  let (space, data) ← ownLimits
+  let mib := 1024 * 1024
+  if let some given := given then
+    return { limit := runMemory none space data (given := some (given * mib)), measured := some given }
+  if let some limit := runMemory (← known) space data then
+    return { limit := some limit, measured := none }
+  match runMemory (← vmFreeMemory vm) none none with
+  | some (bytes, told) =>
+      if bytes / mib ≥ leastMemory then pure { limit := some (bytes, told), measured := some (bytes / mib) }
+      else pure { limit := some (leastMemory * mib, s!"it may have {leastMemory} MiB, the least that a run gets, since 7/8 of the memory that was free when it started is less; with more free it gets more, and `--memory <MiB>` sets another limit"), measured := some leastMemory }
+  | none => pure { limit := none, measured := none }
 
 /-- Runs the Lean target semantics on the request the VM ran. -/
 def runTarget (request requestId : String) (outputLimit : Nat := vmOutputLimit) : IO Json :=
   runAdapter "target-run" requestId (Firth.Compiler.TargetRun.runRequest request outputLimit)
 
-/-- Runs the reference interpreter on the entry word's checked body. It takes
+/-- Runs the reference interpreter on the entry word's checked body. By the
+elaboration's `erased_word_types` it types every word and the starting stack
+itself before it runs (`Firth.ReferenceRun.startOf`). It takes
 the `world` on its starting stack, and shows its state on the final one; the
 answer returned here has the marker there, as the other executors' do, since
 the state is in `world_observation` too. -/
-def runReference (dictionary : Json) (entry : String) (stack : List Json) (fuel : Nat)
+def runReference (elaboration : Json) (entry : String) (stack : List Json) (fuel : Nat)
     (requestId : String) (world : Option Json := none) (decls : Interpreter.Decls := [])
     (trace : Bool := true) (outputLimit : Nat := vmOutputLimit) : IO Json := do
   let marker := Json.mkObj [("kind", .str "world")]
   let stack := (world.map (marker.setObjVal! "state" ·)).toList ++ stack
+  let dictionary ← checkedDictionary elaboration
   let some word := member dictionary entry | toolError s!"entry: unknown checked word {entry}"
   let kernel := word.setObjVal! "gamma_version" (.str gammaVersion)
   let request := Json.mkObj (Firth.Agent.typesMember decls ++
     (if trace then [] else [("trace", .bool false)]) ++ [("request_id", .str requestId), ("checked_kernel", kernel),
     ("initial_stack", .arr stack.toArray), ("dictionary", dictionary),
+    ("typing", Json.mkObj [("entry", .str entry), ("word_types", (member elaboration "erased_word_types").getD .null)]),
     ("gamma_version", .str gammaVersion), ("fuel", (fuel : Json))])
   let observation ← runAdapter "reference-run" requestId (Firth.ReferenceRun.runRequest request.compress outputLimit)
   match (member observation "stack").bind asArray? with

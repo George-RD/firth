@@ -1,6 +1,6 @@
 ---
 node: firth.runtime.vm
-status: open
+status: done
 created: 2026-12-23
 ---
 
@@ -9,15 +9,8 @@ created: 2026-12-23
 ## Goal
 
 An ordinary run has no fixed depth cap on any system `firth` is built for (row R4 of
-`docs/roadmap.md`). On Linux its limit is memory (`dec.run-memory-limit`). On macOS it is
-too for a program, since `firth-vm exec` measures what it holds
-(`dec.run-memory-limit-macos`). A word on a stack still stops there at 2^20 frames or
-2^22 stack values, and its memory is not limited: `firth` does not know what is free
-there, and `vm-run` limits memory only with `--memory`, which `firth` does not give it.
-`firth run` has no `--memory` of its own yet. And a program that keeps a few small values
-from many large lists, of another size each time, can hold more than its limit on macOS,
-since the system does not charge for pages that are used again (2.9 times after six
-rounds in a C program; "Consequences" in that decision).
+`docs/roadmap.md`). On Linux its limit is memory (`dec.run-memory-limit`). On macOS it was
+2^20 frames and 2^22 stack values.
 
 ## Acceptance criteria
 
@@ -38,11 +31,14 @@ rounds in a C program; "Consequences" in that decision).
   in blocks of up to 40,000 bytes.
 - `firth run --memory <MiB>` sets the limit on both systems, and the messages name it.
 - What a program can hold beyond its limit in pages that are not charged again is
-  bounded, or the decision says why it is left.
+  bounded, or the decision says why it is left. (Moved to `todo.macos-uncharged-pages`.)
 - A test on that system shows both, through `firth run`.
 
-## For the pull request of the roadmap's rows
+## Outcome
 
-Rows R4 and R5 of `docs/roadmap.md` still say that every run on macOS stops at 2^20 frames
-or 2^22 stack values and that its memory is not limited. That is no longer so for a
-program. The rows are corrected in a pull request of their own (rule 1 of `AGENTS.md`).
+Met (`dec.run-memory-limit-macos`). `firth-vm exec` measures what it holds, and for a word
+on a stack `firth` asks the VM how much is free. `firth run --memory` works on both
+systems. The step "Run to the limit of memory" of `.github/workflows/macos.yml` runs the
+two cases, on a stack and as a program. What stays open is that a program which keeps a few
+small values from many large lists can hold more than its limit on macOS
+(`todo.macos-uncharged-pages`).
