@@ -914,24 +914,24 @@ the reference has no answer, it does this:
 
 ### Running a program
 
-`firth-vm exec <image or program file> [--entry <word>] [--fuel <n>] [--memory <MiB>]
-[--args-file <path> | -- <argument>...]` runs a program on the production executor over the real host.
-The program's arguments are what follows `--`, or what the file of
-`--args-file` holds: each argument's bytes and then a zero byte, at most 16 MiB
-in all. (Linux passes a process at most 6 MiB.) A file that holds more, or that
-does not end in a zero byte, is a usage error. The entry, by default the one a
-program file names and `main` for a plain image,
-must have the type `World^linear -- World^linear` or `World^linear --
-World^linear Int^many` over one row; the `Int` is the exit status. Without
-`--fuel` a run has no step limit. Its other limit is memory: when it starts, `exec`
-limits its own address space (`setrlimit`) to 7/8 of the free memory, or keeps the
-limit it was started with if that is lower (`dec.run-memory-limit`). On macOS the 7/8
-are a limit on real memory (the footprint of the process), which the VM measures
-itself. `--memory` gives a number of MiB, at least 32, in place of the 7/8. It is a limit on
-real memory on Linux too (resident pages), and one that the process was started with
+`firth-vm exec <image or program file> [--entry <word>] [--fuel <n>] [--memory
+<MiB>] [--args-file <path> | -- <argument>...]` runs a program on the production
+executor over the real host. The program's arguments are what follows `--`, or
+what the file of `--args-file` holds: each argument's bytes and then a zero byte,
+at most 16 MiB in all. (Linux passes a process at most 6 MiB.) A file that holds
+more, or that does not end in a zero byte, is a usage error. The entry, by default
+the one a program file names and `main` for a plain image, must have the type
+`World^linear -- World^linear` or `World^linear -- World^linear Int^many` over one
+row; the `Int` is the exit status. Without `--fuel` a run has no step limit. Its
+other limit is memory: when it starts, `exec` limits its own address space
+(`setrlimit`) to 7/8 of the free memory, or keeps the limit it was started with if
+that is lower (`dec.run-memory-limit`). On macOS the 7/8 are a limit on real
+memory (the footprint of the process), which the VM measures itself. `--memory`
+gives a number of MiB, at least 32, in place of the 7/8. It is a limit on real
+memory on Linux too (resident pages), and one that the process was started with
 still holds. The VM makes this check from time to time and before each large
-allocation, so a run can pass such a limit by a few per cent before it is stopped: the
-most seen was 3.6 %, on macOS 26 (`dec.run-memory-limit-macos`). Where the
+allocation, so a run can pass such a limit by a few per cent before it is stopped:
+the most seen was 3.6 %, on macOS 26 (`dec.run-memory-limit-macos`). Where the
 system does not say how much is free, or takes no limit, a run has the frame and
 value-stack budgets of `vm-run` instead, and `--memory` is refused (69). The exit
 status is:
@@ -1048,17 +1048,18 @@ two values hold it. `firth-vm exec` reads the
 stack only of a run that completes, and asks for no other
 (`execute_production_program`).
 
-Memory is limited by the process that runs the executor, as `firth-vm exec`
-limits its own, or by `--memory`. A run that has no more ends with `resource-fault/allocation-failure`
-and an empty stack in its report. `src/runtime/vm/src/memory.rs` says how it stays
-clear of the allocations that cannot fail and end the process: every one whose size
-the program chooses can fail and is counted, and after 32,768 steps or 7 MiB counted
-the run checks that 16 MiB can still be had. Where real memory is limited, that check
-reads what the process holds, a growth to 1 MiB or more is checked before it is made, and
-a write of more than 256 bytes into room that was there already is counted. Without `std` there is no such check,
-and a small allocation can end the process. Loading an image is not covered: a
-process that has too little for it is aborted. One that has less than about 20 MiB
-beside it ends its run at the first instruction, as above.
+Memory is limited by the process that runs the executor, as `firth-vm exec` limits
+its own, or by `--memory`. A run that has no more ends with
+`resource-fault/allocation-failure` and an empty stack in its report.
+`src/runtime/vm/src/memory.rs` says how it stays clear of the allocations that
+cannot fail and end the process: every one whose size the program chooses can fail
+and is counted, and after 32,768 steps or 7 MiB counted the run checks that 16 MiB
+can still be had. Where real memory is limited, that check reads what the process
+holds, a growth to 1 MiB or more is checked before it is made, and a write of more
+than 256 bytes into room that was there already is counted. Without `std` there is
+no such check, and a small allocation can end the process. Loading an image is not
+covered: a process that has too little for it is aborted. One that has less than
+about 20 MiB beside it ends its run at the first instruction, as above.
 
 These limits do not bound everything. A report that writes its stack out
 (`vm-run`, `execute_production`) can still exhaust memory after the run has
