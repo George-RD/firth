@@ -1,4 +1,5 @@
 import agent.Firth.Agent.Sources
+import agent.Firth.Cli.Main
 import compiler.Firth.Compile
 import compiler.Firth.KernelTyping
 
@@ -44,23 +45,27 @@ private def requestFor (program : Sources.Program) (instances : List String) : J
     ("language_version", .str Elaborate.languageVersion), ("gamma_version", .str Elaborate.gammaVersion)] ++
     Sources.libraryMember program.library)
 
-/-- The words of an elaborator's answer as the compiler decodes them, with the
-types the program declares. -/
-private def wordsOf (answer : String) : Except String (Decls × List Word) := do
+/-- The compile request for an elaborator's answer, as the compiler decodes it
+and with no source; none if the program has no word to compile. -/
+private def compileRequestOf (answer : String) : Except String (Option Compile.Request) := do
   let json ← Json.parse answer
   match json.getObjVal? "status" with
   | .ok (.str "success") => pure ()
   | _ => throw s!"the elaborator refuses it: {answer.take 2000}"
   let words ← json.getObjVal? "checked_words"
-  let some first := (← words.getArr?)[0]? | return ([], [])
-  let request ← Compile.decodeRequest (Json.mkObj ([("request_id", .str "corpus"),
+  let some first := (← words.getArr?)[0]? | return none
+  some <$> Compile.decodeRequest (Json.mkObj ([("request_id", .str "corpus"),
     ("entry", ← first.getObjVal? "name"), ("checked_words", words),
     ("erased_word_types", ← json.getObjVal? "erased_word_types"),
     ("gamma_version", .str Compile.gammaVersion), ("target_version", .str Compile.targetVersion)] ++
     match json.getObjVal? "types" with
       | .ok types => [("types", types)]
       | .error _ => []))
-  pure (request.decls, request.words.map fun word => (word.name, word.scheme, word.program))
+
+/-- The words of an elaborator's answer, with the types the program declares. -/
+private def wordsOf (answer : String) : Except String (Decls × List Word) := do
+  let some request ← compileRequestOf answer | return ([], [])
+  return (request.decls, request.words.map (·.kernelWord))
 
 /-- The generic words of an answer, each after its file, with whether it has an
 instance. -/
@@ -174,12 +179,15 @@ to refuse it. -/
 private def honest : Firth.Elaborator.PipelineConfig :=
   { erasureEnv := Elaborate.gammaErasure, typingEnv := Elaborate.gammaTyping, sourcePath := "planted.firth" }
 
-private def elaboratedWith (config : Firth.Elaborator.PipelineConfig) (text : String) :
-    Except String (Decls × List Word) := do
+private def answerWith (config : Firth.Elaborator.PipelineConfig) (text : String) : Except String String := do
   let main : Firth.Elaborator.Source := { path := "planted.firth", text }
   match elaborateSources { payloadId := "planted", requestId := "planted", source := .path main.path } main [] config with
-  | .ok programs => Elaborate.successJson { requestId := "planted", sourcePath := main.path, sourceText := text } programs >>= wordsOf
+  | .ok programs => Elaborate.successJson { requestId := "planted", sourcePath := main.path, sourceText := text } programs
   | .error reports => throw (" ".intercalate (reports.map encode))
+
+private def elaboratedWith (config : Firth.Elaborator.PipelineConfig) (text : String) :
+    Except String (Decls × List Word) :=
+  answerWith config text >>= wordsOf
 
 private def withPrimitive (name : String) (change : Firth.Elaborator.StackEffect.Scheme → Firth.Elaborator.StackEffect.Scheme) :
     Firth.Elaborator.PipelineConfig :=
@@ -201,6 +209,12 @@ private def faults : List (String × Firth.Elaborator.PipelineConfig × String �
     withPrimitive "not" fun scheme => { scheme with input := .snoc (.row (.rigid "ρ")) int },
     ": w (forall ρ; ρ a:Int -- ρ c:Bool) prim not ;",
     "the kernel's rules do not give `w` its declared type `( ρ Int^many -- ρ Bool^many )`: at `prim not` the stack is `ρ Int^many`, where `ρ Bool^many` is wanted"),
+  -- The search has no choices for the whole word, and those it found take the
+  -- report to the atom at fault and not to the first quotation.
+  ("`not` takes an Int, in a quotation",
+    withPrimitive "not" fun scheme => { scheme with input := .snoc (.row (.rigid "ρ")) int },
+    ": w (forall ρ; ρ a:Int -- ρ c:Bool) [ prim not ] call ;",
+    "the kernel's rules do not give `w` its declared type `( ρ Int^many -- ρ Bool^many )`: at `call` the stack is `ρ Int^many`, where `ρ Bool^many` is wanted"),
   ("a number is a Bool",
     { honest with typingEnv.literal := fun _ => some bool },
     ": w (forall ρ; ρ -- ρ c:Bool) 1 ;",
@@ -235,6 +249,56 @@ private def checkFaults : IO Unit := do
     match KernelTyping.check decls words with
     | .error (.illTyped "k" _ _) => pure ()
     | _ => fail "the kernel's check does not refuse the word `k`"
+
+/-! ## The report
+
+What `firth check` prints when only the kernel check refuses a word, or gives
+up on it. The compiler's recheck has tables of its own, and refuses the faults
+above first, so a second fault is planted here: a recheck that accepts
+everything. -/
+
+private def compiledWith (config : Firth.Elaborator.PipelineConfig) (text : String)
+    (compileWords : List Lowering.CheckedWord → Decls → Except Lowering.CompileError (List Target.WordEntry)) :
+    Except String (Json × Json) := do
+  let answer ← answerWith config text
+  let some request ← compileRequestOf answer | throw "nothing to compile"
+  return (← Json.parse answer, ← Json.parse (← Compile.compileRequest request compileWords))
+
+private def printed (text : String) (elaboration compiled : Json) : String :=
+  Firth.Cli.refusalText { root := "/", rootShown := ".", main := { path := "planted.firth", text }, files := []
+                          mainShown := "planted.firth", libraryShown := "stdlib" } elaboration (some compiled)
+
+private def checkReports : IO Unit := do
+  let acceptAll : Decls → List Lowering.CheckedWord → Except Lowering.CompileError Unit := fun _ _ => .ok ()
+  let limited (limit : Nat) := fun words decls => Lowering.compileWordsWith acceptAll limit words decls
+  let some (_, faulty, wrong, detail) := faults.head? | fail "no planted fault"
+  -- With no quotation it would need no search.
+  let right := ": w (forall ρ; ρ a:Int b:Int -- ρ c:Int) [ prim + ] call ;"
+  let refusal := "planted.firth: error: the compiler refused `w`: this is a defect of the Firth toolchain and not an error in the program, " ++
+    s!"so please report it with the source: the checker accepts the word, but {detail}\n  word: w\n  code: firth.compile.kernel-check-refused\n\nplanted.firth: refused (1 error)"
+  let gaveUp := "planted.firth: error: the compiler refused `w`: the kernel check gave up before it could tell whether the word is well typed: " ++
+    "its types are so large that the search for them stopped after 5 steps. A word that does the same in smaller parts may pass\n" ++
+    "  word: w\n  code: firth.compile.kernel-check-gave-up\n\nplanted.firth: refused (1 error)"
+  let cases : List (String × Firth.Elaborator.PipelineConfig × String ×
+      (List Lowering.CheckedWord → Decls → Except Lowering.CompileError (List Target.WordEntry)) × Option String) := [
+    ("a wrong word", faulty, wrong, limited Search.workLimit, some refusal),
+    ("a wrong word past the limit", faulty, wrong, limited 5, some gaveUp),
+    ("a right word past the limit", honest, right, limited 5, some gaveUp),
+    ("a right word", honest, right, limited Search.workLimit, none)]
+  for (which, elaborator, text, compileWords, expected) in cases do
+    let (elaboration, compiled) ← IO.ofExcept (compiledWith elaborator text compileWords)
+    let status := (compiled.getObjVal? "status").toOption
+    match expected with
+    | none => if status != some (.str "success") then fail s!"{which}: {compiled.compress}"
+    | some expected =>
+        if status != some (.str "failure") then fail s!"{which} is compiled: {compiled.compress}"
+        let found := printed text elaboration compiled
+        unless found == expected do fail s!"{which}: reported as\n{found}\nexpected\n{expected}"
+  -- With the recheck that the compiler has, the same word is refused before.
+  let (_, compiled) ← IO.ofExcept (compiledWith faulty wrong fun words decls => Lowering.compileWords words decls)
+  unless ((compiled.getObjVal? "compile_error").toOption.bind fun error => (error.getObjVal? "code").toOption) ==
+      some (.str "firth.compile.typecheck-failed") do
+    fail s!"the compiler's own recheck: {compiled.compress}"
 
 /-! ## The types words are checked at
 
@@ -527,6 +591,7 @@ private def checkRuleFaults : IO Unit := do
 
 def main : IO Unit := do
   checkFaults
+  checkReports
   checkSignatures
   checkUninstantiated
   let corpus ← checkCorpus
