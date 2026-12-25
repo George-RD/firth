@@ -13,6 +13,9 @@ Approved by the coordinating session
 71e6cb6, and before any subject model has been given a task of the trial.
 Point 9's rule on a log without a list of tools was changed after that, before the trial, with the same approval.
 Point 7 was added to on the same day, after the first author of the trial had ended and before the second started, with the same approval.
+The changes of 25 December 2026 were made after pool 1 in Python and before the next part of the trial. They are the exception for a crash in
+point 9 and the section "Added on 25 December 2026". The coordinating session approved them on that day under `dec.real-software-direction`, on
+condition that the independent review of the commit that is merged passes. Pool 1 in Python is not judged again.
 **It changes how a criterion is read** (rule 2). Row R8 in `docs/roadmap.md` asks for "the pass rate
 retained", which point 2 of `dec.r8-trial-readings` reads as kept on record with the transcripts.
 `todo.s7-real-software-tier` asks for transcripts too. For this trial a transcript means the extracts and the output of the checks that
@@ -119,7 +122,35 @@ forms of them in review, and no pattern finds a private sentence.
    - The system prompt, the list of tools with their descriptions, and the item that names the model must be those that the
      session's first author was shown, by their digests. Another one is an item to rule on. So is a compaction, always: a model
      writes it, and the log does not say which. A log without a list of tools is a void, whatever its
-     result.
+     result, unless the sample is already a crash. Then it stays a crash, and both are replaced. (The exception for a crash was
+     written down on 25 December 2026, with the same approval. `programs.py` and the pre-registration had it before.)
+
+## Added on 25 December 2026
+
+Approved by the coordinating session, as said at the head of this record. It holds from the next pin of the scripts. Pool 1 in Python ran on the
+scripts as they were.
+
+- **To point 3.** The lines of a read that are kept count as the author's words in the search for six words in a row, without their numbers, since
+  an author can have put them into the file. Of a thinking block only `thinking`, `signature` and `data` are left out of that search. One text more is
+  left out: "File created successfully at:" with the rest of the harness's fixed sentence, if it is the whole result of an author's own `Write` and
+  names the path that the call wrote. With another path or any addition it is searched.
+- **To point 7.** The six places of `serverClassifierContext` that hold the path of the working directory and `George-RD/firth` are not searched for a
+  language, if they hold exactly that and stand beside the result of a call of the author's. Then the sample needs no ruling for them. Every other place and value is
+  searched as before. The label of another sample in the field is a void, and the name of the sample's task there is an item to rule on. If
+  the field proves to be shown to authors, what the pre-registration says of the samples kept in this way holds for these too. The raw log is not
+  archived, so `log.json` keeps the numbers of the lines on which the field stood, and which of them a turn of the author's followed (`field`).
+- **To the known items.** The harness's note that a turn of the session around the author "was answered or interrupted in a way not shown
+  here" is an item of its own, `background-note`, and may be a known one. A fresh agent ruled in pool 1 that it is neutral, for this text with one recorded
+  turn. Its text is compared whole, but for its ids and its time, and only one in a log counts. Any other text of that kind, or a second note, is
+  ruled on. The other fields of its line are compared by their form: ids, a time, a version, true or false, the working directory of the trial, a
+  branch that names no language, short words, names of tools. A field of another form makes the line an item to rule on. The words of a branch, of an entry
+  point or of a slug can be any others, but another sample or the sample's task there is found, and so is a language.
+- **To point 9.** An item that is compared by digest has the first twelve characters of the digest in its name, so a ruling covers that one alone.
+- **To point 6.** An extract that shows both messages of the driver is a record of both rounds. `programs.py` did not look there before.
+- **To the output of the checks.** Of an output of more than 20,000 bytes a results file keeps the last 500 bytes (`last`) beside the first
+  20,000, the length and the digest. A tool says at the end why it stopped, so before this a program that wrote much to standard error and then met a
+  memory limit hid which limit it was, the trial's or the machine's. No answer is judged differently, since the whole output is compared before it is
+  cut, and an author is shown the first 20,000 bytes alone, as before.
 
 ## What a reader can check, and what must be taken on trust
 
