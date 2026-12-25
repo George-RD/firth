@@ -253,6 +253,19 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   4096-event cap, because each reference trace event carries the residual
   program and the whole stack, quotation bodies included
   (`todo.reference-trace-residual-program`, with measurements).
+- Open: in `firth test --trace`, one quotation on any stack of either side's trace turns
+  off the comparison of all the trace's stacks (`compareTraces`, `holdsQuotation`), and
+  only the charges are compared. So a wrong `Int` in a trace passes as `ok` with the label
+  `unsupported-quotation-values`, and so does a VM trace that shows a quotation where the
+  reference shows an `Int` (a stand-in VM, 25 December 2026). The final stacks are still
+  compared. Of the 395 cases in `examples/programs/cases.json`, 230 carry that label. Done
+  is a comparison of each event place by place: the same number of values and the same kind
+  at each place, every value but a quotation checked and compared, and only a quotation's
+  body and captures left out, with a label that says so. A quotation with a `literal` is
+  then malformed there as on a final stack (`isQuotation`). Tests: a VM that shows a wrong
+  `Int` in an event of a program with a quotation, and one that shows a quotation for an
+  `Int`, are both rejected. The Python gate's `compare_traces` has the same rule and
+  changes with it, or `Compare.lean` lists the difference.
 - Met: `firthCliTest`, which covers the four commands, runs on macOS in a job of CI that
   blocks nothing (`.github/workflows/macos.yml`). It leaves out what only Linux has, and
   says so in lines that start with `skip`: limits with `ulimit -v`, a process that the
