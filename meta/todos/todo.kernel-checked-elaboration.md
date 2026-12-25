@@ -74,6 +74,53 @@ not proved, for what the toolchain accepts.
 - Whether the linearity theorem applies in the same way is stated, with a
   todo if it does not.
 
+## Done so far
+
+The checker, its proofs and a run over the corpus (`dec.kernel-checked-elaboration`):
+
+- `checkProgram` and `checkDictionary` (`src/interpreter/Firth/KernelCheck.lean`,
+  `KernelSafety.lean`), proved sound: `checkDictionary_sound` gives
+  `DictionaryWellTyped`. `checkProgram_iff` proves the checker complete too.
+  No registry premise is left: `checked_run_safe` is about `standardGamma decls`
+  at any `decls`.
+- A run does not read an entry's type: `step_bodies`, `run_bodies`. So
+  `checked_run_safe` is about any dictionary with the bodies checked, and
+  `src/prooftests/KernelSafety.lean` applies it to an exported one.
+- `KernelTyping.check` (`src/compiler/Firth/KernelTyping.lean`) reads the
+  declared types and states the mapping of signatures with no row.
+  `check_run_safe` gives a safe run from its acceptance.
+- `firthKernelCorpusTest`: the examples, the library and the five tools of
+  `examples/tools/` (R6) are accepted. Elaborators with a planted fault, and wrong
+  programs and declared types made from the corpus, are refused. The checker
+  agrees with the elaborator's on small bodies over every kind of atom but a
+  call to a word and a pushed value (three primitives stand for all), and a generic word with no instance fails the test
+  unless it is listed there.
+- Linearity applies in the same way (`checked_run_linear`), so it needs no todo.
+
+What is missing:
+
+- `firth check` does not run the checker yet. `Lowering.compileWords` calls it
+  after `recheckWords`, with a theorem that every image is of a dictionary that
+  is well typed, and a refusal is reported with both types.
+- The starting stack is not checked: `checkStart` is proved
+  (`checkStart_sound`) and nothing calls it. The reference runner has a loop of
+  its own, not `run`, so `step_keeps` and `typed_safeAt` have to be carried to
+  that loop.
+- A generic word that nothing uses at a type has no kernel program and is not
+  checked. Row R7 has to say so.
+- `todo.linear-meet-unsolved`, a word that the elaborator accepts and the
+  kernel does not type.
+- The sentence in row R7.
+
+The coordinating agent's answers of 25 December 2026 to the questions this left
+open:
+
+- Row R7 may state the limit on generic words that nothing uses at a type.
+- `StackEffect.unifyUsage` (`todo.linear-meet-unsolved`) is repaired in the pull
+  request that puts the check into `compileWords`, after #361 has merged.
+- A kernel refusal ends `firth check` with status 65 until the macOS work on the
+  command has landed. Status 69 is considered then.
+
 ## Traceability
 
 `dec.real-software-direction` section 3. Needs
