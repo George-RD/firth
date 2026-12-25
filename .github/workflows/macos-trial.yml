@@ -1,4 +1,4 @@
-# What works on macOS. It reports and blocks nothing: it is no required check,
+# Trial 2: what works on macOS. It reports and blocks nothing: it is no required check,
 # since a runner is not always to be had, and it is apart from ci.yml, so that
 # neither a failure nor the wait for a runner holds that up.
 name: macOS trial
