@@ -291,6 +291,173 @@ def decodeLiteral (decls : Decls) (context : String) (json : Json) : Except Stri
       read (.named name)
   | kind => .error s!"{context}: unsupported literal type {kind}"
 
+/-! ## The form of an answer
+
+A value that a program made can nest to any depth. So the check of its form goes over
+the JSON with a list of what is still to be looked at, and takes no native stack for
+the depth and makes no second copy of the value. -/
+
+/-- The way to a part of a value, for a message. Sequences directly inside each other
+are counted, since a value nested deep may have some millions of them. -/
+private inductive Path where
+  | value
+  | item (count : Nat) (up : Path)
+  /-- A field, or the one member of a value whose type has several cases. -/
+  | field (name : String) (up : Path)
+
+private def Path.inside : Path → Path
+  | .item count up => .item (count + 1) up
+  | path => .item 1 path
+
+/-- The parts of a path as text, the outermost first, before `rest`. -/
+private def Path.parts : Path → List String → List String
+  | .value, rest => rest
+  | .item count up, rest => up.parts (List.replicate count "[]" ++ rest)
+  | .field name up, rest => up.parts (("." ++ name) :: rest)
+
+/-- The path without its `count` innermost parts. -/
+private def Path.up : Path → Nat → Path
+  | path, 0 => path
+  | .value, _ => .value
+  | .item own path, count => if count < own then .item (own - count) path else path.up (count - own)
+  | .field _ path, count + 1 => path.up count
+
+/-- The `count` innermost parts of a path. -/
+private def Path.last : Path → Nat → Path
+  | _, 0 => .value
+  | .value, _ => .value
+  | .item own path, count => if count ≤ own then .item count .value else .item own (path.last (count - own))
+  | .field name path, count + 1 => .field name (path.last count)
+
+private def Path.length (path : Path) : Nat := go path 0
+where
+  go : Path → Nat → Nat
+    | .value, sum => sum
+    | .item count path, sum => go path (sum + count)
+    | .field _ path, sum => go path (sum + 1)
+
+/-- The parts of a path and then `rest`, as a message has them: of more than 40, the first
+and the last 20, since a value can have some millions of levels. -/
+private def Path.shown (path : Path) (rest : List String) : List String :=
+  let count := path.length + rest.length
+  if count ≤ 40 then path.parts rest
+  else (path.up (path.length - 20)).parts (" ... " :: (path.last (20 - rest.length)).parts rest)
+
+/-- The part of a value that is still to be checked, innermost first, with the path to it. -/
+private inductive Rest where
+  /-- The items of a sequence from the index `next`. -/
+  | items (type : DataType) (all : Array Json) (next : Nat) (path : Path)
+  /-- The fields of a case that are left. -/
+  | fields (left : List (String × DataType)) (members : Std.TreeMap.Raw String Json) (path : Path)
+
+/-- What a value of the right form can still be. -/
+private structure Found where
+  /-- A text of valid UTF-8 is given as its bytes, so equal values can differ. -/
+  otherForm := false
+  /-- An integer is outside the signed 64-bit range. -/
+  outOfRange := false
+
+/-- Looks at one value, without what is inside it, which is given back as a `Rest`. The
+errors are those of `decodeDataAt`. -/
+private def lookAt (decls : Decls) (type : DataType) (json : Json) (path : Path) (found : Found) :
+    Except (List String) (Found × Option Rest) :=
+  let wrong (parts : List String) : Except (List String) (Found × Option Rest) := .error (path.shown parts)
+  match type, json with
+  | .int, .num { mantissa, exponent := 0 } =>
+      .ok (if InInt64 mantissa then found else { found with outOfRange := true }, none)
+  | .int, _ => wrong [": expected an integer"]
+  | .bool, .bool _ => .ok (found, none)
+  | .bool, _ => wrong [": expected a boolean"]
+  | .unit, .null => .ok (found, none)
+  | .unit, _ => wrong [": expected null, the one value of Unit"]
+  | .text, json => match checkTextJson "" json with
+      | .error error => wrong [error]
+      | .ok ownForm => .ok (if ownForm then found else { found with otherForm := true }, none)
+  | .seq element, .arr items => .ok (found, some (.items element items 0 path))
+  | .seq element, _ => wrong [": expected an array of ", element.render]
+  | .named name, json =>
+      match decls.find name with
+      | none => wrong [": unknown type ", name]
+      | some decl =>
+          let fields (case : CaseDecl) (json : Json) (path : Path) :=
+            match json with
+            | .obj members =>
+                match members.toList.find? fun (given, _) => !case.fields.any (·.1 == given) with
+                | some (given, _) => .error (path.shown [s!": {name} has no field {given} here"])
+                | none => .ok (found, some (.fields case.fields members path))
+            | _ => .error (path.shown [s!": expected an object of the fields of {name}"])
+          match decl.cases with
+          | [case] => fields case json path
+          | cases =>
+              let names := ", ".intercalate (cases.map (·.name))
+              match json with
+              | .obj members =>
+                  match members.toList with
+                  | [(given, value)] =>
+                      match cases.find? (·.name == given) with
+                      | some case => fields case value (.field given path)
+                      | none => wrong [s!": {name} has no case {given}; its cases are {names}"]
+                  | _ => wrong [s!": expected an object with one case of {name}: {names}"]
+              | _ => wrong [s!": expected an object with one case of {name}: {names}"]
+
+/-- A loop over what is left to check: it calls itself last. -/
+private partial def lookInside (decls : Decls) (found : Found) : List Rest → Except (List String) Found
+  | [] => .ok found
+  | .items type all next path :: rest =>
+      if h : next < all.size then
+        match lookAt decls type all[next] path.inside found with
+        | .error error => .error error
+        | .ok (found, inside) =>
+            -- What is done is not left behind, so the list takes no room for a level that
+            -- holds nothing more.
+            let rest := if next + 1 < all.size then .items type all (next + 1) path :: rest else rest
+            lookInside decls found (inside.toList ++ rest)
+      else lookInside decls found rest
+  | .fields [] _ _ :: rest => lookInside decls found rest
+  | .fields ((name, type) :: left) members path :: rest =>
+      match members.get? name with
+      | none => .error (path.shown [s!": missing field {name}"])
+      | some value =>
+          match lookAt decls type value (.field name path) found with
+          | .error error => .error error
+          | .ok (found, inside) =>
+              let rest := if left.isEmpty then rest else .fields left members path :: rest
+              lookInside decls found (inside.toList ++ rest)
+
+/-- Checks a value of a sequence, a declared type or `Unit` that a run left, in the form of
+`literalJson`: that `decodeLiteral` reads it, that `literalJson` gives it back as it is,
+and, with `ranges`, that its integers have 64 bits. It is the same check, but takes
+no native stack for the depth of the value. -/
+def checkLiteral (decls : Decls) (context : String) (ranges : Bool) (json : Json) : Except String Unit := do
+  let malformed (error : String) := s!"{context}: malformed result literal ({error})"
+  let otherForm := s!"{context}: a result literal is not in its one portable form"
+  let .obj members := json | .error (malformed s!"{context}: expected object")
+  let some value := members.get? "value" | (discard <| decodeLiteral decls context json).mapError malformed
+  let type ← match members.get? "type", members.get? "name" with
+    | some (.str "node"), some (.str name) =>
+        if members.size != 3 then .error (malformed s!"{context}: unknown field")
+        pure (.named name)
+    | some (.str "seq"), _ =>
+        -- All but the items, as those of an empty sequence.
+        let empty := json.setObjVal! "value" (.arr #[])
+        match decodeLiteral decls context empty with
+        | .ok (.seq element []) =>
+            if literalJson decls (.seq element []) != empty then .error otherForm
+            pure (.seq element)
+        | .ok _ => .error (malformed s!"{context}: not a sequence")
+        | .error error => .error (malformed error)
+    | _, _ => return ← (discard <| decodeLiteral decls context json).mapError malformed
+  let read : Except (List String) Found := do
+    let (found, inside) ← lookAt decls type value .value {}
+    lookInside decls found inside.toList
+  match read with
+  | .error parts =>
+      .error (malformed (String.join (s!"{context}.value" :: parts)))
+  | .ok found =>
+      if found.otherForm then .error otherForm
+      if ranges && found.outOfRange then
+        .error s!"{context}: a result literal holds an integer outside the signed 64-bit range"
+
 /-! ## Declarations
 
 The types a program declares travel with it as one array (`dec.declared-data`

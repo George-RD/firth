@@ -1,0 +1,3 @@
+\ Ends with a quotation and an integer on its stack, which `firth run` does not print
+\ as a result, since a quotation has no JSON form.
+: main (forall ρ; ρ -- ρ q:[ ρ -- ρ a:Int^many ]^many n:Int^many) [ 7 ] 42 ;
