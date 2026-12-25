@@ -20,7 +20,8 @@ and declared types made from the corpus, some of them with results
 worked out by hand. The checker is also compared with the elaborator's
 (`StackEffect.check`) on small bodies over every kind of atom but a call to a
 word and a pushed value, and two planted elaborators show that the comparison
-finds a fault in an atom's rule. The cases of the checker alone are in
+finds a fault in an atom's rule. Words that join quotations whose usages are not
+known yet are decided by hand, and both checkers have to say the same. The cases of the checker alone are in
 `src/interpreter/FirthKernelCheckTest.lean`.
 -/
 
@@ -241,14 +242,6 @@ private def checkFaults : IO Unit := do
   | .ok (decls, words) =>
       if (KernelTyping.check decls words) matches .error _ then fail "the honest twin of a planted fault is refused"
   | .error message => fail message
-  -- The fault that main's elaborator has (`todo.linear-meet-unsolved`): it accepts
-  -- this word, which has no typing (`meetBody_untyped`). Once it is repaired
-  -- the elaborator refuses it itself.
-  let unsolved := ": k (forall ρ; ρ a:[ ρ -- ρ ] b:[ ρ -- ρ ] g:[ ρ c:[ ρ -- ρ ]^linear -- ρ ] -- ρ) [ compose ] swap compose call ;"
-  if let .ok (decls, words) := elaborated (source unsolved) then
-    match KernelTyping.check decls words with
-    | .error (.illTyped "k" _ _) => pure ()
-    | _ => fail "the kernel's check does not refuse the word `k`"
 
 /-! ## The report
 
@@ -589,6 +582,75 @@ private def checkRuleFaults : IO Unit := do
     | .error difference =>
         unless difference == expected do fail s!"{fault}: reported as\n{difference}\nexpected\n{expected}"
 
+/-! ## Quotations joined before their usages are known
+
+`compose` makes a quotation that is `many` when both of its parts are. Inside
+`[ compose ]` nothing says yet what the parts are, so a checker has to keep what
+their use asks of them and look at it again
+(`todo.linear-meet-unsolved`). Each verdict is worked out by hand from the
+kernel's rules, and the note says how. -/
+
+private def meetCases : List (String × List ValueType × List Atom × List ValueType × Bool) :=
+  let m := fn ρ ρ
+  let l := fn ρ ρ .linear
+  let takes (values : List ValueType) := fn (values.foldl .snoc ρ) ρ
+  let q := quoted
+  let k : List Atom := [q [.compose], .swap, .compose, .call]
+  let k3 : List Atom := [q [.compose], q [.call], .compose, .call]
+  let three : List Atom := [q [.compose, .compose], .swap, .compose, .call]
+  let branches : List Atom := [.lit (.bool true), q [.compose], q [.swap, .compose], .ifThenElse]
+  let again : List Atom := [q [.pick 1, .compose], .dup, .compose, .call]
+  let copied : List Atom := [q [.compose, .dup, .drop], .call]
+  [ ("`k`: many of many and many, and linear wanted", [m, m, takes [l]], k, [], false),
+    ("linear of linear and many", [l, m, takes [l]], k, [], true),
+    ("linear of many and linear", [m, l, takes [l]], k, [], true),
+    ("many of many and many", [m, m, takes [m]], k, [], true),
+    ("linear, and many wanted", [l, m, takes [m]], k, [], false),
+    ("`k2`: never run, and some two parts give linear", [takes [l]], [q [.compose], .swap, .compose, .drop], [], true),
+    ("never run, but the parts are one that is copied, so many", [takes [l]], [q [.dup, .compose], .swap, .compose, .drop], [], false),
+    ("the same with many wanted", [takes [m]], [q [.dup, .compose], .swap, .compose, .drop], [], true),
+    ("`k3`: the parts are said last", [l, m], k3, [], true),
+    ("the same with many parts", [m, m], k3, [], true),
+    ("three many parts", [m, m, m, takes [l]], three, [], false),
+    ("three parts, the first linear", [l, m, m, takes [l]], three, [], true),
+    ("three parts, the last linear", [m, m, l, takes [l]], three, [], true),
+    ("left at the end: both parts declared many", [takes [l]], [q [.compose], .swap, .compose], [takes [m, m]], false),
+    ("left at the end: one declared linear", [takes [l]], [q [.compose], .swap, .compose], [takes [m, l]], true),
+    ("left at the end: both declared linear", [takes [l]], [q [.compose], .swap, .compose], [takes [l, l]], true),
+    ("two branches with one meet, many", [m, m], branches, [m], true),
+    ("two branches with one meet, linear", [l, m], branches, [l], true),
+    ("two branches, linear left as many", [l, m], branches, [m], false),
+    ("two branches, many left as linear", [m, m], branches, [l], false),
+    ("a meet with itself in it, many", [m, m], again, [m, m], true),
+    ("a meet with itself in it, linear", [m, l], again, [m, l], true),
+    ("a meet with itself in it, linear left as many", [m, l], again, [m, m], false),
+    ("a meet with itself in it, a linear one picked", [l, m], again, [l, l], false),
+    ("many copied", [m, m], copied, [m], true),
+    ("linear copied", [l, m], copied, [l], false)]
+
+/-- The first case that a checker decides in another way than by hand. -/
+private def wrongMeet (accepts : SmallChecker) : Option String :=
+  meetCases.findSome? fun (name, input, body, output, typed) =>
+    if accepts (input.foldl .snoc ρ) (output.foldl .snoc ρ) body == typed then none else some name
+
+private def checkMeets : IO Unit := do
+  let kernel : SmallChecker := fun input output body =>
+    isTyped { rowVariables := ["ρ"], input, output } (body.foldr .cons .empty)
+  if let some name := wrongMeet kernel then fail s!"the kernel's checker, on quotations joined: {name}"
+  if let some name := wrongMeet elaboratorAccepts then fail s!"the elaborator's checker, on quotations joined: {name}"
+  -- A checker that forgets what a use asked of an unsolved meet: it takes a
+  -- quotation that may be copied where a linear one is wanted.
+  let rec loose : StackType → StackType
+    | .snoc rest (.quotation (.snoc below (.quotation i o .linear)) after usage) =>
+        .snoc (loose rest) (.quotation (.snoc below (.quotation i o .many)) after usage)
+    | .snoc rest type => .snoc (loose rest) type
+    | row => row
+  let forgets : SmallChecker := fun input output body =>
+    elaboratorAccepts .linear input output body || elaboratorAccepts .linear (loose input) output body
+  unless wrongMeet forgets == some "`k`: many of many and many, and linear wanted" do
+    fail s!"a checker that forgets the meet: {wrongMeet forgets}"
+  IO.println s!"both checkers decide {meetCases.length} cases of quotations joined as by hand"
+
 def main : IO Unit := do
   checkFaults
   checkReports
@@ -598,6 +660,7 @@ def main : IO Unit := do
   checkWrongPrograms corpus
   checkAgreement
   checkRuleFaults
+  checkMeets
   IO.println "Kernel corpus tests passed"
 
 end Firth.KernelCorpusTest

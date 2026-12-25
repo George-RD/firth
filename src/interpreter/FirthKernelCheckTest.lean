@@ -123,9 +123,9 @@ def example_ : String × WordEntry :=
 
 /-! ## Usages found late
 
-Three words about linear quotations. `k` is accepted by the elaborator and has
-no typing (`meetBody_untyped`, `todo.linear-meet-unsolved`): `compose` of two `many`
-quotations is not a `linear` one. `k2` and `k3` are typed, and a search that
+Three words about linear quotations. `k` has no typing (`meetBody_untyped`):
+`compose` of two `many` quotations is not a `linear` one. The elaborator accepted
+it once (`todo.linear-meet-unsolved`). `k2` and `k3` are typed, and a search that
 settles a usage too early refuses them. -/
 
 def callback : ValueType := fn [fn [] [] .linear] []

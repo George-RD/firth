@@ -25,7 +25,8 @@ silence:
 | `firth.compile.kernel-check-gave-up` | The search for the word's typing stopped at its limit of 100,000,000 steps, so the check says nothing of the word. Its types are too large. |
 
 `firth check`, `build` and `run` report both as they do any refusal of the
-compiler, with status 65.
+compiler, with status 65. A case of `firth test` fails on either, unless the case
+expects that code.
 
 ## Source-backed execution
 
