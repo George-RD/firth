@@ -194,6 +194,14 @@ private def runRefusalTests : IO Unit := do
         -- two uses are to blame: without `Option.none drop` this is accepted.
         ("variant Option T { some:T none }\n: a (forall ρ; ρ -- ρ) [ ] locals { q } { 8 q call Option.none drop [ q call ] locals { r } { r call r call } drop } ;",
           ("firth.type.undetermined-type-argument", none, [])),
+        -- Nor where a copy makes every stack fit: that type is the mistake left, though it
+        -- lies before the two uses. In the text of the quotation it is not reported, as
+        -- the one use may decide it and the other not.
+        ("variant Option T { some:T none }\n: a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) Option.none drop [ 1 prim + ] locals { x q } { x q call q } ;",
+          ("firth.type.undetermined-type-argument", none, [])),
+        ("variant Option T { some:T none }\n: int (forall ρ; ρ o:Option Int -- ρ) drop ;\n" ++
+          ": a (forall ρ; ρ -- ρ) [ drop Option.none ] locals { q } { 1 q call int \"a\" q call drop } ;",
+          ("firth.type.quotation-input-mismatch", none, [])),
         -- Two of three uses returned, all returned and none run, two locals,
         -- and two uses in one arm of an `if`.
         (": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ] g:[ x:Int -- y:Int ]) 1 adder locals { x q } { x q call q q } ;",
