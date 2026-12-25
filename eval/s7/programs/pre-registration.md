@@ -426,9 +426,9 @@ copy of its log. It is never put off for one sample and not for another.
   excepted above is the name `George-RD/firth` or the path of the working directory, in one of the six known places of the field, beside the result of
   a call, and the sample has no other item to rule on. The test's line is archived with the ruling. It says after which calls the field stood.
 - If it says `OTHER`, what it prints is ruled on like any other item, by a fresh agent. Another name, place, kind of line or branch is a match of that
-  kind. In the field itself the test also looks for the name of the sample's task and the label of another sample. What else the field holds it does
-  not judge. Of an item of another kind it prints only the name, and the agent gets its text from the driver's `item`. A long text is cut, and the
-  test says so.
+  kind. In the field itself the test also looks for the name of the sample's task and the label of another sample. The label of another sample voids
+  the sample without a ruling, as above. What else the field holds the test does not judge. Of an item of another kind it prints
+  only the name, and the agent gets its text from the driver's `item`. A long text is cut, and the test says so.
 - `BROKE OFF` means that the test failed on this log. The sample goes to a fresh agent too, with the harness's lines that can still be read and
   without the name of the task.
 - `NO ITEM` needs no ruling, and `NOT OVER` means that the test is run again later.

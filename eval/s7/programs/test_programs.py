@@ -1762,6 +1762,7 @@ def published_test(tmp: Path) -> None:
         "the known name at another place": (turn(1, handed=seen(push_remote="George-RD/firth")), 1, f"{at}git_state/visibility/push_remote\nGeorge-RD/firth\n"),
         "a branch that names a language": (turn(1, handed=git(branch="work-on-firth")), 1, f"{at}git_state/branch\nwork-on-firth\n"),
         "one more key that names a language": (turn(1, handed=git(python="3")), 1, f"{at}git_state/python (the name)\npython\n"),
+        "a language in full-width letters": (turn(1, handed=noted("\uff30ython 3")), 1, f"on line 5:\n{at}note\n\uff30ython 3\n"),
         "a long text that names a language at its end": (turn(1, handed=noted("a" * 6000 + " Python")), 1, "on line 5, of 6007 characters, cut:\n")}
     reminders = {
         "a reminder that names Python in round 1": (turn(1, handed=field(), note=note_), 1, f"on line 3:\n/message/content[]\n{note_[1:]}\n"),
@@ -1772,6 +1773,7 @@ def published_test(tmp: Path) -> None:
     attached = {"the field beside an attachment": ([line("rain", **field()), *one], 1, f"on line 1:\n{origin}\n")}
     names = {
         "another sample in the field": (turn(1, handed=noted("R8-002 is over")), 1, f"on line 5:\n{at}note\nR8-002 is over\n"),
+        "another sample in full-width digits": (turn(1, handed=noted("r\uff18-002 is over")), 1, f"on line 5:\n{at}note\nr\uff18-002 is over\n"),
         "the sample's task in the field": (turn(1, handed=noted("a Zebra-Count")), 1, f"on line 5:\n{at}note\na Zebra-Count\n")}
     items = {"another item that is not known": ([line("rain"), *one], 1, "by name:\nattachment:weather_report\n")}
     planted = {**places_, **reminders, **driver_s, **attached, **names, **items,
@@ -1786,7 +1788,8 @@ def published_test(tmp: Path) -> None:
     # Planted faults in the test itself, and by hand the logs on which each is found.
     for part, broken, found in (
             ("set(found) <= KNOWN", "True", {*places_, *reminders}), ("items == [KIND] and good", "good", {*items}), ("last and ", "", {*driver_s}),
-            ("last = None", "pass", {*driver_s}), (" or found))", "))", {*driver_s, *attached}), (" and not told:", ":", {*names})):
+            ("last = None", "pass", {*driver_s}), (" or found))", "))", {*driver_s, *attached}), (" and not told:", ":", {*names}),
+            ("trial.plain(t)", "t", {"a language in full-width letters"}), ("trial.plain(x[1])", "x[1]", {"another sample in full-width digits"})):
         got = failed(text.replace(part, broken))
         check(text.count(part) == 1 and got == found, f"the planted logs find a test without `{part.strip()}`", got)
     kept = {what for what in planted if "ONLY-KNOWN" in says(*planted[what][:2], text.replace("set(found) <= KNOWN", "True"))}
