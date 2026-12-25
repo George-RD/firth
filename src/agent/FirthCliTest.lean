@@ -1876,20 +1876,52 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
   -- A file that the script cannot open is 125, not a status that a program can
   -- return, which is what the shell gives without the guards, the planted fault: the trap,
   -- and `||`, which is enough in the shells that go on after a failed `exec`.
-  let unopened (script : String) : IO Ran := do
+  let unopened (script : String) (make := "mkfifo") : IO Ran := do
     IO.FS.writeFile (scratch / "script") script
-    shellWithin scratch "rm -rf \"$2/unopened\"; mkdir \"$2/unopened\"; mkfifo \"$2/unopened/alive\"; /bin/sh -c \"$(cat \"$2/script\")\" firth-vm \"$2/unopened\" /bin/false exec x"
+    shellWithin scratch s!"rm -rf \"$2/unopened\"; mkdir \"$2/unopened\"; {make} \"$2/unopened/alive\"; /bin/sh -c \"$(cat \"$2/script\")\" firth-vm \"$2/unopened\" /bin/false exec x"
   let ran ← unopened Pipeline.programScript
   expectThat counter "program: a file the script cannot open is 125" (ran.status == 125) s!"{ran.status} {ran.stderr}"
   let trap := "trap 'exit 125' 0\n"
   let ran ← unopened ((Pipeline.programScript.drop trap.length).toString.replace " || exit 125" "")
   expectThat counter "program: without its guards the script ends as a program could"
     (Pipeline.programScript.startsWith trap && [1, 2].contains ran.status) s!"{ran.status} {ran.stderr}"
-  -- In bash 3.2, the `/bin/sh` of macOS, `command exec` makes the two checks above
-  -- hang, keeps the VM of a killed `firth` alive and loses output (`programScript`).
-  -- No other shell shows that, so here its absence is checked.
-  expectThat counter "program: the script does without `command exec`"
-    ((Pipeline.programScript.splitOn "command exec").length == 1 && (Pipeline.vmScript.splitOn "command exec").length == 1)
+  let ran ← unopened Pipeline.programScript "echo hi > \"$2/unopened/args\"; mkdir"
+  expectThat counter "program: a FIFO the script cannot open is 125" (ran.status == 125 && (ran.stderr.splitOn "/alive").length == 2)
+    s!"{ran.status} {ran.stderr}"
+  -- `firth` does not say which file it is, since the shell has. A `mkfifo` first
+  -- on the path takes the file of the arguments away once `firth` has made it.
+  IO.FS.writeFile (scratch / "taking") "#!/bin/sh\nPATH=${PATH#*:}\nmkfifo \"$@\" && rm \"$(dirname \"$2\")/args\"\n"
+  let ran ← shellWithin scratch "mkdir -p \"$2/taken\"; cp \"$2/taking\" \"$2/taken/mkfifo\"; chmod +x \"$2/taken/mkfifo\"; PATH=\"$2/taken:$PATH\" \"$1\" run examples/io/echo.firth -- hi"
+  expectThat counter "program: a file that cannot be opened is a tool failure that does not name another"
+    (ran.status == 69 && ran.stdout == "" && (ran.stderr.splitOn "/args").length == 2 &&
+      ran.stderr.endsWith "\nfirth: firth-vm: the shell could not open the files for the program or start a process\n") s!"{ran.status} {ran.stderr}"
+  -- Nor is a process that cannot be started. An `rm` first on the path, which is
+  -- the script's second process, leaves its shell no more of them. That limit does
+  -- not hold for root, so there the script runs as another user. The planted fault
+  -- clears the trap before `rm`.
+  IO.FS.createDirAll (scratch / "last")
+  IO.FS.writeFile (scratch / "last" / "rm") "#!/bin/sh\nexec prlimit --nproc=1 --pid $PPID\n"
+  let unstarted (script : String) : IO Ran := do
+    IO.FS.writeFile (scratch / "script") script
+    shellWithin scratch ("rm -rf \"$2/unstarted\"; mkdir \"$2/unstarted\"; echo hi > \"$2/unstarted/args\"; mkfifo \"$2/unstarted/alive\"; chmod +x \"$2/last/rm\"; " ++
+      "set -- \"$2\" /bin/sh -c \"$(cat \"$2/script\")\" firth-vm \"$2/unstarted\" /bin/false exec x; scratch=$1; shift; " ++
+      "[ \"$(id -u)\" != 0 ] || set -- setpriv --reuid 1234 --regid 1234 --clear-groups --inh-caps +dac_override --ambient-caps +dac_override \"$@\"; " ++
+      "PATH=\"$scratch/last:$PATH\" exec \"$@\"")
+  let ran ← unstarted Pipeline.programScript
+  expectThat counter "program: a process the script cannot start is 125" (ran.status == 125) s!"{ran.status} {ran.stderr}"
+  let ran ← unstarted (Pipeline.programScript.replace "\nrm -rf" "\ntrap - 0\nrm -rf")
+  expectThat counter "program: without the trap it is another status" ([2, 128].contains ran.status) s!"{ran.status} {ran.stderr}"
+  -- In bash 3.2, the `/bin/sh` of macOS, `command exec` makes the checks of a VM
+  -- without `exec` and of one that cannot be started hang, keeps the VM of a killed
+  -- `firth` alive and loses output (`programScript`). `dash` and bash 5 do not show
+  -- that, so here its absence is checked, however it is spaced.
+  let commandExec (script : String) : Bool :=
+    let words := (script.split Char.isWhitespace).toStringList.filter (· != "")
+    (words.zip (words.drop 1)).any (· == ("command", "exec"))
+  expectThat counter "program: the scripts do without `command exec`"
+    (!commandExec Pipeline.programScript && !commandExec Pipeline.vmScript)
+  expectThat counter "program: `command exec` put back is found"
+    (commandExec (Pipeline.programScript.replace "exec 6<" "command  exec 6<"))
   -- The longest arguments `firth` itself can be started with, which left no
   -- room for the shell's when they were on its command line: from too long
   -- downwards until `firth` starts.
