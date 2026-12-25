@@ -540,11 +540,30 @@ scored specifications stay as they are. This is no evidence for S7 or R8, and th
 of commit `c774a83880074948b6d7aa407d7da549d5c0d639`. It is not judged again because of the changes below. The rule on a runner that proves wrong about what an author wrote
 stays as it is.
 
-**What was known by then.** The changes below were made after that result was known, and before any Firth author of the trial had started. The
-coordinating session also knows how the 14 failed cases failed: in 11 only the error text or the exit status was wrong, and in 3 the output. None of
-the changes alters how an answer is compared with a case, a limit, a number of rounds, or the number at which a pool is cleared.
+**What was known by then.** The freeze is chosen, and the changes to the scripts below were made, after that result was known and before any Firth author
+of the trial had started. The coordinating session also knows how the 14 failed cases failed: in 11 only the error text or the exit status was wrong, and
+in 3 the output. No change to the scripts alters how an answer is compared with a case, the limits of a run, the number of rounds, or the number at which a pool is cleared.
 
-**What changes in the scripts.** `dec.r8-kept-logs` has the same points, under 25 December 2026.
+**What changed in the language since that result.** The Python part was scored at 01:01 UTC on 25 December. These commits of `main` touched
+`src/`, `stdlib/` or the three documents of the Firth prompt between then and the freeze. Times are UTC.
+
+| Commit | What it does | Cause, and when that was first on `main` |
+| --- | --- | --- |
+| `dba9edc` (#363) | `firth run` starts the VM by a script that the shell of macOS runs too | `todo.firth-command`. The hang on macOS: `f2c24a7`, 25 December 00:45, before the result |
+| `d6850c6` (#364) | a proved type checker for the kernel, not yet used by `firth` | `todo.kernel-checked-elaboration`: `763006d`, 16 December |
+| `e593261` (#365) | `io.write-file` to `/dev/stdout` works on macOS | `todo.real-host-limits`. This fault: `1157798`, 25 December 00:31, before the result |
+| `71ec492` (#361) | a quotation held in a local can be used more than once. **Programs that were refused are accepted, and the guide and `examples/programs/README.md` say so** | `todo.returned-quotation-reuse`: `c772280`, 22 December, with the wider cases in `118f8e1`, 24 December. The work began on 24 December and its pull request was opened at 00:07 on the 25th. A good part of it was written after the result |
+| `adb51b7` (#366) | a memory limit on macOS, and `firth-vm --memory`. **`docs/getting-started.md` changes** | `todo.run-memory-limit-elsewhere`: `b82df89`, 24 December. The option was not in it before the result. `dec.run-memory-limit` had left it for later |
+| `6fca6e5` (#367) | the compiler refuses a word that the kernel does not type. **One kind of word is refused that was accepted, and some are accepted that were refused** | `todo.kernel-checked-elaboration`, as above. Also `todo.linear-meet-unsolved`, **which came after the result**: `d6850c6`, 04:15. The work on #364 had found it |
+| `224248c` (#368) | `firth run --memory`, and the memory limit for a word on a stack on macOS. **`docs/getting-started.md` changes** | `todo.run-memory-limit-elsewhere`, as above. The option came into it **after the result**, with `adb51b7` |
+| `04be13f` (#369) | the starting stack is typed by the kernel's rules before a run | `todo.kernel-checked-elaboration`, as above |
+| `FREEZE_CHANGES_REST` | | |
+
+`stdlib/` did not change. The coordinating session approved these changes, and knew the result and how the cases failed. It says that none was made because of
+a task of the pool or a failed case. That rests on its word alone. The side that the changes could favour is Firth.
+
+**What changes in the scripts.** `dec.r8-kept-logs` has the points about the pinned scripts, under 25 December 2026. The driver's
+wider search for the names of tasks stands only here.
 
 - *The harness's field.* The field `serverClassifierContext`, the subject of the addition of 24 December, has six known places. The path of the
   working directory stands in `context.git_state.cwd`, `context.git_state.root` and `context.live_cwd`. `George-RD/firth` stands in `remote` under
@@ -584,18 +603,27 @@ Anything else of that kind, a second note included, is an item to rule on. The e
 `eval/s7/context_seen.py`. The coordinator sends the driver's session no message while authors start, since such messages caused the note.
 
 **Memory.** The rule under "Voids, crashes and failures" applies to the visible cases from here on, as it says there: at least 4 GiB are free before an answer is run,
-and a run that met the machine's limit is discarded and repeated. It does not say how often. From here on the driver runs an answer at most three times before it stops.
-If all three met the limit, the answer has no result, its author is told nothing, and the session waits for the coordinating agent to rule. Every
-discarded run is recorded, and the report counts them. A program that meets the trial's own limit of 1 GiB has a result, as before.
+and a run that met the machine's limit is discarded and repeated. It does not say how often. From here on the driver runs an answer up to three times and then stops, and its author is told nothing.
+The only ruling then is to free memory and run the same answer again, up to three more times, and so on. It is never a void, a crash or a failure for this cause.
+Every discarded run is recorded, and the report counts them. This can reach only Firth. A program that meets the trial's own limit of 1 GiB has a result, as before.
+
+For the hidden cases that rule says that "every kept answer of both languages" is scored again. **This changes that wording:** in this part it means every kept Firth
+answer. The Python answers were scored in their own part. Only Firth's own tools write the message that the rule looks for, so no Python result has it, unless a program
+printed those words itself. A Python program has the limit of 1 GiB alone. If the machine is short of memory before that, Python gives the same `MemoryError` as at that limit, and it counts as a
+failure. The scripts do not tell the two apart. A program killed from outside falls under the rule for tools. The scoring asked for 4 GiB free when it
+started, but the runs of the visible cases in Python did not. The report gives the failed cases by cause, `memory` among them.
 
 **The executors.** The scores come first. When they are kept, `firth test` runs each Firth answer that passed on the hidden cases with at most 8 KiB of
-input, to see whether the VM and the reference interpreter agree and what the program costs in kernel steps. That can take long, so the step can be stopped and goes on
-where it was. It changes no score. This file named the cost and its limits, and not the order or the comparison. Both are written here before any Firth result.
+input, to see whether the VM and the reference interpreter agree and what the program costs in kernel steps. It stops a case at 1,000,000 steps or at 120 seconds. Such a
+case is not compared and has no cost. So the cost comes from the cheaper cases, which favours Firth in what is said of cost. The report counts the cases that were too large
+and those not compared. The step can be stopped and goes on where it was. It changes no score. This file named the cost on small inputs, and `dec.r8-trial-readings` the 8 KiB. Neither named the order, the comparison or the two other limits. All are written here before any Firth result.
 
 **What clears the pool.** With 21 or fewer of 24 passed, this arm clears the pool. That is the rule under "The pools", unchanged: "22 or more of 24, or 17 or more of 18, counts as a miss too. There is one change of
-difficulty and one second pool in all, whichever language causes it." So at 22 or more the scored specifications are made harder once, in the four ways
-written there, and pool 2 checks them. As written there, that comes "before any hidden case is written for them", so none is written before this arm is scored. "Not decided"
-counts as a miss. The freeze does not move, whatever this arm shows.
+difficulty and one second pool in all, whichever language causes it." "Not decided" counts as a miss.
+
+After a miss the scored specifications are made harder once, in the four ways written there. That comes "before any hidden case is written for them", and none has been written
+yet. Then "**pool 2**, six new tasks of the changed kind with 18 samples in Python, checks them: 13 or fewer passed clears it", and after that the Firth arm runs on pool 2 too, as "the last pool used", where
+17 or more of 18 is a miss. The freeze does not move, whatever this arm shows.
 
 **What happened in the Python part.** 24 samples were kept and one was lost. The report states all of this too.
 
@@ -608,17 +636,35 @@ counts as a miss. The freeze does not move, whatever this arm shows.
   sample with it is kept, for the exact text only. A script then gave the same ruling to the other samples whose note was that text word for word,
   without a new agent for each.
 - *The third stop,* at 00:48 UTC, was at `r8-012`. The six-word search had found words of the path of the author's own answer file, in the harness's reply to
-  its `Write`. The coordinating session ruled the value harmless, and it was archived with the reason. A script was kept for the same case in later samples. The
-  author saw nothing of this, and no status depended on it.
+  its `Write`. The coordinating session ruled the value harmless, and it was archived with the reason. A script was kept for the same case in later samples. The notes do not
+  say how often it was used, and the report will. The author saw nothing of this, and no status depended on it.
 - *Scoring* ran once, from 00:59 to 01:01 UTC. No step failed, and no scoring was discarded.
 - *Names of tasks.* The scoring session printed some small files of the run's archive, so names of tasks of the pool stand in its own output. No
   author ran there.
 
-**Who knows the tasks.** "Limits" names only the scored tasks as first planned. The coordinating session has worked with the results of the pool too, so a reader should take
-it to know the names of the pool's tasks as well. What is asked of it there for a scored task holds in the same way for a task of the pool: no change to a public document, the library, the compiler or a diagnostic because
+**Who knows the tasks.** "Limits" names only the scored tasks as first planned. A reader should take the coordinating session to know the names of the scored tasks, of the two
+that were replaced, and of the pool's tasks. What is asked of it there for a scored task holds in the same way for a task of the pool: no change to a public document, the library, the compiler or a diagnostic because
 of one. Nothing but its word enforces this.
 
-**Why no rule is bent.** The numbers that clear a pool, the scoring, the voids and crashes and what an author sees are as they were fixed, except for what is named
-here openly: one more known item, places in a field that need no ruling, wider searches for a label, a task's name and private words, the most runs of a visible case, and the order of the comparison of the executors. The
-first two could look like a rule made softer after a result. They write down what two fresh agents, who were not given the language or the result, had ruled, and what was then applied to every kept sample of the Python part.
-They do not depend on how an answer did. All of this was fixed before the first Firth author.
+**What this part changes, and the side it could favour.** All of it was fixed after the Python result and before the first Firth author. It reaches only this part and later ones. The
+numbers that clear a pool and the comparison of an answer with a case are as they were.
+
+| Change | Softer or stricter | Side it could favour |
+| --- | --- | --- |
+| The freeze is chosen after the Python result, with the changes to the language and the guide listed above | | Firth |
+| Six places of the harness's field need no ruling, and do not stop the session after its first author | softer | neither, as far as is known: no Python sample was lost through the field |
+| `background-note` is a known item | softer | neither, as far as is known: no Python sample was lost through the note |
+| The harness's reply to a `Write` is not searched for private words | softer | neither: a find changes no status by itself |
+| The kept rows of a read are searched for private words | stricter | neither, for the same reason |
+| Another sample's label in two places voids, and the name of a task is ruled on | stricter | Python, whose logs were not searched for them |
+| An item compared by digest is ruled on by its digest | stricter | Python, if either |
+| `cut-log.json` is refused when the extract shows both messages | stricter | Python, if either: there is one way less to a replacement |
+| The end of a long output is kept, so the machine's memory limit can be seen there and the run repeated | softer | Firth. Only its VM names that limit |
+| An answer that met the machine's limit is run again until it has a result | the plan gave no number | Firth, the only one it can reach |
+| A scoring that met that limit is repeated for the Firth answers alone | wording | Firth, if either |
+| The order and the limits of the comparison of the executors | new | Firth in what is said of cost, neither for the rate |
+
+**Who ruled.** Two fresh agents, who were not given the language or the result, ruled in the Python part that a sample with the field, and one with the note, is kept. The second ruled on the exact
+text of the note alone. The forms for the other fields of its line are the scripts' choice. So is it that the first author no longer stops the session for the
+field, which the addition of 24 December had kept. The coordinating session itself, and no fresh agent, ruled on the reply to the `Write`. It also approved the changes to
+the scripts, and an independent reviewer then approved the scripts.
