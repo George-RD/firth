@@ -521,21 +521,13 @@ private def withRenewWords (env : EffectEnv) (typing : Env) (known : List (HeldL
   ({ env with word := fun name => ((words.lookup name).map fun (found : Signature × Scheme) => found.1).or (env.word name) },
    { typing with word := fun name => ((words.lookup name).map fun (found : Signature × Scheme) => found.2).or (typing.word name) })
 
-/-- The operations of a kernel program, those in its quotations included. -/
-private partial def operations (program : KernelProgram) : Nat :=
-  program.foldl (init := 0) fun count item => count + 1 + operations item.children
-
-/-- The work of checking a word as it was erased: its `operations`, times the most
-values on its stack and one more, as most operations look at the whole stack. -/
-private def checkWork (erased : ErasureResult) : Nat :=
-  operations erased.program * (erased.deepest + 1)
-
-/-- The work (`checkWork`) that the search for a word's stacks may do, over all the
+/-- The work (`ErasureResult.work`) that the search for a word's stacks may do, over all the
 programs it checks. It is counted and not timed, so a word is accepted or refused
 alike everywhere. The first check of the word is not counted. -/
 def searchLimit : Nat := 20000000
 
-/-- That for a word with an edit made only to say in a report what it does. -/
+/-- That for a word with an edit made only to say in a report what it does, and
+the least for one with a single arm of a `match` in its place. -/
 private def editSearchLimit : Nat := searchLimit / 10
 
 /-- A search with the work it may still do, or `none` once it had to stop. -/
@@ -545,8 +537,7 @@ private abbrev SearchM := StateM (Option Nat)
 private def spend (erased : ErasureResult) : SearchM Bool := modifyGet fun
   | none => (false, none)
   | some left =>
-      let work := checkWork erased
-      if work ≤ left then (true, some (left - work)) else (false, none)
+      if erased.work ≤ left then (true, some (left - erased.work)) else (false, none)
 
 /-- What `settle` found: the last choice that got further, or the first where
 the search stopped, what the checker said of the first, and the work left for
@@ -633,7 +624,8 @@ private def settle (limit : Nat) (env : EffectEnv) (typing : Env) (word : WordDe
         | some found => go fuel found
         | none =>
             if near.isEmpty then pure current else
-            if !((← blamed) || (← further every).isSome) then pure current else
+            -- Lazy, as `||` runs both and an unneeded check would count.
+            if !(← blamed <||> Option.isSome <$> further every) then pure current else
             match ← further rest with
             | some found => go fuel found
             | none => pure current
@@ -719,7 +711,7 @@ to `word`. One whose declared effect is no type scheme is left out of typing:
 its own report says so, and collecting the schemes would otherwise fail on it
 before `word` is checked. -/
 private def firstErrorAlone (config : PipelineConfig) (words : List WordDefinition)
-    (word : WordDefinition) : Option PipelineDiagnostic :=
+    (word : WordDefinition) (limit : Nat := editSearchLimit) : Option PipelineDiagnostic :=
   let others := words.filter (·.name != word.name)
   let typed := others.filter fun other => (schemeIn config.typingEnv other.effect).toOption.isSome
   let check (typing : Env) (erased : ErasureResult) : Except StackEffect.Diagnostic Unit :=
@@ -732,10 +724,11 @@ private def firstErrorAlone (config : PipelineConfig) (words : List WordDefiniti
     -- means it passed.
     | .error diagnostic =>
         if diagnostic.word.isSome && diagnostic.word != some word.name then .ok () else .error diagnostic
-  match settle editSearchLimit (makeErasureEnv config (word :: others)) config.typingEnv word check with
+  match settle limit (makeErasureEnv config (word :: others)) config.typingEnv word check with
   | .error error => some (.erasure word.name error)
   | .ok { result := .ok (), .. } => none
-  | .ok { result := .error diagnostic, .. } => some (.stackEffect diagnostic)
+  | .ok { result := .error diagnostic, left, .. } =>
+      some (.stackEffect { diagnostic with searchStopped := left.isNone })
 
 /-- What erasure and the type checker make of `word` among `words`: `none`
 when it is accepted, else where in the source its first error is, as the
@@ -1755,9 +1748,11 @@ private partial def matchError (config : PipelineConfig) (source : String) (word
   let info ← matchAt word.matches_ (placeOf error)
   let arms := ((info.arms.zip info.bodies).map fun ((name, span), items) => (name, span, items)).mergeSort
     fun (_, left, _) (_, right, _) => left.start.offset ≤ right.start.offset
+  -- The arms share the limit of a word, so that many of them take no longer.
+  let limit := max editSearchLimit (searchLimit / arms.length)
   let checked (items : List Item) : WordDefinition × Option (ErasureError ⊕ StackEffect.Diagnostic) :=
     let word := { word with body := replaceMatch info items word.body }
-    (word, match firstErrorAlone config words word with
+    (word, match firstErrorAlone config words word limit with
       | some (.erasure _ error) => some (.inl error)
       | some (.stackEffect diagnostic) => some (.inr diagnostic)
       | _ => none)
@@ -1767,6 +1762,11 @@ private partial def matchError (config : PipelineConfig) (source : String) (word
   let results := arms.map fun (name, span, items) =>
     let (alone, inside) := checked items
     (name, span, alone, inside.filter fun inside => undetermined error || !undetermined inside)
+  -- An arm whose search had to stop may be right, so none is blamed.
+  let stopped : ErasureError ⊕ StackEffect.Diagnostic → Bool
+    | .inr diagnostic => diagnostic.searchStopped
+    | .inl _ => false
+  if results.any (·.2.2.2.any stopped) then none else
   let own := results.findSome? fun (name, span, result) => match result with
     | (alone, some inside) =>
         let at_ := placeOf inside
@@ -1794,7 +1794,8 @@ private partial def matchError (config : PipelineConfig) (source : String) (word
         .quotation other.2.2 other.2.1, .atom "if" info.span] with
     | (_, some error) =>
         -- The other places are the arms, where one does not use a local.
-        if placeOf error == info.span || placeOf error == span || placeOf error == other.2.1 then some error else none
+        if !stopped error && (placeOf error == info.span || placeOf error == span || placeOf error == other.2.1) then
+          some error else none
     | _ => none
   -- The arms in groups that agree, each with its first arm.
   let groups := arms.foldl (init := ([] : List (List (String × Span × List Item)))) fun groups arm =>
@@ -1915,6 +1916,8 @@ private def checkWord (config : PipelineConfig) (source : String)
   | .ok declared =>
   match result with
   | .error diagnostic =>
+      -- What the first check says of a match may be only that the search is needed.
+      if left.isNone then stopped (first.getD diagnostic) else
       let diagnostic := { diagnostic with word := some word.name }
       match matchError config source words word (.inr diagnostic) with
       | some (.inl fault) => .refused [.matched word.name fault]

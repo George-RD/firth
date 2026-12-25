@@ -850,12 +850,14 @@ the quotation takes.
 
 The search has a limit, which is counted in work and not in time, so that a word
 is accepted or refused alike on every machine. Checking an erased word is as much
-work as the operations of its kernel program, those in its quotations included,
-times one more than the most values that erasure saw on the stack of one body. The
+work as the sum, over its kernel program and each quotation in it, of the operations
+of that body times one more than the most values that erasure saw on its stack. The
 search, with the checks that look for two uses to report, may do 20,000,000 in all,
 not counting the first check. It stops before a check that would pass that. The
 word is then refused with the checker's first report, which says that the search
-was stopped and that the word may be right. Every use of a
+was stopped and that the word may be right. The count is that of the reference
+elaborator's own erasure and search, so another implementation may accept a word
+that this one refuses at the limit. Every use of a
 parked local runs its quotation on the stack below all that the body around the
 local's block took or made: in a word, its row. The values above that, other
 than the ones the quotation takes, are moved away first and back after, as for a

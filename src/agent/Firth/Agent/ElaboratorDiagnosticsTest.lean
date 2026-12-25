@@ -275,7 +275,7 @@ private def runQuotationMessageTests : IO Unit := do
       "Make a quotation for each of the two uses"),
     -- The search stopped at its limit: the checker's own report, and what to do.
     (searched, "firth.type.occurs-check", "",
-      "This word may be right all the same: the search for a stack that each quotation in a local can run on stopped at its limit. Split the word into words that hold fewer quotations each, or write a quotation again at a use in place of its local."),
+      "This word may be right all the same, or have another fault: the search for how to run each quotation in a local, or for the two uses that are at odds, stopped at its limit. Split the word into shorter words, with fewer quotations or fewer values on the stack in each."),
     -- One that never returns has no known effect, so its uses are not brought
     -- to one stack.
     (": loop (forall ρ ρ2; ρ -- ρ2) loop ;\n: a (forall ρ; ρ -- ρ r:Int s:Int) [ drop loop ] locals { q } { 1 q apply 2 q apply } ;",

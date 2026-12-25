@@ -616,10 +616,43 @@ private def runSearchLimitTests : IO Unit := do
     "six held quotations, one returned"
   expectEq (← report (captured 64)) ("firth.type.occurs-check", true, none)
     "64 held quotations, one returned"
+  let accepted (source label : String) : IO Unit :=
+    match elaborateWith agentConfig source with
+    | .success .. => pure ()
+    | result => fail s!"{label} is refused: {(repr result).pretty.take 400}"
+  let times (count : Nat) (text : String) := " ".intercalate (List.replicate count text)
+  let apply := ": apI (forall ρ; ρ x:Int f:[ a:Int -- b:Int ] -- ρ y:Int) call ;\n" ++
+    ": apRow (forall ρ; ρ x:Int f:[ ρ a:Int -- ρ b:Int ] -- ρ y:Int) call ;\n"
+  let deep (count : Nat) := s!"[ 1 {times count "1"} {times count "prim +"} ] call"
   -- Branches that leave an `Int` and a `Text` are wrong on every stack, so the
-  -- search ends there and is not stopped.
-  expectEq (← report (holding 80 "r:Int" (s!"x {·} call drop") "true [ 1 ] [ t ] if"))
-    ("firth.type.branch-mismatch", false, none) "80 held quotations and two unlike branches"
+  -- search ends there. The limit leaves room for one check, which gets there.
+  expectEq (← report (holding 9 "r:Int" (s!"x {·} call drop") s!"{deep 1900} {deep 1900} drop drop true [ 1 ] [ t ] if"))
+    ("firth.type.branch-mismatch", false, none) "9 held quotations and two unlike branches"
+  -- It fits the limit only if no check is made that the choice of the locals to
+  -- park does not need.
+  accepted (apply ++ ": a (forall ρ; ρ -- ρ o:Int p:Int q:Int r:Int) [ 1 prim + ] [ 1 prim + ] locals { q0 q1 } " ++
+    "{ true [ true [ 2 q0 call 8 q1 call ] [ 7 q1 apRow 0 q0 call ] if ] [ 4 8 q0 apI ] if " ++
+    s!"{deep 1200} {deep 1200} } ;") "a word that fits the limit"
+  -- A match that is right is not blamed where the search stops.
+  expectEq (← report ("variant Option T { some:T none }\n" ++ apply ++
+      ": a (forall ρ; ρ o:Option Int -- ρ a:Int b:Int c:Int d:Int) [ 1 prim + ] [ 1 prim + ] locals { o q0 q1 } " ++
+      "{ o Option match { some { z } [ z q0 call 8 q1 call ] none [ 7 q1 apRow 0 q0 call ] } " ++
+      s!"{deep 1900} {deep 1900} } ;"))
+    ("firth.type.branch-mismatch", true, none) "a match, and a search that stops"
+  -- A deep body does not make the others count for more.
+  let names := (List.range 28).map fun index => s!"q{index}"
+  accepted (": a (forall ρ; ρ x:Int -- ρ r:Int) " ++
+    s!"{times 28 "[ 1 prim + ]"} locals \{ x {" ".intercalate names} } \{ 0 " ++
+    " ".intercalate (names.map fun name => s!"x [ {name} call ] call x [ {name} call ] call prim + prim +") ++
+    s!" {times 260 "1"} {times 260 "prim +"} } ;") "28 held quotations and 260 values more"
+  -- Checking the arms of a match alone takes more than an edit may.
+  let names := (List.range 34).map fun index => s!"q{index}"
+  match elaborateWith agentConfig (s!"variant Shape \{ a b c }\n: a (forall ρ; ρ x:Int o:Shape -- ρ r:Int s:Int) " ++
+      s!"{times 34 "[ 1 prim + ]"} locals \{ x o {" ".intercalate names} } \{ 0 " ++
+      " ".intercalate (names.map fun name => s!"x [ {name} call ] call x [ {name} call ] call prim + prim +") ++
+      " o Shape match { a [ 1 ] b [ \"t\" ] c [ 2 ] } } ;") with
+  | .failure (.matched _ { arm := some "b", .. } :: _) => pure ()
+  | result => fail s!"the arm `b` is not named: {(repr result).pretty.take 400}"
 
 /-- The programs that the hint for a quotation taking too few values gives
 when it is applied word for word, each with its result. -/

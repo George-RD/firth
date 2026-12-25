@@ -450,8 +450,8 @@ structure ErasureResult where
   or in where they hold quotations, so that it would need two (`noteRuns`). A
   hint only, which the type checker confirms or not. -/
   split : List LocatedName := []
-  /-- The most values that erasure saw on the stack of one body. -/
-  deepest : Nat := 0
+  /-- The work of checking the program (`workOf`). -/
+  work : Nat := 0
   deriving Repr, BEq
 
 /-- What is known of a value that a quotation leaves: what `StackEntry` says
@@ -2341,8 +2341,9 @@ private structure Tried where
   the local, and the effect of each value of that body below what the quotation
   takes. A quotation may be erased more than once: the last time counts. -/
   runs : Std.HashMap (LocatedNameKey × Nat) (List (Option (Nat × Nat))) := {}
-  /-- `ErasureResult.deepest`. -/
-  deepest : Nat := 0
+  /-- The most values seen on the stack of its body at the item that starts at an
+  offset of the source. -/
+  depths : Std.HashMap Nat Nat := {}
 
 /-- Erasure keeps what it learns about a quotation after an attempt around it
 fails: each attempt erases the quotations inside again, so without that the
@@ -2502,10 +2503,20 @@ where
         some (entry, stack.drop signature.input.length)
       else none
 
+/-- The work of checking a program: for its own body and for that of each quotation
+in it, the operations there times the most values on the stack of that body and one
+more, as most operations look at the whole stack. An operation counts for the body it
+stands in, with the values `depths` has where it was written. -/
+private partial def workOf (depths : Std.HashMap Nat Nat) (program : KernelProgram) : Nat :=
+  let deepest := program.foldl (init := 0) fun most item => max most (depths.getD item.span.start.offset 0)
+  program.foldl (init := program.length * (deepest + 1)) fun work item => work + workOf depths item.children
+
 /-- Keeps the runs of held quotations for `ErasureResult.split`, and how many
-values there are. -/
+values there are for `ErasureResult.work`. -/
 private def noteRuns (env : EffectEnv) (state : State) (item : Item) : EraseM Unit :=
-  modify (fun tried => { tried with deepest := max tried.deepest state.stack.length }) >>= fun _ =>
+  modify (fun tried =>
+    let here := (itemSpan item).start.offset
+    { tried with depths := tried.depths.insert here (max (tried.depths.getD here 0) state.stack.length) }) >>= fun _ =>
   if state.untracked || state.inexact then pure () else
   match (runsOf env state.stack item).filterMap fun (entry, below) => entry.slot.bind fun slot =>
       if entry.exact && !entry.anchored then some (LocatedName.key ⟨slot.name, slot.origin⟩, below.map (·.effect)) else none with
@@ -2947,7 +2958,7 @@ private def eraseLocalBodyWithProof (depth : Nat) (env : EffectEnv) (items : Lis
 private def eraseItems (env : EffectEnv) (items : List Item) (state : State)
     (visible : List String) : Except ErasureError (KernelProgram × List HeldLocal × List LocatedName × Nat) :=
   let ran := (eraseItemsWithProof (erasureDepth items) env items state visible).run.run {}
-  ran.1.map (fun run => (run.program, ran.2.held.reverse, ran.2.split.reverse, ran.2.deepest))
+  ran.1.map (fun run => (run.program, ran.2.held.reverse, ran.2.split.reverse, workOf ran.2.depths run.program))
 
 private def localDepthWarningsWithFuel (fuel : Nat) (items : List Item) : List LintWarning :=
   match fuel with
@@ -2984,8 +2995,8 @@ private def longestStructuralRun (items : List Item) : Nat :=
   (go (itemsFuel items) items 0 0).2
 
 def erase (env : EffectEnv) (effect : StackEffect) (body : List Item) : Except ErasureError ErasureResult :=
-  eraseItems env body (initialState effect) [] |>.map (fun (program, held, split, deepest) =>
-    { program, held, split, deepest,
+  eraseItems env body (initialState effect) [] |>.map (fun (program, held, split, work) =>
+    { program, held, split, work,
       warnings := localDepthWarnings body ++
         (if longestStructuralRun body > 4 then [{ code := "STACK_JUGGLE", span := effect.span }] else []) })
 

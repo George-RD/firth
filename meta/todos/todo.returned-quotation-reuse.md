@@ -52,10 +52,12 @@ are not to blame (`dec.quotation-in-locals` has the numbers).
 
 The search also stops at a limit on its work (`spec/surface/syntax.md` section 5),
 and a word that reaches it is refused with the checker's first report, which says
-so. The words measured to reach it hold some dozens of quotations, or a few that
-are used many times, such as 9 used 16 times each with the results left on the
-stack and one also returned. No word is known that would be accepted and compiled
-without the limit; `dec.quotation-in-locals` has what was measured.
+so. That can be a word that was accepted before the limit: one that needs parking
+and has some hundreds or more values on the stack, such as 8 held and 1,100 values
+or 28 held and 400. `dec.quotation-in-locals` has the shapes and sizes, and accepts
+their loss. The time of a refusal is still not bounded where quotations nest deeply,
+as erasure is not counted (`todo.nested-quotation-checking-time`), nor where their
+types grow (`todo.quotation-type-size`).
 
 A quotation whose effect erasure does not know, such as one chosen by an `if`
 whose branches leave quotations of different effects, or one that never
@@ -78,5 +80,6 @@ returns, is not covered by the first part either (`todo.chosen-quotation-depths`
   words refused so have a todo of their own.
 - A decision says what the copy means for section 2.2 of
   `spec/types/type-system.md`, which does not generalise local quotations.
-- No program accepted before changes its result. One that needs no parking
+- No program accepted before changes its result, but for the words that
+  `dec.quotation-in-locals` gives up at the limit. One that needs no parking
   keeps its cost, and one that is parked today may only get cheaper.
