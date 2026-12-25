@@ -10,7 +10,8 @@ The `firth.compile.v1` adapter: one `firth.checked-kernel.v1` request in, one
 
 Caller-supplied checking/proof markers are compatibility assertions, not
 proof. Every body and declared type is rechecked against the whole dictionary
-by `Lowering.compileWords`. An optional `source` envelope additionally triggers
+by `Lowering.compileWords`, by the elaborator's checker and then by the proved
+checker of the kernel's own rules (`dec.kernel-checked-elaboration`). An optional `source` envelope additionally triggers
 real re-elaboration and exact dictionary comparison before lowering. The
 source runner and differential harness always supply that envelope.
 
@@ -546,10 +547,16 @@ private partial def correspond (program : Firth.Interpreter.Program)
 
 The entry is a source word name, not a target name or a position. Multiword
 requests must select it explicitly. A single-word request may omit it for
-backwards compatibility because its entry is unambiguous. -/
-def compileRequest (request : Request) : Except String String := do
+backwards compatibility because its entry is unambiguous.
+
+`compileWords` is the compiler. A test gives another one, to see the report of
+a word that only a fault of the toolchain lets through to the kernel check. -/
+def compileRequest (request : Request)
+    (compileWords : List Lowering.CheckedWord → Firth.Interpreter.Decls →
+      Except Lowering.CompileError (List Target.WordEntry) := fun words decls => Lowering.compileWords words decls) :
+    Except String String := do
   let (spans, bound) ← verifySource request
-  match Lowering.compileWords request.words request.decls with
+  match compileWords request.words request.decls with
   | .error error => pure (failureJson request.requestId error)
   | .ok entries =>
       if entries.length != request.words.length then

@@ -1,6 +1,7 @@
 import Firth.Primitives
 import compiler.Firth.Target
 import compiler.Firth.WordType
+import compiler.Firth.KernelTyping
 import agent.Firth.Agent.ElaborateAdapter
 
 /-!
@@ -56,6 +57,12 @@ inductive CompileError where
   | invalidWordType (word : String) (detail : String)
   /-- The supplied kernel body does not have its declared type or ownership. -/
   | checkingFailed (word : String) (detail : String)
+  /-- The kernel's rules do not give the body its declared type, and the
+  elaborator's checker accepted it: a defect of the toolchain
+  (`dec.kernel-checked-elaboration`). -/
+  | kernelRefused (word : String) (detail : String)
+  /-- The kernel check stopped at a limit before it decided. -/
+  | kernelGaveUp (word : String) (detail : String)
   /-- The lowered code exceeds an admission bound of the VM. -/
   | targetBoundExceeded (word : String) (detail : String)
   /-- A primitive or a literal at a data type nested deeper than
@@ -74,6 +81,8 @@ def CompileError.code : CompileError → String
   | .collidingName .. => "firth.compile.colliding-name"
   | .invalidWordType .. => "firth.compile.invalid-word-type"
   | .checkingFailed .. => "firth.compile.typecheck-failed"
+  | .kernelRefused .. => "firth.compile.kernel-check-refused"
+  | .kernelGaveUp .. => "firth.compile.kernel-check-gave-up"
   | .targetBoundExceeded .. => "firth.compile.target-bound-exceeded"
   | .typeTooDeep .. => "firth.compile.type-too-deep"
 
@@ -83,7 +92,8 @@ def CompileError.word : CompileError → String
   | .unknownWord word _ | .unknownPrimitive word _
   | .invalidName word _
   | .collidingName word _ | .invalidWordType word _
-  | .checkingFailed word _ | .targetBoundExceeded word _ | .typeTooDeep word _ => word
+  | .checkingFailed word _ | .kernelRefused word _ | .kernelGaveUp word _
+  | .targetBoundExceeded word _ | .typeTooDeep word _ => word
 
 /-- A deterministic message naming what was refused. -/
 def CompileError.message : CompileError → String
@@ -95,6 +105,10 @@ def CompileError.message : CompileError → String
   | .collidingName _ name => s!"two source words mangle to the same target name: {name}"
   | .invalidWordType _ detail => s!"erased word type is not canonical: {detail}"
   | .checkingFailed _ detail => s!"kernel recheck failed: {detail}"
+  | .kernelRefused _ detail =>
+      s!"this is a defect of the Firth toolchain and not an error in the program, so please report it with the source: the checker accepts the word, but {detail}"
+  | .kernelGaveUp _ detail =>
+      s!"the kernel check gave up before it could tell whether the word is well typed: {detail}"
   | .targetBoundExceeded _ detail => s!"target admission bound exceeded: {detail}"
   | .typeTooDeep _ type => s!"a data type nests too deep for the VM to read: {type}"
 
@@ -336,7 +350,36 @@ def wordEntry (mapping : List (String × String)) :
         refinementEvidenceDigest := Digest.sha256 erased.toUTF8
         generation := 0 }
 
+/-- A word as the kernel check takes it. -/
+def CheckedWord.kernelWord (word : CheckedWord) : KernelTyping.Word := (word.name, word.scheme, word.program)
+
+/-- Types every body at its declared type by the kernel's own rules
+(`KernelTyping.check`, `dec.kernel-checked-elaboration`). -/
+def kernelCheck (decls : Decls) (words : List CheckedWord) (limit : Nat) : Except CompileError Unit :=
+  match KernelTyping.check decls (words.map (·.kernelWord)) limit with
+  | .ok _ => .ok ()
+  | .error error => match error with
+      | .gaveUp word _ => .error (.kernelGaveUp word error.message)
+      | _ => .error (.kernelRefused error.word error.message)
+
+/-- `compileWords`, with the elaborator's checker given as `recheck`, and the
+steps that the kernel check's search may take. Whatever `recheck` accepts, the
+kernel check follows it, so `compileWordsWith_wellTyped`
+(`LoweringFacts.lean`) holds for any `recheck` and any limit. Only the tests
+give other ones: a checker with a fault, and a small limit. -/
+def compileWordsWith (recheck : Decls → List CheckedWord → Except CompileError Unit)
+    (kernelLimit : Nat) (words : List CheckedWord) (decls : Decls := []) : Except CompileError (List Target.WordEntry) := do
+  let mapping ← nameMap words
+  let prepared ← words.mapM (prepareWord decls mapping)
+  recheck decls words
+  kernelCheck decls words kernelLimit
+  prepared.mapM (wordEntry mapping)
+
 /-- Admits a dictionary by actual type/ownership checking, then emits entries.
+Two checkers run: the elaborator's (`recheckWords`), and then the one for the
+kernel's own rules (`kernelCheck`), which is proved sound. So an image exists
+only for a dictionary that is well typed in the kernel (`compileWords_wellTyped`,
+`LoweringFacts.lean`).
 
 Representation checks keep their existing stable errors. No partially lowered
 entry escapes when another word fails checking. Callers cannot bypass this
@@ -348,10 +391,7 @@ and the second does not establish a refinement. The adapter reports that
 limitation separately; target-image/patch authentication remains a different
 boundary. `compileWords_correct` (`LoweringSimulation.lean`) is the
 correctness theorem about what this function emits. -/
-def compileWords (words : List CheckedWord) (decls : Decls := []) : Except CompileError (List Target.WordEntry) := do
-  let mapping ← nameMap words
-  let prepared ← words.mapM (prepareWord decls mapping)
-  recheckWords decls words
-  prepared.mapM (wordEntry mapping)
+def compileWords (words : List CheckedWord) (decls : Decls := []) : Except CompileError (List Target.WordEntry) :=
+  compileWordsWith recheckWords Search.workLimit words decls
 
 end Firth.Compiler.Lowering

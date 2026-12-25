@@ -65,6 +65,10 @@ check   Checks the program and every file it imports, then compiles every
         `^linear` quotation parameter) is checked once, for whatever type
         or quotation usage a caller may choose, and compiled for each choice
         the program makes.
+        Compiling a word also types it by the rules of the kernel, with a
+        checker that is proved sound. A word that only this check refuses
+        (firth.compile.kernel-check-refused) shows a defect of the toolchain and
+        not an error in the program: please report it.
         --json prints, compact on one line on stdout, the checker's answer
         (its diagnostic envelopes) or the compiler's answer (its
         compile_error), or on success
