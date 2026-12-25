@@ -43,6 +43,9 @@ structure LocalsBlock where
   /-- Whether the word, edited as above, was checked and is accepted. When
   it is not, the diagnostic states no edit. -/
   checked : Bool := false
+  /-- Whether the check of the word, edited or as written, stopped at its limit,
+  so that nothing is known of the edit. -/
+  undecided : Bool := false
   /-- The words whose declared effects checking the edit read: those the
   word, as written and as edited, calls before its check stops. -/
   consulted : List String := []

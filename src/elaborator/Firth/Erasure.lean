@@ -204,10 +204,19 @@ inductive BranchFix where
   | missing (names : List String) (reordered : Bool)
   deriving Repr, BEq
 
+/-- What checking a word again with an edit came to. Diagnostics only. -/
+inductive AfterEdit where
+  /-- The word is accepted. -/
+  | checks
+  /-- The word's next error, as a line and column of the edited source. -/
+  | nextError (line column : Nat)
+  /-- The check stopped at its limit: the word may be right or not. -/
+  | undecided
+  deriving Repr, BEq
+
 /-- An edit for a refused `if`: the source from `start` to `stop`,
-`written`, becomes `replacement`. `after` is where the word's next error is
-once the edit is made, as a line and column of the edited source, or `none`
-when the word then checks. Diagnostics only. -/
+`written`, becomes `replacement`. `after` is what checking the word with the
+edit came to. Diagnostics only. -/
 structure BranchEdit where
   fix : BranchFix
   start : Nat
@@ -220,7 +229,7 @@ structure BranchEdit where
   column : Option Nat := none
   written : String
   replacement : String
-  after : Option (Nat × Nat) := none
+  after : AfterEdit
   /-- The words whose declared effects checking the edit read. -/
   consulted : List String := []
   deriving Repr, BEq
@@ -238,9 +247,8 @@ structure IfAccount where
 
 /-- An edit that pushes an operation's values in the order it takes them:
 the source from `start` to `stop` (byte offsets) replaced by `replacement`,
-the pieces of source that pushed each value, reordered. `after` is where the
-word's next error is once the edit is made, as a line and column of the edited
-source, or `none` when the word then checks. Diagnostics only. -/
+the pieces of source that pushed each value, reordered. `after` is what
+checking the word with the edit came to. Diagnostics only. -/
 structure CallEdit where
   start : Nat
   stop : Nat
@@ -250,7 +258,7 @@ structure CallEdit where
   column : Option Nat := none
   written : String
   replacement : String
-  after : Option (Nat × Nat) := none
+  after : AfterEdit
   /-- The words whose declared effects checking the edit read. -/
   consulted : List String := []
   /-- For an operation handed fewer values than it takes, the locals the
@@ -265,7 +273,7 @@ structure CallEdit where
   /-- How far checking the edited word got: the stage that refused it
   (`PipelineDiagnostic.stage`) and where in the source as written, as a byte
   offset (the end of the text replaced when that is inside the edit), or
-  `none` when it then checks. -/
+  `none` when it then checks. Where `after` is `undecided`, it says nothing. -/
   reached : Option (Nat × Nat) := none
   /-- For an operation handed one value more than it takes, the local or
   literal the edit removes, as written, and where it starts, as a line and

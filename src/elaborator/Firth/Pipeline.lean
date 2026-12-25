@@ -703,16 +703,24 @@ private def twoStacks (env : EffectEnv) (typing : Env) (word : WordDefinition) (
       subject := some local_.binding.name, word := some word.name
       twoStacks := some { held := local_.binding.name, other } }
 
+/-- What checking a word within a limit came to. A search that stopped is no
+answer, so it is neither of the others. -/
+private inductive Outcome where
+  | accepted
+  | refused (error : PipelineDiagnostic)
+  /-- The search stopped, so the word may be right or not. `first` is the
+  report it began from, if there was work left for one check. -/
+  | undecided (first : Option PipelineDiagnostic)
+
 /-- The first error erasure or the type checker finds in `word` among
-`words`, as it is found: `none` when the word is accepted. The other words are
+`words`, as it is found. The other words are
 given by their declared effects only, so an error of theirs is never charged
 to `word`. One whose declared effect is no type scheme is left out of typing:
 its own report says so, and collecting the schemes would otherwise fail on it
-before `word` is checked. It takes what its search does from the work that is left,
-and says nothing of the word where that did not suffice. -/
+before `word` is checked. It takes what its search does from the work that is left. -/
 private def firstErrorWithin (config : PipelineConfig) (words : List WordDefinition)
-    (word : WordDefinition) : SearchM (Option PipelineDiagnostic) := do
-  let some limit ← get | pure none
+    (word : WordDefinition) : SearchM Outcome := do
+  let some limit ← get | pure (.undecided none)
   let others := words.filter (·.name != word.name)
   let typed := others.filter fun other => (schemeIn config.typingEnv other.effect).toOption.isSome
   let check (typing : Env) (erased : ErasureResult) : Except StackEffect.Diagnostic Unit :=
@@ -726,30 +734,29 @@ private def firstErrorWithin (config : PipelineConfig) (words : List WordDefinit
     | .error diagnostic =>
         if diagnostic.word.isSome && diagnostic.word != some word.name then .ok () else .error diagnostic
   match settle limit (makeErasureEnv config (word :: others)) config.typingEnv word check with
-  | .error error => pure (some (.erasure word.name error))
+  | .error error => pure (.refused (.erasure word.name error))
   | .ok { result, left, .. } =>
       set left
       pure <| match result with
-        | .ok () => none
-        | .error diagnostic => some (.stackEffect diagnostic)
+        | .ok () => .accepted
+        | .error diagnostic =>
+            let found := .stackEffect diagnostic
+            if left.isNone then .undecided (some found) else .refused found
 
 /-- `firstErrorWithin` the limit for an edit. -/
 private def firstErrorAlone (config : PipelineConfig) (words : List WordDefinition)
-    (word : WordDefinition) : Option PipelineDiagnostic :=
+    (word : WordDefinition) : Outcome :=
   (firstErrorWithin config words word).run' (some editSearchLimit)
 
-/-- What erasure and the type checker make of `word` among `words`: `none`
-when it is accepted, else where in the source its first error is, as the
-author would see it. -/
-private def outcomeAlone (config : PipelineConfig) (source : String) (words : List WordDefinition)
-    (word : WordDefinition) : Option Nat :=
-  (firstErrorAlone config words word).map fun
-    | .stackEffect diagnostic =>
-        (withFirstMisfed config source (word :: words.filter (·.name != word.name)) diagnostic).primary.start.offset
-    | .erasure _ error =>
-        ((fromErasure config source (word :: words.filter (·.name != word.name)) word error).span?.map
-          (·.start.offset)).getD 0
-    | other => (other.span?.map (·.start.offset)).getD 0
+/-- Where in the source the author would see `error` in `word` among `words`. -/
+private def seenAt (config : PipelineConfig) (source : String) (words : List WordDefinition)
+    (word : WordDefinition) (error : PipelineDiagnostic) : Nat :=
+  let words := word :: words.filter (·.name != word.name)
+  match error with
+  | .stackEffect diagnostic => (withFirstMisfed config source words diagnostic).primary.start.offset
+  | .erasure _ error =>
+      ((fromErasure config source words word error).span?.map (·.start.offset)).getD 0
+  | other => (other.span?.map (·.start.offset)).getD 0
 
 /-- The words whose declared effects checking `word` among `words` read.
 Typing runs only on a body erasure got through, and erasure reads the effect
@@ -776,6 +783,24 @@ private def bytesText (source : String) (start stop : Nat) : String :=
 private def lineColumn (source : String) (offset : Nat) : Nat × Nat :=
   (bytesText source 0 offset).foldl (fun (line, column) c =>
     if c == '\n' then (line + 1, 1) else (line, column + 1)) (1, 1)
+
+/-- What a hint may say of the word `word` of the source `edited`, which an edit
+made, by the `outcome` of its check: that, and an error with its place. `none` where the edit is
+not to be named: `past` tells whether an error at a place is one that is only
+met once what was refused is passed. A search that stopped has passed what lies
+before the report it began from, and says nothing of what comes after. -/
+private def afterEdit (config : PipelineConfig) (edited : String) (words : List WordDefinition)
+    (word : WordDefinition) (outcome : Outcome) (past : PipelineDiagnostic → Nat → Bool) :
+    Option (AfterEdit × Option (PipelineDiagnostic × Nat)) :=
+  match outcome with
+  | .accepted => some (.checks, none)
+  | .refused error =>
+      let offset := seenAt config edited words word error
+      let (line, column) := lineColumn edited offset
+      if past error offset then some (.nextError line column, some (error, offset)) else none
+  | .undecided first =>
+      let passed := first.any fun error => past error (seenAt config edited words word error)
+      if passed then some (.undecided, none) else none
 
 /-- What a piece of source text is inside of, for `collapsed`. -/
 private inductive Within where
@@ -937,13 +962,7 @@ private def withCallAccount (config : PipelineConfig) (source : String)
         let editedWords := resolved.map (·.1)
         let word ← (resolved.find? fun (word, error) => word.name == name && error.isNone).map (·.1)
         let operation := ((diagnostic.primary.start.offset : Int) + shift).toNat
-        let after ← match outcomeAlone config edited editedWords word with
-          | none => some none
-          | some offset =>
-              if offset ≤ operation then none
-              -- In the source as edited: the author applies the edit, and
-              -- a replaced text that spans lines leaves fewer of them.
-              else some (some (lineColumn edited offset))
+        let (after, _) ← afterEdit config edited editedWords word (firstErrorAlone config editedWords word) fun _ offset => offset > operation
         let written := collapseSpace (bytesText source start stop)
         let (line, column) := editPlace source start stop written
         pure { start, stop, line, column, written, replacement, after
@@ -978,9 +997,12 @@ private partial def itemsAfter (span : Span) : List Item → Option (List Item)
 /-- A call edit applied to `source`, replacing bytes `start` to `stop` with
 `replacement`, in which the operation starts `operationAt` bytes in: kept
 only when `word` then checks, or is refused only later in the source than
-the operation, and saying which. -/
+the operation, and saying which. One whose check stopped is kept where it got
+past the operation, or always with `keepUndecided`, for a caller that compares
+edits. -/
 private def checkCallEdit (config : PipelineConfig) (source : String) (word : WordDefinition)
-    (start stop : Nat) (replacement : String) (operationAt : Nat) : Option CallEdit := do
+    (start stop : Nat) (replacement : String) (operationAt : Nat) (keepUndecided : Bool := false) :
+    Option CallEdit := do
   if !oneLine replacement then none else
   let edited := bytesText source 0 start ++ replacement ++ bytesText source stop source.utf8ByteSize
   let file ← match parse edited with
@@ -990,15 +1012,13 @@ private def checkCallEdit (config : PipelineConfig) (source : String) (word : Wo
   let editedWords := resolved.map (·.1)
   let editedWord ← (resolved.find? fun (candidate, error) => candidate.name == word.name && error.isNone).map (·.1)
   let operation := start + operationAt
-  let outcome := outcomeAlone config edited editedWords editedWord
-  let after ← match outcome with
-    | none => some none
-    | some offset => if offset ≤ operation then none else some (some (lineColumn edited offset))
+  let outcome := firstErrorAlone config editedWords editedWord
+  let (after, error) ← if keepUndecided && outcome matches .undecided _ then some (.undecided, none) else
+    afterEdit config edited editedWords editedWord outcome fun _ offset => offset > operation
   -- Where that error is in the source as written: past the edit, the same
   -- item; inside it, the end of the text replaced.
-  let stage := ((firstErrorAlone config editedWords editedWord).map (·.stage)).getD 0
-  let reached := outcome.map fun offset =>
-    (stage, if offset ≥ start + replacement.utf8ByteSize then offset - (start + replacement.utf8ByteSize) + stop else stop)
+  let reached := error.map fun (error, offset) =>
+    (error.stage, if offset ≥ start + replacement.utf8ByteSize then offset - (start + replacement.utf8ByteSize) + stop else stop)
   let written := collapseSpace (bytesText source start stop)
   let (line, column) := editPlace source start stop written
   pure { start, stop, line, column, written, replacement, after, reached
@@ -1104,21 +1124,25 @@ private def extraValueEdit (config : PipelineConfig) (source : String) (word : W
   -- `extraValueCost` in all, the search is not made and no removal is named.
   let before := (everyItem word.body).filter fun (_, span) => span.stop.offset ≤ opStart
   if before.length > extraValueBudget || before.length * source.utf8ByteSize > extraValueCost then none else
-  let checking := before.filterMap fun (item, span) =>
+  let removals := before.filterMap fun (item, span) =>
+    (checkCallEdit config source word span.start.offset span.stop.offset "" (opStart - span.stop.offset)
+      (keepUndecided := true)).map (·, item, span)
+  -- That a removal is the only one is not known where another was not decided.
+  if removals.any (·.1.after == .undecided) then none else
+  let checking := removals.filterMap fun (edit, item, span) =>
     let start := span.start.offset
     let stop := span.stop.offset
     -- Only a removal after which the word checks: one that gets past the
     -- operation to a later error is not shown to be the fix.
-    (checkCallEdit config source word start stop "" (opStart - stop)).bind fun edit =>
-      if edit.after.isSome then none else
-      -- Compared as items: removing either of two `i`s with a comment or
-      -- more space between them leaves the same program.
-      let edited := bytesText source 0 start ++ bytesText source stop source.utf8ByteSize
-      let shape : Option String := match parse edited with
-        | .success file => (wordAt word.span.start.offset file.declarations).map fun definition =>
-            " ".intercalate (definition.body.map itemShape)
-        | .failure _ => none
-      shape.map fun shape => (shape, item, span)
+    if edit.after != .checks then none else
+    -- Compared as items: removing either of two `i`s with a comment or
+    -- more space between them leaves the same program.
+    let edited := bytesText source 0 start ++ bytesText source stop source.utf8ByteSize
+    let shape : Option String := match parse edited with
+      | .success file => (wordAt word.span.start.offset file.declarations).map fun definition =>
+          " ".intercalate (definition.body.map itemShape)
+      | .failure _ => none
+    shape.map fun shape => (shape, item, span)
   match (checking.map (·.1)).eraseDups with
   | [_] =>
       -- Named only as a local or a literal in the same run of items as the
@@ -1309,8 +1333,12 @@ private def unpushedEdit (config : PipelineConfig) (source : String) (word : Wor
     let movedLocals := (names.zipIdx.filter fun (_, at_) => (mask >>> at_) % 2 == 1).map (·.1)
     let kept := (names.zipIdx.filter fun (_, at_) => (mask >>> at_) % 2 == 0).map (·.1)
     (checkCallEdit config source word start stop (replacement ++ String.join (kept.map (" " ++ ·)))
-      (prefix_.utf8ByteSize + 1)).map ({ · with pushedLocals := names, movedLocals })
-  let choices := added.toList ++ moves
+      (prefix_.utf8ByteSize + 1) (keepUndecided := true)).map ({ · with pushedLocals := names, movedLocals })
+  let written := checkCallEdit config source word start account.span.stop.offset
+    replacement (prefix_.utf8ByteSize + 1) (keepUndecided := true)
+  let choices := (written.map ({ · with pushedLocals := names })).toList ++ moves
+  -- How far one got is not known where its check stopped.
+  if choices.any (·.after == .undecided) then none else
   let rank (edit : CallEdit) : Nat × Nat := match edit.reached with
     | none => (100, 0)
     | some reached => reached
@@ -1363,9 +1391,8 @@ at or before the `if` may have stopped the check short of it. -/
 def editGetsPast (byErasure typing : Bool) (ifStart offset : Nat) : Bool :=
   offset > ifStart || (offset < ifStart && byErasure && typing)
 
-/-- The edit applied to `source` and `word` checked again: where the word's
-next error is, as a line and column of the edited source, or `none` inside
-when it then checks. `none` when the check does not show the edit gets past
+/-- The edit applied to `source` and `word` checked again: what that came to.
+`none` when the check does not show the edit gets past
 the refused `if` at `ifStart`: the next error is at the `if` or anywhere
 before it that checking reaches first, or the edited source does not parse
 or resolve. `byErasure` says the `if` was refused by erasure: then a type
@@ -1373,7 +1400,7 @@ error anywhere comes after it, as typing runs only on a body erasure got
 through. Also the words whose effects the check read. -/
 private def checkBranchEdit (config : PipelineConfig) (source wordName : String) (byErasure : Bool)
     (ifStart start stop : Nat) (replacement : String) :
-    Option (Option (Nat × Nat) × List String) := do
+    Option (AfterEdit × List String) := do
   if !oneLine replacement then none else
   let edited := bytesText source 0 start ++ replacement ++ bytesText source stop source.utf8ByteSize
   let shift : Int := (replacement.utf8ByteSize : Int) - ((stop - start : Nat) : Int)
@@ -1384,15 +1411,11 @@ private def checkBranchEdit (config : PipelineConfig) (source wordName : String)
   let editedWords := resolved.map (·.1)
   let word ← (resolved.find? fun (word, error) => word.name == wordName && error.isNone).map (·.1)
   let at_ := ((ifStart : Int) + shift).toNat
-  let after ← match firstErrorAlone config editedWords word with
-    | none => some none
-    | some error =>
-        let offset := (outcomeAlone config edited editedWords word).getD 0
-        let typing := match error with
-          | .stackEffect _ => true
-          | _ => false
-        if editGetsPast byErasure typing at_ offset then some (some (lineColumn edited offset))
-        else none
+  let (after, _) ← afterEdit config edited editedWords word (firstErrorAlone config editedWords word) fun error offset =>
+    let typing := match error with
+      | .stackEffect _ => true
+      | _ => false
+    editGetsPast byErasure typing at_ offset
   pure (after, consultedWords config editedWords word)
 
 /-- For a refused `if` whose longer branch leaves `k` values more than the
@@ -1670,14 +1693,11 @@ private def conditionEdit (config : PipelineConfig) (source : String) (words : L
   let editedWords := resolved.map (·.1)
   let edited_ ← (resolved.find? fun (w, error) => w.name == word.name && error.isNone).map (·.1)
   let ifStart := start + replacement.utf8ByteSize - 2
-  let after ← match firstErrorAlone config editedWords edited_ with
-    | none => some none
-    | some error =>
-        let at_ := (outcomeAlone config edited editedWords edited_).getD 0
-        let typing := match error with
-          | .stackEffect _ => true
-          | _ => false
-        if editGetsPast false typing ifStart at_ then some (some (lineColumn edited at_)) else none
+  let (after, _) ← afterEdit config edited editedWords edited_ (firstErrorAlone config editedWords edited_) fun error offset =>
+    let typing := match error with
+      | .stackEffect _ => true
+      | _ => false
+    editGetsPast false typing ifStart offset
   let written := collapseSpace (bytesText source start stop)
   let (line, column) := editPlace source start stop written
   pure { start, stop, line, column, written, replacement, after
@@ -1698,7 +1718,8 @@ private def withConditionEdit (config : PipelineConfig) (source : String) (words
 checked. A block is marked `checked` when its word, edited as the diagnostic
 would say, is accepted, or is refused no earlier in the source than the word
 as written: most answers carry more than one mistake, and the edit then got
-past the first. An edit that turns an accepted word into a refused one, or
+past the first. It is marked `undecided` when one of these checks stopped at its
+limit. An edit that turns an accepted word into a refused one, or
 brings a refusal earlier, is not stated. -/
 private def checkLocalsEdits (config : PipelineConfig) (source : String) (words : List WordDefinition)
     (error : ParseError) : ParseError :=
@@ -1722,19 +1743,28 @@ private def checkLocalsEdits (config : PipelineConfig) (source : String) (words 
             (block.block.idxOf? binder).bind fun j => inputs[first + j]?
           let typesKept := block.pairs.all fun (name, _, type) =>
             (block.renames.lookup name).isNone || editedType name == some type
-          let typed := match firstErrorAlone config words edited with
-            | some (.erasure _ _) => false
-            | _ => true
-          let checked := match outcomeAlone config source words edited,
-              outcomeAlone config source words word with
-            | none, _ => true
-            | some edited, some written => (typesKept || typed) && edited ≥ written
-            | some _, none => false
+          -- `none` where a check stopped, so that nothing is known.
+          let fits : Option Bool := match firstErrorAlone config words edited with
+            | .accepted => some true
+            | .undecided _ => none
+            | .refused error =>
+                let typed := !(error matches .erasure ..)
+                match firstErrorAlone config words word with
+                | .accepted => some false
+                | .undecided _ => none
+                | .refused before => some ((typesKept || typed) &&
+                    seenAt config source words edited error ≥ seenAt config source words word before)
           { block with
-            checked := checked && !block.rebound
+            checked := fits == some true && !block.rebound
+            undecided := fits.isNone && !block.rebound
             consulted := if block.rebound then [] else
               (consultedWords config words edited ++ consultedWords config words word).eraseDups }
       | none => block }
+
+/-- Whether `error` is only of a type that nothing in the word says. -/
+private def undetermined : ErasureError ⊕ StackEffect.Diagnostic → Bool
+  | .inr diagnostic => diagnostic.code == "firth.type.undetermined-type-argument"
+  | .inl _ => false
 
 /-- What a report about `error` in `word` is at, when `error` is at the `if`s
 that a `match` of `word` was written as: a fault of the match, or an error
@@ -1744,9 +1774,9 @@ Where such an error is found says little of whose it is, since the `if`s are
 checked from the inside out. So each arm is checked in the match's place, in
 the order of the source, and the first that fails by itself is at fault. An arm
 that only lacks a type, as `none [ Option.none ]` may when nothing after the
-match says it, is not: the other arms give it one. When none fails, the arms are compared, and the first that is not like most of them
-is. All these checks take from the work that is left, and once it is spent no arm
-is named. -/
+match says it, is not: the other arms give it one. When none fails, the arms are
+compared, and the first that is not like most of them is. All these checks take
+from the work that is left, and once it is spent the report is of the match, and names no arm (`MatchReason.notCompared`). -/
 private partial def matchError (config : PipelineConfig) (source : String) (words : List WordDefinition)
     (word : WordDefinition) (error : ErasureError ⊕ StackEffect.Diagnostic) :
     SearchM (Option (MatchFault ⊕ (ErasureError ⊕ StackEffect.Diagnostic))) := do
@@ -1755,73 +1785,75 @@ private partial def matchError (config : PipelineConfig) (source : String) (word
     | .inr diagnostic => matchValueTypeFault word.matches_ diagnostic
   if let some fault := value then return some (.inl fault)
   let some info := matchAt word.matches_ (placeOf error) | return none
-  let arms := ((info.arms.zip info.bodies).map fun ((name, span), items) => (name, span, items)).mergeSort
-    fun (_, left, _) (_, right, _) => left.start.offset ≤ right.start.offset
-  let checked (items : List Item) : SearchM (WordDefinition × Option (ErasureError ⊕ StackEffect.Diagnostic)) := do
-    let word := { word with body := replaceMatch info items word.body }
-    pure (word, match ← firstErrorWithin config words word with
-      | some (.erasure _ error) => some (.inl error)
-      | some (.stackEffect diagnostic) => some (.inr diagnostic)
-      | _ => none)
-  let undetermined : ErasureError ⊕ StackEffect.Diagnostic → Bool
-    | .inr diagnostic => diagnostic.code == "firth.type.undetermined-type-argument"
-    | .inl _ => false
-  let results ← arms.mapM fun (name, span, items) => do
-    let (alone, inside) ← checked items
-    pure (name, span, alone, inside.filter fun inside => undetermined error || !undetermined inside)
-  -- With no work left, an arm that seems wrong may be right, so none is blamed.
-  if (← get).isNone then return none
-  for (name, span, alone, inside) in results do
-    let some inside := inside | continue
-    let at_ := placeOf inside
-    if !span.contains at_ || at_ == span || info.bodySpans.contains at_ then continue
-    return some <| (← matchError config source words alone inside).getD <| match underflow? inside with
-      | some operation => .inl { type := info.type, arm := some name, primary := at_, reason := .short operation }
-      | none => .inr inside
-  -- In a quotation the types of what an arm is given may be known only where
-  -- the quotation runs, and an arm that is wrong for them fails there. It is
-  -- at fault when another arm does not.
-  let later := if results.all (·.2.2.2.isSome) then none else results.findSome? fun (_, span, result) =>
-    match result with
-    | (alone, some (.inr diagnostic)) =>
-        let moved := withFirstMisfed config source (alone :: words.filter (·.name != alone.name))
-          { diagnostic with word := some alone.name }
-        if span.contains moved.primary && moved.primary != span && !info.bodySpans.contains moved.primary &&
-            !word.matches_.any (·.keyword == moved.primary) then some moved else none
-    | _ => none
-  if let some found := later then return some (.inr (.inr found))
-  let compared (one other : String × Span × List Item) : SearchM (Option (ErasureError ⊕ StackEffect.Diagnostic)) := do
-    let span := one.2.1
-    let (_, error) ← checked [.literal { span, value := .boolean true } span, .quotation one.2.2 span,
-      .quotation other.2.2 other.2.1, .atom "if" info.span]
-    -- The other places are the arms, where one does not use a local.
-    pure <| error.filter fun error => placeOf error == info.span || placeOf error == span || placeOf error == other.2.1
-  -- The arms in groups that agree, each with its first arm, and what was found of
-  -- an arm that is unlike the first of a group.
-  let mut groups : List (List (String × Span × List Item)) := []
-  let mut unlike : List ((String × String) × (ErasureError ⊕ StackEffect.Diagnostic)) := []
-  for arm in arms do
-    let mut like := none
-    for (group, index) in groups.zipIdx do
-      let some first := group.head? | continue
-      match ← compared arm first with
-      | none => like := some index; break
-      | some error => unlike := ((arm.1, first.1), error) :: unlike
-    groups := match like with
-      | some index => groups.modify index (· ++ [arm])
-      | none => groups ++ [[arm]]
-  let most := groups.foldl (init := []) fun most group => if group.length > most.length then group else most
-  let odd := arms.find? fun (name, _) => !most.any (·.1 == name)
-  let some (arm, first) := odd.bind fun arm => most.head?.map (arm, ·)
-    | return if (← get).isNone then none else
-        some (.inl { type := info.type, primary := info.keyword, reason := .unlike })
-  let error ← match unlike.lookup (arm.1, first.1) with
-    | some error => pure (some error)
-    | none => compared arm first
-  -- A comparison that had to stop says nothing of its arms.
-  if (← get).isNone then return none
-  pure <| error.map fun error => .inl {
-    type := info.type, arm := some arm.1, primary := arm.2.1, reason := armsReason (most.map (·.1)) error }
+  -- A check that had to stop says nothing of its arms, so it ends this.
+  let named : ExceptT Unit SearchM (Option (MatchFault ⊕ (ErasureError ⊕ StackEffect.Diagnostic))) := do
+    let arms := ((info.arms.zip info.bodies).map fun ((name, span), items) => (name, span, items)).mergeSort
+      fun (_, left, _) (_, right, _) => left.start.offset ≤ right.start.offset
+    let checked (items : List Item) :
+        ExceptT Unit SearchM (WordDefinition × Option (ErasureError ⊕ StackEffect.Diagnostic)) := do
+      let word := { word with body := replaceMatch info items word.body }
+      match ← firstErrorWithin config words word with
+      | .undecided _ => throw ()
+      | .refused (.erasure _ error) => pure (word, some (.inl error))
+      | .refused (.stackEffect diagnostic) => pure (word, some (.inr diagnostic))
+      | .accepted | .refused _ => pure (word, none)
+    let results ← arms.mapM fun (name, span, items) => do
+      let (alone, inside) ← checked items
+      pure (name, span, alone, inside.filter fun inside => undetermined error || !undetermined inside)
+    for (name, span, alone, inside) in results do
+      let some inside := inside | continue
+      let at_ := placeOf inside
+      if !span.contains at_ || at_ == span || info.bodySpans.contains at_ then continue
+      return some <| (← matchError config source words alone inside).getD <| match underflow? inside with
+        | some operation => .inl { type := info.type, arm := some name, primary := at_, reason := .short operation }
+        | none => .inr inside
+    -- In a quotation the types of what an arm is given may be known only where
+    -- the quotation runs, and an arm that is wrong for them fails there. It is
+    -- at fault when another arm does not.
+    let later := if results.all (·.2.2.2.isSome) then none else results.findSome? fun (_, span, result) =>
+      match result with
+      | (alone, some (.inr diagnostic)) =>
+          let moved := withFirstMisfed config source (alone :: words.filter (·.name != alone.name))
+            { diagnostic with word := some alone.name }
+          if span.contains moved.primary && moved.primary != span && !info.bodySpans.contains moved.primary &&
+              !word.matches_.any (·.keyword == moved.primary) then some moved else none
+      | _ => none
+    if let some found := later then return some (.inr (.inr found))
+    let compared (one other : String × Span × List Item) :
+        ExceptT Unit SearchM (Option (ErasureError ⊕ StackEffect.Diagnostic)) := do
+      let span := one.2.1
+      let (_, error) ← checked [.literal { span, value := .boolean true } span, .quotation one.2.2 span,
+        .quotation other.2.2 other.2.1, .atom "if" info.span]
+      -- The other places are the arms, where one does not use a local.
+      pure <| error.filter fun error => placeOf error == info.span || placeOf error == span || placeOf error == other.2.1
+    -- The arms in groups that agree, each with its first arm, and what was found of
+    -- an arm that is unlike the first of a group.
+    let mut groups : List (List (String × Span × List Item)) := []
+    let mut unlike : List ((String × String) × (ErasureError ⊕ StackEffect.Diagnostic)) := []
+    for arm in arms do
+      let mut like := none
+      for (group, index) in groups.zipIdx do
+        let some first := group.head? | continue
+        match ← compared arm first with
+        | none => like := some index; break
+        | some error => unlike := ((arm.1, first.1), error) :: unlike
+      groups := match like with
+        | some index => groups.modify index (· ++ [arm])
+        | none => groups ++ [[arm]]
+    let most := groups.foldl (init := []) fun most group => if group.length > most.length then group else most
+    let odd := arms.find? fun (name, _) => !most.any (·.1 == name)
+    let some (arm, first) := odd.bind fun arm => most.head?.map (arm, ·)
+      | return some (.inl { type := info.type, primary := info.keyword, reason := .unlike })
+    let error ← match unlike.lookup (arm.1, first.1) with
+      | some error => pure (some error)
+      | none => compared arm first
+    pure <| error.map fun error => .inl {
+      type := info.type, arm := some arm.1, primary := arm.2.1, reason := armsReason (most.map (·.1)) error }
+  match ← named.run with
+  | .ok found => pure found
+  -- A type that nothing says is no fault of the arms, and its report speaks of no `if`.
+  | .error () => if undetermined error then pure none else
+      pure (some (.inl { type := info.type, primary := info.keyword, reason := .notCompared }))
 where
   placeOf : ErasureError ⊕ StackEffect.Diagnostic → Span
     | .inl error => erasureSpan error
@@ -1854,6 +1886,14 @@ private def matchTooDeep (matches_ : List MatchInfo) (program : KernelProgram) :
     | some inner => if inner.span.contains info.span then some info else some inner
     | none => some info
   some { type := info.type, primary := info.keyword, reason := .nesting }
+
+/-- Whether a report says that a check stopped at its limit, so that the word
+may be right, or its fault may be another. -/
+private def PipelineDiagnostic.stoppedShort : PipelineDiagnostic → Bool
+  | .stackEffect diagnostic => diagnostic.searchStopped
+  | .matched _ fault => fault.reason == .notCompared || fault.reason == .searchStopped
+  | .assumes _ _ _ inner => inner.stoppedShort
+  | _ => false
 
 /-- What checking one word came to. -/
 private inductive WordOutcome where
@@ -1962,7 +2002,10 @@ where
     let diagnostic := { diagnostic with word := some word.name }
     if aboutValues diagnostic || (withFirstMisfed config source words diagnostic).code != diagnostic.code then
       mistyped diagnostic
-    else .refused [.stackEffect { diagnostic with searchStopped := true }]
+    -- The author wrote no `if` where a match is.
+    else match if undetermined (.inr diagnostic) then none else matchAt word.matches_ diagnostic.primary with
+      | some info => .refused [.matched word.name { type := info.type, primary := info.keyword, reason := .searchStopped }]
+      | none => .refused [.stackEffect { diagnostic with searchStopped := true }]
   uncounted (error : ErasureError) : WordOutcome := explained (fromErasure config source words word error)
   mistyped (diagnostic : StackEffect.Diagnostic) : WordOutcome :=
     explained (.stackEffect (withFirstMisfed config source words { diagnostic with word := some word.name }))
@@ -2133,7 +2176,10 @@ def elaborateWith (config : PipelineConfig) (source : String) : ElaborationResul
             | .refused diagnostics =>
                 !diagnostics.any (config.sameReport · diagnostic) && diagnostics.any fun other =>
                   other.stage > diagnostic.stage ||
-                  other.stage == diagnostic.stage && other.reached word ≥ diagnostic.reached word
+                  other.stage == diagnostic.stage &&
+                    -- A check that stopped shows only that it got past what lies before its report.
+                    (if other.stoppedShort then other.reached word > diagnostic.reached word
+                      else other.reached word ≥ diagnostic.reached word)
             | .checked _ => true
             | .skipped .. => false
           -- For each report, as made without checking edits, whether it

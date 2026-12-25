@@ -179,6 +179,8 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
             s!" Then start the body with `{" ".intercalate block.prelude}`: the old block left {if count == 1 then "1 value" else s!"{count} values"} on the stack for the body, and the new block binds every input, so the body pushes {if count == 1 then "the input" else "the inputs"} none of the old names stood for."
           s!" Write {names block.block} in `{block.word}`: the block takes the inputs from the top of the stack, so for each name the stack effect declares to hold the value it gives that name, the block must bind every input from the deepest such name up to the top.{renamed}{prelude}"
         let uncheckedFix := unchecked.map fun block =>
+          if block.undecided then
+            s!" In `{block.word}` the block that binds the inputs by their own names is {names block.block}. Whether the body can stay as it is with that block was not found out, as the check stopped at its limit." else
           s!" In `{block.word}` the body was written for the values the names hold now, so changing the block alone does not fix it: bind the inputs by their own names, as in {names block.block}, and rewrite the body so that each name is used for the value it holds."
         (s!"A `locals` block binds the word's inputs in a different order from its stack effect: " ++
             "; ".intercalate described ++ ".",
@@ -407,11 +409,12 @@ private def editPlace (line : Nat) : Option Nat → String
   | none => s!"on line {line}"
 
 /-- What a checked edit leads to, as the sentence ending a hint: the word
-then checks, or where its next error is. -/
-private def editOutcome (word : String) (after : Option (Nat × Nat)) : String :=
+then checks, where its next error is, or that this is not known. -/
+private def editOutcome (word : String) (after : Firth.Elaborator.AfterEdit) : String :=
   if word.isEmpty then "" else match after with
-  | none => s!" With that edit `{word}` checks."
-  | some (line, column) => s!" With that edit, the next error in `{word}` is at line {line}, column {column}."
+  | .checks => s!" With that edit `{word}` checks."
+  | .nextError line column => s!" With that edit, the next error in `{word}` is at line {line}, column {column}."
+  | .undecided => s!" With that edit, `{word}` was not checked to the end: the check stopped at its limit."
 
 /-- The message and hint for a refused `if` from the account of what each
 branch does, value by value (`Account`). A branch that takes a value that is
@@ -701,10 +704,7 @@ private def shortExplanation (inWord : String) (word : Option String)
   let them := if account.missing == 1 then "the missing value" else s!"the {account.missing} missing values"
   let hint := match account.edit with
     | some edit =>
-        let outcome := match edit.after, word with
-          | none, some word => s!" With that edit `{word}` checks."
-          | some (line, column), some word => s!" With that edit, the next error in `{word}` is at line {line}, column {column}."
-          | _, none => ""
+        let outcome := editOutcome (word.getD "") edit.after
         if !edit.pushedLocals.isEmpty then
           -- Checked by the pipeline (`unpushedEdit`): each input missing
           -- is named like a local of its type, and the values present fill
@@ -1315,10 +1315,7 @@ private def callExplanation (inWord : String) (word : Option String) (wanted pre
   let message := s!"{account.operation}{inWord} {takes}, bottom to top, but here it gets, bottom to top, {listing typed}."
   match account.edit with
   | some edit =>
-      let outcome := match edit.after, word with
-        | none, some word => s!" With that edit `{word}` checks."
-        | some (line, column), some word => s!" With that edit, the next error in `{word}` is at line {line}, column {column}."
-        | _, none => ""
+      let outcome := editOutcome (word.getD "") edit.after
       match edit.removed with
       | some (removed, line, column) =>
           -- Found by removing each item written before the operation in
@@ -1754,7 +1751,7 @@ private def stackEffectParams (diagnostic : Firth.Elaborator.StackEffect.Diagnos
   let hint := if diagnostic.linearQuotations.isEmpty || diagnostic.linearLeft.isSome || diagnostic.ofComposed then hint
     else " ".intercalate ([hint].filter (!·.isEmpty) ++ [linearQuotationsHint diagnostic.linearQuotations])
   let hint := if !diagnostic.searchStopped then hint else
-    " ".intercalate ([hint].filter (!·.isEmpty) ++ ["This word may be right all the same, or have another fault: the search for how to run each quotation in a local, or for the two uses that are at odds, stopped at its limit. Split the word into shorter words, with fewer quotations or fewer values on the stack in each."])
+    " ".intercalate ([hint].filter (!·.isEmpty) ++ [searchStoppedHint])
   let hint := let note := undecidedNote message
     if hint.isEmpty then note.trimAscii.toString else hint ++ note
   let fields := [("message", Json.str message), ("state", .str (renderStack diagnostic.state))]

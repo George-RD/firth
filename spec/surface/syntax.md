@@ -855,7 +855,8 @@ of that body times one more than the most values that erasure saw on its stack. 
 search, with the checks that look for two uses to report, may do 20,000,000 in all,
 not counting the first check. It stops before a check that would pass that. The
 word is then refused with the checker's first report, which says that the search
-was stopped and that the word may be right. The count is that of the reference
+was stopped and that the word may be right, unless the values alone show a mistake,
+which is then reported instead. The count is that of the reference
 elaborator's own erasure and search, so another implementation may accept a word
 that this one refuses at the limit. Every use of a
 parked local runs its quotation on the stack below all that the body around the

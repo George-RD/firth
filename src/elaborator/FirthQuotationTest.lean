@@ -611,6 +611,12 @@ private def runSearchLimitTests : IO Unit := do
     | result => fail s!"unexpected result for {source}: {repr result}"
   -- Each use is in a quotation, and `q0` is returned too. With few held the two
   -- uses are found.
+  -- The report is at the match, names no arm, and says no more than is known.
+  let atMatch (reason : MatchReason) (source label : String) : IO Unit :=
+    match elaborateWith agentConfig source with
+    | .failure (.matched _ fault :: _) =>
+        expectEq (fault.type, fault.arm, fault.reason, fault.code) ("Shape", none, reason, "firth.type.match-arm-mismatch") label
+    | result => fail s!"{label}: unexpected result: {(repr result).pretty.take 400}"
   let captured (count : Nat) := holding count "h:[ x:Int -- y:Int ]" (s!"x [ {·} call ] call drop") "q0"
   expectEq (← report (captured 6)) ("firth.type.quotation-two-stacks", false, some "q0")
     "six held quotations, one returned"
@@ -640,7 +646,7 @@ private def runSearchLimitTests : IO Unit := do
     "{ o Shape match { a [ 1 2 ] b [ 7 q0 call 8 q1 call ] c [ 7 q1 apRow 0 q0 call ] } " ++
     s!"{deep count} {deep count} } ;"
   accepted (chosen 5) "a match that needs the search"
-  expectEq (← report (chosen 1900)) ("firth.type.branch-mismatch", true, none) "a match, and a search that stops"
+  atMatch .searchStopped (chosen 1900) "a match, and a search that stops"
   -- Checking the arms of a match alone takes more than an edit may.
   let names := (List.range 34).map fun index => s!"q{index}"
   match elaborateWith agentConfig (s!"variant Shape \{ a b c }\n: a (forall ρ; ρ x:Int o:Shape -- ρ r:Int s:Int) " ++
@@ -650,14 +656,16 @@ private def runSearchLimitTests : IO Unit := do
   | .failure (.matched _ { arm := some "b", .. } :: _) => pure ()
   | result => fail s!"the arm `b` is not named: {(repr result).pretty.take 400}"
   -- The limit is reached while the arms are compared, so nothing is known of them
-  -- and none is named: not `c`, which is right, nor `b`, which is right in the second.
-  for (count, arms) in
-      [ (900, s!"b [ {deep 900} drop \"t\" ] c [ \"t\" ]"), (850, s!"b [ \"t\" ] c [ {deep 850} drop \"t\" ]") ] do
-    expectEq (← report ("variant Shape { a b c }\n: a (forall ρ; ρ x:Int o:Shape -- ρ r:Int s:Text) " ++
-        s!"{times 4 "[ 1 prim + ]"} locals \{ x o q0 q1 q2 q3 } \{ 0 " ++
-        " ".intercalate ((List.range 4).map fun index => s!"x q{index} call x q{index} call prim + prim +") ++
-        s!" o Shape match \{ a [ {deep count} ] {arms} } } ;"))
-      ("firth.type.branch-mismatch", false, none) s!"arms that are not all compared: {count}"
+  -- and none is named: not `c`, which is right, nor `b`, which is right in the
+  -- second. The report is of the match, as the word has no `if`.
+  for (held, count, arms) in
+      [ (4, 900, s!"b [ {deep 900} drop \"t\" ] c [ \"t\" ]"), (4, 850, s!"b [ \"t\" ] c [ {deep 850} drop \"t\" ]"),
+        (2, 1300, s!"b [ {deep 1300} drop \"t\" ] c [ \"t\" ]") ] do
+    let names := (List.range held).map (s!"q{·}")
+    atMatch .notCompared ("variant Shape { a b c }\n: a (forall ρ; ρ x:Int o:Shape -- ρ r:Int s:Text) " ++
+        s!"{times held "[ 1 prim + ]"} locals \{ x o {" ".intercalate names} } \{ 0 " ++
+        " ".intercalate (names.map fun name => s!"x {name} call x {name} call prim + prim +") ++
+        s!" o Shape match \{ a [ {deep count} ] {arms} } } ;") s!"arms that are not all compared: {held} held, {count}"
 
 /-- The programs that the hint for a quotation taking too few values gives
 when it is applied word for word, each with its result. -/

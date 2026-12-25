@@ -526,7 +526,7 @@ signature-provenance diagnostics are delegated to their own contracts.
 | `firth.internal.instance-recheck` | an instance, or a word that calls one, was refused although the word in the source was accepted: a defect of the elaborator |
 | `firth.type.branch-mismatch` | `if` branch effects differ |
 | `firth.type.match-not-variant` | the value a match is on is not of its variant, or is linear, or there is none |
-| `firth.type.match-arm-mismatch` | the arms of a match leave different stacks |
+| `firth.type.match-arm-mismatch` | the arms of a match leave different stacks, or the check stopped at its limit before it could say which arm is wrong, or whether one is (`spec/surface/syntax.md` section 5) |
 | `firth.type.match-arm-input` | an operation of an arm needs a value where the stack has none at all, or arms in a quotation take different values |
 | `firth.linearity.branch-usage` | one branch of an `if` uses a linear local and the other does not |
 | `firth.linearity.match-arm-usage` | one arm copies, drops or leaves out a linear value, on the stack or in a local, that another uses once |

@@ -68,11 +68,15 @@ needed: it moves the values in its way off the stack around the call and back
    may do 20,000,000 in all, the checks for the report of point 4 included and the
    first check not. A word that reaches it is refused with the checker's first
    report, which says that the search was stopped and what to do, and names no pair
-   of uses, nor an arm of a `match`. A word that is checked with an edit, only to
-   say in a report what the edit does, has a tenth of that. To find which arm of a
+   of uses, nor an arm of a `match`, unless the values alone show a mistake, which
+   is then reported instead. A word that is checked with an edit, only to
+   say in a report what the edit does, has a tenth of that. Where that search stops,
+   the report says that the word was not checked to the end, and nothing of an error
+   that is left or that the word checks. To find which arm of a
    `match` is wrong, each arm is checked in its place and the arms are compared in
    pairs. All these checks but the first of each take from one more limit of the
-   same size, and once it is spent no arm is named.
+   same size. Once it is spent the report is of the `match`: its arms do not agree
+   or one of them is wrong, and it does not say which.
 6. The kernel, `Γ`, section 2.2 and the typing rules do not change. `ErasureRel`
    has no new constructor, but it holds of more programs than before: a block
    may now mark any of the names it binds as parked, and the states it relates
@@ -181,24 +185,27 @@ needed: it moves the values in its way off the stack around the call and back
 - A word with row 8 and then a `match` with one wrong arm is refused within its limit,
   and its arms are then checked under a limit of their own. The wrong arm is named
   with 36 held and three arms, or 28 held and eight arms. It is not with 40 and three,
-  32 and eight, or 20 and 24, where the report is the checker's own about the two
-  branches of an `if`. The refusals took at most 13 s, with 60 arms too. A share of the
-  limit for each arm named it in somewhat larger words, but took 58 s with 26 held
-  and 60 arms.
+  32 and eight, or 20 and 24, nor with few held and long stacks in the arms: 2 held
+  and two arms that each have 1,100 values. The report then says that the arms do not
+  agree or that one is wrong. The refusals took at most 13 s, with 60 arms too. A share
+  of the limit for each arm named it in somewhat larger words, but took 58 s with 26
+  held and 60 arms.
 - The limit does not bound the time of a refusal in two cases, each older than it:
   - Erasure is not counted, and its time multiplies with the nesting of quotations
     (`todo.nested-quotation-checking-time`). Row 9 with 28 held and each `q call`
-    inside 30 more quotations is refused well inside the limit, after about 21 s.
+    inside 30 more quotations is refused well inside the limit, after 20 to 30 s.
     Without nesting, what erasure takes grew with the square of what a called word
     leaves. That is repaired: 200 times `[ big ] drop`, where `big` leaves 1,000
     values, before row 9 with 28 held, took 48 s and takes 8 s, with 12 of the 20
     million used. What is left is erasing the word once before each check.
   - The limit counts operations and not the size of types, so it does not bound a
     check in which the types themselves grow with each quotation run
-    (`todo.quotation-type-size`). An accepted word with 12 held, all of them used in
+    (`todo.quotation-type-size`). A word with 12 held, all of them used in
     a chain in each of two quotations (`[ x q0 call x prim + q1 call x prim + ... ]
-    call drop`), took 63 s and 165 MB, and 211 s with four such quotations. Before
-    the repair both passed 2 GB and were stopped by hand.
+    call drop`), takes 44 to 62 s and 192 MB, and 206 s with four such quotations.
+    The type checker accepts both, and the compiler's check of the kernel's own rules
+    then gives up on them (`firth.compile.kernel-check-gave-up`), so they are refused.
+    Before the repair both passed 2 GB in the type checker and were stopped by hand.
 - Parking many at once can park one that need not be, which costs its uses the
   steps of the moves. It is done only above eight locals.
 - In a word with more than four held locals the search can end sooner than it

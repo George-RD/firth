@@ -212,6 +212,61 @@ private def runSyntaxMessageTests : IO Unit := do
           fail s!"syntax message: the hint for {source} does not contain {hint}: {gotHint}"
     | _ => fail s!"syntax message: expected a refusal for {source}"
 
+/-- What a hint says of a word that is too large to be checked with its edit:
+the search for the stacks of `q0` and `q1` stops within the limit of an edit,
+and not within that of a word. The first report of such a search is no error of
+the edited word, so the hint names none. -/
+private def runUndecidedEditTests : IO Unit := do
+  let pipelineContext := contextWithSource "pipeline-undecided-edit" "main.fth"
+  let agentConfig : Firth.Elaborator.PipelineConfig :=
+    { erasureEnv := Elaborate.gammaErasure, typingEnv := Elaborate.gammaTyping }
+  let ints (text : String) := " ".intercalate (List.replicate 1200 text)
+  let quotations := "[ 1 prim + ] [ 1 prim + ] locals { q0 q1 }"
+  let search := "true [ 7 q0 call 8 q1 call ] [ 7 q1 apRow 0 q0 call ] if " ++ s!"[ 1 {ints "1"} {ints "prim +"} ] call drop"
+  let program (effect body : String) := ": apRow (forall ρ; ρ x:Int f:[ ρ a:Int -- ρ b:Int ] -- ρ y:Int) call ;\n" ++
+    ": sub (forall ρ; ρ t:Text n:Int -- ρ r:Int) swap drop ;\n: add (forall ρ; ρ i:Int v:Int -- ρ r:Int) prim + ;\n" ++
+    ": take (forall ρ; ρ n:Int b:Bool -- ρ r:Int) drop ;\n" ++
+    ": f (forall ρ; ρ xs:Seq Int i:Int v:Int -- ρ r:Int) drop drop drop 0 ;\n" ++
+    s!": a (forall ρ; {effect} -- ρ a:Int b:Int c:Int)\n{body} ;"
+  let stopped := " With that edit, `a` was not checked to the end: the check stopped at its limit."
+  let codeAndHint (envelope : Envelope) : String × String :=
+    match Lean.Json.parse (encode envelope) with
+    | .ok json =>
+        let body := json.getObjValD "body"
+        ((body.getObjValD "code").getStr?.toOption.getD "",
+          ((body.getObjValD "message_params").getObjValD "hint").getStr?.toOption.getD "")
+    | .error _ => ("", "")
+  for (code, source, hint) in [
+      ("firth.type.word-input-mismatch", program "ρ" s!"{quotations} \{ 3 \"t\" sub {search} }",
+        "write `\"t\" 3` in place of `3 \"t\"` on line 7." ++ stopped),
+      ("firth.type.stack-underflow", program "ρ" s!"{quotations} \{ 3 add 4 {search} }",
+        "Write `4 add` in place of `add 4` on line 7." ++ stopped),
+      ("firth.type.branch-mismatch",
+        program "ρ xs:Seq Int i:Int v:Int"
+          s!"locals \{ xs i v } \{ i v prim < [ i 1 prim + v f ] [ 0 ] if {quotations} \{ {search} } }",
+        "write `xs i 1 prim + v f` in place of `i 1 prim + v f` on line 7." ++ stopped),
+      ("firth.type.expected-bool", program "ρ" s!"{quotations} \{ true [ [ 1 ] [ 2 ] true if 3 4 ]\n[ 1 {search} ] if }",
+        "write `true [ 1 ] [ 2 ] if` in place of `[ 1 ] [ 2 ] true if` on line 7." ++ stopped),
+      ("firth.name.locals-order", program "ρ i:Int v:Int" s!"locals \{ v i } \{ i v prim - {quotations} \{ {search} } }",
+        "In `a` the block that binds the inputs by their own names is `locals { i v }`. Whether the body can stay as it is with that block was not found out, as the check stopped at its limit."),
+      -- Whether `n` after `take` is for `take` or for `prim +` is told by how far
+      -- each edit gets, and that is not known.
+      ("firth.type.stack-underflow",
+        program "ρ n:Int" s!"locals \{ n } \{ true take n prim + {quotations} \{ {search} } }", "") ] do
+    match elaboratePipeline pipelineContext source agentConfig with
+    | .failure (envelope :: _) =>
+        let (gotCode, got) := codeAndHint envelope
+        expectEqual s!"undecided edit: code for {hint}" gotCode code
+        unless (got.splitOn hint).length > 1 || hint.isEmpty do
+          fail s!"undecided edit: the hint does not contain {hint}: {got}"
+        if hint.isEmpty && (got.splitOn "in place of").length > 1 then
+          fail s!"undecided edit: the hint names an edit: {got}"
+    | _ => fail s!"undecided edit: expected a refusal: {hint}"
+  -- So the hint may not speak of an error: with the first edit made there is none.
+  match elaboratePipeline pipelineContext (program "ρ" s!"{quotations} \{ \"t\" 3 sub {search} }") agentConfig with
+  | .success .. => pure ()
+  | .failure _ => fail "undecided edit: the edited word is refused"
+
 /-- What a word that takes quotations is told when it is given the wrong one,
 and what a quotation type written wrongly is told: each names the parameter
 or the row, and says what to write. -/
@@ -3024,6 +3079,7 @@ private def runWorldPrimitiveTests : IO Unit := do
 private def runMessageTests : IO Unit := do
   runSyntaxMessageTests
   runQuotationMessageTests
+  runUndecidedEditTests
   runGenericMessageTests
   runGenericExpectedTest
   runHiddenWordTest

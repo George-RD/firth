@@ -33,10 +33,26 @@ that:
 | 9 | 1.38 | 2.25 |
 | 10 | 4.98 | 8.92 |
 
+The search for the stacks of quotations held in locals (`dec.quotation-in-locals`,
+point 5) erases the word again before each of its checks, and its limit does not
+count that. So this time is multiplied by the number of checks, and a refusal takes
+long though the search is far from its limit. This word holds 28 quotations, uses
+each twice inside 30 more levels, and returns the first. `firth check` refuses it
+after 20 to 30 s, with 79 MB, on the same kind of container on 2026-12-25:
+
+```python
+names = [f"q{i}" for i in range(28)]
+use = lambda q: "x " + "[ " * 31 + f"{q} call" + " ] call" * 31
+uses = " ".join(f"{use(q)} {use(q)} prim + prim +" for q in names)
+print(": w (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) " + "[ 1 prim + ] " * 28
+      + f"locals {{ x {' '.join(names)} }} {{ 0 {uses} q0 }} ;")
+```
+
 ## Acceptance criteria
 
 - The program above with 20 levels takes at most four times as long as with
   10, and with 10 it takes under 0.5 s where the table's 7 levels take 0.17 s.
+- The word with 28 held quotations above gets the same report in under 5 s.
 - The number of values a body takes is found without erasing the quotations
   inside it again for each try.
 - The programs accepted and the code given for them do not change, shown by

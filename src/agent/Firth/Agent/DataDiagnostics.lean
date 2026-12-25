@@ -349,6 +349,10 @@ def undecidedNote (text : String) : String :=
 
 private def stackText (stack : AStack) : String := s!"`{renderStack stack}`"
 
+/-- What to do about a word whose search stopped, and what that means. -/
+def searchStoppedHint : String :=
+  "This word may be right all the same, or have another fault: the search for how to run each quotation in a local, or for the two uses that are at odds, stopped at its limit. Split the word into shorter words, with fewer quotations or fewer values on the stack in each."
+
 /-- The message and hint of a match the type checker refused. -/
 def matchExplanation (word : String) (fault : MatchFault) : String × String :=
   let inWord := if word.isEmpty then "" else s!" in `{word}`"
@@ -393,6 +397,11 @@ def matchExplanation (word : String) (fault : MatchFault) : String × String :=
         s!"The match has already taken its value off the stack, so an arm does not `drop` it. An arm starts with the stack that was below the value, and with the payload on top when its case holds one.")
   | .unlike =>
       (s!"The arms of `{type} match`{inWord} do not all take the same values from the stack and leave the same ones.", same)
+  | .searchStopped =>
+      (s!"It is not known whether the arms of `{type} match`{inWord} are right and fit each other.", searchStoppedHint)
+  | .notCompared =>
+      (s!"The arms of `{type} match`{inWord} do not agree, or one of them is wrong. Comparing them one by one takes too much work in a word of this size, so this does not say which.",
+        s!"{same} Move the bodies of the arms, or the code around the match, to words of their own: each is then checked by itself.")
   | .onLinear =>
       (s!"`{type} match`{inWord} is not on a value of `{type}`: the value on top of the stack is one that must be used exactly once, such as the world.",
         s!"`{type} match` takes a value of the variant `{type}` from the top of the stack. Put that value above the other one, for example with `swap`. Every arm then starts with the other one on the stack.")
