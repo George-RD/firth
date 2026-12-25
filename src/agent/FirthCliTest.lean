@@ -3057,9 +3057,10 @@ private def referenceRun (quotation : Bool) : IO UInt32 := do
 
 /-- The runs above, and `firth test` on a program that runs a body of 4000
 instructions twice, each in the memory allowed. Then `firth test` on a program
-that writes 10,000 lines one at a time, which has a time limit too: when a write
-copied all the output before it, the case took 70 seconds. What it must write
-is made here, not by the program. A quotation of that size held
+that writes 25,000 lines one at a time, which has a time limit too. It takes 1 to 2
+seconds, and 161 when each write copies all the output before it, which grows with
+the square of the lines (10,000 took 31, less than the limit of 35). What it must
+write is made here, not by the program. A quotation of that size held
 on the stack is not run through `firth test`: the VM's own trace repeats it and
 passes the 64 MiB limit (`todo.reference-trace-residual-program`). -/
 private def longRuns (counter : IO.Ref Nat) : IO Unit := do
@@ -3081,19 +3082,19 @@ private def longRuns (counter : IO.Ref Nat) : IO Unit := do
       "\"cases\": [{\"name\": \"long\", \"entry\": \"main\", \"stack\": [], \"expect\": [5]}]}\n")
   expectWithinMemory counter "firth test of 8000 steps through a body of 4000 instructions"
     (build / "bin" / "firth").toString #["test", "--trace", (base.addExtension "cases.json").toString] 400
-  let text := String.join ((List.range 10000).map fun i =>
+  let text := String.join ((List.range 25000).map fun i =>
     let digits := toString (i + 1)
-    "line ".pushn '0' (5 - digits.length) ++ digits ++ " of 10000\n")
+    "line ".pushn '0' (5 - digits.length) ++ digits ++ " of all\n")
   -- A case file names a source in its own directory.
   IO.FS.writeFile (build / "many-writes.firth")
     (← IO.FS.readFile ((← checkoutRoot) / "src" / "agent" / "cli-fixtures" / "many-writes.firth"))
   let cases := build / "firth-cli-test-many-writes.cases.json"
   IO.FS.writeFile cases (Json.mkObj [("schema", .str "firth.cases.v1"),
     ("source", .str "many-writes.firth"),
-    ("cases", .arr #[Json.mkObj [("name", .str "10,000 lines"), ("fuel", (1000000 : Json)),
+    ("cases", .arr #[Json.mkObj [("name", .str "25,000 lines"), ("fuel", (1000000 : Json)),
       ("world", Json.mkObj [("stdin", .str text)]),
       ("expect_world", Json.mkObj [("stdout", .str text), ("stdin_rest", .str "")])]])]).compress
-  expectWithinMemory counter "firth test of a program that writes 10,000 lines"
+  expectWithinMemory counter "firth test of a program that writes 25,000 lines"
     (build / "bin" / "firth").toString #["test", "--trace", cases.toString] 400 (some 35000)
 
 /-- Worlds and recursion past the VM's own defaults, 1 MiB of request and 2^20

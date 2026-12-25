@@ -250,9 +250,9 @@ eval README.
   lists all of it.
 - Linux is tested in full, in CI on Ubuntu 24.04. On macOS 15 CI tests the VM, the `firth`
   command (`firthCliTest`) and some programs, without blocking a merge. It does not test
-  the libraries and tools there, nor what only Linux has: `ulimit -v`, access control
-  lists of its kind, and files of another owner. An argument after `--` that is not UTF-8,
-  or holds U+FFFD, is refused on macOS (`todo.real-host-limits`).
+  the libraries there, or the tools other than calc, nor what only Linux has: `ulimit -v`,
+  access control lists of its kind, and files of another owner. An argument after `--`
+  that is not UTF-8, or holds U+FFFD, is refused on macOS (`todo.real-host-limits`).
 - Most goals are open, among them S2 (sustained differential fuzzing), S3 (live
   patching), S6 (a third-party VM) and S7 (measured machine authorship against a
   mainstream-language baseline). The [roadmap](roadmap.md) has the status of all.
