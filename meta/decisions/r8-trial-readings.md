@@ -18,7 +18,7 @@ limits "a raw log that survives is read again" in point 6 to the session that ra
 a language one that is always ruled on, and excepts two texts: "Run any Python that reads them with `-I`." in the harness's `environment` item, and the path of the
 author's own prompt in its notice that a file was cut. An answer whose text is withheld is not scored, and the verdict can then be "not decided".
 
-The section "Added on 25 December 2026" changes points 3, 6 and 7. It was written after the result of pool 1 in Python was known, and has an approval of its own.
+The section "Added on 25 December 2026" changes point 6 and clarifies points 3 and 7. It was written after the result of pool 1 in Python was known, and has an approval of its own.
 
 ## Context
 
@@ -188,7 +188,9 @@ of tasks passed within two rounds, unless it says otherwise. The **ceiling** is
 
 ## Added on 25 December 2026
 
-**[APPROVAL OF THIS SECTION: OPEN. The coordinating session fills in this line after the independent review. Until then the section is a proposal and holds for nothing.]**
+Accepted on 25 December 2026 by the coordinating session (`https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K`), under the
+delegation in `dec.real-software-direction`, after an independent review of 96e74f5 and of the corrections it asked for. The session knew the result of pool 1
+in Python, and no Firth author of the trial had started.
 
 It was written after the result of pool 1 in Python was known (13 of 24 passed) and before any Firth author of the trial had started. It holds
 from the Firth arm of pool 1 on. Pool 1 in Python is not judged again because of it. Each point names the side it could favour.
@@ -197,6 +199,7 @@ A. **The second scoring after the machine's memory limit** (point 6, "Order"). I
    answer of that part, whether or not the answer met the limit, and not over the answers of an earlier part. No result of the discarded scoring is
    used or named. The scored run holds both languages in one part, so nothing changes there. The second pass after a runner that proves wrong about
    what an author wrote stays over every kept answer of both languages, those of earlier parts included.
+   What follows if that moves a pool across its line is not settled here (`todo.s7-real-software-tier`).
    *Side:* Firth, if either. Only Firth's tools say that they met this limit. A Python answer that failed because the machine was short of memory
    looks like one that met the trial's own limit, and gets no second run.
 B. **The visible cases and the machine's memory.** An answer is run, and a scoring started, only with at least 4 GiB of memory free. A run in which a
@@ -207,14 +210,15 @@ B. **The visible cases and the machine's memory.** An answer is run, and a scori
    *Side:* Firth, the only one it can reach, unless a Python program prints that message itself.
 C. **The comparison of the executors.** It starts when the scores are kept. It can be stopped and gone on with, is no second scoring pass, and
    changes no score. It covers the Firth answers that passed, on hidden cases with at most 8 KiB of standard input and file contents together.
-   Arguments are not counted. A case is stopped after 120 seconds, or at its limit of steps. That is the number that the case itself names, which
-   can be up to 1,000,000,000, and 1,000,000 only for a case that names none. A case that is too large or was stopped is not compared and has no cost, and the report
-   counts both. A case in which only the input that was left unread differs counts as passed and has no cost either. The 8 KiB stand in point 6. The other two
+   Arguments are not counted. A case is stopped after 120 seconds, compiling and all executors together, or at its limit of steps. That is the number that the case itself names, which
+   can be up to 1,000,000,000, and 1,000,000 only for a case that names none. A case that is too large, was stopped or met a failure of the tools is not compared and has no cost, and the report
+   counts those that were too large and the others. A case in which only the input that was left unread differs counts as passed and has no cost either. The 8 KiB stand in point 6. The other two
    numbers were in `eval/s7/programs/programs.py` from its first commit on `main` (`b83891c`, 23 December 2026) and in no record.
    *Side:* Firth in what is said of cost, since the dearest cases have none. Neither for the rate.
 D. **The names of tasks.** Beside the searches of the pinned scripts, the driver looks at every line of the harness's for each name that a task has had, the
    sample's own task or any other. A line with one is an item. It is never a known item and always ruled on, so it can lead to a void.
-   A name that is an ordinary word, one that the repository's own texts use, is not looked for, since the harness uses such words.
+   A name that is an ordinary word is not looked for, since the harness uses such words. That is one that the repository's own texts use, or one
+   that was listed as such when the kit was made.
    *Side:* not known. The Python arm of pool 1 had no such search, and an author that was told something of its task may pass more often,
    so that a void takes help away from the arm that is searched. That speaks for Python. But a void is replaced, and the longer log of a second round,
    which only a failed first answer has, holds more lines in which a name can stand. That speaks for the language that is searched, or that fails more first

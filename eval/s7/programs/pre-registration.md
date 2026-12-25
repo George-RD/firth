@@ -623,8 +623,8 @@ started, but the runs of the visible cases in Python did not. The report gives t
 
 **The executors** (`dec.r8-trial-readings`, 25 December, C). The scores come first. When they are kept, `firth test` runs each Firth answer that passed on the hidden cases with at most 8 KiB of
 standard input and file contents together, to see whether the VM and the reference interpreter agree and what the program costs in kernel steps. Arguments are not counted in the 8 KiB. A case is stopped at
-120 seconds, or at the number of steps that the case itself names, and at 1,000,000 if it names none. The hidden cases of this pool name their own, most of them the largest number that there is, so it is mostly the time that stops one. Such a
-case is not compared and has no cost. So the cost comes from the cheaper cases, which favours Firth in what is said of cost. The report counts the cases that were too large
+120 seconds, compiling and all executors together, or at the number of steps that the case itself names, and at 1,000,000 if it names none. The hidden cases of this pool name their own, most of them the largest number that there is, so it is mostly the time that stops one. Such a
+case, or one that met a failure of the tools, is not compared and has no cost. So the cost comes from the cheaper cases, which favours Firth in what is said of cost. The report counts the cases that were too large
 and those not compared. The driver's script, and not the pinned scripts, keeps the verdict on each case as soon as it is there, so the step can be stopped and goes on where it was. It is no second scoring and changes no score.
 Before 25 December this file named the cost on small inputs and that record the 8 KiB. The other two limits stood only in the pinned scripts, from `b83891c`, 23 December. All of it is written down before any Firth result.
 
@@ -668,7 +668,7 @@ numbers that clear a pool and the comparison of an answer with a case are as the
 | The kept rows of a read are searched for private words | stricter | neither, for the same reason |
 | Another sample's label in the field or on the note's line voids, and the name of the sample's task in the field is ruled on | as before, now by the pinned scripts | neither |
 | The name of the sample's task on the rest of the note's line, and a coined name of any task on any line of the harness's, is ruled on (`dec.r8-trial-readings`, 25 December, D) | stricter | not known. For Python: its logs had no such search, and a void takes away an author that was told something. For Firth: a void is replaced, and the longer log of a second round, after a failed first answer, has more lines to find a name in |
-| An item compared by digest is ruled on by its digest | stricter | Python, if either |
+| An item compared by digest is ruled on by its digest | stricter | not known: it can lead to one more void, and a void is replaced |
 | `cut-log.json` is refused when the extract shows both messages | stricter | Python, if either: there is one way less to a replacement |
 | The end of a long output is kept, so the machine's memory limit can be seen there and the run repeated | softer | Firth. Only its VM names that limit |
 | An answer that met the machine's limit is run again until it has a result (the same, B) | the plan gave no number | Firth, the only one it can reach |
