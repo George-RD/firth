@@ -56,7 +56,11 @@ accepts it for good and the row says so.
 - **macOS.** Its job in CI (`.github/workflows/macos.yml`) runs the VM's tests and blocks
   nothing. The one that failed there, `writing_the_file_a_stream_goes_to_writes_to_the_stream`,
   passes since `io.write-file` knows a stream's descriptor by its name (3919fe3, job
-  159865924963).
+  159865924963). Not covered there and not tested: `/dev/fd/<n>` for another descriptor
+  that is open on a file. Rows R2 and R5 of `docs/roadmap.md` are out of date, and the next
+  PR for a row corrects them: both say that CI tests Linux alone and that writing
+  `/dev/stdout` gives `false` on macOS, and R5 lists two failures that #363 has fixed, the
+  output lost where standard output is closed and the run that did not end.
 - **Names.** Two names can stand for one file (`f` and `./f`, a link), so a
   write to one changes the other. In the reference they are two files. Another hard
   link to a file that is replaced keeps the old contents.
