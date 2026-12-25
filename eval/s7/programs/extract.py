@@ -21,8 +21,9 @@ servers and an index of private notes. Every check runs on the raw log, in the s
 - the SHA-256 and size of the raw log, what the check of the author's tools said, and the SHA-256 of each checker.
 
 `make` refuses when six words in a row of what the author wrote also stand anywhere else in the log, and not in the prompt
-or the driver's messages: the author may have repeated a private note. Everything that is not kept is searched, but for the
-author's thinking and the harness's second copy of its calls. It gives their SHA-256, and with `--show` the
+or the driver's messages: the author may have repeated a private note. What the author wrote is its texts, its answers and the kept lines
+of a read, which it can have put into the file. Everything that is not kept is searched, but for the author's thinking with its
+signature, the harness's second copy of its calls, and the one fixed sentence that a `Write` of an answer gives back, whole and with that answer's path. It gives their SHA-256, and with `--show` the
 words. A paraphrase passes. With `--no-text` the
 author's words are left out and their SHA-256 stands in their place, for a sample whose text is withheld.
 
@@ -61,6 +62,8 @@ TOOLS = ("Agent", "Bash", "Edit", "Glob", "Grep", "Monitor", "NotebookEdit", "Re
          "SubagentHandback", "Task", "TaskStop", "ToolSearch", "WebFetch", "WebSearch", "Write")
 INPUTS = {"Read": ("file_path", "offset", "limit"), "Write": ("file_path", "content"), "SubagentHandback": ("message",)}
 RUN = 6  # words in a row
+THOUGHT = ("thinking", "signature", "data")  # of a thinking block the author's own, or what the harness makes of it. No other field of it is
+WROTE = "File created successfully at: {} (file state is current in your context \u2014 no need to Read it back)"
 
 
 def digest(x) -> dict:
@@ -99,7 +102,7 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
     agent = log.stem.removeprefix("agent-")
     if not (named := log.parent / f"agent-{agent}.jsonl").is_file() or not named.samefile(log):
         raise SystemExit(f"{log.name} does not have the form agent-ID.jsonl")
-    lines, left, calls, inside = [], collections.Counter(), 0, {}
+    lines, left, calls, inside, written = [], collections.Counter(), 0, {}, {}
     ours, theirs, due, advice = [], [], [s.strip() for s in sent], False
     # What a Read in the author's own directory can show: the driver's files, and what the author wrote.
     own_lines = {row for f in (Path(own).iterdir() if Path(own).is_dir() else ()) if f.is_file() for row in f.read_text(errors="replace").split("\n")}
@@ -142,6 +145,7 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
                     inside[b.get("id")] = calls
                 if name == "Write":
                     own_lines.update(str(inp.get("content")).split("\n"))
+                    written[b.get("id")] = WROTE.format(inp["file_path"])
                 kept.append({"call": calls, "tool": name, "input": {
                     k: own_text(str(inp[k])) if k in ("content", "message") else inp[k] if k == "file_path" else word(inp[k])
                     for k in INPUTS[name] if k in inp}, "other inputs": len(set(inp) - set(INPUTS[name]))})
@@ -151,6 +155,7 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
                 is_own = lambda row: (m := re.match(r" *[0-9]+\t", row)) and row[m.end():] in own_lines
                 rows = [row for t in got for row in t.split("\n")]
                 text = "\n".join(filter(is_own, rows))
+                ours.append(re.sub(r"^ *[0-9]+\t", "", text, flags=re.M))
                 theirs += [{k: v for k, v in b.items() if k != "content"}, b if not isinstance(b.get("content"), str) and any(
                     not isinstance(x, dict) or x.get("type") != "text" or set(x) != {"type", "text"} for x in b.get("content") or []) else "",
                     "\n".join(row for row in rows if not is_own(row))]
@@ -163,7 +168,11 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
                 theirs.append({k: v for k, v in b.items() if k not in ("type", "text")})
             else:
                 leave(f"{kind}, block {word(b.get('type'))}", b)
-                if kind != "assistant" or b.get("type") not in ("thinking", "redacted_thinking"):
+                if kind == "assistant" and b.get("type") in ("thinking", "redacted_thinking"):
+                    theirs.append({k: v for k, v in b.items() if k not in THOUGHT})
+                elif kind == "user" and b.get("type") == "tool_result" and b.get("tool_use_id") in written and b.get("content") == written[b["tool_use_id"]]:
+                    theirs.append({k: v for k, v in b.items() if k != "content"})
+                else:
                     theirs.append(b)
         if kind == "assistant":
             kept = [{"model": model_name(msg.get("model")), "advisor": model_name(ev.get("advisorModel")), "effort": word(ev.get("effort")), "stop": word(msg.get("stop_reason")),

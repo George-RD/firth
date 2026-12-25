@@ -60,7 +60,7 @@ import harness  # noqa: E402
 import isolate  # noqa: E402
 from author_tools import ALLOWED  # noqa: E402
 from audit_subagent import errored  # noqa: E402
-from context_seen import DONE, LIMIT, OURS, REMINDER  # noqa: E402
+from context_seen import DONE, LIMIT, OURS, REMINDER, background_note  # noqa: E402
 
 SECONDS = 60
 MEMORY = 2**30  # of each process's own data
@@ -488,6 +488,7 @@ def api_error(ev: dict, text: str) -> bool:
 
 
 NAMED = "a language is named: "
+TASK_NAMED = "the sample's task is named: "
 OPEN = (None, "tool_use", "pause_turn")  # the stop reasons after which the author's turn goes on
 BLOCKS = ("text", "thinking", "redacted_thinking", "tool_use")
 
@@ -552,6 +553,38 @@ def names_a_language(ev: dict, prompt: str) -> bool:
     return False
 
 
+# A record of the harness's beside the result of a call, with the state of the working directory. No author is shown it, as far as is known
+# (`pre-registration.md`, "Additions"). These six places hold the path of that directory and the name of the repository, and are no
+# find with these values. A list has one place for all its members.
+FIELD = "serverClassifierContext"
+KNOWN_IN_FIELD = {
+    ("context", "git_state", "cwd"): "/home/user/firth", ("context", "git_state", "root"): "/home/user/firth", ("context", "live_cwd"): "/home/user/firth",
+    ("context", "git_state", "visibility", "origin", "remote"): "George-RD/firth",
+    ("context", "git_state", "visibility", "remotes", "[]", "remote"): "George-RD/firth",
+    ("context", "git_state", "visibility", "visibility_cache", "[]", "remote"): "George-RD/firth"}
+
+
+def without_known(x, at: tuple = ()):
+    """The value of FIELD with nothing in the places of KNOWN_IN_FIELD that hold their known value."""
+    if isinstance(x, dict):
+        return {k: without_known(v, (*at, k)) for k, v in x.items()}
+    if isinstance(x, list):
+        return [without_known(v, (*at, "[]")) for v in x]
+    return "" if at in KNOWN_IN_FIELD and x == KNOWN_IN_FIELD[at] else x
+
+
+def tells_a_language(ev: dict, prompt: str, calls: set) -> bool:
+    """Whether the harness names a language in a line: `names_a_language` in what `of_the_harness` leaves of it, but for the known places of
+    FIELD, and those only beside the result of one of the author's own CALLS. The two functions themselves stay as the test that the
+    pre-registration publishes uses them."""
+    msg = ev.get("message")
+    content = msg.get("content") if isinstance(msg, dict) else None
+    results = [b.get("tool_use_id") for b in content if isinstance(b, dict) and b.get("type") == "tool_result"] if isinstance(content, list) else []
+    if FIELD in ev and ev.get("type") == "user" and results and set(results) <= calls:
+        ev = {**ev, FIELD: without_known(ev[FIELD])}
+    return names_a_language(of_the_harness(ev), prompt)
+
+
 def of_the_harness(ev: dict) -> dict:
     """A line without the driver's own words, up to the last sentence of its message, and without what a tool gave back
     outside of reminders. Of an author's line what stands beside its message and its calls."""
@@ -582,13 +615,14 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
     holds a whole program. `open`: whether the log stops in a turn that its author has not ended. `crash`: the first round that an API error ended with no
     whole program, or None; that sample is replaced, and any other ending counts.
     `prompt_lines`: how many different lines of the prompt its reads showed, of how
-    many. `other_agents`: the samples whose agent id is in the log. `injected`: how
+    many. `other_agents`: the samples whose agent id is in the log, or whose label stands in FIELD
+    or on the line of the harness's note that `context_seen.py` knows as `background-note`. `injected`: how
     many log lines hold each kind of notice. `output_tokens`: what the author's turns
     used; the log repeats a turn's figure in each of its lines, so a turn counts once.
     `servers`: how many connected servers' instructions the harness put in; they differ from
     day to day, and their names are the account's. What the harness put before the author and
     names a language of the trial is counted in `injected` with its kind, which no list of known
-    items may have. `advice_shown`: whether the author was shown ADVICE.
+    items may have. So is the name of the sample's task in the same two places. `advice_shown`: whether the author was shown ADVICE.
     `efforts`: those of the author's turns, None where a turn names none. `other_tools`:
     whether a list of its tools was another than the three, or a tool was added. `other_source`:
     whether another model or a tool of the server's took part in a turn. `advisor`: the models that the
@@ -602,8 +636,8 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
     sha, versions = lambda x: hashlib.sha256(json.dumps(x, sort_keys=True).encode()).hexdigest(), set()
     tokens: dict[str, int] = {}
     events = [json.loads(line) for line in lines]
-    failed = errored(events)
-    for line, ev in zip(lines, events):
+    failed, calls, note = errored(events), set(), background_note(events)
+    for n, (line, ev) in enumerate(zip(lines, events), 1):
         others |= {name for name, i in ids.items() if name != sample and i in line}
         msg = ev.get("message") or {}
         content = msg.get("content")
@@ -611,10 +645,16 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
             {"type": "text", "text": str(content or "")}]
         text = "\n".join(str(b.get("text", "")) for b in blocks if b.get("type") == "text")
         item = ev.get("attachment") or {}
-        if names_a_language(of_the_harness(ev), prompt):
-            named = item.get("type") if item else ev.get("type")
-            named = named if re.fullmatch(r"[\w-]{1,40}", str(named)) else "other"
+        named = item.get("type") if item else ev.get("type")
+        named = named if re.fullmatch(r"[\w-]{1,40}", str(named)) else "other"
+        if tells_a_language(ev, prompt, calls):
             injected[NAMED + named] = 1 + injected.get(NAMED + named, 0)
+        # Nobody is asked to rule on these two places when they hold what is known, so what else they may name is looked for here.
+        # The text of the note is compared whole, so only the rest of its line can hold more.
+        looked = [plain(t) for t in strings({k: v for k, v in ev.items() if k not in ("attachment", "rendered")} if n == note else ev.get(FIELD) or [])]
+        others |= {name.lower() for t in looked for name in re.findall(r"r8-[0-9]+", t, re.I)} - {sample}
+        if any(re.search(re.escape(task), t, re.I) for t in looked):
+            injected[TASK_NAMED + named] = 1 + injected.get(TASK_NAMED + named, 0)
         if ev.get("type") == "assistant":
             used = (msg.get("usage") or {}).get("output_tokens") or 0
             tokens[msg.get("id")] = max(used, tokens.get(msg.get("id"), 0))
@@ -627,6 +667,8 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
             open_ = not ev.get("isApiErrorMessage") and msg.get("stop_reason") in OPEN
             now = rounds[-1] if rounds else {}
             for b in blocks:
+                if b.get("type") == "tool_use":
+                    calls.add(b.get("id"))
                 inp = b.get("input") or {}
                 if b.get("name") == "Read" and inp.get("file_path") == prompt:
                     reads.add(b.get("id"))
@@ -661,7 +703,7 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
         if (ev.get("attachment") or {}).get("type") != "prompt_snapshot" and not any(
                 b.get("tool_use_id") in reads for b in blocks):
             for kind, mark in INJECTED.items():
-                injected[kind] += mark in line
+                injected[kind] += mark in line and not (n == note and kind == "queued_command")
     if Path(prompt).is_file():
         total = len(Path(prompt).read_text().split("\n")) - Path(prompt).read_text().endswith("\n")
     # A Read also numbers the empty rest after the last newline. Counted, it would make up
@@ -771,7 +813,9 @@ def log_is_cut(here: Path) -> int | None:
         before = type(n) is int and (n == 1 and {p.name for p in here.iterdir()} <= {"cut-log.json", "answer-1.md", "solutions-1.json"}
                                      or n == 2 and first is not None and first["passed"] is False)
         calls = read(here / "transcript.json") or {"tool_calls": [], "answer_writes": {}}
-        unread = ((log is None or len(log["rounds"]) < n) and "answer-2.md" not in calls["answer_writes"]
+        kept = {"lines": []} if (made := read(here / "extract.json")) is None else made
+        told = sum("message" in k for line in kept["lines"] for k in line["kept"])
+        unread = ((log is None or len(log["rounds"]) < n) and told < n and "answer-2.md" not in calls["answer_writes"]
                   and sum(c.get("tool") == "SubagentHandback" for c in calls["tool_calls"]) < 2)
     except (KeyError, TypeError, ValueError, AttributeError):
         whole = before = unread = False
@@ -824,9 +868,10 @@ def first_shown(rows: list[dict], kept: Path) -> dict:
 
 
 def another_context(r: dict, log: dict, first_seen: dict) -> set[str]:
-    """What the harness showed this author and not the first one of its session, each as an item to rule on."""
-    return {f"another {k} than the session's first author" for k, v in first_seen.get((r["session"], r["model"]), {}).items()
-            if set(log["shown"][k]) - set(v)}
+    """What the harness showed this author and not the first one of its session, each as an item to rule on, with the start of
+    its digest, so that a ruling on one covers no other."""
+    return {f"another {k} than the session's first author: {sha[:12]}" for k, v in first_seen.get((r["session"], r["model"]), {}).items()
+            for sha in set(log["shown"][k]) - set(v)}
 
 
 def derived(r: dict, here: Path, known: set[str], first_seen: dict) -> tuple[str, str]:
@@ -918,8 +963,8 @@ def closed_cells(plan: list[dict], samples: int, pool: bool) -> set[tuple[str, s
 
 def read_known(path: Path) -> set[str]:
     known = {line.strip() for line in path.read_text().splitlines() if line.strip()}
-    if named := sorted(k for k in known if k.startswith(NAMED)):
-        raise SystemExit(f"{path}: an item that names a language is never a known one: {', '.join(named)}")
+    if named := sorted(k for k in known if k.startswith((NAMED, TASK_NAMED))):
+        raise SystemExit(f"{path}: an item that names a language or a task is never a known one: {', '.join(named)}")
     if "compaction" in known:
         raise SystemExit(f"{path}: a compaction is written by a model that the log does not name, so it is never a known item")
     return known
