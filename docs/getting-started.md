@@ -700,9 +700,8 @@ python3 tools/loop/check_language_examples.py
 ```
 
 `firthCliTest` runs the `firth` command on fixtures and planted bugs and
-compares its output with text written by hand. It needs Linux: its process
-tests read `/proc` and use `setsid` and `timeout`, so on macOS run it in a
-Linux container (CI uses Ubuntu). `firth test --trace
+compares its output with text written by hand. It runs on Linux and macOS and needs
+Python 3. What it cannot test on a system it says in a line that starts with `skip`. `firth test --trace
 examples/programs/cases.json` runs every example case on the four executors.
 `check_language_examples.py` exercises the examples, both conditional paths,
 word ordering, row preservation, external input failures, a type error, fuel

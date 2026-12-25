@@ -261,8 +261,11 @@ fn memory_that_is_used_again_counts() {
 }
 
 /// A text of 33,000 bytes takes three pages of macOS, 48 KiB. 2,300 of them are
-/// dropped, and then 3,140 kept, partly in the same memory, which macOS does not
-/// charge again. They hold 147 MiB, and their bytes alone are 99.
+/// dropped, and then 3,140 kept, partly in the same memory, which macOS may not charge
+/// again. They hold 147 MiB, and their bytes alone are 99. This says that the run ends,
+/// not why: the footprint can end it without the count, as it did in every round on
+/// macOS 26 without `MallocLargeCache` and in one of 20 on macOS 15. That such a text
+/// counts with its pages is tested where the count is, in `macos-memory/src/lib.rs`.
 #[cfg(target_os = "macos")]
 #[test]
 fn the_pages_of_a_large_text_count() {

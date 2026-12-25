@@ -18,8 +18,11 @@ Each item is done when the gap is closed with a test, or when a decision record
 accepts it for good and the row says so.
 
 - **Memory.** `io.read-file` and `io.read-all` hold the whole contents, and
-  `io.read-line` a whole line, with no limit of their own. `/dev/zero` ends at the memory limit of the run on Linux (`dec.run-memory-limit`),
-  and in a host error or a kill elsewhere. A program can
+  `io.read-line` a whole line, with no limit of their own. Input that
+  never ends stops the run at its memory limit, with a message (`dec.run-memory-limit`,
+  `dec.run-memory-limit-macos`). Where the system does not say how much memory is free, or
+  takes no limit, a run without `--memory` has no memory limit of its own, and can go
+  on until the machine's memory is used up. A program can
   read input in parts, or a stated limit ends the run with a message.
 - **Host errors.** The kernel and the reference have no `host-error`, so
   agreement is claimed only for a run whose host does not fail
@@ -53,14 +56,15 @@ accepts it for good and the row says so.
   the old file can use the new one, and whoever it let in may not. Done is a
   test on macOS, and one on NFSv4, that nobody gains, or a decision that accepts
   it. Neither was tried.
-- **macOS.** Its job in CI (`.github/workflows/macos.yml`) runs the VM's tests and blocks
-  nothing. The one that failed there, `writing_the_file_a_stream_goes_to_writes_to_the_stream`,
-  passes since `io.write-file` knows a stream's descriptor by its name (3919fe3, job
-  159865924963). Not covered there and not tested: `/dev/fd/<n>` for another descriptor
-  that is open on a file. Rows R2 and R5 of `docs/roadmap.md` are out of date, and the next
-  PR for a row corrects them: both say that CI tests Linux alone and that writing
-  `/dev/stdout` gives `false` on macOS, and R5 lists two failures that #363 has fixed, the
-  output lost where standard output is closed and the run that did not end.
+- **macOS.** Its job in CI (`.github/workflows/macos.yml`) runs the VM's tests and
+  `firthCliTest`, and blocks nothing. Not covered there: the programs that
+  `src/diffharness/worlds.py` generates; the cases of the tools `count`, `csv`,
+  `inventory` and `json` (`examples/tools/`), and `examples/programs/data.cases.json`,
+  `calc`'s `deep.cases.json`, and those of `stdlib/`, but for `decimal`, and of
+  `examples/library/`, which passed in trials of 24 December 2026 (c2d0d16, job
+  159767171998, and 1a37d14, job 159782308874) and have not run there since; the cases of `greet`, `greet-twice` and
+  `word-count` in `examples/io/` and of `examples/mvp/choose-increment`, which have never
+  run there; and `/dev/fd/<n>` for another descriptor that is open on a file.
 - **Names.** Two names can stand for one file (`f` and `./f`, a link), so a
   write to one changes the other. In the reference they are two files. Another hard
   link to a file that is replaced keeps the old contents.
