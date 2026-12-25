@@ -1,6 +1,8 @@
 import compiler.Firth.LoweringFacts
+import FirthKernelCheckTest
 
-/-! Planted faults for `compileWords_ok` in `LoweringFacts.lean`.
+/-! Planted faults for `compileWords_ok` and `compileWords_wellTyped` in
+`LoweringFacts.lean`.
 
 `agrees` evaluates the theorem's conclusion on a concrete dictionary: each
 entry, in order, carries its word's mapped target name and the lowering of
@@ -83,5 +85,38 @@ did not evaluate to `true`
 -/
 #guard_msgs in
 #guard agrees dictionary wrongCall
+
+/-! ## A recheck that accepts everything
+
+`compileWords_wellTyped` is about any checker the elaborator may have. The
+planted one accepts every word. There is still no image of `k`, which has no
+kernel typing (`meetBody_untyped`), and there is one of its typed neighbour,
+which takes a `linear` quotation first. -/
+
+private def row (items : List WordType.ValueType) : WordType.StackType := .mk (some "ρ") items
+
+def composed (first : WordType.Usage) : CheckedWord :=
+  let quotation := WordType.ValueType.quotation (row []) (row [])
+  { name := "k", program := KernelCheckTest.k.body
+    scheme := {
+      rowVariables := ["ρ"]
+      input := row [quotation first, quotation .many, .quotation (row [quotation .linear]) (row []) .many]
+      output := row [] } }
+
+def acceptAll : Firth.Interpreter.Decls → List CheckedWord → Except CompileError Unit := fun _ _ => .ok ()
+
+#guard (compileWordsWith acceptAll 1000 [composed .linear]).toBool
+#guard (match compileWordsWith acceptAll 1000 [composed .many] with | .error (.kernelRefused "k" _) => true | _ => false)
+
+/-- No checker of the elaborator's, and no limit, gives an image of `k`. -/
+theorem no_image_of_k {recheck : Firth.Interpreter.Decls → List CheckedWord → Except CompileError Unit}
+    {limit : Nat} {decls : Firth.Interpreter.Decls} {image : List Target.WordEntry} :
+    compileWordsWith recheck limit [composed .many] decls ≠ .ok image := by
+  intro compiled
+  obtain ⟨typed, _, wellTyped, entries⟩ := compileWordsWith_wellTyped compiled
+  obtain ⟨entry, same, found⟩ := entries _ (.head _)
+  cases same
+  have typing := wellTyped _ _ found
+  exact KernelCheckTest.meetBody_untyped _ typing
 
 end Firth.Compiler.LoweringMutants

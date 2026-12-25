@@ -5,7 +5,30 @@ program. It uses the same Lean stack-effect and ownership checker and primitive
 signatures as the source elaborator. This includes unused helpers, callee
 signatures, row variables, nested quotations and linear values. A caller cannot
 skip this by setting `checking_state: "checked"` or `proof_state: "available"`.
-Those fields are historical compatibility assertions, not proof objects.
+Those fields are historical compatibility assertions, not proof objects. A
+refusal here is `firth.compile.typecheck-failed`.
+
+It then types every word a second time, by the rules of the kernel's typing
+judgement, with a checker of their own (`dec.kernel-checked-elaboration`). That
+checker is proved sound, so there is a theorem about every image that
+`Lowering.compileWords` makes: the words it was made from are well typed in the
+kernel at the types they declare, whatever the first checker says
+(`compileWords_wellTyped` in `src/compiler/Firth/LoweringFacts.lean`). Preservation and
+progress then apply to a run of them in the reference semantics
+(`compileWords_run_safe`), on the premise that the kernel's rules type the
+starting stack too. No runner checks that premise yet
+(`todo.kernel-checked-elaboration`). The two checkers are meant to
+agree, so this one has two codes of its own, and neither ever passes in
+silence:
+
+| Code | Meaning |
+| --- | --- |
+| `firth.compile.kernel-check-refused` | The kernel's rules do not give the word its declared type, though the first checker accepts it. This is a defect of the toolchain, not of the program. The message has the declared type, the stack found and the one wanted. |
+| `firth.compile.kernel-check-gave-up` | The search for the word's typing stopped at its limit of 100,000,000 steps, so the check says nothing of the word. Its types are too large. |
+
+`firth check`, `build` and `run` report both as they do any refusal of the
+compiler, with status 65. A case of `firth test` fails on either, unless the case
+expects that code.
 
 ## Source-backed execution
 

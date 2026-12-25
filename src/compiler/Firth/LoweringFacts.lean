@@ -9,12 +9,17 @@ about the lowering can be carried to the dictionary the VM runs.
 * `compileWords_ok`: every emitted entry is, in order, one source word lowered
   by `lowerProgram` under that same name map, published under the target name
   the map gives it.
+* `compileWords_wellTyped`: there is an image only of words that are well typed
+  in the kernel at their declared types, which the kernel check decides and not
+  the elaborator's checker. `compileWords_run_safe` says it of a run.
 
 So a `CALL_WORD` that `lowerAtom` emits for a source word resolves, in the
 emitted dictionary, to exactly the lowering of that word's body.
 -/
 
 namespace Firth.Compiler.Lowering
+
+open Firth.Interpreter
 
 /-- Two lists of equal length related element by element, in order. -/
 inductive ListRel {α β : Type} (R : α → β → Prop) : List α → List β → Prop where
@@ -172,6 +177,27 @@ theorem entries_of_prepared {decls : Firth.Interpreter.Decls} {mapping : List (S
         exact hfind
       · rw [hcode, hlower]
 
+/-- The three things an image of `compileWordsWith` needs: the name map, the
+words prepared, and the kernel check's acceptance. -/
+private theorem compileWordsWith_ok {recheck : Decls → List CheckedWord → Except CompileError Unit} {limit : Nat}
+    {decls : Decls} {words : List CheckedWord} {entries : List Target.WordEntry}
+    (h : compileWordsWith recheck limit words decls = .ok entries) :
+    ∃ mapping prepared, nameMap words = .ok mapping ∧ words.mapM (prepareWord decls mapping) = .ok prepared ∧
+      kernelCheck decls words limit = .ok () ∧ prepared.mapM (wordEntry mapping) = .ok entries := by
+  simp only [compileWordsWith, bind, Except.bind] at h
+  split at h
+  · cases h
+  · rename_i mapping hmapping
+    split at h
+    · cases h
+    · rename_i prepared hprepared
+      split at h
+      · cases h
+      · split at h
+        · cases h
+        · rename_i hkernel
+          exact ⟨mapping, prepared, hmapping, hprepared, hkernel, h⟩
+
 /-- Every emitted entry is one source word, in order, lowered by
 `lowerProgram` under the dictionary's name map and published under the target
 name that map gives it. -/
@@ -182,16 +208,84 @@ theorem compileWords_ok {decls : Firth.Interpreter.Decls} {words : List CheckedW
         mapping.find? (fun e => e.1 == word.name) = some (word.name, entry.name) ∧
         lowerProgram { word := word.name, words := mapping, decls } word.program = .ok entry.code)
         words entries := by
-  simp only [compileWords, bind, Except.bind] at h
-  split at h
-  · cases h
-  · rename_i mapping hmapping
-    refine ⟨mapping, hmapping, ?_⟩
-    split at h
-    · cases h
-    · rename_i prepared hprepared
-      split at h
-      · cases h
-      · exact entries_of_prepared (mapM_except_ok hprepared) (mapM_except_ok h)
+  obtain ⟨mapping, prepared, hmapping, hprepared, _, h⟩ := compileWordsWith_ok h
+  exact ⟨mapping, hmapping, entries_of_prepared (mapM_except_ok hprepared) (mapM_except_ok h)⟩
+
+/-! ## An image is of a dictionary that is well typed in the kernel -/
+
+private theorem lookup_of_mapM : ∀ {words : List CheckedWord} {typed : Entries},
+    (words.map (·.kernelWord)).mapM KernelTyping.entryOf = some typed → (words.map (·.name)).Nodup →
+    ∀ word ∈ words, ∃ entry, KernelTyping.entryOf word.kernelWord = some (word.name, entry) ∧
+      typed.lookup word.name = some entry
+  | [], _, _, _, _, member => by cases member
+  | first :: rest, typed, mapped, distinct, word, member => by
+      simp only [List.map_cons, List.mapM_cons, bind, Option.bind] at mapped
+      split at mapped
+      · cases mapped
+      · rename_i head hhead
+        dsimp only at mapped
+        split at mapped
+        · cases mapped
+        · rename_i tail htail
+          cases mapped
+          obtain ⟨name, entry⟩ := head
+          have named : name = first.name := by
+            simp only [KernelTyping.entryOf, CheckedWord.kernelWord] at hhead
+            split at hhead <;> cases hhead
+            rfl
+          subst named
+          rw [List.map_cons, List.nodup_cons] at distinct
+          rcases List.mem_cons.mp member with rfl | later
+          · exact ⟨entry, hhead, by simp [List.lookup]⟩
+          · obtain ⟨found, typedAs, lookedUp⟩ := lookup_of_mapM htail distinct.2 word later
+            have other : (word.name == first.name) = false := by
+              simp only [beq_eq_false_iff_ne]
+              intro same
+              exact distinct.1 (same ▸ List.mem_map_of_mem later)
+            exact ⟨found, typedAs, by simp [List.lookup, other, lookedUp]⟩
+
+/-- If there is an image, the words it was made from are well typed in the
+kernel, each at its declared type: `typed` holds every word's entry, its
+program at the type `KernelTyping.entryOf` reads, and `DictionaryWellTyped`,
+the premise of preservation and progress, holds of it. This does not rest on
+the elaborator's checker: `recheck` may be any function. -/
+theorem compileWordsWith_wellTyped {recheck : Decls → List CheckedWord → Except CompileError Unit} {limit : Nat}
+    {decls : Decls} {words : List CheckedWord} {image : List Target.WordEntry}
+    (h : compileWordsWith recheck limit words decls = .ok image) :
+    ∃ typed : Entries, KernelTyping.check decls (words.map (·.kernelWord)) limit = .ok typed ∧
+      DictionaryWellTyped (standardGamma decls) typed.dictionary ∧
+      ∀ word ∈ words, ∃ entry, KernelTyping.entryOf word.kernelWord = some (word.name, entry) ∧
+        typed.dictionary word.name = some entry := by
+  obtain ⟨mapping, _, hmapping, _, hkernel, _⟩ := compileWordsWith_ok h
+  simp only [kernelCheck] at hkernel
+  split at hkernel
+  · rename_i typed accepted
+    obtain ⟨wellTyped, mapped⟩ := KernelTyping.check_sound accepted
+    exact ⟨typed, accepted, wellTyped, lookup_of_mapM mapped (nameMapOf_names_nodup hmapping)⟩
+  · split at hkernel <;> cases hkernel
+
+/-- `compileWordsWith_wellTyped` of `compileWords`, which every image comes from. -/
+theorem compileWords_wellTyped {decls : Decls} {words : List CheckedWord} {image : List Target.WordEntry}
+    (h : compileWords words decls = .ok image) :
+    ∃ typed : Entries, KernelTyping.check decls (words.map (·.kernelWord)) = .ok typed ∧
+      DictionaryWellTyped (standardGamma decls) typed.dictionary ∧
+      ∀ word ∈ words, ∃ entry, KernelTyping.entryOf word.kernelWord = some (word.name, entry) ∧
+        typed.dictionary word.name = some entry :=
+  compileWordsWith_wellTyped h
+
+/-- So a run of the reference semantics from a start that fits is safe, under
+any dictionary with the programs that were compiled: it ends with a stack of
+the output type, or stops at a fault of a primitive declared partial, or is
+still typed when the fuel is spent (`SafeEnd`). -/
+theorem compileWords_run_safe {decls : Decls} {words : List CheckedWord} {image : List Target.WordEntry}
+    (h : compileWords words decls = .ok image) :
+    ∃ typed : Entries, KernelTyping.check decls (words.map (·.kernelWord)) = .ok typed ∧
+      ∀ {config : Config} {choices : Choices} {output : StackType} {D : Dictionary} (costs : CostTable),
+        checkStart (standardGamma decls) typed.dictionary config choices = .ok output →
+        D.bodies = typed.dictionary.bodies → ∀ fuel,
+          SafeEnd (standardGamma decls) typed.dictionary costs output
+            (run (standardGamma decls) D costs fuel config) := by
+  obtain ⟨typed, accepted, _⟩ := compileWords_wellTyped h
+  exact ⟨typed, accepted, fun costs start same fuel => KernelTyping.check_run_safe costs accepted start same fuel⟩
 
 end Firth.Compiler.Lowering

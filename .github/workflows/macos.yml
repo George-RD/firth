@@ -65,11 +65,15 @@ jobs:
       - name: Lint the VM
         if: success() || failure()
         working-directory: src/runtime/vm
-        run: cargo clippy --locked --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Test the VM
         if: success() || failure()
         working-directory: src/runtime/vm
-        run: cargo test --locked --no-fail-fast
+        run: cargo test --locked --workspace --no-fail-fast
+      - name: Check that VMs with a broken memory limit are rejected
+        if: success() || failure()
+        working-directory: src/runtime/vm
+        run: python3 tests/held_memory_planted.py
       - name: Check, build and run a program
         if: success() || failure()
         run: |

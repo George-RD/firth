@@ -123,9 +123,9 @@ def example_ : String × WordEntry :=
 
 /-! ## Usages found late
 
-Three words about linear quotations. `k` is accepted by the elaborator and has
-no typing (`meetBody_untyped`, `todo.linear-meet-unsolved`): `compose` of two `many`
-quotations is not a `linear` one. `k2` and `k3` are typed, and a search that
+Three words about linear quotations. `k` has no typing (`meetBody_untyped`):
+`compose` of two `many` quotations is not a `linear` one. The elaborator accepted
+it once (`todo.linear-meet-unsolved`). `k2` and `k3` are typed, and a search that
 settles a usage too early refuses them. -/
 
 def callback : ValueType := fn [fn [] [] .linear] []
@@ -215,6 +215,29 @@ def chosen (choices : Choices) : Bool :=
 #guard !chosen [stack [I]]
 #guard !chosen []
 
+/-! ## A search that stops
+
+The word is typed, and the search needs more than 5 steps for it. One that is not
+typed has another report, and its choices up to the fault. -/
+
+def searched (output : ValueType) (limit : Nat) : List StackType × Option Search.Stop :=
+  let found := Search.search Γ emptyDictionary (program [quot [one, add], .call]) (stack [I]) (some (stack [output])) limit
+  (found.choices, found.stopped)
+
+#guard searched I Search.workLimit == ([stack [I]], none)
+#guard (searched I 5).2 == some .limit
+#guard searched B Search.workLimit == ([stack [I]], some (.noTyping "types differ"))
+
+/-- The stop and the steps left of a walk through a type of three parts. -/
+def walkedWith (work : Nat) : Option Search.Stop × Nat :=
+  let part : Search.MType := .quotation (.row "a") (.row "b") (.known .many)
+  let (ended, s) := (Search.walked (Search.occursT · 0 part)).run.run { work }
+  (match ended with | .ok _ => none | .error stop => some stop, s.work)
+
+-- A walk that runs out has spent every step, so none is left to read choices with.
+#guard walkedWith 4 == (none, 1)
+#guard walkedWith 2 == (some .limit, 0)
+
 /-! ## Planted: a search that guesses usages
 
 The search leaves unification with usages it has not settled. The mutant takes
@@ -223,12 +246,11 @@ wrong search costs a typed program its acceptance, and never gives one to an
 untyped program. -/
 
 def guessMany (entry : WordEntry) : Choices :=
-  let search := do
+  let search : Search.M Unit := do
     Search.unifyS (← Search.inferProgram Γ emptyDictionary entry.body (Search.ofStack [] entry.type.input))
       (Search.ofStack [] entry.type.output)
-  match search.run {} with
-  | .ok ((), s) => s.choices.toList.map (Search.readS s (.ofList (List.range s.next)))
-  | .error _ => []
+  let (_, s) := search.run.run {}
+  ((s.choices.toList.mapM (Search.readS s (.ofList (List.range s.next)))).run s.work |>.map (·.1)).getD []
 
 def guessed (entry : WordEntry) : Bool := (checkEntry Γ emptyDictionary entry (guessMany entry)).toBool
 
