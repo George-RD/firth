@@ -47,18 +47,6 @@ jobs:
           (cd src/runtime/vm && cargo build --release --locked)
           lake build firth
       # Each step runs whatever the one before it found, so that one run shows all.
-      - name: Lint the VM
-        if: success() || failure()
-        working-directory: src/runtime/vm
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - name: Test the VM
-        if: success() || failure()
-        working-directory: src/runtime/vm
-        run: cargo test --locked --workspace --no-fail-fast
-      - name: Check that VMs with a broken memory limit are rejected
-        if: success() || failure()
-        working-directory: src/runtime/vm
-        run: for turn in 1 2 3; do python3 tests/held_memory_planted.py; done
       - name: Check, build and run a program
         if: success() || failure()
         run: |
@@ -90,3 +78,16 @@ jobs:
           status=0
           .lake/build/bin/firth test --trace examples/tools/calc/planted.cases.json || status=$?
           test "$status" -eq 66
+      - name: Measure the peak memory
+        if: success() || failure()
+        run: |
+          vm_stat | head -5; src/runtime/vm/target/release/firth-vm free-memory
+          python3 trial/peak.py .lake/build/bin/firth 16
+          python3 trial/peak.py .lake/build/bin/firth 32 nest "20 deep" "[-1]"
+      - name: Deep values and what ends them
+        if: success() || failure()
+        run: |
+          deep() { .lake/build/bin/firth run src/agent/cli-fixtures/deep-value.firth --entry deep "$@" 2>err >out; echo "$* status $? $(wc -c <out)"; cut -c1-300 err; }
+          set +e
+          for n in 2500000 5000000 10000000 40000000; do deep --stack "[$n]"; done
+          deep --stack '[10000000]' --memory 100

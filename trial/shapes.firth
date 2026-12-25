@@ -1,0 +1,21 @@
+\ `n chain` is a value `n` levels deep, which takes 21 bytes a level in an answer.
+variant Chain { stop next:Chain }
+
+: grow (forall ρ; ρ c:Chain n:Int^many -- ρ r:Chain)
+  dup 0 prim = [ drop ] [ 1 prim - swap Chain.next swap grow ] if ;
+
+: chain (forall ρ; ρ n:Int^many -- ρ r:Chain) Chain.stop swap grow ;
+
+record Nest { k:Seq Nest }
+
+: ngrow (forall ρ; ρ t:Nest n:Int -- ρ r:Nest)
+  dup 0 prim =
+  [ drop ]
+  [ 1 prim - swap prim seq.empty swap prim seq.push Nest.pack swap ngrow ] if;
+
+: deep (forall ρ; ρ n:Int -- ρ r:Nest)
+  prim seq.empty Nest.pack swap ngrow;
+
+record Pa { a:Int b:Int }
+record Wa { p:Seq Pa }
+variant Ta { n b l:Seq Ta r:Int }
