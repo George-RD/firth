@@ -163,17 +163,14 @@ def parseResponse (label requestId : String) (output : String) : IO Json := do
   -- The number check comes first, so a float gets its own message rather
   -- than the scanner's "not JSON".
   if let .error error := integerNumbersOnly output then toolError s!"{label}: response: {error}"
-  match Firth.Agent.rejectDuplicateMembers output with
-  | .ok () => pure ()
-  | .error .duplicate => toolError s!"{label}: response has a duplicate JSON member"
-  | .error .malformed => toolError s!"{label}: response is not JSON"
-  let json ← match Json.parse output with
+  let json ← match Firth.Agent.parseAnswer output with
     | .ok json => pure json
-    | .error error => toolError s!"{label}: response is not JSON ({error})"
+    | .error .duplicate => toolError s!"{label}: response has a duplicate JSON member"
+    | .error .malformed => toolError s!"{label}: response is not JSON"
   if !(json matches .obj _) then toolError s!"{label}: response is not an object"
   if member json "request_id" != some (.str requestId) then
     toolError s!"{label}: response does not echo the request id"
-  pure (Firth.Agent.shareBytes json)
+  pure json
 
 private def runAdapter (label requestId : String) (result : Except String String) : IO Json :=
   match result with
@@ -888,13 +885,18 @@ def availableMemory : IO (Option Nat) := do
   let (space, data) ← ownLimits
   pure (least [← freeMemory, space, data])
 
+/-- What the limits of this process leave of what it has already. -/
+def remainingLimits : IO (Option Nat × Option Nat) := do
+  let (space, data) ← ownLimits
+  let status := (← readText "/proc/self/status").getD ""
+  pure (space.map (· - statusBytes "VmSize" status), data.map (· - statusBytes "VmData" status))
+
 /-- The memory this process itself can still take: what is free, or what its limits
 leave of what it has already. The stacks of Lean's threads alone take 4.5 GiB of its
 address space. -/
 def remainingMemory : IO (Option Nat) := do
-  let (space, data) ← ownLimits
-  let status := (← readText "/proc/self/status").getD ""
-  pure (least [← freeMemory, space.map (· - statusBytes "VmSize" status), data.map (· - statusBytes "VmData" status)])
+  let (space, data) ← remainingLimits
+  pure (least [← freeMemory, space, data])
 
 /-- What a run that needed more memory than it could have (`limit`, from `runMemory`) is
 told, after the place. A VM that the user `named` can be a script that sets another
@@ -1158,6 +1160,27 @@ def wordMemory (vm : String) (given : Option Nat) (known : IO (Option Nat) := fr
       if bytes / mib ≥ leastMemory then pure { limit := some (bytes, told), measured := some (bytes / mib) }
       else pure { limit := some (leastMemory * mib, s!"it may have {leastMemory} MiB, the least that a run gets, since 7/8 of the memory that was free when it started is less; with more free it gets more, and `--memory <MiB>` sets another limit"), measured := some leastMemory }
   | none => pure { limit := none, measured := none }
+
+/-- The memory that `firth run` allows for each byte of an answer. Reading, checking and
+printing one was measured to take up to 40 (`dec.run-memory-limit`). -/
+def memoryPerRunAnswerByte : Nat := 100
+
+/-- The same under a `ulimit`. There the allocator also reserves space that it does not
+use, so an answer can end `firth` that takes far less: one of 13 MB did at 1/100 of what
+was left, and one long text at 1/290. None tried did at 1/320. -/
+def spacePerRunAnswerByte : Nat := 320
+
+/-- The most bytes with which a VM may answer `firth run`, which reads the answer into its
+own memory: a share of what is `free` and of what a `ulimit` leaves (`limits`). Where the
+system says neither, as on macOS, the VM is asked what is free, and an answer gets the
+64 MiB that it has where nobody knows as long as that is no more than 1/60. -/
+def answerLimit (vm : String) (free : IO (Option Nat) := freeMemory)
+    (limits : IO (Option Nat × Option Nat) := remainingLimits) : IO Nat := do
+  let (space, data) ← limits
+  if let some bytes := least [(← free).map (· / memoryPerRunAnswerByte),
+      space.map (· / spacePerRunAnswerByte), data.map (· / spacePerRunAnswerByte)] then return bytes
+  let some free ← vmFreeMemory vm | return vmOutputLimit
+  return max (free / memoryPerRunAnswerByte) (min vmOutputLimit (free / 60))
 
 /-- Runs the Lean target semantics on the request the VM ran. -/
 def runTarget (request requestId : String) (outputLimit : Nat := vmOutputLimit) : IO Json :=
