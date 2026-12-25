@@ -1,5 +1,6 @@
 import Lean.Data.Json
 import agent.Firth.Agent.DataJson
+import agent.Firth.Cli.Print
 
 /-!
 The agreement checks `firth test` applies to the four executors of one case:
@@ -142,22 +143,17 @@ def validatePortableStack (stack : Json) (label : String) (ranges : Bool := true
       if !hasExactly value ["kind"] then fail s!"{field}: malformed world marker"
       continue
     if kind == .str "quotation" then
+      if (member value "literal").isSome then fail s!"{field}: malformed quotation: it has a `literal`"
       fail s!"{field}: unsupported quotation result; body/capture equivalence is not implemented"
     if kind != .str "literal" then
-      fail s!"{field}: unsupported result value kind {canonical kind}"
+      fail s!"{field}: unsupported result value kind {startOf kind}"
     if !hasExactly value ["kind", "literal"] then fail s!"{field}: malformed result value envelope"
     let some literal := member value "literal" | fail s!"{field}: malformed result literal"
     let some (.str literalType) := member literal "type" | fail s!"{field}: malformed result literal"
     if ["unit", "seq", "node"].contains literalType then
       -- The one form of `Firth.Agent.literalJson`, so equal values compare
       -- equal as JSON.
-      match Firth.Agent.decodeLiteral decls field literal with
-      | .error error => fail s!"{field}: malformed result literal ({error})"
-      | .ok value =>
-          if Firth.Agent.literalJson decls value != literal then
-            fail s!"{field}: a result literal is not in its one portable form"
-          if ranges && !value.inRange then
-            fail s!"{field}: a result literal holds an integer outside the signed 64-bit range"
+      Firth.Agent.checkLiteral decls field ranges literal
       continue
     if !["int", "bool", "seq-int", "seq-bool", "text"].contains literalType then
       fail s!"{field}: unsupported result literal type {literalType}"
@@ -170,23 +166,28 @@ def validatePortableStack (stack : Json) (label : String) (ranges : Bool := true
     | "int" =>
         if !inRange payload then fail s!"{field}: integer payload must be a signed 64-bit integer"
     | "seq-int" =>
-        match asArray? payload with
-        | some xs => if !xs.all inRange then
+        match payload with
+        | .arr xs => if !xs.all inRange then
             fail s!"{field}: Seq Int payload must be an array of signed 64-bit integers"
-        | none => fail s!"{field}: Seq Int payload must be an array of signed 64-bit integers"
+        | _ => fail s!"{field}: Seq Int payload must be an array of signed 64-bit integers"
     | "seq-bool" =>
-        match asArray? payload with
-        | some xs => if !xs.all (fun x => x matches .bool _) then
+        match payload with
+        | .arr xs => if !xs.all (fun x => x matches .bool _) then
             fail s!"{field}: Seq Bool payload must be an array of booleans"
-        | none => fail s!"{field}: Seq Bool payload must be an array of booleans"
+        | _ => fail s!"{field}: Seq Bool payload must be an array of booleans"
     | "text" =>
-        let canonicalText := match Firth.Agent.decodeTextJson field payload with
-          | .ok bytes => Firth.Agent.textJson bytes == payload
+        let canonicalText := match Firth.Agent.checkTextJson field payload with
+          | .ok ownForm => ownForm
           | .error _ => false
         if !canonicalText then
           fail s!"{field}: Text payload must be a UTF-8 string, or \{\"bytes\": [...]} for bytes that are not UTF-8"
     | _ =>
         if !(payload matches .bool _) then fail s!"{field}: Boolean payload must be true or false"
+
+/-- Whether a value of a stack is a quotation, which is shown as a marker and not checked
+further. With a `literal` it is none: that would be shown, unchecked, in its place. -/
+def isQuotation (value : Json) : Bool :=
+  member value "kind" == some (.str "quotation") && (member value "literal").isNone
 
 /-- The terminal stack of an executor's answer, as `validatePortableStack`
 reads it, except that a quotation is left alone: a trap stack may hold one, and
@@ -198,7 +199,7 @@ def validateTerminalStack (stack : Json) (label : String) (worlds : Bool := fals
     (decls : Interpreter.Decls := []) : Except String Unit := do
   let some items := asArray? stack | fail s!"{label}: stack is not an array"
   for (value, index) in items.zipIdx do
-    if member value "kind" != some (.str "quotation") then
+    if !isQuotation value then
       validatePortableStack (.arr #[value]) s!"{label} (terminal stack value {index})" (ranges := false)
         (worlds := worlds) (decls := decls)
 
@@ -747,12 +748,13 @@ def decide (vm target production reference : Json) (name : String) (fuel : Nat)
 uses, reads such a token as a float, which is never a portable integer; Lean's
 `Json.parse` would read `2e0` as the integer 2. So every executor answer, case
 file and `--stack` value is checked with this before it is parsed. -/
-def integerNumbersOnly (text : String) : Except String Unit :=
-  -- A fold over the characters, not `text.toList`: a list cell per character
-  -- would need about forty bytes for every byte of an executor's answer.
+def integerNumbersOnly (text : ByteArray) : Except String Unit :=
+  -- A fold over the bytes, not over a list or a text of them, which would be a copy of
+  -- the answer. All that is looked for is ASCII, and no byte of another character is.
   -- State: in a string, after a backslash in one, in a number, refused.
-  let step : Bool × Bool × Bool × Bool → Char → Bool × Bool × Bool × Bool :=
-    fun (inString, escaped, inNumber, refused) c =>
+  let step : Bool × Bool × Bool × Bool → UInt8 → Bool × Bool × Bool × Bool :=
+    fun (inString, escaped, inNumber, refused) byte =>
+      let c := Char.ofNat byte.toNat
       if refused then (inString, escaped, inNumber, true)
       else if inString then
         if escaped then (true, false, false, false)

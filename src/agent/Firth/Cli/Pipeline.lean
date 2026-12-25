@@ -61,19 +61,6 @@ structure Loaded where
   /-- What an import error needs said of the standard library. -/
   library : Library := {}
 
-/-- Text as printed on one line of output, with the characters that some
-readers take as a line break or that do not show (U+007F to U+009F, U+2028
-and U+2029) written as `\uXXXX`. Lean's JSON printer escapes only those
-below U+0020, so a Text value could otherwise break a result line or forge
-one. Inside a JSON string the escape means the same character. -/
-def printable (text : String) : String :=
-  text.foldl (fun out c =>
-    let n := c.toNat
-    if (0x7F ≤ n && n ≤ 0x9F) || n == 0x2028 || n == 0x2029 then
-      let hex := (Nat.toDigits 16 n).asString
-      out ++ "\\u" ++ String.ofList (List.replicate (4 - hex.length) '0') ++ hex
-    else out.push c) ""
-
 /-- `printable`, and the other control characters too, line feed and carriage
 return among them: for a name or a detail that must stay on its own line of
 the result record, such as a case name built from a directory whose name holds
@@ -157,27 +144,24 @@ def load (source : String) (root : Option String) (stdlib : Option String := non
 
 /-- Parses an adapter's answer and checks it echoes the request id, as the
 gate's `adapter` does. -/
-def parseResponse (label requestId : String) (output : String) : IO Json := do
+def parseResponse (label requestId : String) (output : ByteArray) : IO Json := do
   -- As the gate reads an answer with Python's `json`: a repeated member is
   -- refused rather than resolved, and `2e0` is a float, never an integer.
   -- The number check comes first, so a float gets its own message rather
   -- than the scanner's "not JSON".
   if let .error error := integerNumbersOnly output then toolError s!"{label}: response: {error}"
-  match Firth.Agent.rejectDuplicateMembers output with
-  | .ok () => pure ()
-  | .error .duplicate => toolError s!"{label}: response has a duplicate JSON member"
-  | .error .malformed => toolError s!"{label}: response is not JSON"
-  let json ← match Json.parse output with
+  let json ← match Firth.Agent.parseAnswer output with
     | .ok json => pure json
-    | .error error => toolError s!"{label}: response is not JSON ({error})"
+    | .error .duplicate => toolError s!"{label}: response has a duplicate JSON member"
+    | .error .malformed => toolError s!"{label}: response is not JSON"
   if !(json matches .obj _) then toolError s!"{label}: response is not an object"
   if member json "request_id" != some (.str requestId) then
     toolError s!"{label}: response does not echo the request id"
-  pure (Firth.Agent.shareBytes json)
+  pure json
 
 private def runAdapter (label requestId : String) (result : Except String String) : IO Json :=
   match result with
-  | .ok output => parseResponse label requestId output
+  | .ok output => parseResponse label requestId output.toUTF8
   | .error error => toolError s!"{label}: {error}"
 
 private def sourceMembers (loaded : Loaded) : List (String × Json) :=
@@ -726,7 +710,7 @@ def expectProduction (observation : Json) : IO Unit := do
   match member observation "status" with
   | some (.str "success") | some (.str "trap") | some (.str "limit") => pure ()
   | _ => match member observation "error" with
-    | some error => toolError s!"{label}: {canonical error}"
+    | some error => toolError s!"{label}: {startOf error 4000}"
     | none => toolError s!"{label}: the answer's `status` is not `success`, `trap` or `limit`"
   if !hasExactly observation productionMembers then
     toolError s!"{label}: the answer does not have exactly the members of a production response"
@@ -888,13 +872,18 @@ def availableMemory : IO (Option Nat) := do
   let (space, data) ← ownLimits
   pure (least [← freeMemory, space, data])
 
+/-- What the limits of this process leave of what it has already. -/
+def remainingLimits : IO (Option Nat × Option Nat) := do
+  let (space, data) ← ownLimits
+  let status := (← readText "/proc/self/status").getD ""
+  pure (space.map (· - statusBytes "VmSize" status), data.map (· - statusBytes "VmData" status))
+
 /-- The memory this process itself can still take: what is free, or what its limits
 leave of what it has already. The stacks of Lean's threads alone take 4.5 GiB of its
 address space. -/
 def remainingMemory : IO (Option Nat) := do
-  let (space, data) ← ownLimits
-  let status := (← readText "/proc/self/status").getD ""
-  pure (least [← freeMemory, space.map (· - statusBytes "VmSize" status), data.map (· - statusBytes "VmData" status)])
+  let (space, data) ← remainingLimits
+  pure (least [← freeMemory, space, data])
 
 /-- What a run that needed more memory than it could have (`limit`, from `runMemory`) is
 told, after the place. A VM that the user `named` can be a script that sets another
@@ -999,7 +988,7 @@ the group; interrupted just before the VM starts or just after the group is
 killed, it leaves the directory behind, since `firth` installs no signal
 handler. -/
 private def vmProcess (vm : String) (args : Array String) (text : String) (timeoutMs : Option Nat)
-    (outputLimit : Nat) (space : Option Nat) : IO (UInt32 × String × String) := do
+    (outputLimit : Nat) (space : Option Nat) : IO (UInt32 × ByteArray × ByteArray) := do
   let dir ← makeTempDir
   try
     let input := dir / "input"
@@ -1061,26 +1050,33 @@ private def vmProcess (vm : String) (args : Array String) (text : String) (timeo
     -- Read through a handle and bounded, so memory stays bounded even if a
     -- process that left the group is still writing to the file.
     -- The group is dead by now, so nothing can swap a file after the check.
-    let read (path : System.FilePath) (stream : String) : IO String := do
+    let read (path : System.FilePath) (stream : String) : IO ByteArray := do
       unless (← fileKind path) matches .regular do
         toolError s!"firth-vm: the VM's {stream} file is not a regular file"
       let handle ← try IO.FS.Handle.mk path .read
         catch error => toolError s!"firth-vm: cannot read the VM's output: {error}"
-      let mut bytes := ByteArray.empty
+      -- Room for all of it at once, since bytes that grow are copied.
+      let mut bytes := ByteArray.emptyWithCapacity (min (← fileSize path) outputLimit + 65536)
       repeat
         let chunk ← handle.read 65536
         if chunk.isEmpty then break
         bytes := bytes ++ chunk
         if bytes.size > outputLimit then
           toolError s!"firth-vm: the {stream} is larger than {outputLimit} bytes; the VM was stopped"
-      match String.fromUTF8? bytes with
-      | some text => pure text
-      | none => toolError s!"firth-vm: the {stream} is not UTF-8"
+      if !bytes.validateUTF8 then toolError s!"firth-vm: the {stream} is not UTF-8"
+      pure bytes
     let output ← read answer "answer"
     let errorText ← read errors "error output"
     pure (code, output, errorText)
   finally
     try IO.FS.removeDirAll dir catch _ => pure ()
+
+/-- The last 64 KiB or less of what a VM said, as text. It is only looked at for a message. -/
+private def ending (bytes : ByteArray) : String :=
+  let isInside (pos : Nat) : Bool := pos < bytes.size && bytes.get! pos &&& 0xC0 == 0x80
+  let start := bytes.size - 65536
+  let start := [start, start + 1, start + 2, start + 3].find? (!isInside ·)
+  (String.fromUTF8? (bytes.extract (start.getD bytes.size) bytes.size)).getD ""
 
 /-- Runs `firth-vm vm-run` on one request (`vmProcess`) and returns its observation. The
 VM's exit status, and the request id it echoes, are checked as the gate checks them.
@@ -1105,7 +1101,8 @@ def runVm (vm : String) (request requestId : String) (timeoutMs : Option Nat := 
   if code != 0 then
     -- The last line that says something: a Rust panic ends with a
     -- `note: run with RUST_BACKTRACE` line after its message.
-    let said := ((if errorText.trimAscii.isEmpty then output else errorText).splitOn "\n").filter
+    let errorText := ending errorText
+    let said := ((if errorText.trimAscii.isEmpty then ending output else errorText).splitOn "\n").filter
       fun line => !line.trimAscii.isEmpty && !line.startsWith "note: "
     let detail := (said.getLast?.getD "").trimAscii.toString
     -- What Rust says when an allocation fails, and `vm-run` of its request.
@@ -1133,7 +1130,7 @@ or outlive it. -/
 def vmFreeMemory (vm : String) (timeoutMs : Nat := 10000) : IO (Option Nat) := do
   try
     let (code, said, _) ← vmProcess vm #["free-memory"] "" (some timeoutMs) 1000 none
-    pure (if code == 0 then said.trimAscii.toString.toNat? else none)
+    pure (if code == 0 then (ending said).trimAscii.toString.toNat? else none)
   catch _ => pure none
 
 /-- The memory of a word on a stack. -/
@@ -1158,6 +1155,28 @@ def wordMemory (vm : String) (given : Option Nat) (known : IO (Option Nat) := fr
       if bytes / mib ≥ leastMemory then pure { limit := some (bytes, told), measured := some (bytes / mib) }
       else pure { limit := some (leastMemory * mib, s!"it may have {leastMemory} MiB, the least that a run gets, since 7/8 of the memory that was free when it started is less; with more free it gets more, and `--memory <MiB>` sets another limit"), measured := some leastMemory }
   | none => pure { limit := none, measured := none }
+
+/-- The memory that `firth run` allows for each byte of an answer. Reading, checking and
+printing one took 39 for the worst shape that was found (`dec.run-memory-limit`,
+"Amendment"). -/
+def memoryPerRunAnswerByte : Nat := 100
+
+/-- The same under a `ulimit`. There the allocator also reserves 1 GiB at a time that it
+does not use, so an answer can end `firth` that takes far less: one of 13 MB did at 1/100
+of what was left. The decision has what was measured to be needed. -/
+def spacePerRunAnswerByte : Nat := 320
+
+/-- The most bytes with which a VM may answer `firth run`, which reads the answer into its
+own memory: a share of what is `free` and of what a `ulimit` leaves (`limits`). Where the
+system says neither, as on macOS, the VM is asked what is free, and an answer gets the
+64 MiB that it has where nobody knows as long as that is no more than 1/75. -/
+def answerLimit (vm : String) (free : IO (Option Nat) := freeMemory)
+    (limits : IO (Option Nat × Option Nat) := remainingLimits) : IO Nat := do
+  let (space, data) ← limits
+  if let some bytes := least [(← free).map (· / memoryPerRunAnswerByte),
+      space.map (· / spacePerRunAnswerByte), data.map (· / spacePerRunAnswerByte)] then return bytes
+  let some free ← vmFreeMemory vm | return vmOutputLimit
+  return max (free / memoryPerRunAnswerByte) (min vmOutputLimit (free / 75))
 
 /-- Runs the Lean target semantics on the request the VM ran. -/
 def runTarget (request requestId : String) (outputLimit : Nat := vmOutputLimit) : IO Json :=

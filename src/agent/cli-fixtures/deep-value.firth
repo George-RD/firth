@@ -1,0 +1,9 @@
+\ `n deep` is a value `n` levels deep, which takes 8 bytes a level in an answer.
+record Nest { k:Seq Nest }
+
+: grow (forall ρ; ρ t:Nest n:Int -- ρ r:Nest)
+  dup 0 prim =
+  [ drop ]
+  [ 1 prim - swap prim seq.empty swap prim seq.push Nest.pack swap grow ] if ;
+
+: deep (forall ρ; ρ n:Int -- ρ r:Nest) prim seq.empty Nest.pack swap grow ;

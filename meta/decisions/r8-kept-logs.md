@@ -139,6 +139,10 @@ scripts as they were.
   searched as before. The label of another sample in the field is a void, and the name of the sample's task there is an item to rule on. If
   the field proves to be shown to authors, what the pre-registration says of the samples kept in this way holds for these too. The raw log is not
   archived, so `log.json` keeps the numbers of the lines on which the field stood, and which of them a turn of the author's followed (`field`).
+  *Clarified later on the same day; approved only with the section of that day in `dec.r8-trial-readings`:* so from the next pin of the scripts the test of
+  24 December is not run, and what that paragraph says of it falls away. That is "only if a test shows", the ruling on each sample by itself, and the void for a
+  log that is gone before the test has read it. The search that runs on every log does the test's work. Without the output of the checks of a log no
+  status can be derived, unless the kept files show a void or a crash that needs none.
 - **To the known items.** The harness's note that a turn of the session around the author "was answered or interrupted in a way not shown
   here" is an item of its own, `background-note`, and may be a known one. A fresh agent ruled in pool 1 that it is neutral, for this text with one recorded
   turn. Its text is compared whole, but for its ids and its time, and only one in a log counts. Any other text of that kind, or a second note, is
