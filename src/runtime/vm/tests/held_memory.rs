@@ -176,6 +176,35 @@ fn a_write_into_room_that_was_there_counts() {
     ends_at_the_limit("room", &image, 100_000, "");
 }
 
+/// A text of 32 MiB gets room for 64, others take what is left, and then 32 MiB more
+/// are written into that room at once. The others take 1 MiB more in each round, so
+/// that in one of them the 16 MiB that a check keeps free are there and the 32 are not.
+#[test]
+fn a_large_write_into_room_that_was_there_must_fit() {
+    let scratch = Scratch::new("large-write");
+    let main = format!(
+        "pushi:0 prim:io.arg drop prim:io.write-out pushv:text:{} {} pushi:16 word:round",
+        "61".repeat(8),
+        "dup prim:text.concat ".repeat(17)
+    );
+    let doubled = "dup prim:text.concat ".repeat(5);
+    let round = format!(
+        "pick:1 pushv:text:61 prim:text.concat {doubled} pushv:text:61 prim:text.concat pick:2 {doubled} \
+         pick:3 prim:seq.empty[Text] pick:4 word:fill \
+         roll:3 roll:3 prim:text.concat drop drop drop pushi:1 prim:int.add word:round"
+    );
+    let image = scratch.image(&[
+        ("main", &main),
+        ("round", &round),
+        (
+            "fill",
+            "dup pushi:0 prim:eq[Int] pushq:[ drop ] pushq:[ pushi:1 prim:int.sub swap pick:2 \
+             pushv:text:61 prim:text.concat prim:seq.push[Text] swap word:fill ] if",
+        ),
+    ]);
+    ends_at_the_limit("large write", &image, 100_000, "");
+}
+
 /// A file is not read whole before it is counted, whether it says how large it is
 /// or not.
 #[test]
@@ -347,9 +376,21 @@ fn a_run_without_the_option_has_a_limit() {
     let scratch = Scratch::new("default");
     let image = scratch.image(&programs()[0].1);
     // About 13 GB of frames, for a VM without the limit.
-    let run = measured(&["exec", &image, "--fuel", "400000000", "--", "abc"]);
+    const STEPS: &str = "400000000";
+    let run = measured(&["exec", &image, "--fuel", STEPS, "--", "abc"]);
     assert_eq!(run.status, Some(70), "{}", run.said);
     assert_eq!(run.written, b"abc");
+    if run.said.contains("step-limit") {
+        // Right only on a machine so large that the steps end first.
+        let said = Command::new("/usr/sbin/sysctl")
+            .args(["-n", "hw.memsize"])
+            .output()
+            .expect("sysctl starts");
+        let machine = String::from_utf8(said.stdout).expect("text");
+        let machine: u64 = machine.trim().parse().expect("a number");
+        assert!(run.most <= machine / 8 * 7, "{} of {machine}", run.most);
+        return;
+    }
     let told = run.said.split_once("it may have ").expect("the limit").1;
     let (mib, rest) = told.split_once(" MiB, ").expect("its size");
     assert_eq!(
