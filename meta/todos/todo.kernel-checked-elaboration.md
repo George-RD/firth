@@ -8,11 +8,11 @@ created: 2026-12-15
 
 The kernel metatheory applies to the programs people run
 (`dec.real-software-direction` section 3, work order line 11; roadmap R7).
-Today the elaborator checks a program with its own checker
-(`src/elaborator/Firth/StackEffect.lean`), which no theorem connects to the
-kernel typing judgement, and the reference runner gives every word a dummy
-type. So preservation and progress are proved for the calculus, and tested,
-not proved, for what the toolchain accepts.
+When this was filed the elaborator checked a program with its own checker
+alone (`src/elaborator/Firth/StackEffect.lean`), which no theorem connects to the kernel
+typing judgement, and the reference runner gave every word a dummy type. So
+preservation and progress were proved for the calculus, and tested, not proved, for
+what the toolchain accepts. The kernel check has run in the compiler since #367.
 
 ## Acceptance criteria
 
@@ -133,21 +133,11 @@ What is missing:
   the empty stack. A request
   to `firthReferenceRun` with `"typing": null` is not checked, so that a test can run
   the rules on programs that have no type.
-- A generic word that nothing uses at a type has no kernel program and is not
-  checked. Row R7 has to say so.
-- Row R7 of `docs/roadmap.md` has to be put right, and not only added to. It still
-  gives as what keeps the row open: "the elaborator's output is not checked against
-  the kernel's typing judgement. `firth check` and the compiler both use the
-  elaborator's own checker, and the dictionaries that run give each word a
-  placeholder type, so preservation and progress are not shown to apply to a
-  program that `firth check` accepts". The first statement is no longer true, and
-  the second leaves out that `compileWords` now runs the kernel check as well, as
-  `docs/status.md` says. The
-  starting stack is checked too, and the reference runner runs the dictionary with the
-  declared types, so the row can say that preservation and progress apply to a run of
-  a compiled program on the reference runner (`compileWords_start_safe`). "No theorem
-  connects the checker to the kernel's typing" in the same row stays true of the
-  elaborator's own checker, and needs `compileWords_wellTyped` next to it.
+
+Row R7 of `docs/roadmap.md` says what is done and what is missing. Two limits that
+it states have todos of their own: generic words that nothing uses at a type
+(`todo.kernel-check-unused-generics`), and that the search for a typing is tested and
+not proved to find one (`todo.kernel-search-completeness`).
 
 The coordinating agent's answers of 25 December 2026 to the questions the first
 part left open:
