@@ -8,7 +8,7 @@ import compiler.Firth.WordType
 `check decls words` types every word's kernel program at the word's declared
 type, by the kernel's own rules, and `check_sound` proves what its acceptance
 gives: `DictionaryWellTyped`, the premise of preservation and progress, of the
-dictionary with the declared types. The elaborator has a checker of its own
+dictionary with the declared types. `check_run_safe` says it of a run. The elaborator has a checker of its own
 (`StackEffect`), which no theorem connects to the kernel, so a program the
 elaborator accepts and this refuses shows a defect of the toolchain
 (`dec.kernel-checked-elaboration`). Nothing calls it yet but its tests
@@ -157,5 +157,17 @@ theorem check_sound {decls : Decls} {words : List Word} {entries : Entries}
       cases accepted
       exact ⟨checkDictionary_sound checked, mapped⟩
     · cases accepted
+
+/-- So a run from a checked start is safe, under any dictionary with the
+programs of the words given. -/
+theorem check_run_safe {decls : Decls} {words : List Word} {entries : Entries} {config : Config}
+    {choices : Choices} {output : StackType} {D : Dictionary} (costs : CostTable)
+    (accepted : check decls words = .ok entries)
+    (start : checkStart (standardGamma decls) entries.dictionary config choices = .ok output)
+    (sameBodies : D.bodies = entries.dictionary.bodies) (fuel : Nat) :
+    SafeEnd (standardGamma decls) entries.dictionary costs output
+      (run (standardGamma decls) D costs fuel config) := by
+  rw [run_bodies sameBodies]
+  exact run_safe costs (check_sound accepted).1 fuel config (checkStart_sound start)
 
 end Firth.Compiler.KernelTyping

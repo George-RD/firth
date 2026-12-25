@@ -1,7 +1,7 @@
 ---
 id: dec.kernel-checked-elaboration
 nodes: [firth.toolchain.elaborator, firth.toolchain.compiler, firth.toolchain.interpreter]
-status: proposed
+status: accepted
 related: [dec.real-software-direction, dec.kernel-row-instantiation, dec.quotation-parameter-rows, dec.generic-words, dec.agent-development-rules]
 date: 2026-12-25
 ---
@@ -79,6 +79,10 @@ does accept a word that has none (`todo.linear-meet-unsolved`).
 
 ## Approval
 
-Proposed by the implementing agent, which does not approve its own
-(`AGENTS.md`). It changes neither the kernel nor `Γ` nor an acceptance
-criterion. It awaits the coordinating agent.
+Accepted on 25 December 2026 by the coordinating agent
+(`https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K`), under the
+delegation of `dec.real-software-direction`. It changes neither the kernel nor
+`Γ` nor an acceptance criterion. The implementing agent recorded it and did not
+approve it. The PR that adds it gets the independent review of `AGENTS.md`
+rule 14, which checks the decision as well as the diff. The maintainer can
+reverse it.

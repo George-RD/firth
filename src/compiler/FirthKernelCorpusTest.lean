@@ -17,8 +17,9 @@ What can fail (AGENTS.md rule 9): elaborators with a planted fault, whose
 wrong programs the elaborator's own checker accepts; and wrong kernel programs
 and declared types made from the corpus, some of them with results
 worked out by hand. The checker is also compared with the elaborator's
-(`StackEffect.check`) on every small body over a few quotation types, linear
-ones among them. The cases of the checker alone are in
+(`StackEffect.check`) on small bodies over every kind of atom but a call to a
+word and a pushed value, and two planted elaborators show that the comparison
+finds a fault in an atom's rule. The cases of the checker alone are in
 `src/interpreter/FirthKernelCheckTest.lean`.
 -/
 
@@ -61,11 +62,17 @@ private def wordsOf (answer : String) : Except String (Decls × List Word) := do
       | .error _ => []))
   pure (request.decls, request.words.map fun word => (word.name, word.scheme, word.program))
 
-/-- The generic words of an answer, each with whether it has an instance. -/
+/-- The generic words of an answer, each after its file, with whether it has an
+instance. -/
 private def genericWords (answer : String) : Except String (List (String × Bool)) := do
   let .ok generic := (← Json.parse answer).getObjVal? "generic_words" | return []
   (← generic.getArr?).toList.mapM fun word => do
-    return (← (← word.getObjVal? "word").getStr?, !(← (← word.getObjVal? "instances").getArr?).isEmpty)
+    return (s!"{← (← word.getObjVal? "source_path").getStr?}: {← (← word.getObjVal? "word").getStr?}",
+      !(← (← word.getObjVal? "instances").getArr?).isEmpty)
+
+/-- The generic words with no instance in any answer. -/
+private def uninstantiated (generic : List (String × Bool)) : List String :=
+  (generic.map (·.1)).eraseDups.filter fun word => !generic.contains (word, true)
 
 private def answer (program : Sources.Program) (instances : List String := []) : Except String String :=
   Elaborate.runRequest (requestFor program instances).compress
@@ -81,6 +88,11 @@ private def source (text : String) : Sources.Program := { main := { path := "pla
 files that only declare types: nothing in them has a kernel program. -/
 private def withoutWords : List String :=
   ["examples/programs/options.firth", "examples/tools/json/value.firth", "stdlib/option.firth", "stdlib/result.firth"]
+
+/-- Generic words that nothing in the corpus uses at a type. Only an instance has
+a kernel program, so the check says nothing of these: each needs a use, or a
+place here. -/
+private def withoutInstances : List String := []
 
 /-- Files that must be among those found, so that a search that misses them fails. -/
 private def required : List String :=
@@ -140,10 +152,18 @@ private def checkCorpus : IO (List Checked) := do
     fail s!"files with no kernel word: {empty.reverse}, expected {withoutWords}"
   let words := (checked.flatMap fun program => program.entries.map (·.1)).eraseDups
   IO.println s!"{files.length} files, {checked.length} with kernel words: every one of their words is typed ({words.length} names)"
-  -- A generic word has no kernel program of its own: only its instances do.
-  let unused := (generic.map (·.1)).eraseDups.filter fun word => !generic.contains (word, true)
-  IO.println s!"  generic words that nothing uses at a type, and so not checked: {unused.reverse}"
+  let unused := (uninstantiated generic).mergeSort (· ≤ ·)
+  if unused != withoutInstances then
+    fail s!"generic words that nothing uses at a type, and so not checked: {unused}, expected {withoutInstances}"
+  IO.println s!"  {(generic.map (·.1)).eraseDups.length} generic words, {unused.length} of them with no instance"
   return checked.reverse
+
+/-- Planted: a generic word that nothing uses is found, beside one that is used. -/
+private def checkUninstantiated : IO Unit := do
+  let text := ": used (forall ρ T; ρ a:T -- ρ) drop ; : unused (forall ρ T; ρ a:T -- ρ) drop ; : w (forall ρ; ρ a:Int -- ρ) used ;"
+  let found ← IO.ofExcept (answer (source text) >>= genericWords)
+  unless uninstantiated found == ["planted.firth: unused"] do
+    fail s!"generic words with no instance: {uninstantiated found}, expected `unused`"
 
 /-! ## Planted: elaborators with a fault
 
@@ -269,7 +289,8 @@ private def checkSignatures : IO Unit := do
 /-! ## Wrong programs and wrong declared types
 
 Each class is what a fault of an elaborator could emit, made at every atom of
-every word of the corpus. Not every one is ill typed: a wrong program of
+every word of the corpus. Two words with one name are both taken, unless their
+programs are equal too. Not every one is ill typed: a wrong program of
 the right type passes, as it should. -/
 
 /-- Every program that `change` makes at one atom of a program, at any depth. -/
@@ -336,18 +357,19 @@ private def checkWrongPrograms (corpus : List Checked) : IO Unit := do
     for (fault, refused, all) in expected do
       unless found.lookup fault == some (refused, all) do
         fail s!"{name}, {fault}: {repr (found.lookup fault)} refused, expected {refused} of {all}"
-  let mut seen : List String := []
+  let mut seen : List (String × Program) := []
   let mut totals : List (String × Nat × Nat) := []
   let mut typed : List (String × String) := []
   for program in corpus do
     for (name, entry) in program.entries do
-      if seen.contains name then continue
-      seen := name :: seen
+      if seen.any fun (other, body) => other == name && body == entry.body then continue
+      seen := (name, entry.body) :: seen
       let found := refusals program name entry
       for (fault, refused, all) in found do
         if fault.startsWith "output" && refused < all then typed := (name, fault) :: typed
       totals := if totals.isEmpty then found else
         (totals.zip found).map fun ((fault, refused, all), (_, refused', all')) => (fault, refused + refused', all + all')
+  IO.println s!"wrong programs and types made from {seen.length} words, equal ones left out"
   for (fault, refused, all) in totals do IO.println s!"  {fault}: {refused} of {all} refused"
   -- A word that never returns has any output, and the corpus has none.
   unless typed.isEmpty do fail s!"wrong declared outputs that are typed: {repr typed.reverse}"
@@ -356,66 +378,161 @@ private def checkWrongPrograms (corpus : List Checked) : IO Unit := do
 
 /-! ## Agreement with the elaborator's checker
 
-Every body of one and two atoms over a few quotation types, linear ones among
-them, at every declared effect over those types, through both checkers. They
-share the tables of literals and primitives and nothing else. -/
+Small bodies at small declared effects, through both checkers. They share the
+tables of literals and primitives and nothing else. Three sets are compared:
+
+- every body of one and two of the atoms `quotationAtoms`, on one and two values
+  of the types `quotationTypes`, linear quotations among them;
+- every one of the atoms `allAtoms`, on up to three values of `allTypes`, which
+  have a Bool and a World;
+- every body of two of `allAtoms`, on up to one value of `allTypes`.
+
+Not compared: a call to a word, a pushed value, a depth above 2, and all
+primitives but three. -/
+
+private def surfaceUsage : Usage → Firth.Elaborator.StackEffect.AUsage
+  | .many => .many
+  | .linear => .linear
 
 open Firth.Elaborator.StackEffect in
 mutual
-  private def surfaceType : ValueType → AType
-    | .base .world _ => .con "World" [] .linear
-    | .base _ _ => .con "Int" [] .many
+  /-- A type of the sets below for the elaborator, with `world` as the usage of a World. -/
+  private def surfaceType (world : AUsage) : ValueType → AType
+    | .base .world _ => .con "World" [] world
+    | .base .bool usage => .con "Bool" [] (surfaceUsage usage)
+    | .base _ usage => .con "Int" [] (surfaceUsage usage)
     | .quotation input output usage =>
-        .quotation (surfaceStack input) (surfaceStack output) (match usage with | .many => .many | .linear => .linear)
-  private def surfaceStack : StackType → AStack
+        .quotation (surfaceStack world input) (surfaceStack world output) (surfaceUsage usage)
+  private def surfaceStack (world : AUsage) : StackType → AStack
     | .row name => .row (.rigid name)
-    | .snoc rest type => .snoc (surfaceStack rest) (surfaceType type)
+    | .snoc rest type => .snoc (surfaceStack world rest) (surfaceType world type)
 end
 
 private def fn (input output : StackType) (usage : Usage := .many) : ValueType := .quotation input output usage
+private def quoted (body : List Atom) : Atom := .quotation (body.foldr .cons .empty)
 
-private def smallTypes : List ValueType :=
+private def quotationTypes : List ValueType :=
   let many := fn ρ ρ
   let linear := fn ρ ρ .linear
   [many, linear, fn ρ (.snoc ρ linear), fn ρ (.snoc ρ many), fn (.snoc ρ linear) ρ, fn (.snoc ρ many) ρ, I]
 
-private def smallAtoms : List Atom :=
+private def quotationAtoms : List Atom :=
   let simple : List Atom := [.dup, .drop, .swap, .call, .compose, .quote, .dip]
   let pairs : List (List Atom) := [[.swap, .compose], [.quote, .compose], [.dup, .compose], [.compose, .call], [.call, .compose]]
-  simple ++ (([] :: simple.map ([·])) ++ pairs).map fun body => .quotation (body.foldr .cons .empty)
+  simple ++ (([] :: simple.map ([·])) ++ pairs).map quoted
 
-private def bodies : Nat → List (List Atom)
+private def allTypes : List ValueType :=
+  [I, B, W, fn ρ ρ, fn ρ ρ .linear, fn ρ (.snoc ρ I), fn (.snoc ρ I) ρ, fn (.snoc ρ W) (.snoc ρ W), fn (.snoc ρ W) ρ .linear]
+
+private def allAtoms : List Atom :=
+  let simple : List Atom := [.dup, .drop, .swap, .call, .compose, .quote, .dip, .ifThenElse, .pick 0, .pick 1, .pick 2,
+    .roll 0, .roll 1, .roll 2, .lit (.int 1), .lit (.bool true)] ++
+    ["+", "not", "io.arg-count"].map fun name => .prim (PrimKey.ofSurface name)
+  simple ++ ([] :: simple.map ([·])).map quoted
+
+private def bodies (atoms : List Atom) : Nat → List (List Atom)
   | 0 => [[]]
-  | count + 1 => (bodies count).flatMap fun body => smallAtoms.map (· :: body)
+  | count + 1 => (bodies atoms count).flatMap fun body => atoms.map (· :: body)
 
-private def checkAgreement : IO Unit := do
+/-- The stacks of so many values over `ρ`. -/
+private def stacks (types : List ValueType) : Nat → List StackType
+  | 0 => [ρ]
+  | count + 1 => (stacks types count).flatMap fun below => types.map (.snoc below ·)
+
+private def isTyped (type : WordType) (body : Program) : Bool := !refuses [] emptyDictionary { type, body }
+
+/-- The output the kernel gives a body on `input`, if it gives one, and wrong or
+likely ones: `input`, what is under each of its values, and `input` with one of
+its values copied. -/
+private def outputsOf (body : Program) (input : StackType) : List StackType :=
+  let rec values : StackType → List ValueType
+    | .row _ => []
+    | .snoc rest type => type :: values rest
+  let given := match Search.find (standardGamma []) emptyDictionary body input with
+    | .ok choices => match checkProgram (standardGamma []) emptyDictionary body input choices with
+      | .ok (output, _) => [output]
+      | .error _ => []
+    | .error _ => []
+  let rec below : StackType → List StackType
+    | .row _ => []
+    | .snoc rest _ => rest :: below rest
+  (given ++ below input ++ input :: (values input).map (.snoc input ·)).eraseDups
+
+/-- Whether an elaborator's checker accepts a body at `( input -- output )`. -/
+private abbrev SmallChecker := StackType → StackType → List Atom → Bool
+
+private def elaboratorAccepts (world : Firth.Elaborator.StackEffect.AUsage := .linear) : SmallChecker := fun input output body =>
   let position : Firth.Elaborator.Position := { line := 1, column := 1, offset := 0 }
   let span : Firth.Elaborator.Span := { start := position, stop := position }
-  let env := Elaborate.kernelTyping []
-  let one := smallTypes.map (.snoc ρ ·)
-  let inputs := one ++ one.flatMap fun below => smallTypes.map (.snoc below ·)
-  let mut accepted := 0
-  let mut refused := 0
-  for body in bodies 1 ++ bodies 2 do
+  (Firth.Elaborator.StackEffect.check (Elaborate.kernelTyping [])
+    { rowVariables := ["ρ"], input := surfaceStack world input, output := surfaceStack world output }
+    (body.map fun atom => { span, atom }) span).toBool
+
+/-- Compares an elaborator's checker with the kernel's on every case, up to the
+first difference. Gives how many cases there are and how many are typed. -/
+private def agreement (accepts : SmallChecker) (bodies : List (List Atom)) (inputs : List StackType)
+    (outputs : Program → StackType → List StackType) : Except String (Nat × Nat) := do
+  let mut cases := 0
+  let mut typed := 0
+  for body in bodies do
     let program : Program := body.foldr .cons .empty
     for input in inputs do
-      for output in ρ :: one do
-        let elaborator := Firth.Elaborator.StackEffect.check env
-          { rowVariables := ["ρ"], input := surfaceStack input, output := surfaceStack output }
-          (body.map fun atom => { span, atom }) span
-        let kernel := !refuses [] emptyDictionary { type := { rowVariables := ["ρ"], input, output }, body := program }
-        if elaborator.toBool != kernel then
-          fail s!"{repr program} at ( {KernelTyping.stackText input} -- {KernelTyping.stackText output} ): the elaborator's checker says {elaborator.toBool} and the kernel's {kernel}"
-        if kernel then accepted := accepted + 1 else refused := refused + 1
-  IO.println s!"the two checkers agree on {accepted + refused} small words, {accepted} of them typed"
-  if accepted == 0 || refused == 0 then fail "the small words are all typed or all refused"
+      for output in outputs program input do
+        let elaborator := accepts input output body
+        let kernel := isTyped { rowVariables := ["ρ"], input, output } program
+        if elaborator != kernel then
+          throw s!"{repr program} at ( {KernelTyping.stackText input} -- {KernelTyping.stackText output} ): the elaborator's checker says {elaborator} and the kernel's {kernel}"
+        cases := cases + 1
+        if kernel then typed := typed + 1
+  return (cases, typed)
+
+private def singleAtoms (accepts : SmallChecker) : Except String (Nat × Nat) :=
+  agreement accepts (bodies allAtoms 1) ((List.range 4).flatMap (stacks allTypes)) outputsOf
+
+private def checkAgreement : IO Unit := do
+  let one := stacks quotationTypes 1
+  let sets : List (String × (Unit → Except String (Nat × Nat))) := [
+      ("one and two atoms on quotations", fun () => agreement elaboratorAccepts (bodies quotationAtoms 1 ++ bodies quotationAtoms 2)
+        (one ++ stacks quotationTypes 2) fun _ _ => ρ :: one),
+      ("one atom of any kind", fun () => singleAtoms elaboratorAccepts),
+      ("two atoms of any kind", fun () => agreement elaboratorAccepts (bodies allAtoms 2) (ρ :: stacks allTypes 1) outputsOf)]
+  for (which, result) in sets do
+    match result () with
+    | .error difference => fail difference
+    | .ok (cases, typed) =>
+        IO.println s!"the two checkers agree on {cases} cases of {which}, {typed} of them typed"
+        if typed == 0 || typed == cases then fail s!"{which}: all typed or all refused"
+
+/-- Elaborators whose rule for one atom has a fault, made from the real checker
+by what it is given, and the first difference that the comparison has to
+report. -/
+private def ruleFaults : List (String × SmallChecker × String) := [
+  -- A word with a `pick` is checked with a World that may be copied.
+  ("`pick` copies a World",
+    fun input output body => elaboratorAccepts (if body.any (· matches .pick _) then .many else .linear) input output body,
+    "Firth.Interpreter.Program.cons (Firth.Interpreter.Atom.pick 0) (Firth.Interpreter.Program.empty) at ( ρ World^linear -- ρ World^linear World^linear ): the elaborator's checker says true and the kernel's false"),
+  -- The value under the two branches is replaced by `true` before the `if`.
+  ("`if` takes any condition that may be dropped",
+    fun input output body => elaboratorAccepts .linear input output <| body.flatMap fun
+      | .ifThenElse => [.roll 2, .drop, .lit (.bool true), .roll 2, .roll 2, .ifThenElse]
+      | atom => [atom],
+    "Firth.Interpreter.Program.cons (Firth.Interpreter.Atom.ifThenElse) (Firth.Interpreter.Program.empty) at ( ρ Int^many [ ρ -- ρ ]^many [ ρ -- ρ ]^many -- ρ ): the elaborator's checker says true and the kernel's false")]
+
+private def checkRuleFaults : IO Unit := do
+  for (fault, accepts, expected) in ruleFaults do
+    match singleAtoms accepts with
+    | .ok _ => fail s!"{fault}: the comparison of the two checkers does not find it"
+    | .error difference =>
+        unless difference == expected do fail s!"{fault}: reported as\n{difference}\nexpected\n{expected}"
 
 def main : IO Unit := do
   checkFaults
   checkSignatures
+  checkUninstantiated
   let corpus ← checkCorpus
   checkWrongPrograms corpus
   checkAgreement
+  checkRuleFaults
   IO.println "Kernel corpus tests passed"
 
 end Firth.KernelCorpusTest

@@ -88,9 +88,13 @@ The checker, its proofs and a run over the corpus (`dec.kernel-checked-elaborati
   `src/prooftests/KernelSafety.lean` applies it to an exported one.
 - `KernelTyping.check` (`src/compiler/Firth/KernelTyping.lean`) reads the
   declared types and states the mapping of signatures with no row.
+  `check_run_safe` gives a safe run from its acceptance.
 - `firthKernelCorpusTest`: the examples, the library and the five tools of
   `examples/tools/` (R6) are accepted. Elaborators with a planted fault, and wrong
-  programs and declared types made from the corpus, are refused.
+  programs and declared types made from the corpus, are refused. The checker
+  agrees with the elaborator's on small bodies over every kind of atom but a
+  call to a word and a pushed value (three primitives stand for all), and a generic word with no instance fails the test
+  unless it is listed there.
 - Linearity applies in the same way (`checked_run_linear`), so it needs no todo.
 
 What is missing:
@@ -107,6 +111,15 @@ What is missing:
 - `todo.linear-meet-unsolved`, a word that the elaborator accepts and the
   kernel does not type.
 - The sentence in row R7.
+
+The coordinating agent's answers of 25 December 2026 to the questions this left
+open:
+
+- Row R7 may state the limit on generic words that nothing uses at a type.
+- `StackEffect.unifyUsage` (`todo.linear-meet-unsolved`) is repaired in the pull
+  request that puts the check into `compileWords`, after #361 has merged.
+- A kernel refusal ends `firth check` with status 65 until the macOS work on the
+  command has landed. Status 69 is considered then.
 
 ## Traceability
 
