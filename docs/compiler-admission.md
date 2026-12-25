@@ -16,8 +16,7 @@ kernel at the types they declare, whatever the first checker says
 (`compileWords_wellTyped` in `src/compiler/Firth/LoweringFacts.lean`). Preservation and
 progress then apply to a run of them in the reference semantics
 (`compileWords_run_safe`), on the premise that the kernel's rules type the
-starting stack too. No runner checks that premise yet
-(`todo.kernel-checked-elaboration`). The two checkers are meant to
+starting stack too ("The starting stack", below). The two checkers are meant to
 agree, so this one has two codes of its own, and neither ever passes in
 silence:
 
@@ -29,6 +28,31 @@ silence:
 `firth check`, `build` and `run` report both as they do any refusal of the
 compiler, with status 65. A case of `firth test` fails on either, unless the case
 expects that code.
+
+## The starting stack
+
+The entry word is typed on its starting stack by the kernel's rules too, before any
+executor starts: the stack has to be an instance of the input that the word declares
+(`KernelTyping.checkEntry`, proved sound). `compileWords_start_safe` in
+`LoweringFacts.lean` is type safety for the loop of the reference runner: a compiled
+word on a stack that passes ends with a stack of the output it declares, at the same
+types for its rows, or at a fault of a primitive declared partial, or when its fuel is
+spent. It has no other trap. The VM, which `firth run` uses, is trusted and tested, not
+proved.
+
+| Road | The starting stack |
+| --- | --- |
+| `firth run`, `firth build`, `firth test` | Checked before any executor starts: `run` and `build` check before they compile, `test` after. A wrong one is a usage error, status 64, or an invalid case of `firth test`. |
+| `firthReferenceRun` | The request's member `typing` is required. With the entry's name and the `erased_word_types`, the words and the stack are typed by the runner itself, and a wrong one is refused with no run. With `null` nothing is typed, for tests of the rules on programs that have no type. |
+| `firth_run.py run`, the MVP gate, `src/diffharness/` | They send `typing`, and run the reference before the VM. |
+| `check_vm_executor_agreement.py` | Runs `vm-run` and no reference, so only `validate_initial_stack` looks at the stack. No theorem is about that. |
+| `check_trust_boundaries.py` | Runs `vm-run` before the reference, or without it. Its starting stack is always empty. |
+| `run_production_bench.py` | Not checked. It gives the VM's executors stacks written in the bench. |
+| `firth run <image>` | Always the World alone. The VM checks that the image gives its entry the type of a program, and nothing checks that the image came from checked source. |
+| `vm-run`, `firthTargetRun` | Not checked. They get an image, whose words have no kernel types. `firth run`, `firth test` and the tools that run the reference first check before they call them. |
+
+A signature with no row takes exactly the values it declares: the commands and the
+Python tools refuse more, where the kernel would let them lie below.
 
 ## Source-backed execution
 

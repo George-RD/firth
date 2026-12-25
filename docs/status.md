@@ -118,10 +118,14 @@ with a checker that is proved sound, before it makes an image: the words of ever
 image that the compiler makes are well typed in the kernel
 (`compileWords_wellTyped` in `src/compiler/Firth/LoweringFacts.lean`). An image
 made before and given to `firth run <image>` is not checked. `firth check`
-compiles, so it does so too. A generic word is typed only at the types it is used
-at, and the starting stack is not yet checked by the same rules
-(`todo.kernel-checked-elaboration`). The program proofs above run over the reference
-interpreter, and `src/proofs/records.json` binds each one to the digests of
+compiles, so it does so too. The starting stack of `firth run` and `firth test` is
+typed by the same rules before anything runs, and so is that of a request to
+`firthReferenceRun` that gives the declared types. A run of the reference runner from
+there ends with a stack of the output that the word declares, or at a fault of a
+primitive declared partial, or when its fuel is spent (`compileWords_start_safe`). The VM's own adapter,
+`vm-run`, takes a stack of any types (`todo.kernel-checked-elaboration`), and a
+generic word is typed only at the types it is used at. The program proofs above run
+over the reference interpreter, and `src/proofs/records.json` binds each one to the digests of
 the word bodies it covers.
 
 The compiler's lowering is proved to simulate the

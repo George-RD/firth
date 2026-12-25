@@ -104,15 +104,35 @@ The checker, its proofs and a run over the corpus (`dec.kernel-checked-elaborati
   a well typed dictionary. A refusal is reported as a defect of the toolchain with
   both types, and a search that reaches its limit as that, each with its own code
   (`docs/compiler-admission.md`), and planted faults show both.
+- The starting stack is typed by the same rules at the entry word's declared input
+  (`KernelTyping.checkEntry`, `src/compiler/Firth/KernelStart.lean`), before any
+  executor starts. `firth run` and `build` ask it before they compile, and `test`
+  after that (`Pipeline.checkStart`). `firthReferenceRun` asks it of every request that
+  gives the declared types (`typing`), and types the words again too. The Python
+  tools give them, and run the reference before the VM (the MVP gate,
+  `firth_run.py run`, `src/diffharness/`). Planted: ill typed stacks for the commands,
+  the runner and the gate.
+- The theorems are about the loop that the reference runner runs
+  (`src/interpreter/Firth/ReferenceLoop.lean`): `execute_safe`, and from it
+  `startOf_safe` for a request with `typing` and `compileWords_start_safe` for a
+  compiled program. Such a run ends with a stack of the output that the entry declares, or
+  at a fault of a primitive declared partial, or when its fuel is spent.
 - The one word known that the elaborator accepted and the kernel does not type is
   refused by the elaborator (`todo.linear-meet-unsolved`, done).
 
 What is missing:
 
-- The starting stack is not checked: `checkStart` is proved
-  (`checkStart_sound`) and nothing calls it. The reference runner has a loop of
-  its own, not `run`, so `step_keeps` and `typed_safeAt` have to be carried to
-  that loop.
+- Some roads still take a starting stack of any types. `vm-run`, `firthTargetRun` and
+  `firth run <image>` run an image, whose words have no kernel types. The last
+  always starts it on the `World`, and only if the image gives its entry the type of
+  a program. The commands and tools above check the stack before they call the other
+  two. `check_vm_executor_agreement.py` starts `vm-run` and no reference, so there the
+  stack passes `validate_initial_stack` alone, which no theorem is about.
+  `run_production_bench.py` gives the VM's executors stacks that nothing has typed.
+  `check_trust_boundaries.py` starts `vm-run` before the reference, or without it, on
+  the empty stack. A request
+  to `firthReferenceRun` with `"typing": null` is not checked, so that a test can run
+  the rules on programs that have no type.
 - A generic word that nothing uses at a type has no kernel program and is not
   checked. Row R7 has to say so.
 - Row R7 of `docs/roadmap.md` has to be put right, and not only added to. It still
@@ -123,9 +143,9 @@ What is missing:
   program that `firth check` accepts". The first statement is no longer true, and
   the second leaves out that `compileWords` now runs the kernel check as well, as
   `docs/status.md` says. The
-  reference runner's dictionary still has the placeholder type, and
-  `compileWords_run_safe` holds under it, from a stack that `checkStart` accepts:
-  what is left of the last statement is the starting stack, above. "No theorem
+  starting stack is checked too, and the reference runner runs the dictionary with the
+  declared types, so the row can say that preservation and progress apply to a run of
+  a compiled program on the reference runner (`compileWords_start_safe`). "No theorem
   connects the checker to the kernel's typing" in the same row stays true of the
   elaborator's own checker, and needs `compileWords_wellTyped` next to it.
 

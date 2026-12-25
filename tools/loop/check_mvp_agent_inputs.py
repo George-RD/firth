@@ -445,6 +445,7 @@ def main() -> int:
                     "checked_kernel:object",
                     "initial_stack:array",
                     "dictionary:object",
+                    "typing:object|null",
                     "gamma_version:string",
                     "fuel:nonnegative-integer",
                 ],
@@ -493,7 +494,7 @@ def main() -> int:
                 "response": ["request_id", "status"],
             },
             "reference_run": {
-                "request": ["request_id", "checked_kernel", "initial_stack", "dictionary", "gamma_version", "fuel"],
+                "request": ["request_id", "checked_kernel", "initial_stack", "dictionary", "typing", "gamma_version", "fuel"],
                 "response": ["request_id", "status", "stack", "trace", "cost", "trap", "world_observation"],
             },
             "vm_run": {
