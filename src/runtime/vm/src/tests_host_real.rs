@@ -301,10 +301,17 @@ fn replacing_a_file_keeps_its_mode_and_the_links_to_it() {
         .arg(path("pipe"))
         .status();
     assert!(made.expect("mkfifo starts").success());
-    let pipe = path("pipe");
-    let reader = std::thread::spawn(move || std::fs::read(pipe).expect("pipe"));
+    // Open for writing too, so that neither end waits for the other. A reader that
+    // waited in `open` was once left there on macOS when the writer had come and gone.
+    let mut pipe = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(path("pipe"))
+        .expect("pipe");
     assert_eq!(host.write_file(&directory.name("pipe"), b"x"), Ok(true));
-    assert_eq!(reader.join().expect("reader"), b"x");
+    let mut read = [0; 1];
+    std::io::Read::read_exact(&mut pipe, &mut read).expect("pipe");
+    assert_eq!(&read, b"x");
     assert!(!std::fs::metadata(path("pipe")).expect("pipe").is_file());
 }
 
