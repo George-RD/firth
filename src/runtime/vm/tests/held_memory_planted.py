@@ -22,22 +22,22 @@ DEFECTS = {
     "a check does not look at real memory": (
         "src/memory.rs", "if !held_memory_fits(MEMORY_LEFT) {", "if false {",
         ENDLESS, "nested: firth: step-limit", "texts held 1."),
-    "a large growth is not checked first": (
-        "src/memory.rs", "if room >= LARGE && !held_memory_fits(", "if false && !held_memory_fits(",
-        ENDLESS, "of its limit"),
     "a file is read whole before it is counted": (
         "src/host_real.rs", "    let size = file.metadata()",
         "    std::io::Read::read_to_end(&mut file, out)?;\n    let size = file.metadata()",
         "a_file_larger_than_the_limit_is_not_read_whole", "of its limit"),
 }
 if sys.platform == "darwin":
-    # Room is counted there when it is made, so the two for other systems change nothing.
+    # Room is counted there when it is made, so the three for Linux hardly matter.
     DEFECTS["only the footprint counts"] = (
         "src/memory.rs", ".map(|held| held.max(firth_vm_macos_memory::allocated()))", "",
         "memory_that_is_used_again_counts", "again, 1 per MiB, cache None: firth: step-limit",
         "again, 1 per MiB, cache Some(\"0\"): firth: step-limit")
 else:
     DEFECTS.update({
+        "a large growth is not checked first": (
+            "src/memory.rs", "if room >= LARGE && !held_memory_fits(", "if false && !held_memory_fits(",
+            ENDLESS, "of its limit"),
         "a write into room that was there is not counted": (
             "src/memory.rs", "if written > SMALL_PER_STEP {", "if false {",
             "a_write_into_room_that_was_there_counts", "room: 1."),

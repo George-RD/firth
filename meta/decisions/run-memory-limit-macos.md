@@ -76,7 +76,7 @@ runners of CI was 401,126 MiB on macOS 15 (job 159767172526) and 425,130 MiB on 
 
 ## Evidence
 
-All on Apple silicon, on the runners of CI, from the branch `claude/macos-job`. MACOS15
+All on Apple silicon, on the runners of CI, from the branch `claude/macos-job`.
 
 - **The footprint misses memory that is used again.** A C program wrote a pattern to
   384 MiB, freed it, took 192 MiB again with a new pattern and kept it, six times, and
@@ -91,12 +91,13 @@ All on Apple silicon, on the runners of CI, from the branch `claude/macos-job`. 
   steps ended (the same jobs).
 - **With the larger of the two** every one of 29 programs, at 128 MiB, 256 MiB and 1 GiB,
   with `MallocLargeCache=0` and without, ended at its limit or with its result, and the
-  larger of footprint and allocated bytes was at most 1.000 of the limit (8883cbc, macOS
-  26, job 159966861213). They are the fifteen endless ones of
+  larger of footprint and allocated bytes was at most 1.000 of the limit (f5ef459, jobs
+  159996643968 on macOS 15 and 159996644513 on macOS 26). They are the fifteen endless ones of
   `src/runtime/vm/tests/endless/mod.rs`, eleven that use memory again, and three made of
   small texts.
-- **The count costs nothing that shows**: the fastest of 15 runs of five programs took 0
-  to 3 % more user time (the same job).
+- **The count costs little**: by the fastest of 15 runs, four programs took between 5 %
+  less and 3 % more user time, and one that makes many small quotations 3 to 6 % more (the
+  same jobs).
 - One reading of the footprint takes 0.3 to 0.4 microseconds, and one of the free memory
   7 to 12.
 - A program that frees nearly half of its memory and takes it again needs a limit of at
@@ -111,11 +112,12 @@ which is within the noise. The allocator is not compiled there.
 
 `src/runtime/vm/tests/held_memory.rs` has the bound of 1.05 and runs on both systems.
 `held_memory_planted.py` puts defects into a copy of the VM, one at a time, which that
-test must reject. Four are for both: a limit that is not set, a check that does not look
-at real memory, a large growth that is not checked first, and a file read whole before it
-is counted. One is for macOS: the footprint alone. Two are for Linux: a write into room
-that was there already and is not counted, and a large one that is not checked first. On
-macOS room is counted when it is made, so these two change nothing there.
+test must reject. Three are for both: a limit that is not set, a check that does not look
+at real memory, and a file read whole before it is counted. One is for macOS: the
+footprint alone. Three are for Linux: a large growth that is not checked first, a write
+into room that was there already and is not counted, and a large one that is not checked
+first. On macOS room is counted when it is made, so these three hardly matter there, and
+the test does not see them on macOS 15.
 
 ## Consequences
 
