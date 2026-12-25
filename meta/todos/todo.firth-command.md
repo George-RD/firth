@@ -230,29 +230,19 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   4096-event cap, because each reference trace event carries the residual
   program and the whole stack, quotation bodies included
   (`todo.reference-trace-residual-program`, with measurements).
-- Open: `firth` is tested in full on Linux only. On macOS a job of CI, which blocks
-  nothing (`.github/workflows/macos.yml`), runs the VM's tests and some programs, though
-  `docs/getting-started.md` tells a macOS user what to install. Done is
-  `firthCliTest`, or a part of it that covers all four commands, passing on
-  macOS, or a statement that only Linux is supported. A trial on macOS 15 (24 December
-  2026, branch `claude/macos-job` at c2d0d16, job 159767171998): `firth test --trace`
-  passed 729 cases of `examples/programs`, `stdlib` and `examples/library`, and
-  `examples/io/wc.firth` ran from its source and from its built file. A second trial
-  (1a37d14, job 159782308874) passed the 523 cases of the five tools. `firthCliTest`,
-  with stand-ins for `setsid` and `timeout`, passed 916 checks and failed 15, and then
-  hung in "a VM without `exec`": `firth run` had not ended after 6 minutes. Fixed: that
-  hang, output lost with status 0 where standard output is closed, and a VM that went on
-  after its `firth` was killed. All came from `command exec` in `programScript`, under
-  bash 3.2, the `/bin/sh` of macOS. With that fixed 1,248 checks passed and 17 failed on
-  macOS 15 and on macOS 26 (b84b087, jobs 159843075139 and 159843075395). Still to fix or
-  to accept: an argument after `--` that is not UTF-8 is refused, since its bytes are
-  read from `/proc` (2 checks); the 2 checks that `firth build` refuses
-  an output name that is not UTF-8 cannot read its output there; and what `firthCliTest`
-  needs of Linux (`timeout`, `setsid`, `prlimit`, `/proc`, `setxattr`, GNU `sed -i` and the
-  words of GNU `mktemp`), without which the checks of access lists (7), of `mktemp`'s
-  message (4) and of a FIFO in place of the VM's status do not run there. Both trials ran the code
-  of main ad07563, before #356. The VM's own tests pass on macOS 15 since `io.write-file`
-  to `/dev/stdout` writes there (3919fe3, job 159865924963).
+- Met: `firthCliTest`, which covers the four commands, runs on macOS in a job of CI that
+  blocks nothing (`.github/workflows/macos.yml`). It leaves out what only Linux has, and
+  says so in lines that start with `skip`: limits with `ulimit -v`, a process that the
+  script cannot start, access control lists (`todo.real-host-limits`) and files that only
+  root can make. The first trials there (24 December 2026, branch `claude/macos-job`, up
+  to b84b087) found four defects, all under bash 3.2, the `/bin/sh` of macOS: a hang with
+  a VM without `exec`, output lost with status 0 where standard output is closed, a VM
+  that went on after its `firth` was killed, and status 1 for a VM that cannot be started
+  the second time. A later one (4b3c79b, jobs 160076629961 and 160076630271) found that
+  `firth` waited for a VM that hung, or left a process with its output open, when asked
+  how much memory is free, and that such a VM outlived its `firth`. All are fixed. An
+  argument after `--` that is not UTF-8 is still refused there
+  (`todo.real-host-limits`, "Arguments").
 - Open, small: `firth build <file> -o nodir/calc`, where `nodir` is missing, writes
   `firth: cannot write nodir/calc: no such file or directory (error code: 2)\u000a  file:
   nodir/.firth-build-19967-4462258382722.tmp`: a line feed shown as its escape, and the
