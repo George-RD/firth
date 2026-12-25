@@ -45,9 +45,22 @@ copy: `3 adder locals { q } { 1 q call q }`. The way out is to call the word aga
 
 The search for the locals to run on one stack does not try every choice, so it can
 refuse a word that another choice makes acceptable, and then name two uses that
-are not to blame (`dec.quotation-in-locals` has the numbers). It also
-takes time with many held quotations: up to about 2 s for a word with 24 of them, and
-up to about 20 s with 48.
+are not to blame (`dec.quotation-in-locals` has the numbers).
+
+The search also takes long with some dozens of held quotations, whether the word
+is accepted or refused. Measured examples, in processor time: `x q call drop` for
+each and then for each again, with one also returned, takes 4 to 5 s with 24 held,
+about 14 s with 32 and 79 to 100 s with 48. `x [ q call ] call x [ q call ] call
+prim + prim +` for each is accepted in 5 to 7 s with 24, and with 48 it is refused
+after 111 s at a limit of the compiler, the longest seen. Other shapes can take
+longer: one made to be slow took 20 s with 24. Memory grows too: `x q call` for each and then for
+each again, the results left on the stack and one also returned, takes 93 MB with
+12 held, 376 MB with 24, 916 MB with 32 and 4,032 MB with 48, where main refused
+it in 62 MB before this work.
+
+Parking many locals at once, which saves most of these checks in other words, does
+not see a use inside a quotation, such as `[ q call ]`. What is needed is a limit
+on the work of the search, so that a refusal costs a bounded time and memory.
 
 A quotation whose effect erasure does not know, such as one chosen by an `if`
 whose branches leave quotations of different effects, or one that never
@@ -68,6 +81,8 @@ returns, is not covered by the first part either (`todo.chosen-quotation-depths`
   row R3 of the roadmap keeps naming it.
 - A word that needs parking is not refused because of the choices tried, or the
   words refused so have a todo of their own.
+- The work of the search has a stated limit, so that a refusal costs a bounded
+  time and memory.
 - A decision says what the copy means for section 2.2 of
   `spec/types/type-system.md`, which does not generalise local quotations.
 - No program accepted before changes its result. One that needs no parking
