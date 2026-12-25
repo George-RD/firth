@@ -1898,7 +1898,8 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
   -- Nor is a process that cannot be started. An `rm` first on the path, which is
   -- the script's second process, leaves its shell no more of them. That limit does
   -- not hold for root, so there the script runs as another user. The planted fault
-  -- clears the trap before `rm`.
+  -- clears the trap before `rm`, which gives 2 in `dash`, 128 in bash 3.2, and 254 in
+  -- bash 5 after 15 s of trying again.
   IO.FS.createDirAll (scratch / "last")
   IO.FS.writeFile (scratch / "last" / "rm") "#!/bin/sh\nexec prlimit --nproc=1 --pid $PPID\n"
   let unstarted (script : String) : IO Ran := do
@@ -1910,7 +1911,7 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
   let ran ← unstarted Pipeline.programScript
   expectThat counter "program: a process the script cannot start is 125" (ran.status == 125) s!"{ran.status} {ran.stderr}"
   let ran ← unstarted (Pipeline.programScript.replace "\nrm -rf" "\ntrap - 0\nrm -rf")
-  expectThat counter "program: without the trap it is another status" ([2, 128].contains ran.status) s!"{ran.status} {ran.stderr}"
+  expectThat counter "program: without the trap it is another status" ([2, 128, 254].contains ran.status) s!"{ran.status} {ran.stderr}"
   -- In bash 3.2, the `/bin/sh` of macOS, `command exec` makes the checks of a VM
   -- without `exec` and of one that cannot be started hang, keeps the VM of a killed
   -- `firth` alive and loses output (`programScript`). `dash` and bash 5 do not show

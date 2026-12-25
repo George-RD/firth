@@ -239,7 +239,8 @@ eval README.
 - No package manager or language server. The standard library is small:
   [the agent guide's section 2](firth-agent-guide.md#2-lexical-rules-and-source-files)
   lists all of it.
-- Only Linux is tested, in CI on Ubuntu 24.04. macOS is not
+- Linux is tested in full, in CI on Ubuntu 24.04. On macOS 15 CI builds and tests the VM and
+  runs some programs and their cases, without blocking a merge; `firthCliTest` does not run there
   (`todo.firth-command`).
 - Most goals are open, among them S2 (sustained differential fuzzing), S3 (live
   patching), S6 (a third-party VM) and S7 (measured machine authorship against a
