@@ -6,7 +6,7 @@ name: macOS (reports only)
 on:
   pull_request:
     branches: [main]
-    paths: &code
+    paths:
       - 'src/**'
       - 'stdlib/**'
       - 'examples/**'
@@ -17,7 +17,15 @@ on:
       - '.github/workflows/macos.yml'
   push:
     branches: [main]
-    paths: *code
+    paths:
+      - 'src/**'
+      - 'stdlib/**'
+      - 'examples/**'
+      - 'lakefile*'
+      - 'lake-manifest.json'
+      - 'lean-toolchain'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/macos.yml'
   workflow_dispatch:
 
 permissions:
