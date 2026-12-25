@@ -242,11 +242,15 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   hung in "a VM without `exec`": `firth run` had not ended after 6 minutes. Fixed: that
   hang, output lost with status 0 where standard output is closed, and a VM that went on
   after its `firth` was killed. All came from `command exec` in `programScript`, under
-  bash 3.2, the `/bin/sh` of macOS (8d8c677, job 159808289786, macOS 26). Still to fix or
+  bash 3.2, the `/bin/sh` of macOS. With that fixed 1,248 checks passed and 17 failed on
+  macOS 15 and on macOS 26 (b84b087, jobs 159843075139 and 159843075395). Still to fix or
   to accept: an argument after `--` that is not UTF-8 is refused, since its bytes are
-  read from `/proc`; and what `firthCliTest` needs of Linux (`timeout`, `setsid`,
-  `/proc`, `setxattr`, GNU `sed -i` and the words of GNU `mktemp`), without which the
-  checks of access lists and of a FIFO in place of the VM's status do not run there. The VM's own test
+  read from `/proc` (2 checks); a recursion of 1,100,000 levels stops at the limit of
+  frames (2, `todo.run-memory-limit-elsewhere`); the 2 checks that `firth build` refuses
+  an output name that is not UTF-8 cannot read its output there; and what `firthCliTest`
+  needs of Linux (`timeout`, `setsid`, `prlimit`, `/proc`, `setxattr`, GNU `sed -i` and the
+  words of GNU `mktemp`), without which the checks of access lists (7), of `mktemp`'s
+  message (4) and of a FIFO in place of the VM's status do not run there. The VM's own test
   `writing_the_file_a_stream_goes_to_writes_to_the_stream` fails too (127ae99, job
   159758398855): `io.write-file` to `/dev/stdout` gives `false`. Both trials ran the code
   of main ad07563, before #356.
@@ -254,6 +258,17 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   `firth: cannot write nodir/calc: no such file or directory (error code: 2)\u000a  file:
   nodir/.firth-build-19967-4462258382722.tmp`: a line feed shown as its escape, and the
   name of a temporary file. It should say that the directory `nodir` does not exist.
+- Open, small: before a run, `programScript` starts the VM once to see whether it has
+  `exec`, and takes any status but 64, 126 and 127 for a VM without it. So a VM that
+  crashes or is killed there is reported as "it has no `exec` command, so it is an older
+  build". The status, 69, is right and the advice is not. Done is a message that names no
+  cause the script did not see, with a case for a VM that dies in that first start.
+- Open, small: when the file of the VM is replaced between that first start and the last
+  `exec` of `programScript`, the last `exec` fails after the trap is cleared. `dash` and
+  bash 5 then give 127, which `firth` reports as a VM that could not be started (69), but
+  bash 3.2, the `/bin/sh` of macOS, gives 1 where the new file's interpreter is missing,
+  which a program could return. Done is 69 there too, and a comment on `programScript`
+  that says what a failed last `exec` gives.
 - Open, small: a case file that is not JSON gets `case file: not valid JSON`, with no
   line or column.
 - Open: `firth run` and `firth test` need programs of the system: both `/bin/sh` and

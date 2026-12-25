@@ -1,5 +1,5 @@
 [workspace]
-members = ["."]
+members = [".", "macos-memory"]
 resolver = "2"
 
 [package]
@@ -14,13 +14,18 @@ publish = false
 [features]
 default = ["std"]
 # The library without `std` has no dependency.
-std = ["dep:rustix"]
+std = ["dep:rustix", "dep:firth-vm-macos-memory"]
 
 # Access control lists, a rename that never replaces a file, and the limit of
 # address space, which the standard library lacks
 # (meta/decisions/vm-system-calls.md, meta/decisions/run-memory-limit.md).
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1.1.7", default-features = false, features = ["fs", "process", "std"], optional = true }
+
+# The real memory of the process and what is free, which the memory limit rests on
+# there (meta/decisions/run-memory-limit-macos.md).
+[target.'cfg(target_os = "macos")'.dependencies]
+firth-vm-macos-memory = { path = "macos-memory", optional = true }
 
 [lib]
 path = "src/lib.rs"

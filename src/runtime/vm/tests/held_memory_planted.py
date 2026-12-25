@@ -1,0 +1,54 @@
+"""Shows that `held_memory.rs` rejects a VM whose memory limit is broken.
+
+Puts one defect at a time into a copy of the VM in a new directory, and runs the test
+that must fail for it: held_memory_planted.py [<name of a defect>...]."""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+VM = Path(__file__).resolve().parent.parent
+ENDLESS = "an_endless_program_is_stopped_near_its_limit"
+# The file, what is replaced in it and by what, and the test and what it then says.
+DEFECTS = {
+    "the limit is not set": (
+        "src/memory_limit.rs",
+        "    firth_vm::held_memory()?;\n    firth_vm::limit_held_memory(bytes);\n",
+        "    firth_vm::held_memory()?;\n",
+        ENDLESS, "frames: firth: step-limit"),
+    "a check does not look at real memory": (
+        "src/memory.rs", "if !held_memory_fits(MEMORY_LEFT) {", "if false {",
+        ENDLESS, "nested: firth: step-limit"),
+    "a large growth is not checked first": (
+        "src/memory.rs", "if room >= LARGE && !held_memory_fits(", "if false && !held_memory_fits(",
+        ENDLESS, "of its limit"),
+    "a write into room that was there is not counted": (
+        "src/memory.rs", "if written > SMALL_PER_STEP {", "if false {",
+        "a_write_into_room_that_was_there_counts", "room: 1."),
+    "a file is read whole before it is counted": (
+        "src/host_real.rs", "    let size = file.metadata()",
+        "    std::io::Read::read_to_end(&mut file, out)?;\n    let size = file.metadata()",
+        "a_file_larger_than_the_limit_is_not_read_whole", "of its limit"),
+}
+
+failed = False
+for name in sys.argv[1:] or DEFECTS:
+    file, old, new, test, says = DEFECTS[name]
+    with tempfile.TemporaryDirectory(prefix="firth-planted-") as directory:
+        copy = Path(directory) / "vm"
+        shutil.copytree(VM, copy, ignore=shutil.ignore_patterns("target"))
+        text = (copy / file).read_text()
+        assert text.count(old) == 1, f"{name}: {file} has changed"
+        (copy / file).write_text(text.replace(old, new))
+        ran = subprocess.run(
+            ["cargo", "test", "--locked", "--test", "held_memory", test], cwd=copy,
+            env={**os.environ, "CARGO_TARGET_DIR": str(VM / "target" / "planted")},
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    rejected = ran.returncode != 0 and "test result: FAILED. 0 passed; 1 failed" in ran.stdout and says in ran.stdout
+    print(f"{'rejected' if rejected else 'NOT REJECTED'}: {name}", flush=True)
+    if not rejected:
+        failed = True
+        print(ran.stdout[-4000:])
+sys.exit(failed)

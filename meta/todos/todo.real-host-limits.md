@@ -53,12 +53,10 @@ accepts it for good and the row says so.
   the old file can use the new one, and whoever it let in may not. Done is a
   test on macOS, and one on NFSv4, that nobody gains, or a decision that accepts
   it. Neither was tried.
-- **macOS.** CI runs the VM's tests on Linux alone. In a trial on macOS 15 (24 December
-  2026, branch `claude/macos-job` at 127ae99, job 159758398855) one of them failed,
-  `writing_the_file_a_stream_goes_to_writes_to_the_stream` in `tests/exec.rs`:
-  `io.write-file` to `/dev/stdout`, with the standard output appended to a file, gave
-  `false`, where Linux writes the bytes. The same write to the file by its name was
-  right. Done is that test passing on macOS, or a decision that accepts the difference.
+- **macOS.** Its job in CI (`.github/workflows/macos.yml`) runs the VM's tests and blocks
+  nothing. The one that failed there, `writing_the_file_a_stream_goes_to_writes_to_the_stream`,
+  passes since `io.write-file` knows a stream's descriptor by its name (3919fe3, job
+  159865924963).
 - **Names.** Two names can stand for one file (`f` and `./f`, a link), so a
   write to one changes the other. In the reference they are two files. Another hard
   link to a file that is replaced keeps the old contents.
