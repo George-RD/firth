@@ -155,6 +155,9 @@ Some valid programs are still refused, each with a way out:
   straight away at each use (`refused/quotation-left-twice.firth`). Name each
   one, as `left-twice` does in `reused-quotation.firth`
   (`todo.returned-quotation-reuse`).
+- A quotation in a local works on one type of value, even if its text would work
+  on any (`refused/quotation-two-types.firth`). Write it again for the other type
+  (`todo.returned-quotation-reuse`).
 - A quotation left by another quotation has to take exactly the values its
   declared type gives it if it runs a quotation that the word was given. Let
   it name the ones it does not need and put them back first, as in

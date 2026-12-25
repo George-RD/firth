@@ -383,3 +383,135 @@ The limit is 8 million output tokens for the subjects of the pools and the score
 crashes counted. The estimate is made again from the pool's figures before the scored run. Above
 the limit the coordinator may raise it or leave out the whole Haiku row, on token figures alone and
 before that run. Passing it during a run does not stop the run.
+
+## Additions
+
+### 24 December 2026: a field of the harness's log that names the repository
+
+**What was found.** At 23:24 UTC the session of pool 1 in Python stopped after its first author, `r8-001`, as this file asks: "a language is named:
+user". The one line that matched is the last of its log, the result of the hand-back. The harness keeps a field `serverClassifierContext` beside that
+result, with the state of the working directory. The name of the repository's remote, `George-RD/firth`, stands in it three times, and the path of the
+working directory three times. The search for a language reads every field of the harness's lines but `cwd` and `gitBranch`, so it read this one. The
+probe did not show this. The field will probably stand in every author's log, in both languages.
+
+**What was known by then.** One author had ended. Its first answer had passed every visible case, and the coordinating session, the agents that
+prepared or reviewed this text and the driver knew that. The evidence from other sessions was gathered after that. No second author had started, no
+hidden case had been run, and the branch with the hidden cases had not been pushed.
+
+**The evidence that no author is shown the field.** It is indirect. No request to the model was inspected.
+
+- In `r8-001` the field stands only after the last thing that the author wrote, so it cannot have reached that answer. The author wrote nothing after
+  it.
+- For the others the evidence is from logs of sub-agents in the coordinating session. In 343 turns the only new text was a tool's result of under 60
+  characters, with the field beside it, which is at least 583 characters long. Beyond the tokens of the model's own turn the input grew by 6 to 50,
+  with a median of 15, the result and its wrapper included. Two more such turns, in which the input did not grow, are left out. In the 68 of these
+  turns without any thinking, where the count is cleanest, it grew by 6 to 40. The field alone would need well over 100. In 34 of the 343 the harness
+  had the version of the trial, 2.1.358: 6 to 40.
+- All of these are results of Bash, which an author does not have. For the result of a hand-back there are only three turns, on version 2.1.354. The
+  result has 228 characters, and the input grew by 79 in each, counted in the same way. In 38 turns after a `Write` with the field, with results of
+  142 to 209 characters, it grew by 55 to 88.
+- A fresh agent was given the item and this evidence, and neither the language nor the result. It ruled that the field is no item that an author was
+  shown, and that a sample with it is kept, with a second round or without. It also ruled that such a sample is void if the field were shown, since
+  the name of the repository falls under none of the exceptions above.
+
+**What changes.** Under "Known injected items" this file says that the source is taken out of the session. That is not done here. Three smaller things
+differ too. The agent that ruled got this evidence beside the item. Its ruling is used for every sample that passes the test, without a new agent. And
+the names of the archives now also show which samples were ruled on. The field is left in the logs, because the evidence says that it is not in the
+context. There is still no third text that an author may be shown. `dec.r8-kept-logs`, point 7, says the same from today.
+
+**The ruling, the same for every sample of both languages, whatever its result.** As soon as a sample is over, the test below reads the driver's last
+copy of its log. It is never put off for one sample and not for another.
+
+- If it says `ONLY-KNOWN`, the sample is kept in this respect: every match for "Firth" or "Python" that the pinned search finds and that is not
+  excepted above is the name `George-RD/firth` or the path of the working directory, in one of the six known places of the field, beside the result of
+  a call, and the sample has no other item to rule on. The test's line is archived with the ruling. It says after which calls the field stood.
+- If it says `OTHER`, what it prints is ruled on like any other item, by a fresh agent. Another name, place, kind of line or branch is a match of that
+  kind. In the field itself the test also looks for the name of the sample's task and the label of another sample. The label of another sample voids
+  the sample without a ruling, as above. What else the field holds the test does not judge. Of an item of another kind it prints
+  only the name, and the agent gets its text from the driver's `item`. A long text is cut, and the test says so.
+- `BROKE OFF` means that the test failed on this log. The sample goes to a fresh agent too, with the harness's lines that can still be read and
+  without the name of the task.
+- `NO ITEM` needs no ruling, and `NOT OVER` means that the test is run again later.
+- If the log is gone before the test has read it, the sample is void, because nobody can say that nothing else stood there.
+- No sample is ruled on before it is over, since a ruling after the first round would also cover the same kind of item in the second.
+- Every other rule of this file stays as it is: the first author of a new session still stops it, and every other void and crash comes first.
+
+**If this proves wrong.** If anything shows that an author's context held the field, every ruling given for it falls. Each sample in which an author's
+turn followed the field is then void, in both languages, before or after the scoring, and is replaced. These would be mostly samples with a second
+round, whose first answer had failed. That favours the language that fails more first answers, if either, and the report says so. The report gives
+this evidence and its limits in any case, and how many samples were kept in this way, by language.
+
+**Until the next pin.** The scripts of pool 1 stay as they are pinned. Before the next part of the trial is pinned the search is to be narrowed, so
+that these places with these values are not searched and all else still is (`todo.r8-extract-gaps`, point 6). The addition of that part names the new
+commit of the scripts.
+
+**Why this is not a rule bent to a result.** It does change what follows a find, after one result was known. What stands against the suspicion is
+this. The field comes from the harness and not from the answer, so it says nothing about how a sample did. The choice is not between samples: as far
+as is known, the hand-back brings the field into every log, in both languages, so the ruling cannot pick one. It was given by an agent that did not
+know the result. The test was fixed and published before the second author started, and leaves nothing to judge in a sample that it passes.
+`test_programs.py` runs its text, as it stands below, on planted logs. A reader has to take on trust the evidence above and the test's output, since
+raw logs are not published.
+
+The test. SHA-256 of the text between the fences: `8231e353d403b2a99bad463bef24944489ab094ca8a01b93704d2085209beced`.
+
+```python
+import re, sys
+sys.path.insert(0, "/root/r8/kit")
+import drive as d
+KIND, FIELD = "a language is named: user", "/serverClassifierContext/context/"
+KNOWN = {(FIELD + p, str(d.CWD)) for p in ("git_state/cwd", "git_state/root", "live_cwd")} | {
+    (FIELD + "git_state/visibility/" + p + "/remote", "George-RD/firth") for p in ("origin", "remotes[]", "visibility_cache[]")}
+trial = d.of_the_trial("programs")
+def walk(x, at=""):
+    if isinstance(x, dict):
+        for k, v in x.items():
+            yield f"{at}/{k} (the name)", str(k)
+            yield from walk(v, f"{at}/{k}")
+    elif isinstance(x, list):
+        for v in x:
+            yield from walk(v, at + "[]")
+    else:
+        yield at, str(x)
+def judge(sample):
+    if d.phase(sample) != "over":
+        return print(f"{sample}: NOT OVER, ask again when it is")
+    items = list(d.unknown(sample))
+    if not items:
+        return print(f"{sample}: NO ITEM")
+    n = 2 if (d.SAMPLES / sample / "results-2.json").is_file() else 1
+    if not d.copied(sample, n).is_file():
+        return print(f"{sample}: NO LOG in this container")
+    evs, prompt, good, bad, calls = d.events(d.copied(sample, n)), str(d.PROMPTS / f"{sample}.md"), [], [], {}
+    # In the field itself also the name of the sample's task and the label of any other sample.
+    others = rf"{re.escape(d.row(sample)['task'])}|r8-(?!{sample[3:]}\b)\d"
+    for i, e in enumerate(evs, 1):
+        last = None
+        for b in (e.get("message") or {}).get("content") or []:
+            if isinstance(b, dict) and b.get("type") == "tool_use":
+                calls[b.get("id")] = b.get("name")
+            if isinstance(b, dict) and b.get("type") == "tool_result":
+                last = calls.get(b.get("tool_use_id"))
+        line = {k: v for k, v in trial.of_the_harness(e).items() if k != "gitBranch"}
+        told = [x for x in walk({k: v for k, v in e.items() if k == FIELD.split("/")[1]}) if re.search(others, trial.plain(x[1]), re.I)]
+        if not told and not trial.names_a_language(line, prompt):
+            continue
+        found = [(p, t) for p, t in walk({k: v for k, v in line.items() if k != "cwd"}) if re.search("firth|python", trial.plain(t), re.I)]
+        # The field counts as known only beside the result of a call.
+        if e.get("type") == "user" and last and found and set(found) <= KNOWN and not told:
+            good.append(f"{i} ({last})")
+        else:
+            bad.append((i, [x for x in found if x not in KNOWN] + told or found))
+    if items == [KIND] and good and not bad:
+        return print(f"{sample}: ONLY-KNOWN, round {n}, line {', '.join(good)} of {len(evs)}")
+    print(f"{sample}: OTHER. Known lines: {', '.join(good) or 'none'} of {len(evs)}. {len(items)} items, {len(bad)} other lines")
+    for item in items:
+        d.clean(sample, "by name", item)
+    for i, found in bad:
+        for p, t in found or [("", "a match that no single field shows")]:
+            d.clean(sample, f"on line {i}" + (f", of {len(t)} characters, cut" if len(t) > 5800 else ""), f"{p}\n{t}")
+for sample in sys.argv[1:]:
+    try:
+        judge(sample)
+    except Exception as x:
+        print(f"{sample}: BROKE OFF ({type(x).__name__})")
+```

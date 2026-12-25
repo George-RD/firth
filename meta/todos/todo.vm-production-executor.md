@@ -134,14 +134,14 @@ adds `src/runtime/vm/src/production.rs`):
 - Partly met: the benchmark set (`examples/production_bench`), with numbers
   in the PR. The scalar loop ran at 28 to 32 million kernel steps a second
   on the development container (16 December 2026, two runs, load average 3
-  to 5), not on the CI machine class. Open: CI does not run the benchmark, so the CI-class number is not
-  measured.
+  to 5), not on the CI machine class. CI has run the benchmark since
+  `claude/vm-speed` (below).
 - Met: `unsafe` stays forbidden, clippy is clean, no dependency added.
-- Open: `compileWords_correct` still takes the 256-frame bound and the fuel
-  cap as constants. That is Lean work for a later PR.
-- Met for `specs/tcb-boundary.toml` (part `rust-vm-production-executor`)
-  and `src/runtime/vm/target-spec.md`. Open for `docs/roadmap.md`, which
-  this PR does not edit.
+- Open: `compileWords_correct` still takes the 256-frame bound as a constant
+  (`maxCallDepth` in `src/compiler/Firth/TargetSemantics.lean`). It holds for any
+  fuel. That is Lean work for a later PR.
+- Met for `specs/tcb-boundary.toml` (part `rust-vm-production-executor`),
+  `src/runtime/vm/target-spec.md` and, since, `docs/roadmap.md` (row R7).
 
 22 December 2026, branch `claude/shared-values`
 (`todo.seq-read-without-copy`):

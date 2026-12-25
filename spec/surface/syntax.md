@@ -832,12 +832,18 @@ A quotation in a local has one type, and so one stack below what it takes
 above different values. A word is erased as above first, and that is its
 program when the checker accepts it. Where the checker refuses it, locals that
 hold a `many` quotation of known effect are *parked*, until the word is accepted
-or nothing helps (`dec.quotation-in-locals`). Each step takes the first of these
-that gets the check further: one more local parked, one that several quotations
-capture parked in all of them, all parked, all that are parked but one, all but
-one. Locals used more than once come first, and among them those used nearest
-before the error; at most eight of a kind are tried. Every use of a parked local runs its quotation on the stack below all
-that the body around the local's block took or made: in a word, its row. The
+or nothing helps (`dec.quotation-in-locals`). When erasure sees more than four of
+them run on stacks that differ in depth or in where they hold quotations, those
+are parked first, together, if that gets the check further. From there each step
+takes the first of these that does: one more local parked, one that several
+quotations capture parked in all of them, all parked, all that are parked but
+one, all but one. Locals used more than once come first, and among them those
+used nearest before the error; at most eight of a kind are tried. With more than
+four locals to choose from, only the nearest one and all are tried where a
+quotation of its own at every use would not get the check further either. The
+search ends at once at an error between two values of different types, both
+fully known, that are no quotations: no stack is to blame for it. Every use of a
+parked local runs its quotation on the stack below all that the body around the local's block took or made: in a word, its row. The
 values above that, other than the ones the quotation takes, are moved away
 first and back after, as for a quotation the word declares as an input. So
 `[ 1 prim + ] locals { x q } { x q call q call }` erases to

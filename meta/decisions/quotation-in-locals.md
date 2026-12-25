@@ -40,7 +40,8 @@ needed: it moves the values in its way off the stack around the call and back
    is **parked**: each of its uses runs on the stack below all that the word (or
    the quotation around the block) took or made, with the values above that
    moved away and back as for an input quotation.
-   Which locals to park is searched for, always from the place of the error,
+   Where erasure sees more than four such locals run on two stacks, they are
+   parked together first. Which others to park is searched for, always from the place of the error,
    so the order in which a block names its locals decides nothing. The rule is
    in `spec/surface/syntax.md` section 5.
 3. A quotation around a parked local's block pays nothing: it is not itself
@@ -49,7 +50,7 @@ needed: it moves the values in its way off the stack around the call and back
 4. The new code `firth.type.quotation-two-stacks` names a local and two of its
    uses. It is given when the check gets past the error with a quotation of its
    own at every use, and no longer does once those two uses share one, wherever
-   the local is parked. So it is not a guess from the shape of the error. A
+   the local is parked, with the others parked as the search left them. So it is not a guess from the shape of the error. A
    refusal that no such pair explains keeps the checker's own report: where the
    quotation takes or leaves a quotation, where erasure does not know its
    effect, and where the pair is not among the locals and uses nearest the
@@ -72,10 +73,15 @@ needed: it moves the values in its way off the stack around the call and back
   a test, with a quotation that never returns.
 - Each value moved takes 4 steps and each result put back 1, as for an input
   quotation (`examples/programs/README.md`). `twice` takes 13 steps.
+- The criteria of `todo.returned-quotation-reuse` on main are met or replaced
+  here, under the same approval: `both`, `twice` and `returned` are accepted with
+  the results it states, and its report until then gives way to criteria for what
+  is still refused.
 - Still refused, each with a way out (`todo.returned-quotation-reuse`): a
   quotation run in the word and also returned to run on any stack, one returned
   twice, and one that leaves a quotation which is run each time, as what it
-  leaves is held by no local. Making a copy of the quotation for each use would
+  leaves is held by no local. So is one used at two types of value, as section 2.2
+  has it: `[ some-seq ] locals { q } { 1 q call "a" q call }`. Making a copy of the quotation for each use would
   accept them where it is written in the word.
 - The search does not try every choice of locals, so it can refuse a word that
   another choice makes acceptable. Of 6,691 random words that the checker first
