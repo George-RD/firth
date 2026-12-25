@@ -57,7 +57,8 @@ runners of CI was 401,126 MiB on macOS 15 (job 159767172526) and 425,130 MiB on 
    It replaces the 7/8, up or down. The VM then sets no limit with `setrlimit`, and one
    that the process had already (`ulimit`) still holds. On `vm-run` it holds for the
    production executor. This takes up the option that `dec.run-memory-limit` rejected for
-   the time being. `firth run --memory` follows in a change of its own.
+   the time being. `firth run --memory` passes it on, for a program and for a word on a
+   stack, and the message at the limit names it in both.
 7. **Where nothing can be read.** If the free memory or what the process holds cannot be
    read at the start, the counts of 2^20 frames and 2^22 values stay. If what the process
    holds cannot be read, `--memory` is refused (69, and 1 for `vm-run`), since it could
@@ -73,6 +74,10 @@ runners of CI was 401,126 MiB on macOS 15 (job 159767172526) and 425,130 MiB on 
    "Rejected"). `libc` marks `mach_host_self` as deprecated in favour of another crate;
    the attribute that allows it stands on that one function, since the other crate would
    be one more to trust for the same call.
+9. **What `firth` knows on macOS.** For a word on a stack `firth` chooses the limit, and
+   macOS does not tell it what is free. It asks the VM, with `firth-vm free-memory`, and
+   gives `vm-run` 7/8 of that as `--memory`, in whole MiB. Where the VM has no such command
+   the counts stay. On Linux `firth` reads the numbers itself, as before.
 
 ## Evidence
 
@@ -135,7 +140,7 @@ the test does not see them on macOS 15.
   be used again, it was 2.9 times after six rounds on macOS 15, and more rounds would
   hold more. On macOS 26 it was within what was charged, unless `MallocLargeCache=0` was
   set (8883cbc). Such a program can use more of the machine than its limit says
-  (`todo.run-memory-limit-elsewhere`).
+  (`todo.macos-uncharged-pages`).
 - As before, a run may stop with memory left, since a vector that grows doubles, and runs
   that start together are each promised the same 7/8.
 - `firth-vm-macos-memory` and `libc` join the trusted base on macOS
@@ -146,6 +151,9 @@ the test does not see them on macOS 15.
 
 ## Rejected
 
+- **`vm-run` choosing its own limit** where it is given none, in place of the question. It
+  is one start of the VM less, but the limit is then unknown to `firth`, whose message
+  names it, unless every answer of `vm-run` carries it.
 - **An allocator that counts, as the only measure.** It counts what the program asked for
   and not what the process holds: small values kept among many that are dropped keep
   whole pages in use, and one such program held 2.44 times its limit (on Linux).

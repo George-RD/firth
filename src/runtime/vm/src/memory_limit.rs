@@ -37,13 +37,8 @@ pub fn explained(limit: Option<Limit>) -> String {
             Source::Free => {
                 text.push_str(
                     "7/8 of the memory that was free when it started; with more free it gets \
-                     more, and ",
+                     more, and `--memory <MiB>` sets another limit",
                 );
-                text.push_str(if cfg!(target_os = "macos") {
-                    "`firth-vm exec --memory <MiB>` sets another limit"
-                } else {
-                    "`ulimit -v <KiB>` sets a lower limit, of which `firth` itself needs 4.5 GiB"
-                });
                 return text;
             }
             Source::Given => "--memory",
@@ -114,6 +109,18 @@ pub fn limit_given(bytes: u64) -> Option<Limit> {
     lowest(Some(own), space, data)
 }
 
+/// The memory that is free, in bytes. `None` where the system does not say, or does
+/// not say what a process holds, so that no limit could be kept.
+pub fn free() -> Option<u64> {
+    firth_vm::held_memory()?;
+    #[cfg(target_os = "linux")]
+    return linux::free(std::path::Path::new("/"));
+    #[cfg(target_os = "macos")]
+    return firth_vm_macos_memory::free();
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    None
+}
+
 /// Limits this process, or says that this system does not tell how much
 /// memory is free, or takes no limit.
 #[cfg(target_os = "linux")]
@@ -137,8 +144,7 @@ pub fn limit() -> Option<Limit> {
 
 #[cfg(target_os = "macos")]
 pub fn limit() -> Option<Limit> {
-    firth_vm::held_memory()?;
-    let limit = share(firth_vm_macos_memory::free()?);
+    let limit = share(free()?);
     firth_vm::limit_held_memory(limit.bytes);
     Some(limit)
 }
@@ -149,7 +155,7 @@ pub fn limit() -> Option<Limit> {
 }
 
 /// `firth` works out the same number for `firth run` on a stack
-/// (`availableRunMemory` in `src/agent/Firth/Cli/Pipeline.lean`).
+/// (`wordMemory` in `src/agent/Firth/Cli/Pipeline.lean`).
 #[cfg(target_os = "linux")]
 mod linux {
     use std::path::Path;
@@ -313,21 +319,13 @@ mod linux {
 mod tests {
     use super::{Limit, Source, explained, lowest, share};
 
-    /// On Linux a run without `--memory` has the limit it had before that option.
     #[test]
     fn the_message_of_the_default_limit_names_the_way_to_change_it() {
-        let changed = if cfg!(target_os = "macos") {
-            "`firth-vm exec --memory <MiB>` sets another limit"
-        } else {
-            "`ulimit -v <KiB>` sets a lower limit, of which `firth` itself needs 4.5 GiB"
-        };
         assert_eq!(
             explained(Some(share(8 << 30))),
-            format!(
-                "a recursion that never ends is a usual cause, or a value that only grows; it \
-                 may have 7168 MiB, 7/8 of the memory that was free when it started; with more \
-                 free it gets more, and {changed}"
-            )
+            "a recursion that never ends is a usual cause, or a value that only grows; it may \
+             have 7168 MiB, 7/8 of the memory that was free when it started; with more free it \
+             gets more, and `--memory <MiB>` sets another limit"
         );
     }
 

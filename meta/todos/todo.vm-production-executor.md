@@ -67,9 +67,9 @@ adds `src/runtime/vm/src/production.rs`):
   have defaults, so a run that sets no limits is still bounded by them; that
   is a default of an option, not a constant of the language. Open, and each
   of these ends the process instead of stopping with a status:
-  - Met on Linux (`dec.run-memory-limit`): a run that needs more memory than it may
-    have ends with a status. Open on other systems
-    (`todo.run-memory-limit-elsewhere`), for a build without `std` and for the
+  - Met on Linux and macOS (`dec.run-memory-limit`, `dec.run-memory-limit-macos`, with
+    one gap, `todo.macos-uncharged-pages`): a run that needs more memory than it may
+    have ends with a status. Open for a build without `std` and for the
     conformance executor, whose growth still aborts the process.
   - Met (`claude/deep-quotations`, below): deeply nested values overflowed the
     native stack.
@@ -128,9 +128,9 @@ adds `src/runtime/vm/src/production.rs`):
   `examples/programs/refused` programs must be refused). It checks the production result against each
   case's written expected result, in CI.
 - Partly met: `firth run` has no step limit unless `--fuel` gives one, and no time
-  limit, and on Linux memory in place of a number of frames and stack values
-  (`dec.run-memory-limit`). Elsewhere it stops at 2^20 frames and 2^22 values
-  (`todo.run-memory-limit-elsewhere`).
+  limit, and memory in place of a number of frames and stack values
+  (`dec.run-memory-limit`, `dec.run-memory-limit-macos`). On a system other than Linux
+  and macOS it stops at 2^20 frames and 2^22 values.
 - Partly met: the benchmark set (`examples/production_bench`), with numbers
   in the PR. The scalar loop ran at 28 to 32 million kernel steps a second
   on the development container (16 December 2026, two runs, load average 3

@@ -937,7 +937,9 @@ it keeps a few small values from many that it drops
 (`dec.run-memory-limit-macos`). Where the system does not say how much is free, or
 takes no limit, a run without `--memory` has the frame and value-stack budgets of
 `vm-run` instead. Where it does not say what the process holds, `--memory` is
-refused (69). The exit status is:
+refused (69). `firth-vm free-memory` prints the free memory in bytes, before the eighth
+is taken off, for a caller that starts `vm-run` and cannot read it itself, and ends with
+69 where the system does not say. The exit status is:
 
 | Status | Meaning |
 | --- | --- |

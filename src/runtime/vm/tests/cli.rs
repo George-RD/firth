@@ -8,7 +8,7 @@ const USAGE: &[u8] =
     [--max-response <bytes>] [--memory <MiB>] | \
       firth-vm exec <image-path> [--entry <word>] [--fuel <n>] \
       [--memory <MiB>] [--args-file <path> | -- <arg>...] | \
-      firth-vm write-replacement <new-path> <old-path>\n";
+      firth-vm free-memory | firth-vm write-replacement <new-path> <old-path>\n";
 
 const ADMISSION: &str = "admission: admission=structural-digest-recheck \
      image-evidence=legacy-content-identifiers-not-authenticated-proofs \
@@ -453,4 +453,20 @@ fn run_opens_an_image_whose_path_is_not_utf_8() {
         .expect("CLI starts");
     assert_eq!(output.status.code(), Some(0));
     assert!(output.stdout.starts_with(b"status: terminal\n"));
+}
+
+/// A machine that runs this has more than 16 MiB free and less than 1 PiB.
+#[test]
+fn free_memory_is_a_number_of_bytes() {
+    let output = firth_vm(&["free-memory"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stderr, b"");
+    let said = String::from_utf8(output.stdout).expect("text");
+    let bytes: u64 = said
+        .strip_suffix('\n')
+        .expect("a line")
+        .parse()
+        .expect("a number");
+    assert!((1 << 24..1 << 50).contains(&bytes), "{bytes}");
+    assert_eq!(firth_vm(&["free-memory", "x"]).status.code(), Some(2));
 }

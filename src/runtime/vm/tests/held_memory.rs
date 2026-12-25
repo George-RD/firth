@@ -449,7 +449,7 @@ fn a_run_without_the_option_has_a_limit() {
     assert_eq!(
         rest,
         "7/8 of the memory that was free when it started; with more free it gets more, and \
-         `firth-vm exec --memory <MiB>` sets another limit"
+         `--memory <MiB>` sets another limit"
     );
     let limit = mib.parse::<u64>().expect("a number") << 20;
     println!("held {} MiB of {mib}", run.most >> 20);
