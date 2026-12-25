@@ -532,9 +532,10 @@ block names its locals decides nothing. A report at the same place gets
 further when it is no longer one that two stacks can cause (`aboutStacks`).
 No other choice helps against a report about values (`aboutValues`), and of a
 kind of choice only the nearest eight are tried, which bounds the time a
-refused word takes. Where there are more than four, and neither the nearest one nor
-a quotation of its own at every use helps, only parking all is tried. Not every choice
-is tried, so a word that only another one makes acceptable is refused. -/
+refused word takes. Where there are more than four, and neither the nearest one
+nor parking all helps, nor a quotation of its own at every use, no more are
+tried. Not every choice is tried, so a word that only another one makes
+acceptable is refused. -/
 private def settle (env : EffectEnv) (typing : Env) (word : WordDefinition)
     (check : Env → ErasureResult → Except StackEffect.Diagnostic α) :
     Except ErasureError (EffectEnv × ErasureResult × Except StackEffect.Diagnostic α) := do
@@ -583,7 +584,8 @@ private def settle (env : EffectEnv) (typing : Env) (word : WordDefinition)
                 | .error other => aboutStacks diagnostic && !aboutStacks other &&
                     (PipelineDiagnostic.stackEffect other).reached word == reached
               if clearer || getsPast word diagnostic found.2.2 then some found else none
-        match (further (one.take 1)).or (if near.isEmpty then none else further (if blamed () then rest else every)) with
+        match (further (one.take 1)).or (if near.isEmpty then none else
+            if blamed () || (further every).isSome then further rest else none) with
         | some found => go fuel found
         | none => current
   let first ← attempt []

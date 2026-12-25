@@ -2337,8 +2337,8 @@ private structure Tried where
   held : List HeldLocal := []
   /-- For each place that runs a held quotation at the row of the body it is in:
   the local, and the effect of each value of that body below what the quotation
-  takes, or `none` when two attempts differ. -/
-  runs : Std.HashMap (LocatedNameKey × Nat) (Option (List (Option (Nat × Nat)))) := {}
+  takes. A quotation may be erased more than once: the last time counts. -/
+  runs : Std.HashMap (LocatedNameKey × Nat) (List (Option (Nat × Nat))) := {}
 
 /-- Erasure keeps what it learns about a quotation after an attempt around it
 fails: each attempt erases the quotations inside again, so without that the
@@ -2506,15 +2506,13 @@ private def noteRuns (env : EffectEnv) (state : State) (item : Item) : EraseM Un
   | [] => pure ()
   | runs => modify fun tried => { tried with
       runs := runs.foldl (init := tried.runs) fun kept (local_, below) =>
-        kept.alter (local_, (itemSpan item).start.offset) fun
-          | none => some (some below)
-          | some before => some (if before == some below then before else none) }
+        kept.insert (local_, (itemSpan item).start.offset) below }
 
 /-- `ErasureResult.split`. -/
 private def Tried.split (tried : Tried) : List LocatedName :=
   let runs := tried.runs.toList
   (tried.held.map (·.binding)).filter fun binding =>
-    match runs.filterMap fun ((local_, _), below) => if local_ == binding.key then below else none with
+    match runs.filterMap fun ((local_, _), below) => if local_ == binding.key then some below else none with
     | [] => false
     | first :: rest => rest.any (· != first)
 
