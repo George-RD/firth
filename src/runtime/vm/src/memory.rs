@@ -116,7 +116,8 @@ fn held_memory_fits(more: usize) -> bool {
         || held_memory().is_some_and(|held| held.saturating_add(more as u64) <= most as u64)
 }
 
-/// Counts `bytes` that were allocated, or written to room that was there, and checks now if that is due. Without
+/// Counts `bytes` that were allocated, or written to room that was there, and
+/// checks now if that is due. Without
 /// `std` it does nothing: a small system may never have `MEMORY_LEFT`.
 fn memory_counted(bytes: usize) -> Result<(), VmError> {
     #[cfg(test)]
