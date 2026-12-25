@@ -151,8 +151,8 @@ standard streams, arguments and whole files.
 
 **What does not yet.** There is no network access, package manager, language server or
 release to install. A condition on a value in a stack effect is refused, not checked.
-Only Linux is tested. The [roadmap](docs/roadmap.md) has the status of each goal; most
-are still open.
+Linux is tested in full, and macOS in part, by a job that blocks nothing. The
+[roadmap](docs/roadmap.md) has the status of each goal; most are still open.
 
 **Whether models write it well.** Not yet as well as Python. In the scored
 [trial of 11 October 2026](eval/s7/harder/runs/2026-10-11-scored/results.md) eight
