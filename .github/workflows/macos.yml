@@ -74,7 +74,7 @@ jobs:
         if: success() || failure()
         working-directory: src/runtime/vm
         run: python3 tests/held_memory_planted.py
-      - name: Check, build, run and test programs
+      - name: Check, build and run a program
         if: success() || failure()
         run: |
           firth=$PWD/.lake/build/bin/firth
@@ -82,13 +82,51 @@ jobs:
           "$firth" build examples/tools/calc/calc.firth -o "$RUNNER_TEMP/calc"
           # 3 * 1250 = 3750, and a fifth of that more is 4500.
           for program in examples/tools/calc/calc.firth "$RUNNER_TEMP/calc"; do
-            test "$(printf 'net = 3 * 1250\nnet + net / 5\n' | "$firth" run "$program")" = 4500
+            # On a line of its own, since `test` would drop a status other than 0.
+            result=$(printf 'net = 3 * 1250\nnet + net / 5\n' | "$firth" run "$program")
+            test "$result" = 4500
           done
-          printf '#!/bin/sh\n[ $# -gt 1 ] || exit 64\necho "$MallocLargeCache"\n' > "$RUNNER_TEMP/setting"
-          chmod +x "$RUNNER_TEMP/setting"
-          test "$("$firth" run "$RUNNER_TEMP/calc" --vm "$RUNNER_TEMP/setting")" = 0
-          "$firth" test --trace examples/programs/cases.json | tail -1
-          "$firth" test --trace examples/tools/calc/calc.cases.json | tail -1
+      # 1,100,000 levels are more than the 2^20 frames at which a run stops where nobody
+      # says how much memory is free. An endless recursion ends at its limit of memory.
+      - name: Run to the limit of memory
+        if: success() || failure()
+        run: |
+          fixtures=src/agent/cli-fixtures
+          firth=$PWD/.lake/build/bin/firth
+          deep() { "$firth" run "$fixtures/executors.firth" --entry deep --stack '[1100000]' "$@"; }
+          ends() { # the expected output, the expected message, the arguments
+            status=0
+            "$firth" run "${@:3}" >"$RUNNER_TEMP/out" 2>"$RUNNER_TEMP/err" || status=$?
+            cat "$RUNNER_TEMP/err"
+            test "$status" -eq 70
+            test "$(cat "$RUNNER_TEMP/out")" = "$1"
+            grep -qF "$2" "$RUNNER_TEMP/err"
+          }
+          levels="$fixtures/endless.firth --entry levels --stack [0]"
+          given='it may have 256 MiB, the limit that was set with `--memory`'
+          test "$(deep)" = '[1100000]'
+          status=0
+          "$firth" run "$fixtures/deep-program.firth" || status=$?
+          test "$status" -eq 7
+          ends '' "$given" $levels --memory 256
+          ends before "$given" "$fixtures/endless.firth" --memory 256
+          ends '' '7/8 of the memory that was free' $levels
+          # The planted fault: with a VM that is not asked how much is free, it stops
+          # at the frames.
+          vm=$PWD/src/runtime/vm/target/release/firth-vm
+          printf '#!/bin/sh\n[ "$1" != free-memory ] || exit 2\nexec "%s" "$@"\n' "$vm" >"$RUNNER_TEMP/unasked"
+          chmod +x "$RUNNER_TEMP/unasked"
+          status=0
+          deep --vm "$RUNNER_TEMP/unasked" 2>"$RUNNER_TEMP/err" || status=$?
+          test "$status" -eq 70
+          grep -F frame-limit "$RUNNER_TEMP/err"
+      # Without the lines of the cases that pass.
+      - name: Test the example programs
+        if: success() || failure()
+        run: .lake/build/bin/firth test --trace examples/programs/cases.json | grep -v '^ok '
+      - name: Test calc
+        if: success() || failure()
+        run: .lake/build/bin/firth test --trace examples/tools/calc/calc.cases.json | grep -v '^ok '
       - name: Check that a planted wrong expected value fails
         if: success() || failure()
         run: |

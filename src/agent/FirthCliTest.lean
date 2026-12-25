@@ -1863,11 +1863,6 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
   expect "a killed VM" "printf '#!/bin/sh\\n[ $# -gt 1 ] || exit 64\\nkill -KILL $$\\n' > \"$2/killed\"; chmod +x \"$2/killed\"; \"$1\" run examples/io/echo.firth --vm \"$2/killed\"" 137 "" ""
   let ran ← shell scratch "printf '#!/bin/sh\\n[ $# -gt 1 ] || exit 64\\nexit 65\\n' > \"$2/old\"; chmod +x \"$2/old\"; \"$1\" run examples/io/echo.firth --vm \"$2/old\""
   expectThat counter "program: a VM that refuses the image is a tool failure" (ran.status == 69) s!"{ran.status} {ran.stderr}"
-  -- On macOS the VM gets a setting of the allocator, unless the user has set it.
-  let setting := "printf '#!/bin/sh\\n[ $# -gt 1 ] || exit 64\\necho ${MallocLargeCache-none}\\n' > \"$2/setting\"; chmod +x \"$2/setting\"; "
-  expect "the setting of the allocator" (setting ++ "unset MallocLargeCache; \"$1\" run examples/io/echo.firth --vm \"$2/setting\"") 0
-    (if System.Platform.isOSX then "0\n" else "none\n") ""
-  expect "a setting of the allocator that is there stays" "MallocLargeCache=1 \"$1\" run examples/io/echo.firth --vm \"$2/setting\"" 0 "1\n" ""
   -- A VM from before `exec`: usage and status 2, which a program can return.
   let ran ← shellWithin scratch "printf '#!/bin/sh\\necho usage: firth-vm --smoke >&2\\nexit 2\\n' > \"$2/older\"; chmod +x \"$2/older\"; \"$1\" run examples/io/echo.firth --vm \"$2/older\" -- hi"
   expectThat counter "program: a VM without exec is a tool failure that says how to build one"
@@ -1877,6 +1872,20 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
   let ran ← shellWithin scratch "printf '#!/nonexistent/sh\\n' > \"$2/unstartable\"; chmod +x \"$2/unstartable\"; \"$1\" run examples/io/echo.firth --vm \"$2/unstartable\" -- hi"
   expectThat counter "program: a VM that cannot be started is a tool failure"
     (ran.status == 69 && ran.stdout == "" && ran.stderr == s!"firth: firth-vm: {scratch / "unstartable"} could not be started\n")
+    s!"{ran.status} {ran.stderr}"
+  -- One that ends in another way in the first start, as when it crashes: nothing is said
+  -- of a cause, since the script saw none.
+  for (name, how) in [("dies", "kill -SEGV $$"), ("ends with 0", "exit 0")] do
+    let ran ← shellWithin scratch s!"printf '#!/bin/sh\n[ $# -gt 1 ] || {how}\n' > \"$2/failing\"; chmod +x \"$2/failing\"; \"$1\" run examples/io/echo.firth --vm \"$2/failing\" -- hi"
+    expectThat counter s!"program: a VM that {name} in its first start is not called an older one"
+      (ran.status == 69 && ran.stdout == "" && (ran.stderr.splitOn "older").length == 1 && ran.stderr.endsWith
+        s!"firth: firth-vm ({scratch / "failing"}) did not start as it should: `{scratch / "failing"} exec` must say how it is used and end with status 64, and it ended in another way. Run that to see what it says\n")
+      s!"{ran.status} {ran.stderr}"
+  -- One whose file is replaced between the two starts by one that cannot be started.
+  -- Without `execfail` this gives 1 in bash 3.2, the `/bin/sh` of macOS, and only there.
+  let ran ← shellWithin scratch "printf '#!/bin/sh\nmv \"$0.new\" \"$0\"\nexit 64\n' > \"$2/replaced\"; cp \"$2/unstartable\" \"$2/replaced.new\"; chmod +x \"$2/replaced\"; \"$1\" run examples/io/echo.firth --vm \"$2/replaced\" -- hi"
+  expectThat counter "program: a VM that cannot be started the second time is a tool failure"
+    (ran.status == 69 && ran.stdout == "" && ran.stderr.endsWith s!"firth: firth-vm: {scratch / "replaced"} could not be started\n")
     s!"{ran.status} {ran.stderr}"
   -- A file that the script cannot open is 125, not a status that a program can
   -- return, which is what the shell gives without the guards, the planted fault: the trap,
@@ -1903,7 +1912,8 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
   -- Nor is a process that cannot be started. An `rm` first on the path, which is
   -- the script's second process, leaves its shell no more of them. That limit does
   -- not hold for root, so there the script runs as another user. The planted fault
-  -- clears the trap before `rm`.
+  -- clears the trap before `rm`, which gives 2 in `dash`, 128 in bash 3.2, and 254 in
+  -- bash 5 after 15 s of trying again.
   IO.FS.createDirAll (scratch / "last")
   IO.FS.writeFile (scratch / "last" / "rm") "#!/bin/sh\nexec prlimit --nproc=1 --pid $PPID\n"
   let unstarted (script : String) : IO Ran := do
@@ -1915,7 +1925,7 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
   let ran ← unstarted Pipeline.programScript
   expectThat counter "program: a process the script cannot start is 125" (ran.status == 125) s!"{ran.status} {ran.stderr}"
   let ran ← unstarted (Pipeline.programScript.replace "\nrm -rf" "\ntrap - 0\nrm -rf")
-  expectThat counter "program: without the trap it is another status" ([2, 128].contains ran.status) s!"{ran.status} {ran.stderr}"
+  expectThat counter "program: without the trap it is another status" ([2, 128, 254].contains ran.status) s!"{ran.status} {ran.stderr}"
   -- In bash 3.2, the `/bin/sh` of macOS, `command exec` makes the checks of a VM
   -- without `exec` and of one that cannot be started hang, keeps the VM of a killed
   -- `firth` alive and loses output (`programScript`). `dash` and bash 5 do not show
@@ -3177,6 +3187,8 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
   -- more than 2^20 frames. An endless recursion ends at the limit of the memory, on a stack, as a program and as a built file, with what it wrote before.
   let _ ← expectRun counter "run 1100000 levels" ["run", "src/agent/cli-fixtures/executors.firth", "--entry", "deep",
     "--stack", "[1100000]"] 0 (stdout := some "[1100000]\n")
+  let _ ← expectRun counter "run 1100000 levels in a program" ["run", "src/agent/cli-fixtures/deep-program.firth"] 7
+    (stdout := some "") (stderr := some "")
   let built := dir / "endless"
   let _ ← expectRun counter "build an endless recursion" ["build", "src/agent/cli-fixtures/endless.firth", "-o", built.toString] 0
   -- A VM with 300,000 KiB, 292 MiB. `firth` itself needs about 4.5 GiB of address space.
@@ -3196,6 +3208,18 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
         ("in a built program", ["run", built.toString], "before\n", s!"firth: memory-limit at levels@2: {allowed}")] do
       let _ ← expectRun counter s!"an endless recursion {name}" (args ++ ["--vm", small.toString]) 70
         (stdout := some stdout) (stderr := some stderr)
+    -- The same with `--memory`, which the VM is told and keeps to itself. Where it ends
+    -- depends on when it looks.
+    let given := s!": {cause}; it may have 64 MiB, the limit that was set with `--memory`; a higher one, or none, gives it more\n"
+    for (name, args, stdout, start) in [
+        ("on a stack", ["run", endless, "--entry", "levels", "--stack", "[0]"], "",
+          s!"{endless}: `levels` reached its memory limit at levels@"),
+        ("in a program", ["run", endless], "before\n", "firth: memory-limit at levels@"),
+        ("in a built program", ["run", built.toString], "before\n", "firth: memory-limit at levels@")] do
+      let ran ← expectRun counter s!"an endless recursion {name} with --memory" (args ++ ["--memory", "64"]) 70
+        (stdout := some stdout)
+      expectThat counter s!"an endless recursion {name} names --memory"
+        (ran.stderr.startsWith start && ran.stderr.endsWith given) ran.stderr
     -- `firth` holds an answer in what it has left of its own limits, most of which the
     -- stacks of its threads take: 32 texts of 2 MiB are refused, and 31, which are just
     -- under 64 MiB.
@@ -3237,6 +3261,45 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
         kept := (limit.toNat?.map fun limit => limit > 0 && limit * 1024 ≤ free * 15 / 16) == some true
         seen := s!"{limit} KiB of {free} bytes"
     expectThat counter "the VM of a word on a stack may take 7/8 of the free memory" kept seen
+    -- With `--memory` the VM gets that number and no limit of address space.
+    IO.FS.writeFile telling s!"#!/bin/sh\necho \"$(ulimit -v) $*\" >{shq given.toString}\nexec {shq (← findVm none)} \"$@\"\n"
+    let _ ← expectRun counter "a word on a stack whose VM tells what it is given" ["run",
+      "src/agent/cli-fixtures/executors.firth", "--entry", "deep", "--stack", "[1]", "--memory", "32", "--vm", telling.toString] 0
+      (stdout := some "[1]\n")
+    let said := (← IO.FS.readFile given).trimAscii.toString
+    expectThat counter "the VM of a word on a stack is told the --memory"
+      (said.startsWith "unlimited vm-run " && said.endsWith " --memory 32") said
+  for (given, wrong) in [("31", true), ("0", true), ("", true), ("many", true), ("1_000", true), ("-1", true), ("64.5", true),
+      ("9007199254740993", true), ("32", false), ("9007199254740992", false)] do
+    for args in [["examples/mvp/double.firth", "--entry", "main", "--stack", "[21]"], [built.toString, "--fuel", "0"]] do
+      let ran ← expectRun counter s!"run --memory {given.quote} {args}" (["run"] ++ args ++ ["--memory", given])
+        (if wrong then 64 else if args.length == 3 then 70 else 0)
+      if wrong then
+        expectThat counter s!"run --memory {given.quote} {args}: the reason"
+          (ran.stderr.startsWith "firth: --memory: expected an integer from 32 to 9007199254740992, a number of MiB") ran.stderr
+  -- Where the system does not say how much is free, as on macOS, the VM is asked. Where
+  -- that does not know either, or is older than the question, the counts stay.
+  let unknown : IO (Option Nat) := pure none
+  let found ← Pipeline.wordMemory (← findVm none) none unknown
+  let free := (← Pipeline.freeMemory).getD 0
+  expectThat counter "the memory of a word on a stack, as the VM says it"
+    (match found.limit, found.measured with
+      | some (bytes, told), some mib => mib == bytes / 1048576 && bytes ≤ free && bytes ≥ free / 2 && (told.splitOn "7/8 of the memory that was free").length == 2
+      | _, _ => false) s!"{found.limit} {found.measured} {free}"
+  for (name, body) in [("knows no such command", "exit 2"), ("does not know", "echo 8000000000; exit 69"), ("says no number", "echo much")] do
+    let vm := dir / "free-vm.sh"
+    IO.FS.writeFile vm s!"#!/bin/sh\n{body}\n"
+    IO.setAccessRights vm { user := { read := true, write := true, execution := true } }
+    let found ← Pipeline.wordMemory vm.toString none unknown
+    expectThat counter s!"the memory of a word on a stack with a VM that {name}" (found.limit.isNone && found.measured.isNone)
+  let found ← Pipeline.wordMemory "/nonexistent/vm" (some 40) unknown
+  expectThat counter "the memory of a word on a stack with --memory asks nobody"
+    (found.limit.map (·.1) == some 41943040 && found.measured == some 40)
+  -- What `--memory` gives replaces the 7/8, up and down, and a lower `ulimit` holds.
+  for (space, given, bytes, told) in [(none, 900, 900, "`--memory`"), (none, 100, 100, "`--memory`"), (some 899, 900, 899, "`ulimit -v`")] do
+    let memory := Pipeline.runMemory (some 800) space none (given := some given)
+    expectThat counter s!"the memory of a run with --memory {given} and a limit of {space.getD 0}"
+      (memory.map (·.1) == some bytes && memory.all fun (_, text) => (text.splitOn told).length == 2)
   for (free, space, data, bytes, told) in [(some 800, none, none, some 700, "7/8 of the memory that was free"),
       (some 800, some 701, some 702, some 700, "7/8 of the memory that was free"), (some 800, some 699, none, some 699, "`ulimit -v`"),
       (some 800, some 699, some 698, some 698, "`ulimit -d`"), (none, some 5, some 6, some 5, "`ulimit -v`"), (none, none, none, none, "")] do

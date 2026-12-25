@@ -214,6 +214,16 @@ inductive LinearLeft where
   | others
   deriving Repr, BEq
 
+/-- A local holding a quotation, two of whose uses need the quotation to run
+on two stacks: the pipeline checked that each would do with a quotation of its
+own (`twoStacks`). Diagnostics only. -/
+structure TwoStacks where
+  /-- The local's name. -/
+  held : String
+  /-- Where the other use is. -/
+  other : Span
+  deriving Repr, BEq
+
 structure Diagnostic where
   code : String
   primary : Span
@@ -273,6 +283,11 @@ structure Diagnostic where
   /-- For a type that is too large at a call of a generic word: the word that
   makes it, and the call in that word. -/
   typeMaker : Option (String × String) := none
+  /-- For `firth.type.quotation-two-stacks`: the local, and its other use. -/
+  twoStacks : Option TwoStacks := none
+  /-- For `firth.type.occurs-check`: whether what would contain itself is the
+  stack a quotation runs on, or a quotation's type. -/
+  quotationLoop : Bool := false
   deriving Repr, BEq, Nonempty
 
 structure TypedHole where
@@ -391,13 +406,14 @@ mutual
 end
 
 private def failAt (code : String) (span : Span) (current : AStack)
-    (expected actual : Option AStack := none) : InferM α := fun state =>
+    (expected actual : Option AStack := none) (quotationLoop : Bool := false) : InferM α := fun state =>
   .error {
     code
     primary := span
     state := resolveStack state current
     expected := expected.map (resolveStack state)
-    actual := actual.map (resolveStack state) }
+    actual := actual.map (resolveStack state)
+    quotationLoop }
 
 /-- Refuses the operation at `span`, which would make a type of data that is
 too large. -/
@@ -490,6 +506,7 @@ mutual
         if typeOccursInType id type then
           failAt "firth.type.occurs-check" span current
             (some (.snoc .empty expected)) (some (.snoc .empty actual))
+            (quotationLoop := type matches .quotation ..)
         else do
           unifyUsage span current usage type.usage
           let updated ← get
@@ -531,7 +548,7 @@ mutual
         else set { state with rows := state.rows.insert left actual }
     | .row (.mvar id), stack | stack, .row (.mvar id) =>
         if rowOccursInStack id stack then
-          failAt "firth.type.occurs-check" span current (some expected) (some actual)
+          failAt "firth.type.occurs-check" span current (some expected) (some actual) (quotationLoop := true)
         else set { state with rows := state.rows.insert id stack }
     | .snoc expectedRest expectedValue, .snoc actualRest actualValue => do
         unifyStack code span current expectedRest actualRest

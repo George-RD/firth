@@ -1,0 +1,9 @@
+\ `deep` of `executors.firth` in a program: 1,100,000 levels, more than 2^20 frames.
+: deep (forall ρ; ρ n:Int^many -- ρ result:Int^many)
+  dup 0 prim =
+  [ drop 0 ]
+  [ 1 prim - deep 1 prim + ] if ;
+
+\ 7 when every level gave its result.
+: main (w:World^linear -- w:World^linear status:Int^many)
+  1100000 deep 1100000 prim = [ 7 ] [ 1 ] if ;

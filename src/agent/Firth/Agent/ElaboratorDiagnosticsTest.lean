@@ -254,10 +254,45 @@ private def runQuotationMessageTests : IO Unit := do
     (": take (forall ρ; ρ s:Seq Int -- ρ) drop ;\n: a (forall ρ; ρ s:Seq Int^linear -- ρ) take ;",
       "firth.linearity.usage-mismatch",
       "`take` in `a` is given a linear value for an input that it may copy or drop.", "declares that input `^linear`"),
-    (": adder (forall ρ; ρ n:Int -- ρ f:[ x:Int -- y:Int ]) locals { n } { [ n prim + ] } ;\n: a (forall ρ; ρ -- ρ r:Int s:Int) 3 adder locals { q } { 1 q apply 2 q apply } ;",
+    -- One local whose uses need two stacks: run on the word's and then returned.
+    -- The other use is named by its column, or by its line when that is another.
+    (": adder (forall ρ; ρ n:Int -- ρ f:[ x:Int -- y:Int ]) locals { n } { [ n prim + ] } ;\n: a (forall ρ; ρ -- ρ r:Int h:[ x:Int -- y:Int ])\n3 adder locals { q } { 1 q apply q } ;",
+      "firth.type.quotation-two-stacks",
+      "The quotation in the local `q` in `a` would need two stacks: its use here needs another than its use at line 5, column 26. A quotation has one stack below what it takes, the same wherever it is used.",
+      "write the `[ ... ]` again in place of one `q`, or run again there the word or the `if` that left it"),
+    (": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) [ 1 prim + ] locals { x q } { x q call\nq } ;",
+      "firth.type.quotation-two-stacks",
+      "The quotation in the local `q` in `a` would need two stacks: its use here needs another than its use at line 3. A quotation has one stack below what it takes, the same wherever it is used.",
+      "Make a quotation for each of the two uses"),
+    -- One that never returns has no known effect, so its uses are not brought
+    -- to one stack.
+    (": loop (forall ρ ρ2; ρ -- ρ2) loop ;\n: a (forall ρ; ρ -- ρ r:Int s:Int) [ drop loop ] locals { q } { 1 q apply 2 q apply } ;",
       "firth.type.callback-mismatch",
       "`apply` in `a` runs `f` on another stack than the one that the quotation it is given runs on.",
       "make this code a word that takes the quotation as an input"),
+    -- A copy made on the stack lies where the quotation is to run.
+    (": a (forall ρ; ρ -- ρ r:Int s:Int) [ 1 ] dup compose call ;",
+      "firth.type.occurs-check",
+      "The type of a value given to `compose` in `a` would have to contain itself; the stack before it is ρ [ .. -- .. Int ] [ .. -- .. Int ]. Expected .. Int, found ...",
+      "one quotation cannot run on two different stacks, nor on one that holds a copy of itself"),
+    -- With no quotation, nothing is said of one.
+    (": a (forall ρ; ρ -- ρ n:Int) prim seq.empty dup prim seq.push prim seq.len ;",
+      "firth.type.occurs-check",
+      "The type of a value given to `prim seq.push` in `a` would have to contain itself; the stack before it is ρ Seq _ Seq _. Expected .. Seq T T, found ρ Seq _ Seq _.",
+      "No type contains itself, so a value cannot have the type of what holds it"),
+    -- Nor where a quotation holds it and none runs.
+    (": a (forall ρ; ρ -- ρ n:Int) prim seq.empty locals { s } { s [ s ] prim seq.push prim seq.len } ;",
+      "firth.type.occurs-check", "", "No type contains itself, so a value cannot have the type of what holds it"),
+    -- Tied to the word's stack because it was run there: the word is given none.
+    (": a (forall ρ; ρ -- ρ z:Int) [ 7 ] locals { q } { q call true [ q ] [ [ 1 prim + ] ] if call } ;",
+      "firth.type.branch-mismatch", "",
+      "because it runs a quotation this word was given, or was itself run there, and it takes 1 value fewer"),
+    -- A wrong value given to a quotation used twice is reported as one.
+    (": a (forall ρ; ρ t:Text -- ρ r:Int s:Int) [ 1 prim + ] locals { t q } { t q call 2 q call } ;",
+      "firth.type.quotation-input-mismatch", "", "Check what the quotation body consumes"),
+    -- Returned with no row in its type, by a word that runs it as well.
+    (": a (forall ρ; ρ f:[ x:Int -- y:Int ] -- ρ r:Int h:[ x:Int -- y:Int ]) locals { f } { 1 f call f } ;",
+      "firth.type.declared-effect-mismatch", "", "or was itself run there"),
     (": a (forall ρ; ρ g:[ x:Int -- y:Int ]^linear b:Bool -- ρ r:Int) [ 1 swap call ] [ 2 ] if ;",
       "firth.type.branch-mismatch",
       "The two branches of `if` in `a` leave different stacks. Below the condition and the two quotations the stack is ρ [ ρ Int -- ρ Int ]^linear; the true branch leaves ρ Int and the false branch leaves ρ [ ρ Int -- ρ Int ]^linear Int.",
@@ -307,7 +342,7 @@ private def runQuotationMessageTests : IO Unit := do
     -- the word was given and takes fewer values than it has to.
     (": mkr (forall ρ; ρ x:Int r:[ x:Int -- q:[ x:Int -- y:Int ] ] -- ρ y:Int) locals { x r } { x 6 r call call } ;\n: a (forall ρ; ρ b:Int f:[ x:Int -- z:Bool ] -- ρ r:Int) locals { b f } { b [ drop [ b f call drop ] ] mkr } ;",
       "firth.type.callback-mismatch", "",
-      "That quotation runs on the stack ρ, because it runs a quotation this word was given, and it takes 1 value fewer than it has to: that value would lie between its inputs and ρ. Let it name everything it has to take and put it back first, as in `[ locals { x } { x … } ]`, where `…` is what it does now."),
+      "That quotation runs on the stack ρ, because it runs a quotation this word was given, or was itself run there, and it takes 1 value fewer than it has to: that value would lie between its inputs and ρ. Let it name everything it has to take and put it back first, as in `[ locals { x } { x … } ]`, where `…` is what it does now."),
     (": a (forall ρ; ρ b:Int f:[ x:Int -- z:Bool ] c:Bool -- ρ) locals { b f c } { 1 c [ [ b f call drop ] ] [ [ drop 5 ] ] if drop drop } ;",
       "firth.type.branch-mismatch", "", "takes 1 value fewer than it has to"),
     -- The value it has to take besides its own input lies below that input.

@@ -42,7 +42,8 @@ What works, and where to check it:
   that opens a word must bind its inputs in stack-effect order.
   A word can take or return a quotation, declared in its stack effect
   (`f:[ x:Int -- y:Int ]`), so `each`, `fold` and `map-int` are ordinary
-  words (`examples/programs/callbacks.firth`). A word can bind type variables
+  words (`examples/programs/callbacks.firth`). A quotation held in a local can
+  be used more than once (`examples/programs/reused-quotation.firth`). A word can bind type variables
   (`forall ρ T;`) and be used at every type its body allows
   (`examples/programs/generic-seqs.firth`).
 - **Data.** `record` and `variant` declarations, with type parameters and
@@ -62,9 +63,9 @@ What works, and where to check it:
   syntax error still stops the file there, and a word that calls one with
   an invalid signature is reported as unchecked
   ([the guide's section on diagnostics](firth-agent-guide.md#6-deterministic-diagnostics)).
-- **Example programs.** `firth test examples/programs/cases.json` runs 375 cases
+- **Example programs.** `firth test examples/programs/cases.json` runs 395 cases
   of the small programs, including sort, sieve, gcd, Fibonacci and factorial:
-  304 expected values, 33 expected traps, and 38 programs that the checker must
+  320 expected values, 33 expected traps, and 42 programs that the checker must
   refuse. The five tools under `examples/tools/` (`calc`, `json`, `csv`,
   `inventory` and `count`) read input and write output, each with a specification
   and its own cases. The earlier inventory allocator (`examples/inventory/`) passes all
@@ -229,12 +230,16 @@ eval README.
   annotations are rejected rather than checked.
 - `firth run` has no limit of steps or time unless `--fuel` gives a number of steps,
   so a loop that never ends runs until you interrupt it.
-- Memory limits a run: 7/8 of what is free when it starts, or less if `ulimit -v`
-  or `ulimit -d` says so. A recursion that never ends stops there with status 70, after it has taken
-  that memory. Several such runs at once can use up the machine. `firth test` stops a
-  case at its `fuel` too.
-- Where the system does not say how much memory is free (macOS), `firth run` stops
-  at 2^20 frames or 2^22 stack values (`todo.run-memory-limit-elsewhere`).
+- Memory limits a run: 7/8 of what is free when it starts, or what `--memory` gives, or
+  less if `ulimit -v` or `ulimit -d` says so. A recursion that never ends stops there with
+  status 70, after it has taken that memory. Several such runs at once can use up the
+  machine. `firth test` stops a case at its `fuel` too.
+- On macOS a run has the same limit, and is stopped and reported before what macOS
+  charges it for, or what the VM has allocated, passes it by more than about 5 %. One case
+  is not covered: a program that drops many values and keeps a few small ones among them
+  can hold whole pages that neither number shows. In the worst case measured, a process
+  held 2.9 times what was counted, and more rounds would hold more
+  (`todo.macos-uncharged-pages`).
 - No package manager or language server. The standard library is small:
   [the agent guide's section 2](firth-agent-guide.md#2-lexical-rules-and-source-files)
   lists all of it.

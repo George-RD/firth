@@ -1,6 +1,0 @@
-#!/usr/bin/perl
-# timeout <seconds> <command>...: macOS has none.
-my $limit = shift; my $child = fork();
-if (!$child) { exec @ARGV or exit 127; }
-$SIG{ALRM} = sub { kill 'TERM', $child; waitpid $child, 0; exit 124 };
-alarm $limit; waitpid $child, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8);

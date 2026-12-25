@@ -1,0 +1,7 @@
+\ Writes a greeting and a farewell with one quotation, which the `World` passes
+\ through both times: at the first use `say` is still below it, kept for the
+\ second.
+: main
+  (w:World^linear -- w:World^linear status:Int)
+  [ prim io.write-out "\n" prim io.write-out ]
+  locals { w say } { w "hello" say call "goodbye" say call 0 };

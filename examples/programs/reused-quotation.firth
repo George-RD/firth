@@ -1,0 +1,78 @@
+\ Words that use a quotation held in a local more than once. The two uses run
+\ it with different values below what it takes: the result of the first, or the
+\ quotation itself, which is kept for the second.
+
+\ x + 2: the second use runs on what the first left.
+: twice (forall ρ; ρ x:Int -- ρ y:Int)
+  [ 1 prim + ] locals { x q } { x q call q call };
+
+\ A quotation given to a word, and then to it again.
+: map-int (forall ρ; ρ xs:Seq Int f:[ x:Int -- y:Int ] -- ρ ys:Seq Int)
+  locals { xs f } { xs prim seq-int.empty 0 f map-from };
+: map-from (forall ρ; ρ xs:Seq Int ys:Seq Int i:Int f:[ x:Int -- y:Int ] -- ρ ys:Seq Int)
+  locals { xs ys i f }
+  { i xs prim seq-int.len prim <
+    [ xs ys xs i prim seq-int.at f call prim seq-int.push i 1 prim + f map-from ]
+    [ ys ] if };
+: both (forall ρ; ρ xs:Seq Int ys:Seq Int -- ρ a:Seq Int b:Seq Int)
+  [ 1 prim + ] locals { xs ys q } { xs q map-int ys q map-int };
+
+\ One that a word returned.
+: adder (forall ρ; ρ n:Int -- ρ f:[ x:Int -- y:Int ])
+  locals { n } { [ n prim + ] };
+: returned (forall ρ; ρ -- ρ a:Int b:Int)
+  3 adder locals { q } { 1 q call 2 q call };
+
+\ One that leaves a quotation. What it leaves is named, and so run on one
+\ stack too: 1 + 5 and 2 + 6.
+: left-twice (forall ρ; ρ -- ρ a:Int b:Int)
+  [ adder ] locals { q }
+  { 5 q call locals { p } { 1 p call } 6 q call locals { p } { 2 p call } };
+
+\ Run above both inputs, then returned to run on the word's own stack, beside a
+\ sequence whose type only the output says. `beside-empty` runs what it returned:
+\ 5 + 1.
+: above-and-returned (forall ρ; ρ k:Int x:Int -- ρ s:Seq Int h:[ ρ a:Int -- ρ b:Int ])
+  [ 1 prim + ] locals { q } { q call drop drop prim seq.empty q };
+: beside-empty (forall ρ; ρ k:Int x:Int -- ρ s:Seq Int b:Int)
+  above-and-returned locals { s h } { 5 h call locals { b } { s b } };
+
+\ In a block inside a quotation. The quotation around it is itself used twice:
+\ 7 - ((x + 2) + 2).
+: nested (forall ρ; ρ x:Int -- ρ y:Int)
+  locals { x } { [ [ 1 prim + ] locals { v q } { v q call q call } ] locals { h }
+    { 7 x h call h call prim - } };
+
+\ Before an `if`, and in one of its branches or in both.
+: branches (forall ρ; ρ c:Bool x:Int -- ρ a:Int b:Int)
+  [ 1 prim + ] locals { c x q }
+  { x q call c [ x 10 prim * q call ] [ 5 x q call prim - q call ] if };
+
+\ Chosen by an `if`.
+: chosen (forall ρ; ρ c:Bool x:Int -- ρ a:Int b:Int)
+  locals { c x }
+  { c [ [ 1 prim + ] ] [ [ 2 prim * ] ] if locals { q } { x q call 10 q call } };
+
+\ With a linear quotation used between the two uses.
+: around (forall ρ; ρ x:Int g:[ x:Int -- y:Int ]^linear -- ρ y:Int)
+  [ 1 prim + ] locals { x g q } { x q call g call q call };
+: doubled (forall ρ; ρ x:Int -- ρ y:Int) [ 2 prim * ] around;
+
+\ In the arms of a match, and in a word with a type variable.
+variant Option T { some:T none }
+: arms (forall ρ; ρ o:Option Int -- ρ a:Int b:Int)
+  [ 1 prim + ] locals { o q }
+  { 5 q call o Option match { some { v } [ v q call ] none [ 0 q call q call ] } };
+: pair (forall ρ T; ρ a:T b:T -- ρ a:Option T b:Option T)
+  [ Option.some ] locals { a b q } { a q call b q call };
+: wrapped (forall ρ; ρ n:Int -- ρ a:Int b:Int c:Int d:Int)
+  8 pair locals { a b } { a arms b arms };
+: empty (forall ρ; ρ -- ρ a:Int b:Int) Option.none arms;
+
+\ One that works on the value below the one it takes.
+record Pt { x:Int name:Text }
+: moved (forall ρ; ρ k:Int x:Int name:Text -- ρ k:Int x:Int)
+  Pt.pack locals { k p } { [ [ 1 prim + ] dip ] locals { q } { k p q Pt.update-x q Pt.update-x } } Pt.x;
+: apply (forall ρ; ρ v:Int f:[ v:Int -- v:Int ] -- ρ v:Int) call;
+: moved-by-word (forall ρ; ρ k:Int v:Int -- ρ k:Int v:Int)
+  [ [ 1 prim + ] dip ] locals { k v q } { k v q apply q apply };

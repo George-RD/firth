@@ -16,16 +16,6 @@ pub fn allocated() -> u64 {
     ALLOCATED.load(Relaxed)
 }
 
-static PEAK: AtomicU64 = AtomicU64::new(0);
-fn noted(now: u64) {
-    if now > PEAK.load(Relaxed) {
-        PEAK.store(now, Relaxed);
-    }
-}
-#[must_use]
-pub fn peak() -> u64 {
-    PEAK.load(Relaxed)
-}
 /// The system's allocator, with a count of the bytes that are allocated.
 pub struct Counting;
 
@@ -49,7 +39,7 @@ unsafe impl GlobalAlloc for Counting {
         // SAFETY: the caller keeps the rules of `alloc`, which are the same there.
         let block = unsafe { System.alloc(layout) };
         if !block.is_null() {
-            noted(ALLOCATED.fetch_add(counted(layout.size()), Relaxed) + counted(layout.size()));
+            ALLOCATED.fetch_add(counted(layout.size()), Relaxed);
         }
         block
     }
@@ -58,7 +48,7 @@ unsafe impl GlobalAlloc for Counting {
         // SAFETY: as for `alloc`.
         let block = unsafe { System.alloc_zeroed(layout) };
         if !block.is_null() {
-            noted(ALLOCATED.fetch_add(counted(layout.size()), Relaxed) + counted(layout.size()));
+            ALLOCATED.fetch_add(counted(layout.size()), Relaxed);
         }
         block
     }
@@ -73,7 +63,7 @@ unsafe impl GlobalAlloc for Counting {
         // SAFETY: as for `dealloc`, and the caller keeps the rules for `size`.
         let moved = unsafe { System.realloc(block, layout, size) };
         if !moved.is_null() {
-            noted(ALLOCATED.fetch_add(counted(size), Relaxed) + counted(size));
+            ALLOCATED.fetch_add(counted(size), Relaxed);
             ALLOCATED.fetch_sub(counted(layout.size()), Relaxed);
         }
         moved

@@ -22,7 +22,7 @@ const USAGE: &str = "usage: firth-vm --smoke | firth-vm run <image-path> [--fuel
      firth-vm vm-run [--max-request <bytes>] [--max-response <bytes>] [--memory <MiB>] | \
      firth-vm exec <image-path> [--entry <word>] [--fuel <n>] \
      [--memory <MiB>] [--args-file <path> | -- <arg>...] | \
-     firth-vm write-replacement <new-path> <old-path>";
+     firth-vm free-memory | firth-vm write-replacement <new-path> <old-path>";
 
 /// Counts what is allocated, which the footprint of macOS misses in part.
 #[cfg(all(feature = "std", target_os = "macos"))]
@@ -62,6 +62,8 @@ fn run(args: &[OsString]) -> u8 {
         Some("vm-run") => vm_run_adapter(rest),
         #[cfg(feature = "std")]
         Some("exec") => exec::exec(rest),
+        #[cfg(feature = "std")]
+        Some("free-memory") if rest.is_empty() => free_memory(),
         #[cfg(all(feature = "std", unix))]
         Some("write-replacement") => replacement::write_replacement(rest),
         _ => usage(),
@@ -107,6 +109,19 @@ fn smoke() -> u8 {
         Ok(stack) if stack == [Value::Int(42)] => answer("42\n", 0),
         Ok(_) => complain("smoke result has an unexpected stack", 1),
         Err(error) => complain(&format!("smoke failed: {error:?}"), 1),
+    }
+}
+
+/// Prints the memory that is free, in bytes, for a caller that the system does
+/// not tell: `firth` on macOS.
+#[cfg(feature = "std")]
+fn free_memory() -> u8 {
+    match memory_limit::free() {
+        Some(bytes) => answer(&format!("{bytes}\n"), 0),
+        None => complain(
+            "this system does not say how much memory is free",
+            EXIT_TOOL_FAILURE,
+        ),
     }
 }
 
