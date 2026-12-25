@@ -24,6 +24,11 @@ const USAGE: &str = "usage: firth-vm --smoke | firth-vm run <image-path> [--fuel
      [--memory <MiB>] [--args-file <path> | -- <arg>...] | \
      firth-vm write-replacement <new-path> <old-path>";
 
+/// Counts what is allocated, which the footprint of macOS misses in part.
+#[cfg(all(feature = "std", target_os = "macos"))]
+#[global_allocator]
+static ALLOCATOR: firth_vm_macos_memory::Counting = firth_vm_macos_memory::Counting;
+
 // The statuses every command shares (`target-spec.md`, "Running a program");
 // `exec` has more, and the others use 1 for a failure and 2 for usage.
 const EXIT_TOOL_FAILURE: u8 = 69;
@@ -32,10 +37,6 @@ const EXIT_OUTPUT_CLOSED: u8 = 141;
 /// Reads at most one byte past `limit`, so an oversize or unbounded
 /// source is classified by the decoder as `InputTooLarge` instead of being
 /// buffered in full first.
-#[cfg(all(target_os = "macos", not(plain)))]
-#[global_allocator]
-static COUNT: firth_vm_macos_memory::Count = firth_vm_macos_memory::Count;
-
 fn read_bounded(source: impl Read, limit: usize) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     source

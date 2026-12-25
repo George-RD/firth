@@ -1,13 +1,12 @@
-"""large.py <vm that counts> <plain vm> <programs>: ways to know what the process holds."""
+"""large.py <vm> <vm before> <programs>: the VM that takes the larger of footprint and allocated bytes."""
 import os, re, shutil, subprocess, sys, time
 from pathlib import Path
-vm, plain, programs = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+vm, before, programs = sys.argv[1], sys.argv[2], Path(sys.argv[3])
 here = Path(__file__).parent
-WAYS = ("footprint", "stats", "count", "resident", "sum")
 MIB = 1 << 20
-def run(binary, program, way, limit, fuel=None, setting=None):
+def run(binary, program, limit, fuel=None, setting=None):
     env = {k: v for k, v in os.environ.items() if k != "MallocLargeCache"}
-    env["TRY"] = way
+    env["TRY"] = "1"
     if setting: env["MallocLargeCache"] = setting
     args = ["exec", str(program), "--memory", str(limit)] + (["--fuel", str(fuel)] if fuel else [])
     began = time.monotonic()
@@ -17,41 +16,27 @@ def run(binary, program, way, limit, fuel=None, setting=None):
         found = re.search(pattern, err); return int(found[1]) if found else 0
     said = next((l for l in err.splitlines() if l.startswith("firth: ")), "")
     end = "limit" if "memory-limit" in said else "steps" if "step-limit" in said else "ok" if ran.returncode == 0 else f"{ran.returncode} {said[:60]}"
-    return end, number(r"(\d+)\s+peak memory footprint") / MIB, number(r"live-peak (\d+)") / MIB, number(r"(\d+)\s+maximum resident") / MIB, number(r"checks (\d+)"), took
-FUEL = {"large": 60000, "cycle-1m": 30000, "cycle-128k": 200000, "cycle-16k": 1500000, "cycle-1k": 20000000, "cycle-48": 200000000,
-        "sparse-1m": 60000, "sparse-128k": 400000, "sparse-16k": 3000000, "sparse-1k": 40000000, "sparse-48": 300000000}
-print("## reuse: at 128 MiB; end, then the peak of live bytes, footprint and resident as shares of the limit")
-for setting in (None, "0"):
-    for name, fuel in FUEL.items():
-        for way in WAYS:
-            end, f, l, r, checks, took = run(vm, programs / name, way, 128, fuel, setting)
-            print(f"{name:12} cache {setting} {way:10} {end:6} live {l/128:6.3f} footprint {f/128:6.3f} resident {r/128:6.3f} {checks:7} checks {took:5.1f} s", flush=True)
+    user = re.search(r"([\d.]+) user", err)
+    return end, number(r"(\d+)\s+peak memory footprint") / MIB, number(r"live-peak (\d+)") / MIB, number(r"(\d+)\s+maximum resident") / MIB, float(user[1]) if user else took
 for name in ("frag", "pin", "spare"): shutil.copy(here / f"{name}.image", programs / name)
-print("## endless: the larger of footprint and live, as a share of the limit")
-for program in sorted(p for p in programs.iterdir() if p.name not in FUEL):
+FUEL = {"cycle-48": 200000000, "sparse-48": 300000000, "sparse-1k": 40000000, "cycle-1k": 20000000, "sparse-128k": 400000, "sparse-16k": 3000000, "sparse-1m": 60000, "cycle-1m": 30000, "cycle-128k": 200000, "cycle-16k": 1500000, "large": 100000}
+worst = {}
+print("## end, footprint and allocated at their peak, as shares of the limit")
+for program in sorted(p for p in programs.iterdir()):
     for limit in (128, 256, 1024):
         row = []
-        for way in ("stats", "count", "sum"):
-            end, f, l, r, checks, took = run(vm, program, way, limit)
-            row.append(f"{way} {end} {max(f, l)/limit:.3f} (f {f/limit:.3f}) {took:.1f} s")
-        print(f"{program.name:18}{limit:5}  " + "  ".join(row), flush=True)
-print("## taken again: ends with a limit of a share of the peak of live bytes")
-for name in ("refill-short", "refill-long", "sizes"):
-    program = here / f"{name}.image"
-    end, f, l, r, checks, took = run(vm, program, "footprint", 6000)
-    print(f"{name}: {end} footprint {f:.0f} live {l:.0f} resident {r:.0f}")
-    for way in WAYS:
-        print("  ", way, " ".join(f"{share}%:{run(vm, program, way, int(max(f, l) * share / 100) + 1)[0]}" for share in (101, 105, 110, 115, 120, 125, 133, 150)), flush=True)
-print("## speed: the fastest of 7, seconds")
-for name in ("loop", "churn", "quot"):
+        for setting in (None, "0"):
+            fuel = FUEL.get(program.name)
+            end, f, l, r, took = run(vm, program, limit, fuel and fuel * (limit // 64), setting)
+            row.append(f"cache {setting}: {end:5} {f/limit:.3f} {l/limit:.3f} resident {r/limit:.3f}")
+            if end == "limit": worst[setting] = max(worst.get(setting, (0,)), (round(max(f, l) / limit, 3), program.name, limit))
+        print(f"{program.name:18}{limit:5}  " + "   ".join(row), flush=True)
+print("worst", worst)
+print("## user time, the fastest of 15, seconds: before, with the count")
+for name, source, fuel in (("loop", here / "loop.image", None), ("churn", here / "churn.image", None), ("quot", here / "quot.image", None), ("texts", programs / "texts", 40000000), ("cycle-48", programs / "cycle-48", 40000000)):
     best = {}
-    for _ in range(7):
-        for label, binary, way in (("plain", plain, "footprint"), *(("counting " + w, vm, w) for w in WAYS)):
-            end, f, l, r, checks, took = run(binary, here / f"{name}.image", way, 4000)
-            best[label] = min(best.get(label, 99), took); last = end
-    print(name, last, {k: round(v, 3) for k, v in best.items()}, flush=True)
-print("## speed with much memory held: values and texts to 3 GiB")
-for name in ("texts", "values", "cycle-48"):
-    for label, binary, way in (("plain", plain, "footprint"), *(("counting " + w, vm, w) for w in WAYS)):
-        end, f, l, r, checks, took = run(binary, programs / name, way, 2500, 60000000)
-        print(name, label, end, f"live {l:.0f} footprint {f:.0f} {checks} checks {took:.2f} s", flush=True)
+    for _ in range(15):
+        for label, binary in (("before", before), ("count", vm)):
+            end, f, l, r, took = run(binary, source, 3000, fuel)
+            best[label] = min(best.get(label, 99), took)
+    print(name, end, best, flush=True)

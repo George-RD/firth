@@ -40,15 +40,26 @@ jobs:
           for setting in none 0; do
             [ "$setting" = none ] || export MallocLargeCache=$setting
             echo "== MallocLargeCache $setting"
-            for size in 48 512 1024 4096 20480 102400 1048576 4194304 16777216 67108864; do "$RUNNER_TEMP/probe" $size 1; done
-            for size in 48 512 4096; do "$RUNNER_TEMP/probe" $size 4; done
+            for size in 48 96 256 1008 2048 4096; do for keep in 4 16 64; do for grow in 0 $((size / 4 / 16 * 16 + 16)); do echo "grow $grow"; "$RUNNER_TEMP/probe" $size $keep $grow; done; done; done
           done
+      - name: Lint and test the VM
+        if: success() || failure()
+        working-directory: src/runtime/vm
+        run: |
+          cargo test --locked --workspace --no-fail-fast
+          cargo test --locked --test held_memory -- --nocapture
+      - name: Planted defects
+        if: success() || failure()
+        working-directory: src/runtime/vm
+        run: python3 tests/held_memory_planted.py
       - name: Measure
         if: success() || failure()
         run: |
           mkdir -p "$RUNNER_TEMP/p"
           cd src/runtime/vm
           DUMP="$RUNNER_TEMP/p" cargo test --locked --test zz_large
-          RUSTFLAGS="--cfg plain" cargo build --release --locked --target-dir "$RUNNER_TEMP/plain"
           cargo build --release --locked
-          python3 ../../../experiment/macos/large.py target/release/firth-vm "$RUNNER_TEMP/plain/release/firth-vm" "$RUNNER_TEMP/p"
+          git fetch -q --depth 1 origin f0f63c98a2c7baa141fa05b47b569906689f18b8
+          git worktree add -q "$RUNNER_TEMP/before" FETCH_HEAD
+          (cd "$RUNNER_TEMP/before/src/runtime/vm" && cargo build --release --locked)
+          python3 ../../../experiment/macos/large.py target/release/firth-vm "$RUNNER_TEMP/before/src/runtime/vm/target/release/firth-vm" "$RUNNER_TEMP/p"
