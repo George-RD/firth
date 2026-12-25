@@ -291,6 +291,10 @@ structure Diagnostic where
   /-- Whether the pipeline stopped looking for the stacks that the word's held
   quotations can run on, as it had done the work it may do. -/
   searchStopped : Bool := false
+  /-- For `firth.linearity.usage-mismatch`: whether the usage at fault is that
+  of a quotation made by `compose`, whose parts were not known where it was
+  used. -/
+  ofComposed : Bool := false
   deriving Repr, BEq, Nonempty
 
 structure TypedHole where
@@ -309,6 +313,13 @@ structure CheckedDefinition where
   effect : Scheme
   deriving Repr, BEq
 
+/-- What a usage is the meet of: nothing for `many`. -/
+private structure UsageParts where
+  linear : Bool := false
+  unsolved : Std.HashSet Nat := {}
+  /-- Usages of type variables and of `^linear` parameters. -/
+  rigid : List AUsage := []
+
 private structure InferState where
   nextRow : Nat := 0
   nextType : Nat := 0
@@ -316,6 +327,16 @@ private structure InferState where
   rows : Std.HashMap Nat AStack := {}
   types : Std.HashMap Nat AType := {}
   usages : Std.HashMap Nat AUsage := {}
+  /-- Pairs of usages that have to be equal, by number, with a meet and an
+  unsolved part in each pair. `unifyUsage` leaves only pairs that some solution
+  makes equal, all at once. -/
+  pending : Std.HashMap Nat (UsageParts × UsageParts) := {}
+  nextPending : Nat := 0
+  /-- The pairs each unsolved usage is in, and some that are gone. -/
+  pendingOf : Std.HashMap Nat (List Nat) := {}
+  /-- The unsolved usages of the pairs added since `pending` was last seen to
+  have a solution. -/
+  pendingChanged : Std.HashSet Nat := {}
   /-- How many `word` and `prim` atoms have been checked. -/
   atoms : Nat := 0
   /-- The calls of generic words so far, the last first. -/
@@ -462,11 +483,96 @@ private def usageOccurs (id : Nat) : AUsage → Bool
   | .mvar other => id == other
   | .meet left right => usageOccurs id left || usageOccurs id right
 
-/-- Whether a usage has a part the checker has not solved. -/
-private def usageUnsolved : AUsage → Bool
-  | .mvar _ => true
-  | .meet left right => usageUnsolved left || usageUnsolved right
-  | _ => false
+/-! Usages. A quotation made by `compose` has the meet of the usages of its two
+parts: `many` when both are, and otherwise `linear`. Where a meet has to equal
+another usage before its parts are known, no substitution says so ("the meet of
+`u` and `v` is `linear`" leaves open which one is), so the equation is kept in
+`InferState.pending`. It is looked at again whenever a usage in it is solved.
+After every unification there is a solution to all that is kept
+(`lowestUsages`), so the operation refused is the one that first leaves none. -/
+
+private def UsageParts.of (usage : AUsage) : UsageParts :=
+  let rec collect (parts : UsageParts) : AUsage → UsageParts
+    | .many => parts
+    | .linear => { parts with linear := true }
+    | .mvar id => { parts with unsolved := parts.unsolved.insert id }
+    | .meet left right => collect (collect parts left) right
+    | rigid => if parts.rigid.contains rigid then parts else { parts with rigid := rigid :: parts.rigid }
+  collect {} usage
+
+private def UsageParts.isMany (parts : UsageParts) : Bool :=
+  !parts.linear && parts.unsolved.isEmpty && parts.rigid.isEmpty
+
+private def UsageParts.same (left right : UsageParts) : Bool :=
+  left.linear == right.linear && left.unsolved.size == right.unsolved.size &&
+    left.unsolved.all right.unsolved.contains &&
+    left.rigid.all right.rigid.contains && right.rigid.all left.rigid.contains
+
+private def UsageParts.toList (parts : UsageParts) : List AUsage :=
+  (if parts.linear then [.linear] else []) ++ parts.rigid ++ parts.unsolved.toList.map .mvar
+
+private def UsageParts.toUsage (parts : UsageParts) : AUsage := parts.toList.foldl .meet .many
+
+/-- A usage as the parameters and type variables it is the meet of; `none` is
+`linear`, which is below them all. -/
+private abbrev Bound := Option (List AUsage)
+
+/-- The lowest usage that is above both. -/
+private def Bound.join : Bound → Bound → Bound
+  | none, other | other, none => other
+  | some left, some right => some (left.filter right.contains)
+
+private def Bound.same : Bound → Bound → Bool
+  | none, none => true
+  | some left, some right => left.all right.contains && right.all left.contains
+  | _, _ => false
+
+/-- The usage of a side of an equation, with `bounds` for the unsolved ones. -/
+private def boundOf (bounds : Std.HashMap Nat Bound) (parts : UsageParts) : Bound := do
+  guard !parts.linear
+  let mut sum := parts.rigid
+  for id in parts.unsolved do
+    for rigid in ← (bounds[id]?).getD none do
+      unless sum.contains rigid do sum := rigid :: sum
+  return sum
+
+/-- The lowest solution of the equations, if they have one: what each unsolved
+usage is when it is as near to `linear` as they allow. Each starts at `linear`
+and is raised, by each equation it is in, to at least the other side, until
+nothing changes. Every solution is above what that gives, and the meet of all
+solutions is one, so the equations have a solution just when this is one. -/
+private partial def lowestUsages (equations : List (UsageParts × UsageParts)) : Option (Std.HashMap Nat Bound) :=
+  let raise (found : Std.HashMap Nat Bound × Bool) (parts : UsageParts) (other : Bound) :=
+    if other.isNone then found else
+    parts.unsolved.fold (init := found) fun (bounds, changed) id =>
+      let now : Bound := (bounds[id]?).getD none
+      let next := now.join other
+      if now.same next then (bounds, changed) else (bounds.insert id next, true)
+  let rec settle (bounds : Std.HashMap Nat Bound) :=
+    let (bounds, changed) := equations.foldl (init := (bounds, false)) fun found (left, right) =>
+      let found := raise found left (boundOf found.1 right)
+      raise found right (boundOf found.1 left)
+    if changed then settle bounds else bounds
+  let bounds := settle {}
+  if equations.all fun (left, right) => (boundOf bounds left).same (boundOf bounds right) then some bounds else none
+
+/-- The equations kept that share an unsolved usage with `ids`, or with another
+of them that does. The others have a solution apart from these. -/
+private def InferState.connected (state : InferState) (ids : Std.HashSet Nat) : List (UsageParts × UsageParts) :=
+  -- Each usage is looked at once, so there are steps enough.
+  let rec go : Nat → List Nat → Std.HashSet Nat → Std.HashMap Nat (UsageParts × UsageParts) → List (UsageParts × UsageParts)
+    | 0, _, _, found | _, [], _, found => found.values
+    | fuel + 1, id :: rest, seen, found =>
+        let (rest, seen, found) := ((state.pendingOf[id]?).getD []).foldl (init := (rest, seen, found))
+          fun (rest, seen, found) number =>
+            if found.contains number then (rest, seen, found) else
+            match state.pending[number]? with
+            | none => (rest, seen, found)
+            | some (left, right) =>
+                let new := (left.unsolved.insertMany right.unsolved).toList.filter (!seen.contains ·)
+                (new ++ rest, seen.insertMany new, found.insert number (left, right))
+        go fuel rest seen found
+  go (state.nextUsage + 1) ids.toList ids {}
 
 /-- Records that values of type `name` must be ones that may be copied and
 dropped, at `span`. -/
@@ -474,40 +580,90 @@ private def need (name : String) (span : Span) : InferM Unit := modify fun state
   let found : Need := { typeVariable := name, span }
   if state.needs.contains found then state else { state with needs := state.needs ++ [found] }
 
-private partial def unifyUsage (span : Span) (current : AStack)
-    (expected actual : AUsage) : InferM Unit := do
+mutual
+  private partial def equateUsages (span : Span) (current : AStack)
+      (expected actual : AUsage) : InferM Unit := do
+    let state ← get
+    let expected := resolveUsage state expected
+    let actual := resolveUsage state actual
+    let kept : InferM Unit := do
+      let (left, right) := (UsageParts.of expected, UsageParts.of actual)
+      let hasVariable := (left.rigid ++ right.rigid).any (· matches .typeVar _)
+      if left.same right then pure ()
+      -- A meet is `many` only when each of its parts is. A type variable's
+      -- values are taken to be ones that may be copied here too, unless the
+      -- equation asks for `linear`.
+      else if left.isMany || right.isMany || (hasVariable && !left.linear && !right.linear) then
+        for part in left.toList ++ right.toList do equateUsages span current part .many
+      else if left.unsolved.isEmpty && right.unsolved.isEmpty then
+        throw {
+          code := "firth.linearity.usage-mismatch"
+          primary := span
+          state := resolveStack state current
+          ofComposed := true }
+      else modify fun state =>
+        let ids := left.unsolved.insertMany right.unsolved
+        { state with
+          pending := state.pending.insert state.nextPending (left, right)
+          nextPending := state.nextPending + 1
+          pendingOf := ids.fold (init := state.pendingOf) fun pairs id =>
+            pairs.insert id (state.nextPending :: ((pairs[id]?).getD []).filter state.pending.contains)
+          pendingChanged := state.pendingChanged.insertMany ids }
+    match expected, actual with
+    | .many, .many | .linear, .linear => pure ()
+    -- A type variable's values are taken to be ones that may be copied where
+    -- they have to be, and the need is recorded: each call is held to it.
+    | .many, .typeVar name | .typeVar name, .many => need name span
+    | .typeVar left, .typeVar right =>
+        if left == right then pure () else do need left span; need right span
+    | .param left, .param right =>
+        if left == right then pure () else failAt "firth.linearity.usage-mismatch" span current
+    | .mvar left, .mvar right =>
+        if left == right then pure () else solveUsage span current left actual
+    | .mvar id, usage | usage, .mvar id =>
+        if usageOccurs id usage then kept else solveUsage span current id usage
+    | .meet .., _ | _, .meet .. => kept
+    | _, _ => failAt "firth.linearity.usage-mismatch" span current
+
+  /-- Solves a usage, and looks again at the equations it is in. -/
+  private partial def solveUsage (span : Span) (current : AStack) (id : Nat) (usage : AUsage) : InferM Unit := do
+    modify fun state => { state with usages := state.usages.insert id usage }
+    for number in ((← get).pendingOf[id]?).getD [] do
+      if let some (left, right) := (← get).pending[number]? then
+        modify fun state => { state with pending := state.pending.erase number }
+        tryCatch (equateUsages span current left.toUsage right.toUsage) fun diagnostic =>
+          throw { diagnostic with ofComposed := true }
+end
+
+/-- Makes two usages equal, or refuses when that and the equations kept have no
+solution. -/
+private def unifyUsage (span : Span) (current : AStack) (expected actual : AUsage) : InferM Unit := do
+  equateUsages span current expected actual
   let state ← get
-  let expected := resolveUsage state expected
-  let actual := resolveUsage state actual
-  match expected, actual with
-  | .many, .many | .linear, .linear => pure ()
-  -- A type variable's values are taken to be ones that may be copied where
-  -- they have to be, and the need is recorded: each call is held to it.
-  | .many, .typeVar name | .typeVar name, .many => need name span
-  | .typeVar left, .typeVar right =>
-      if left == right then pure () else do need left span; need right span
-  | .param left, .param right =>
-      if left == right then pure () else failAt "firth.linearity.usage-mismatch" span current
-  | .mvar left, .mvar right =>
-      if left == right then pure ()
-      else set { state with usages := state.usages.insert left actual }
-  | .mvar id, usage | usage, .mvar id =>
-      if usageOccurs id usage then failAt "firth.type.occurs-check" span current
-      else set { state with usages := state.usages.insert id usage }
-  | .meet left right, usage =>
-      match resolveUsage state (.meet left right) with
-      | .meet _ _ =>
-          if usage == .linear then
-            -- With nothing left to solve it may be `many` at some call.
-            if usageUnsolved left || usageUnsolved right then pure ()
-            else failAt "firth.linearity.usage-mismatch" span current
-          else do
-            unifyUsage span current left .many
-            unifyUsage span current right .many
-            unifyUsage span current usage .many
-      | reduced => unifyUsage span current reduced usage
-  | usage, .meet left right => unifyUsage span current (.meet left right) usage
-  | _, _ => failAt "firth.linearity.usage-mismatch" span current
+  unless state.pendingChanged.isEmpty do
+    if (lowestUsages (state.connected state.pendingChanged)).isNone then
+      throw {
+        code := "firth.linearity.usage-mismatch"
+        primary := span
+        state := resolveStack state current
+        ofComposed := true }
+    set { state with pendingChanged := {} }
+
+/-- Chooses the usages that the equations kept leave open, once the body is
+checked, the oldest first: `many` if they allow it, as everywhere, and otherwise
+the lowest one. What a call chose (`Site`) may be one of them. -/
+private def settleUsages (span : Span) : InferM Unit := do
+  let open_ := (← get).pending.fold (init := ({} : Std.HashSet Nat)) fun ids _ (left, right) =>
+    ids.insertMany left.unsolved |>.insertMany right.unsolved
+  for id in open_.toArray.qsort (· < ·) do
+    let state ← get
+    -- One that no equation holds any more is as good as `many`.
+    if state.usages.contains id || (state.connected {id}).isEmpty then continue
+    match (unifyUsage span .empty (.mvar id) .many).run state with
+    | .ok ((), settled) => set settled
+    | .error _ =>
+        let lowest := ((lowestUsages (state.connected {id})).bind (·[id]?)).getD none
+        unifyUsage span .empty (.mvar id) (lowest.elim .linear fun rigid => rigid.foldl .meet .many)
 
 mutual
   private partial def unifyType (code : String) (span : Span) (current : AStack)
@@ -1144,7 +1300,10 @@ private partial def inferSequence (env : Env) : KernelProgram → AStack → Inf
 end
 
 private def runEffect (action : InferM Effect) : Except Diagnostic Effect := do
-  let (effect, state) ← action.run {}
+  let (effect, state) ← (do
+    let effect ← action
+    settleUsages { start := { line := 1, column := 1, offset := 0 }, stop := { line := 1, column := 1, offset := 0 } }
+    pure effect).run {}
   pure { input := resolveStack state effect.input, output := resolveStack state effect.output }
 
 def infer (env : Env) (program : KernelProgram) : Except Diagnostic Effect :=
@@ -1330,6 +1489,7 @@ private def checkOnce (env : Env) (scheme : Scheme) (program : KernelProgram)
   let (actual, state) ← (do
     let (_, actual) ← inferSequence env program scheme.input
     unifyWhole "firth.type.declared-effect-mismatch" boundary actual scheme.output actual
+    settleUsages boundary
     pure actual).run {}
   -- What each call chose is read once the whole body is checked, since a
   -- later operation may decide it. A usage nothing decides is `many`.

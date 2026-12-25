@@ -2800,6 +2800,21 @@ private def runIfInPlaceTests : IO Unit := do
     match reportsWithCode (elaboratePipeline pipelineContext source agentConfig) code with
     | [envelope] => unless (encode envelope).contains needle do fail s!"a mismatch of the `if` itself: {encode envelope}"
     | envelopes => fail s!"a mismatch of the `if` itself: expected one {code}, got {envelopes.length}: {source}"
+  -- How often a quotation made by `compose` may be used, settled where its
+  -- parts are (`todo.linear-meet-unsolved`): in a call and at the end of the
+  -- word, reported at its stack effect. Columns counted by hand.
+  let taker := "g:[ ρ c:[ ρ -- ρ ]^linear -- ρ ]"
+  for (source, line, column, message) in [
+      (s!": k (forall ρ; ρ a:[ ρ -- ρ ] b:[ ρ -- ρ ] {taker} -- ρ)\n[ compose ] swap compose call ;", 2, 26, "At `call` in `k` it"),
+      -- A call of `k` may choose `many` for `b`.
+      (s!": k (forall ρ; ρ a:[ ρ -- ρ ] b:[ ρ -- ρ ]^linear {taker} -- ρ)\n[ compose ] swap compose call ;", 2, 26, "The parameter `b` does not make it"),
+      (s!": k (forall ρ; ρ {taker} -- ρ h:[ ρ a:[ ρ -- ρ ] b:[ ρ -- ρ ] -- ρ ])\n[ compose ] swap compose ;", 1, 5, "By what `k` leaves, it is")] do
+    match reportsWithCode (elaboratePipeline pipelineContext source agentConfig) "firth.linearity.usage-mismatch" with
+    | [envelope] =>
+        let place := s!"\"start\":\{\"line\":{line},\"column\":{column}}"
+        for needle in [place, message, " it is settled how often each of the two quotations that a `compose` joins may be used"] do
+          unless (encode envelope).contains needle do fail s!"quotations joined by `compose`: {needle}: {encode envelope}"
+    | envelopes => fail s!"quotations joined by `compose`: expected one report, got {envelopes.length}: {source}"
   -- An inner `if` whose branches leave Int and Bool is reported there also when
   -- the quotation around it carries only the spans of its operations.
   let keeps := Firth.Interpreter.Program.empty

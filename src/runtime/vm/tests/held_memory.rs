@@ -1,0 +1,585 @@
+//! The limit of real memory that `--memory` sets, and that every run has on macOS:
+//! a program that needs more is stopped and reported before the process holds
+//! more than 5 % over it (`meta/decisions/run-memory-limit-macos.md`). Each run
+//! has a step limit too, or an end to its input, far enough that a VM without the
+//! limit passes the bound, and yet stops. On macOS the 5 % are tested on the
+//! footprint. What the VM has allocated is bounded there by the steps alone, at
+//! about 1.6 times the limit, in `memory_that_is_used_again_counts`.
+#![cfg(any(target_os = "linux", target_os = "macos"))]
+
+use std::process::{Command, Stdio};
+
+mod endless;
+use endless::{Scratch, decoded, programs};
+
+const LIMIT_MIB: u64 = 128;
+
+/// What a run did, and the most memory it held, in bytes.
+struct Run {
+    status: Option<i32>,
+    written: Vec<u8>,
+    /// The first line on standard error.
+    said: String,
+    most: u64,
+}
+
+/// Runs `firth-vm` with `args` over 400 MB of lines, and measures it: resident
+/// pages on Linux and the footprint on macOS.
+fn measured(args: &[&str]) -> Run {
+    measured_with(None, args)
+}
+
+/// The same with a setting of the allocator of macOS, `MallocLargeCache`.
+fn measured_with(cache: Option<&str>, args: &[&str]) -> Run {
+    let measure: &[&str] = if cfg!(target_os = "macos") {
+        &["/usr/bin/time", "-l"]
+    } else {
+        &[
+            "python3",
+            "-c",
+            "import resource, subprocess, sys\n\
+             status = subprocess.call(sys.argv[1:])\n\
+             most = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss * 1024\n\
+             print(most, ' peak memory footprint', file=sys.stderr)\n\
+             sys.exit(status)",
+        ]
+    };
+    let mut shell = Command::new("/bin/sh");
+    shell.env_remove("MallocLargeCache");
+    if let Some(cache) = cache {
+        shell.env("MallocLargeCache", cache);
+    }
+    let output = shell
+        .args([
+            "-c",
+            "yes 2>/dev/null | head -c 400000000 2>/dev/null | \"$@\"",
+            "sh",
+        ])
+        .args(measure)
+        .arg(env!("CARGO_BIN_EXE_firth-vm"))
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .expect("sh starts");
+    let errors = String::from_utf8(output.stderr).expect("UTF-8");
+    let most = errors
+        .lines()
+        .find_map(|line| line.trim().strip_suffix("peak memory footprint"))
+        .and_then(|bytes| bytes.trim().parse().ok());
+    Run {
+        status: output.status.code(),
+        written: output.stdout,
+        said: errors.lines().next().unwrap_or_default().to_owned(),
+        most: most.unwrap_or_else(|| panic!("no measure: {errors}")),
+    }
+}
+
+/// Runs an image that needs more memory than `LIMIT_MIB`, and checks that it ends
+/// there.
+fn ends_at_the_limit(name: &str, image: &str, steps: u64, long: &str) {
+    ends_at_the_limit_with(None, name, image, steps, long);
+}
+
+fn ends_at_the_limit_with(cache: Option<&str>, name: &str, image: &str, steps: u64, long: &str) {
+    let run = measured_with(
+        cache,
+        &[
+            "exec",
+            image,
+            "--memory",
+            &LIMIT_MIB.to_string(),
+            "--fuel",
+            &steps.to_string(),
+            "--",
+            "abc",
+            long,
+        ],
+    );
+    #[allow(clippy::cast_precision_loss)]
+    let share = run.most as f64 / (LIMIT_MIB << 20) as f64;
+    println!("{name}: {share:.3} of the limit");
+    assert_eq!(run.status, Some(70), "{name}: {}", run.said);
+    assert_eq!(run.written, b"abc", "{name}");
+    assert!(
+        run.said.starts_with("firth: memory-limit at "),
+        "{name}: {}",
+        run.said
+    );
+    let why = ": a recursion that never ends is a usual cause, or a value that only grows; it \
+               may have 128 MiB, the limit that was set with `--memory`; a higher one, or none, \
+               gives it more";
+    assert!(run.said.ends_with(why), "{name}: {}", run.said);
+    assert!(share <= 1.05, "{name} held {share:.3} of its limit");
+}
+
+/// Steps after which a VM without a limit holds about twice `LIMIT_MIB`, or more.
+fn steps(name: &str) -> u64 {
+    match name {
+        "joined" | "one text" => 90,
+        "name read" | "name written" => 128,
+        "both" => 256_000,
+        "nested" | "quotations" => 4_096_000,
+        "frames" | "texts and frames" => 10_485_760,
+        "lines" | "texts" => 16_384_000,
+        "values" => 33_554_432,
+        "eq" | "extended" => 52_428_800,
+        "read-all" => 100,
+        _ => panic!("no steps for {name}"),
+    }
+}
+
+#[test]
+fn an_endless_program_is_stopped_near_its_limit() {
+    let scratch = Scratch::new("held");
+    let long = "a".repeat(24_000);
+    for (name, words) in programs() {
+        ends_at_the_limit(name, &scratch.image(&words), steps(name), &long);
+    }
+}
+
+/// One of each four short texts is kept and the others are dropped, so nearly every
+/// page of the allocator stays in use, and what the program holds is a small part of
+/// what its process does.
+#[test]
+fn memory_that_dropped_values_leave_in_pieces_counts() {
+    let scratch = Scratch::new("pieces");
+    let image = scratch.image(&[
+        (
+            "main",
+            "pushi:0 prim:io.arg drop prim:io.write-out prim:seq.empty[Text] word:more",
+        ),
+        (
+            "more",
+            "prim:seq.empty[Text] pushi:40000 word:fill drop word:more",
+        ),
+        (
+            "fill",
+            "dup pushi:0 prim:eq[Int] pushq:[ drop ] pushq:[ pushi:1 prim:int.sub swap \
+             word:one word:one word:one swap roll:2 word:one roll:2 roll:2 word:fill ] if",
+        ),
+        (
+            "one",
+            "pushv:text:6161 pushv:text:6262 prim:text.concat prim:seq.push[Text]",
+        ),
+    ]);
+    ends_at_the_limit("pieces", &image, 104_857_600, "");
+}
+
+/// 100 texts of 1 MiB, each with room for 2 MiB, fit; then each is filled, and
+/// that is a write into room that was there already.
+#[test]
+fn a_write_into_room_that_was_there_counts() {
+    let scratch = Scratch::new("room");
+    let main = format!(
+        "pushi:0 prim:io.arg drop prim:io.write-out pushv:text:{} {} pushi:100 word:more drop drop",
+        "61".repeat(8),
+        "dup prim:text.concat ".repeat(17)
+    );
+    let image = scratch.image(&[
+        ("main", &main),
+        (
+            "more",
+            "dup pushi:0 prim:eq[Int] pushq:[ drop prim:seq.empty[Text] swap ] \
+             pushq:[ word:step ] if",
+        ),
+        (
+            "step",
+            "pick:1 pushv:text:61 prim:text.concat pushv:text:61 prim:text.concat roll:2 roll:2 \
+             pushi:1 prim:int.sub word:more word:fill",
+        ),
+        (
+            "fill",
+            "roll:2 pick:1 prim:text.concat roll:2 swap prim:seq.push[Text] swap",
+        ),
+    ]);
+    ends_at_the_limit("room", &image, 100_000, "");
+}
+
+/// A text of 32 MiB gets room for 64, others take what is left, and then 32 MiB more
+/// are written into that room at once. The others take 1 MiB more in each round, so
+/// that in one of them the 16 MiB that a check keeps free are there and the 32 are not.
+#[test]
+fn a_large_write_into_room_that_was_there_must_fit() {
+    let scratch = Scratch::new("large-write");
+    let main = format!(
+        "pushi:0 prim:io.arg drop prim:io.write-out pushv:text:{} {} pushi:16 word:round",
+        "61".repeat(8),
+        "dup prim:text.concat ".repeat(17)
+    );
+    let doubled = "dup prim:text.concat ".repeat(5);
+    let round = format!(
+        "pick:1 pushv:text:61 prim:text.concat {doubled} pushv:text:61 prim:text.concat pick:2 {doubled} \
+         pick:3 prim:seq.empty[Text] pick:4 word:fill \
+         roll:3 roll:3 prim:text.concat drop drop drop pushi:1 prim:int.add word:round"
+    );
+    let image = scratch.image(&[
+        ("main", &main),
+        ("round", &round),
+        (
+            "fill",
+            "dup pushi:0 prim:eq[Int] pushq:[ drop ] pushq:[ pushi:1 prim:int.sub swap pick:2 \
+             pushv:text:61 prim:text.concat prim:seq.push[Text] swap word:fill ] if",
+        ),
+    ]);
+    ends_at_the_limit("large write", &image, 100_000, "");
+}
+
+/// Each round fills 40 MiB and drops them, and then keeps 20 MiB in the same memory.
+/// macOS does not charge a process again for memory its allocator uses again, so a
+/// limit on the footprint alone lets these programs go on: the steps are enough for
+/// 1.6 times the limit. `MallocLargeCache=0` makes macOS 26 give more memory back.
+#[test]
+fn memory_that_is_used_again_counts() {
+    let scratch = Scratch::new("reuse");
+    for (doublings, texts, steps) in [(17, 1, 9_500), (14, 8, 75_000)] {
+        let main = format!(
+            "pushi:0 prim:io.arg drop prim:io.write-out pushv:text:{} {} prim:seq.empty[Text] \
+             word:round",
+            "61".repeat(8),
+            "dup prim:text.concat ".repeat(doublings)
+        );
+        let round = format!(
+            "pick:1 prim:seq.empty[Text] pushi:{} word:fill drop drop pushi:{} word:fill \
+             word:round",
+            40 * texts,
+            20 * texts
+        );
+        let image = scratch.image(&[
+            ("main", &main),
+            ("round", &round),
+            (
+                "fill",
+                "dup pushi:0 prim:eq[Int] pushq:[ drop ] pushq:[ pushi:1 prim:int.sub swap \
+                 pick:2 pushv:text:61 prim:text.concat prim:seq.push[Text] swap word:fill ] if",
+            ),
+        ]);
+        for cache in [None, Some("0")] {
+            let name = format!("again, {texts} per MiB, cache {cache:?}");
+            ends_at_the_limit_with(cache, &name, &image, steps, "");
+        }
+    }
+}
+
+/// A text of 33,000 bytes takes three pages of macOS, 48 KiB. 2,300 of them are
+/// dropped, and then 3,140 kept, partly in the same memory, which macOS does not
+/// charge again. They hold 147 MiB, and their bytes alone are 99.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_pages_of_a_large_text_count() {
+    let scratch = Scratch::new("pages");
+    let image = scratch.image(&[
+        (
+            "main",
+            "pushi:0 prim:io.arg drop prim:io.write-out pushi:1 prim:io.arg drop \
+             prim:seq.empty[Text] pushi:2300 word:fill drop \
+             prim:seq.empty[Text] pushi:3140 word:fill drop drop",
+        ),
+        (
+            "fill",
+            "dup pushi:0 prim:eq[Int] pushq:[ drop ] pushq:[ pushi:1 prim:int.sub swap \
+             pick:2 pushv:text:61 prim:text.concat prim:seq.push[Text] swap word:fill ] if",
+        ),
+    ]);
+    let long = "a".repeat(32_999);
+    for cache in [None, Some("0")] {
+        let name = format!("pages, cache {cache:?}");
+        ends_at_the_limit_with(cache, &name, &image, 1_000_000, &long);
+    }
+}
+
+/// Reading what is held needs a file descriptor. With too few the option is refused.
+/// With one more the reading fails only while the program's own file is open, and the
+/// run ends there: it never goes on without a limit.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_reading_that_fails_ends_the_run() {
+    let scratch = Scratch::new("unread");
+    let image = scratch.image(&[(
+        "main",
+        "pushi:0 prim:io.arg drop prim:io.read-file drop drop",
+    )]);
+    // More than the 7 MiB after which a check is made.
+    let file = scratch.0.join("file");
+    std::fs::write(&file, vec![b'a'; 8_000_000]).expect("written");
+    let mut seen = Vec::new();
+    for descriptors in 4..64 {
+        let output = Command::new("/bin/sh")
+            .args([
+                "-c",
+                "ulimit -n \"$1\" && exec \"$2\" exec \"$3\" --memory 128 -- \"$4\"",
+                "sh",
+                &descriptors.to_string(),
+                env!("CARGO_BIN_EXE_firth-vm"),
+                &image,
+                file.to_str().expect("UTF-8"),
+            ])
+            .stdin(Stdio::null())
+            .output()
+            .expect("sh starts");
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        let refused = said.contains("firth: --memory needs a system that says how much memory");
+        let limited = said.starts_with("firth: memory-limit at main@");
+        match output.status.code() {
+            Some(69) if refused => seen.push("refused"),
+            Some(70) if limited => seen.push("ended"),
+            Some(0) => {
+                seen.push("finished");
+                break;
+            }
+            // With fewer still the VM cannot start or read its image.
+            _ => assert!(seen.is_empty(), "{descriptors}: {said}"),
+        }
+    }
+    seen.dedup();
+    assert_eq!(seen, ["refused", "ended", "finished"]);
+}
+
+/// A file is not read whole before it is counted, whether it says how large it is
+/// or not.
+#[test]
+fn a_file_larger_than_the_limit_is_not_read_whole() {
+    let scratch = Scratch::new("read");
+    let image = scratch.image(&[(
+        "main",
+        "pushi:0 prim:io.arg drop prim:io.write-out pushi:1 prim:io.arg drop prim:io.read-file \
+         drop drop",
+    )]);
+    let file = scratch.0.join("file");
+    let name = file.to_str().expect("UTF-8");
+    std::fs::File::create(&file)
+        .and_then(|made| made.set_len(400_000_000))
+        .expect("a file");
+    ends_at_the_limit("file", &image, 100, name);
+    std::fs::remove_file(&file).expect("it goes");
+    let made = Command::new("mkfifo").arg(&file).status();
+    assert!(made.expect("mkfifo starts").success());
+    let mut writer = Command::new("/bin/sh")
+        .args([
+            "-c",
+            "yes 2>/dev/null | head -c 400000000 >\"$1\" 2>/dev/null",
+            "sh",
+            name,
+        ])
+        .spawn()
+        .expect("sh starts");
+    ends_at_the_limit("pipe", &image, 100, name);
+    writer.wait().expect("the writer ends");
+}
+
+/// The program needs about 3/4 of its limit, drops nearly half of that and takes it
+/// again, three times. Memory that is given back can be had again.
+#[test]
+fn memory_that_was_given_back_can_be_taken_again() {
+    let scratch = Scratch::new("again");
+    let image = scratch.image(&[
+        (
+            "main",
+            "prim:seq.empty[Text] pushi:500000 word:fill pushi:3 word:again drop",
+        ),
+        (
+            "again",
+            "dup pushi:0 prim:eq[Int] pushq:[ drop ] pushq:[ prim:seq.empty[Text] pushi:500000 \
+             word:fill drop pushi:1 prim:int.sub word:again ] if",
+        ),
+        (
+            "fill",
+            "dup pushi:0 prim:eq[Int] pushq:[ drop ] pushq:[ pushi:1 prim:int.sub swap \
+             pushv:text:61616161 pushv:text:6262 prim:text.concat prim:seq.push[Text] swap \
+             word:fill ] if",
+        ),
+    ]);
+    let run = measured(&["exec", &image, "--memory", &LIMIT_MIB.to_string()]);
+    assert_eq!(run.status, Some(0), "{}", run.said);
+}
+
+/// `vm-run` has the same limit, for the production executor. Without it this run
+/// ends at 2^22 values, as before.
+#[test]
+fn vm_run_takes_a_limit_of_memory() {
+    let scratch = Scratch::new("vm-run");
+    let word = decoded(&[("main", "pushi:1 word:main")]).remove(0);
+    let hex =
+        |digest: Vec<u8>| -> String { digest.iter().map(|byte| format!("{byte:02x}")).collect() };
+    let evidence = hex(firth_vm::evidence_digest(&[]));
+    let text = format!(
+        r#"{{"request_id":"values","target_program":{{"format_version":1,"entry":"main",
+        "words":[{{"name":"main","erased_word_type":"(--)","code":[
+        {{"op":"push-literal","literal":{{"kind":"int","value":1}}}},
+        {{"op":"call-word","name":"main"}}],"body_digest":"{}",
+        "kernel_evidence_digest":"{evidence}","refinement_evidence_digest":"{evidence}",
+        "generation":0}}]}},"initial_stack":[],
+        "image":{{"image_version":1,"gamma_version":{}}},"gamma_version":"0.{}",
+        "executor":"production"}}"#,
+        hex(firth_vm::body_digest(&word.code)),
+        firth_vm::GAMMA_VERSION,
+        firth_vm::GAMMA_VERSION,
+    );
+    let request = scratch.0.join("request");
+    std::fs::write(&request, text).expect("written");
+    let answer = |memory: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_firth-vm"))
+            .arg("vm-run")
+            .args(memory)
+            .stdin(std::fs::File::open(&request).expect("the request"))
+            .output()
+            .expect("firth-vm starts");
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    };
+    let (status, limited, said) = answer(&["--memory", "64"]);
+    assert_eq!(status, Some(0), "{said}");
+    let start = &limited[..limited.len().min(400)];
+    assert!(limited.contains("allocation-failure"), "{start}");
+    // Its 2^22 values are more than an answer holds.
+    let (status, _, said) = answer(&[]);
+    assert_eq!(status, Some(1));
+    assert!(said.contains("output-too-large"), "{said}");
+    let (status, _, said) = answer(&["--memory", "31"]);
+    assert_eq!(status, Some(2));
+    assert_eq!(said, "--memory 31 is too little: the least is 32, in MiB\n");
+}
+
+#[test]
+fn a_limit_that_is_no_number_of_mib_or_too_little_is_a_usage_error() {
+    let scratch = Scratch::new("usage");
+    let image = scratch.image(&[("main", "")]);
+    let exec = |args: &[&str]| -> (Option<i32>, String) {
+        let output = Command::new(env!("CARGO_BIN_EXE_firth-vm"))
+            .args(["exec", &image])
+            .args(args)
+            .output()
+            .expect("firth-vm starts");
+        let said = String::from_utf8(output.stderr).expect("UTF-8");
+        (output.status.code(), said)
+    };
+    assert_eq!(
+        exec(&["--memory", "31"]),
+        (
+            Some(64),
+            "firth: --memory 31 is too little: the least is 32, in MiB\n".to_owned()
+        )
+    );
+    for wrong in [
+        &["--memory"][..],
+        &["--memory", "1G"],
+        &["--memory", "-1"],
+        &["--memory", "64", "--memory", "64"],
+    ] {
+        let (status, said) = exec(wrong);
+        assert_eq!(status, Some(64), "{wrong:?}");
+        assert!(said.starts_with("usage: firth-vm exec "), "{said}");
+    }
+    for right in ["32", "18446744073709551615"] {
+        assert_eq!(exec(&["--memory", right]), (Some(0), String::new()));
+    }
+}
+
+/// 1,100,000 levels are more than the 2^20 frames a run had where its memory was not
+/// limited. What each level adds is there at the end, or the program divides by zero.
+#[test]
+fn a_deep_recursion_ends_with_its_result() {
+    let scratch = Scratch::new("deep");
+    let image = scratch.image(&[
+        (
+            "main",
+            "pushi:1100000 word:more pushi:1100000 prim:eq[Int] pushq:[ ] \
+             pushq:[ pushi:1 pushi:0 prim:int.div drop ] if",
+        ),
+        (
+            "more",
+            "dup pushi:0 prim:eq[Int] pushq:[ ] \
+             pushq:[ pushi:1 prim:int.sub word:more pushi:1 prim:int.add ] if",
+        ),
+    ]);
+    let run = measured(&["exec", &image]);
+    assert_eq!(run.status, Some(0), "{}", run.said);
+}
+
+/// The limit of a run without `--memory`: 7/8 of what is free.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_run_without_the_option_has_a_limit() {
+    let scratch = Scratch::new("default");
+    let image = scratch.image(&programs()[0].1);
+    // About 13 GB of frames, for a VM without the limit.
+    const STEPS: &str = "400000000";
+    let run = measured(&["exec", &image, "--fuel", STEPS, "--", "abc"]);
+    assert_eq!(run.status, Some(70), "{}", run.said);
+    assert_eq!(run.written, b"abc");
+    if run.said.contains("step-limit") {
+        // Right only on a machine so large that the steps end first.
+        let said = Command::new("/usr/sbin/sysctl")
+            .args(["-n", "hw.memsize"])
+            .output()
+            .expect("sysctl starts");
+        let machine = String::from_utf8(said.stdout).expect("text");
+        let machine: u64 = machine.trim().parse().expect("a number");
+        assert!(run.most <= machine / 8 * 7, "{} of {machine}", run.most);
+        return;
+    }
+    let told = run.said.split_once("it may have ").expect("the limit").1;
+    let (mib, rest) = told.split_once(" MiB, ").expect("its size");
+    assert_eq!(
+        rest,
+        "7/8 of the memory that was free when it started; with more free it gets more, and \
+         `firth-vm exec --memory <MiB>` sets another limit"
+    );
+    let limit = mib.parse::<u64>().expect("a number") << 20;
+    println!("held {} MiB of {mib}", run.most >> 20);
+    assert!(run.most <= limit / 100 * 105, "{} of {limit}", run.most);
+}
+
+/// The system's own limit is not touched by `--memory`, and one that is lower
+/// still holds and is the one that is named.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_limit_of_address_space_stays_as_it_was() {
+    let scratch = Scratch::new("space");
+    let image = scratch.image(&programs()[0].1);
+    let output = Command::new("/bin/sh")
+        .args([
+            "-c",
+            "ulimit -v 60000; exec \"$0\" exec \"$1\" --memory 128 -- abc",
+            env!("CARGO_BIN_EXE_firth-vm"),
+            &image,
+        ])
+        .output()
+        .expect("sh starts");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(70), "{said}");
+    assert!(
+        said.contains("it may have 58 MiB, the limit that was set with `ulimit -v`"),
+        "{said}"
+    );
+    // The program shows the limits of its own process.
+    let image = scratch.image(&[(
+        "main",
+        "pushi:0 prim:io.arg drop prim:io.read-file drop prim:io.write-out",
+    )]);
+    let limits = |option: &[&str]| -> String {
+        let output = Command::new(env!("CARGO_BIN_EXE_firth-vm"))
+            .args(["exec", &image])
+            .args(option)
+            .args(["--", "/proc/self/limits"])
+            .output()
+            .expect("firth-vm starts");
+        let text = String::from_utf8(output.stdout).expect("UTF-8");
+        let line = text
+            .lines()
+            .find_map(|line| line.strip_prefix("Max address space"));
+        line.and_then(|line| line.split_whitespace().next())
+            .expect("the limit")
+            .to_owned()
+    };
+    let own = std::fs::read_to_string("/proc/self/limits").expect("its limits");
+    let own = own
+        .lines()
+        .find_map(|line| line.strip_prefix("Max address space"));
+    let own = own.and_then(|line| line.split_whitespace().next());
+    assert_eq!(Some(limits(&["--memory", "128"]).as_str()), own);
+    // Without the option it is as it was: a share of what is free.
+    assert!(limits(&[]).parse::<u64>().is_ok());
+}

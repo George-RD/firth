@@ -1,4 +1,5 @@
 import agent.Firth.Agent.Sources
+import agent.Firth.Cli.Main
 import compiler.Firth.Compile
 import compiler.Firth.KernelTyping
 
@@ -19,7 +20,8 @@ and declared types made from the corpus, some of them with results
 worked out by hand. The checker is also compared with the elaborator's
 (`StackEffect.check`) on small bodies over every kind of atom but a call to a
 word and a pushed value, and two planted elaborators show that the comparison
-finds a fault in an atom's rule. The cases of the checker alone are in
+finds a fault in an atom's rule. Words that join quotations whose usages are not
+known yet are decided by hand, and both checkers have to say the same. The cases of the checker alone are in
 `src/interpreter/FirthKernelCheckTest.lean`.
 -/
 
@@ -44,23 +46,27 @@ private def requestFor (program : Sources.Program) (instances : List String) : J
     ("language_version", .str Elaborate.languageVersion), ("gamma_version", .str Elaborate.gammaVersion)] ++
     Sources.libraryMember program.library)
 
-/-- The words of an elaborator's answer as the compiler decodes them, with the
-types the program declares. -/
-private def wordsOf (answer : String) : Except String (Decls × List Word) := do
+/-- The compile request for an elaborator's answer, as the compiler decodes it
+and with no source; none if the program has no word to compile. -/
+private def compileRequestOf (answer : String) : Except String (Option Compile.Request) := do
   let json ← Json.parse answer
   match json.getObjVal? "status" with
   | .ok (.str "success") => pure ()
   | _ => throw s!"the elaborator refuses it: {answer.take 2000}"
   let words ← json.getObjVal? "checked_words"
-  let some first := (← words.getArr?)[0]? | return ([], [])
-  let request ← Compile.decodeRequest (Json.mkObj ([("request_id", .str "corpus"),
+  let some first := (← words.getArr?)[0]? | return none
+  some <$> Compile.decodeRequest (Json.mkObj ([("request_id", .str "corpus"),
     ("entry", ← first.getObjVal? "name"), ("checked_words", words),
     ("erased_word_types", ← json.getObjVal? "erased_word_types"),
     ("gamma_version", .str Compile.gammaVersion), ("target_version", .str Compile.targetVersion)] ++
     match json.getObjVal? "types" with
       | .ok types => [("types", types)]
       | .error _ => []))
-  pure (request.decls, request.words.map fun word => (word.name, word.scheme, word.program))
+
+/-- The words of an elaborator's answer, with the types the program declares. -/
+private def wordsOf (answer : String) : Except String (Decls × List Word) := do
+  let some request ← compileRequestOf answer | return ([], [])
+  return (request.decls, request.words.map (·.kernelWord))
 
 /-- The generic words of an answer, each after its file, with whether it has an
 instance. -/
@@ -174,12 +180,15 @@ to refuse it. -/
 private def honest : Firth.Elaborator.PipelineConfig :=
   { erasureEnv := Elaborate.gammaErasure, typingEnv := Elaborate.gammaTyping, sourcePath := "planted.firth" }
 
-private def elaboratedWith (config : Firth.Elaborator.PipelineConfig) (text : String) :
-    Except String (Decls × List Word) := do
+private def answerWith (config : Firth.Elaborator.PipelineConfig) (text : String) : Except String String := do
   let main : Firth.Elaborator.Source := { path := "planted.firth", text }
   match elaborateSources { payloadId := "planted", requestId := "planted", source := .path main.path } main [] config with
-  | .ok programs => Elaborate.successJson { requestId := "planted", sourcePath := main.path, sourceText := text } programs >>= wordsOf
+  | .ok programs => Elaborate.successJson { requestId := "planted", sourcePath := main.path, sourceText := text } programs
   | .error reports => throw (" ".intercalate (reports.map encode))
+
+private def elaboratedWith (config : Firth.Elaborator.PipelineConfig) (text : String) :
+    Except String (Decls × List Word) :=
+  answerWith config text >>= wordsOf
 
 private def withPrimitive (name : String) (change : Firth.Elaborator.StackEffect.Scheme → Firth.Elaborator.StackEffect.Scheme) :
     Firth.Elaborator.PipelineConfig :=
@@ -201,6 +210,12 @@ private def faults : List (String × Firth.Elaborator.PipelineConfig × String �
     withPrimitive "not" fun scheme => { scheme with input := .snoc (.row (.rigid "ρ")) int },
     ": w (forall ρ; ρ a:Int -- ρ c:Bool) prim not ;",
     "the kernel's rules do not give `w` its declared type `( ρ Int^many -- ρ Bool^many )`: at `prim not` the stack is `ρ Int^many`, where `ρ Bool^many` is wanted"),
+  -- The search has no choices for the whole word, and those it found take the
+  -- report to the atom at fault and not to the first quotation.
+  ("`not` takes an Int, in a quotation",
+    withPrimitive "not" fun scheme => { scheme with input := .snoc (.row (.rigid "ρ")) int },
+    ": w (forall ρ; ρ a:Int -- ρ c:Bool) [ prim not ] call ;",
+    "the kernel's rules do not give `w` its declared type `( ρ Int^many -- ρ Bool^many )`: at `call` the stack is `ρ Int^many`, where `ρ Bool^many` is wanted"),
   ("a number is a Bool",
     { honest with typingEnv.literal := fun _ => some bool },
     ": w (forall ρ; ρ -- ρ c:Bool) 1 ;",
@@ -227,14 +242,56 @@ private def checkFaults : IO Unit := do
   | .ok (decls, words) =>
       if (KernelTyping.check decls words) matches .error _ then fail "the honest twin of a planted fault is refused"
   | .error message => fail message
-  -- The fault that main's elaborator has (`todo.linear-meet-unsolved`): it accepts
-  -- this word, which has no typing (`meetBody_untyped`). Once it is repaired
-  -- the elaborator refuses it itself.
-  let unsolved := ": k (forall ρ; ρ a:[ ρ -- ρ ] b:[ ρ -- ρ ] g:[ ρ c:[ ρ -- ρ ]^linear -- ρ ] -- ρ) [ compose ] swap compose call ;"
-  if let .ok (decls, words) := elaborated (source unsolved) then
-    match KernelTyping.check decls words with
-    | .error (.illTyped "k" _ _) => pure ()
-    | _ => fail "the kernel's check does not refuse the word `k`"
+
+/-! ## The report
+
+What `firth check` prints when only the kernel check refuses a word, or gives
+up on it. The compiler's recheck has tables of its own, and refuses the faults
+above first, so a second fault is planted here: a recheck that accepts
+everything. -/
+
+private def compiledWith (config : Firth.Elaborator.PipelineConfig) (text : String)
+    (compileWords : List Lowering.CheckedWord → Decls → Except Lowering.CompileError (List Target.WordEntry)) :
+    Except String (Json × Json) := do
+  let answer ← answerWith config text
+  let some request ← compileRequestOf answer | throw "nothing to compile"
+  return (← Json.parse answer, ← Json.parse (← Compile.compileRequest request compileWords))
+
+private def printed (text : String) (elaboration compiled : Json) : String :=
+  Firth.Cli.refusalText { root := "/", rootShown := ".", main := { path := "planted.firth", text }, files := []
+                          mainShown := "planted.firth", libraryShown := "stdlib" } elaboration (some compiled)
+
+private def checkReports : IO Unit := do
+  let acceptAll : Decls → List Lowering.CheckedWord → Except Lowering.CompileError Unit := fun _ _ => .ok ()
+  let limited (limit : Nat) := fun words decls => Lowering.compileWordsWith acceptAll limit words decls
+  let some (_, faulty, wrong, detail) := faults.head? | fail "no planted fault"
+  -- With no quotation it would need no search.
+  let right := ": w (forall ρ; ρ a:Int b:Int -- ρ c:Int) [ prim + ] call ;"
+  let refusal := "planted.firth: error: the compiler refused `w`: this is a defect of the Firth toolchain and not an error in the program, " ++
+    s!"so please report it with the source: the checker accepts the word, but {detail}\n  word: w\n  code: firth.compile.kernel-check-refused\n\nplanted.firth: refused (1 error)"
+  let gaveUp := "planted.firth: error: the compiler refused `w`: the kernel check gave up before it could tell whether the word is well typed: " ++
+    "its types are so large that the search for them stopped after 5 steps. A word that does the same in smaller parts may pass\n" ++
+    "  word: w\n  code: firth.compile.kernel-check-gave-up\n\nplanted.firth: refused (1 error)"
+  let cases : List (String × Firth.Elaborator.PipelineConfig × String ×
+      (List Lowering.CheckedWord → Decls → Except Lowering.CompileError (List Target.WordEntry)) × Option String) := [
+    ("a wrong word", faulty, wrong, limited Search.workLimit, some refusal),
+    ("a wrong word past the limit", faulty, wrong, limited 5, some gaveUp),
+    ("a right word past the limit", honest, right, limited 5, some gaveUp),
+    ("a right word", honest, right, limited Search.workLimit, none)]
+  for (which, elaborator, text, compileWords, expected) in cases do
+    let (elaboration, compiled) ← IO.ofExcept (compiledWith elaborator text compileWords)
+    let status := (compiled.getObjVal? "status").toOption
+    match expected with
+    | none => if status != some (.str "success") then fail s!"{which}: {compiled.compress}"
+    | some expected =>
+        if status != some (.str "failure") then fail s!"{which} is compiled: {compiled.compress}"
+        let found := printed text elaboration compiled
+        unless found == expected do fail s!"{which}: reported as\n{found}\nexpected\n{expected}"
+  -- With the recheck that the compiler has, the same word is refused before.
+  let (_, compiled) ← IO.ofExcept (compiledWith faulty wrong fun words decls => Lowering.compileWords words decls)
+  unless ((compiled.getObjVal? "compile_error").toOption.bind fun error => (error.getObjVal? "code").toOption) ==
+      some (.str "firth.compile.typecheck-failed") do
+    fail s!"the compiler's own recheck: {compiled.compress}"
 
 /-! ## The types words are checked at
 
@@ -525,14 +582,85 @@ private def checkRuleFaults : IO Unit := do
     | .error difference =>
         unless difference == expected do fail s!"{fault}: reported as\n{difference}\nexpected\n{expected}"
 
+/-! ## Quotations joined before their usages are known
+
+`compose` makes a quotation that is `many` when both of its parts are. Inside
+`[ compose ]` nothing says yet what the parts are, so a checker has to keep what
+their use asks of them and look at it again
+(`todo.linear-meet-unsolved`). Each verdict is worked out by hand from the
+kernel's rules, and the note says how. -/
+
+private def meetCases : List (String × List ValueType × List Atom × List ValueType × Bool) :=
+  let m := fn ρ ρ
+  let l := fn ρ ρ .linear
+  let takes (values : List ValueType) := fn (values.foldl .snoc ρ) ρ
+  let q := quoted
+  let k : List Atom := [q [.compose], .swap, .compose, .call]
+  let k3 : List Atom := [q [.compose], q [.call], .compose, .call]
+  let three : List Atom := [q [.compose, .compose], .swap, .compose, .call]
+  let branches : List Atom := [.lit (.bool true), q [.compose], q [.swap, .compose], .ifThenElse]
+  let again : List Atom := [q [.pick 1, .compose], .dup, .compose, .call]
+  let copied : List Atom := [q [.compose, .dup, .drop], .call]
+  [ ("`k`: many of many and many, and linear wanted", [m, m, takes [l]], k, [], false),
+    ("linear of linear and many", [l, m, takes [l]], k, [], true),
+    ("linear of many and linear", [m, l, takes [l]], k, [], true),
+    ("many of many and many", [m, m, takes [m]], k, [], true),
+    ("linear, and many wanted", [l, m, takes [m]], k, [], false),
+    ("`k2`: never run, and some two parts give linear", [takes [l]], [q [.compose], .swap, .compose, .drop], [], true),
+    ("never run, but the parts are one that is copied, so many", [takes [l]], [q [.dup, .compose], .swap, .compose, .drop], [], false),
+    ("the same with many wanted", [takes [m]], [q [.dup, .compose], .swap, .compose, .drop], [], true),
+    ("`k3`: the parts are said last", [l, m], k3, [], true),
+    ("the same with many parts", [m, m], k3, [], true),
+    ("three many parts", [m, m, m, takes [l]], three, [], false),
+    ("three parts, the first linear", [l, m, m, takes [l]], three, [], true),
+    ("three parts, the last linear", [m, m, l, takes [l]], three, [], true),
+    ("left at the end: both parts declared many", [takes [l]], [q [.compose], .swap, .compose], [takes [m, m]], false),
+    ("left at the end: one declared linear", [takes [l]], [q [.compose], .swap, .compose], [takes [m, l]], true),
+    ("left at the end: both declared linear", [takes [l]], [q [.compose], .swap, .compose], [takes [l, l]], true),
+    ("two branches with one meet, many", [m, m], branches, [m], true),
+    ("two branches with one meet, linear", [l, m], branches, [l], true),
+    ("two branches, linear left as many", [l, m], branches, [m], false),
+    ("two branches, many left as linear", [m, m], branches, [l], false),
+    ("a meet with itself in it, many", [m, m], again, [m, m], true),
+    ("a meet with itself in it, linear", [m, l], again, [m, l], true),
+    ("a meet with itself in it, linear left as many", [m, l], again, [m, m], false),
+    ("a meet with itself in it, a linear one picked", [l, m], again, [l, l], false),
+    ("many copied", [m, m], copied, [m], true),
+    ("linear copied", [l, m], copied, [l], false)]
+
+/-- The first case that a checker decides in another way than by hand. -/
+private def wrongMeet (accepts : SmallChecker) : Option String :=
+  meetCases.findSome? fun (name, input, body, output, typed) =>
+    if accepts (input.foldl .snoc ρ) (output.foldl .snoc ρ) body == typed then none else some name
+
+private def checkMeets : IO Unit := do
+  let kernel : SmallChecker := fun input output body =>
+    isTyped { rowVariables := ["ρ"], input, output } (body.foldr .cons .empty)
+  if let some name := wrongMeet kernel then fail s!"the kernel's checker, on quotations joined: {name}"
+  if let some name := wrongMeet elaboratorAccepts then fail s!"the elaborator's checker, on quotations joined: {name}"
+  -- A checker that forgets what a use asked of an unsolved meet: it takes a
+  -- quotation that may be copied where a linear one is wanted.
+  let rec loose : StackType → StackType
+    | .snoc rest (.quotation (.snoc below (.quotation i o .linear)) after usage) =>
+        .snoc (loose rest) (.quotation (.snoc below (.quotation i o .many)) after usage)
+    | .snoc rest type => .snoc (loose rest) type
+    | row => row
+  let forgets : SmallChecker := fun input output body =>
+    elaboratorAccepts .linear input output body || elaboratorAccepts .linear (loose input) output body
+  unless wrongMeet forgets == some "`k`: many of many and many, and linear wanted" do
+    fail s!"a checker that forgets the meet: {wrongMeet forgets}"
+  IO.println s!"both checkers decide {meetCases.length} cases of quotations joined as by hand"
+
 def main : IO Unit := do
   checkFaults
+  checkReports
   checkSignatures
   checkUninstantiated
   let corpus ← checkCorpus
   checkWrongPrograms corpus
   checkAgreement
   checkRuleFaults
+  checkMeets
   IO.println "Kernel corpus tests passed"
 
 end Firth.KernelCorpusTest

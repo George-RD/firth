@@ -182,7 +182,7 @@
     "covers": [
       {"module": "Programs.Orders", "source": "examples/programs/orders.firth", "word": "line-total", "body_digest": "66dd0e7cda7480235894de7ab78a9c02cc4c11ccf3775c1cf3d161c229eee653", "erased_type": "(forallρ;ρ,v0:@Line^many--ρ,v0:Int^many)"}]},
   {
-    "evidence": "da90f3f17a08910f29beb2b14c5d6c01b797286a968382c542fea154403c9904",
+    "evidence": "92174a59221edc07f246358c6bbfdca84e329d2f399c3d9469ab081281edea04",
     "theorem": "Firth.Proofs.Inventory.Allocate.allocate_batch_contract",
     "module": "proofs.Inventory.Allocate",
     "export": "Inventory.Allocator",
@@ -229,7 +229,7 @@
     "target_theorem": "Firth.Proofs.Inventory.Target.allocate_batch_target",
     "target_module": "proofs.Inventory.Target",
     "target": {
-      "statement_digest": "8d8899f1033a8f7323ec8f73812f45f17f46d6555cfa433a4c3bf3b12b97d944",
+      "statement_digest": "610b76ef54a7064106dcff38d9a81e6dc40dbb162fa30506a687a7ad122f9803",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "allocate_hbatch",
       "image": [
@@ -244,7 +244,7 @@
         {"word": "allocate-from..examples!inventory!allocator", "target_word": "allocate_hfrom_x2e_x2eexamples_x21inventory_x21allocator", "body_digest": "86e4c4d41cdbe090782537f34a209f7d36eb9cd01eee1416a0ea11a5b035ca37"},
         {"word": "allocate-batch", "target_word": "allocate_hbatch", "body_digest": "ea800f3f7e060d279b2b610356726b6c2ac51eb85194052698876e714c3f6bf9"}]}},
   {
-    "evidence": "be4dabb2b046b6e56d918825d8a801674e2e67ee95050ec47346b768875bb1bd",
+    "evidence": "66a396d0f73e14d9bb838daf65f1c6d87ec7c64df704778c93d3db8aef7d172f",
     "theorem": "Firth.Proofs.Inventory.Host.allocate_batch_host_contract",
     "module": "proofs.Inventory.Host",
     "export": "Inventory.Allocator",
@@ -291,7 +291,7 @@
     "target_theorem": "Firth.Proofs.Inventory.Target.allocate_batch_host_target",
     "target_module": "proofs.Inventory.Target",
     "target": {
-      "statement_digest": "031a983f6a4af0b9d30fffd57261f9bb5bc03d1c0908d2f90899a69045920652",
+      "statement_digest": "b6582fdfec79eaee10f7b7d5b234ef16139e4b44667c967e5903245adfd9aaa8",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "allocate_hbatch",
       "image": [
@@ -306,7 +306,7 @@
         {"word": "allocate-from..examples!inventory!allocator", "target_word": "allocate_hfrom_x2e_x2eexamples_x21inventory_x21allocator", "body_digest": "86e4c4d41cdbe090782537f34a209f7d36eb9cd01eee1416a0ea11a5b035ca37"},
         {"word": "allocate-batch", "target_word": "allocate_hbatch", "body_digest": "ea800f3f7e060d279b2b610356726b6c2ac51eb85194052698876e714c3f6bf9"}]}},
   {
-    "evidence": "db22fdf2144d696ae994d2d40658441265a300116fe80bc71b76f76c19adaaca",
+    "evidence": "8359c86a0c25bd6565fc8db0be8df7a01960e2d55aa4ff5c11dfd6969674c4dc",
     "theorem": "Firth.Proofs.Inventory.Imported.allocate_batch_contract",
     "module": "proofs.Inventory.Imported",
     "export": "Inventory.AllOrNothing",
@@ -353,7 +353,7 @@
     "target_theorem": "Firth.Proofs.Inventory.Imported.allocate_batch_target",
     "target_module": "proofs.Inventory.Imported",
     "target": {
-      "statement_digest": "52de9c3ec168d8f989cb95ce073cdbc5df49dba5cc1d7c57e0209af9d9395952",
+      "statement_digest": "bf98edebd6e424595a7705f4633b5b8f0960c8b948067c8afaf776b9ecdacc9c",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "allocate_hbatch",
       "image": [
@@ -369,7 +369,7 @@
         {"word": "allocate-batch", "target_word": "allocate_hbatch", "body_digest": "ea800f3f7e060d279b2b610356726b6c2ac51eb85194052698876e714c3f6bf9"},
         {"word": "reserve", "target_word": "reserve", "body_digest": "80b233fd40c84c2d4d1a5f05c70f9e0b2592a38f217e0748770f34bcf5a391d9"}]}},
   {
-    "evidence": "5a1f61c8c77faa663aafa36631e294b40336076a4f01084d0c0d4cb4559c6419",
+    "evidence": "2a926b2b380f6a2f7e4c9b8c10b3d086805ab9a362b935659bb54f417a4e0f62",
     "theorem": "Firth.Proofs.Inventory.Imported.allocate_batch_host_contract",
     "module": "proofs.Inventory.Imported",
     "export": "Inventory.AllOrNothing",
@@ -416,7 +416,7 @@
     "target_theorem": "Firth.Proofs.Inventory.Imported.allocate_batch_host_target",
     "target_module": "proofs.Inventory.Imported",
     "target": {
-      "statement_digest": "234582fdd690a957060e6597901da18f6e7b08fc7ba1d3713f2140c55881890c",
+      "statement_digest": "7f5fed19534491476805149bfb8a18a8db82595426e792069decffb2ac9f3bb7",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "allocate_hbatch",
       "image": [
@@ -432,7 +432,7 @@
         {"word": "allocate-batch", "target_word": "allocate_hbatch", "body_digest": "ea800f3f7e060d279b2b610356726b6c2ac51eb85194052698876e714c3f6bf9"},
         {"word": "reserve", "target_word": "reserve", "body_digest": "80b233fd40c84c2d4d1a5f05c70f9e0b2592a38f217e0748770f34bcf5a391d9"}]}},
   {
-    "evidence": "149e8789c85cfcf8cbb4a14ae6a69269f574b521e3cce1d8d305528a0ca8fd9e",
+    "evidence": "edb6934f18fb5bfc55995fe7872a0a48a6e6cf6b9d3c05cd6853ce7ee7d36eae",
     "theorem": "Firth.Proofs.Tools.Batch.allocate_contract",
     "module": "proofs.Tools.Batch",
     "export": "Tools.InventoryBatch",
@@ -483,7 +483,7 @@
     "target_theorem": "Firth.Proofs.Tools.BatchTarget.allocate_target",
     "target_module": "proofs.Tools.BatchTarget",
     "target": {
-      "statement_digest": "7f39d9377a265943dcbb85b61ec7102960148ae6280e83357f193ff50f8d6881",
+      "statement_digest": "8fdb9630fc9f27cb010a36586e6b866c64ef482f5b49ec575751a8ffc32ab015",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "batch_x2eallocate",
       "image": [
@@ -504,7 +504,7 @@
         {"word": "batch.grant-next..examples!tools!inventory!batch", "target_word": "batch_x2egrant_hnext_x2e_x2eexamples_x21tools_x21inventory_x21batch", "body_digest": "6879c649e170236c23803685c5a6d991697ff6f2caaafc68f26a2ce14c222724"},
         {"word": "batch.grant..examples!tools!inventory!batch", "target_word": "batch_x2egrant_x2e_x2eexamples_x21tools_x21inventory_x21batch", "body_digest": "f447f6334d219f245d4116dd917dbb8f9939843ba198c58e544dceb4380bf9e2"}]}},
   {
-    "evidence": "278ece87ca8b6d562d2891b262f061f887ca8cb37e28ea4175f56c9978c97c87",
+    "evidence": "837035d2af1ec3bca6a8ca05f4e80555c714cfd80de9fc0ef75f0cb7c405240d",
     "theorem": "Firth.Proofs.Tools.BatchHost.allocate_strings_contract",
     "module": "proofs.Tools.BatchHost",
     "export": "Tools.InventoryBatch",
@@ -555,7 +555,7 @@
     "target_theorem": "Firth.Proofs.Tools.BatchTarget.allocate_strings_target",
     "target_module": "proofs.Tools.BatchTarget",
     "target": {
-      "statement_digest": "fee8baf2acbdf67830c7488c87e616baf2f51d45be4b5394fd09becc4a88ef00",
+      "statement_digest": "4391282b784e641c9ba15af88bc991ce9cc1aab7f724b64e71094bff2da80209",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "batch_x2eallocate",
       "image": [
@@ -576,7 +576,7 @@
         {"word": "batch.grant-next..examples!tools!inventory!batch", "target_word": "batch_x2egrant_hnext_x2e_x2eexamples_x21tools_x21inventory_x21batch", "body_digest": "6879c649e170236c23803685c5a6d991697ff6f2caaafc68f26a2ce14c222724"},
         {"word": "batch.grant..examples!tools!inventory!batch", "target_word": "batch_x2egrant_x2e_x2eexamples_x21tools_x21inventory_x21batch", "body_digest": "f447f6334d219f245d4116dd917dbb8f9939843ba198c58e544dceb4380bf9e2"}]}},
   {
-    "evidence": "8c44553fd757bf2751afbcf388a5aba12c2728a68f5f3f00ac5b5018bb2c187c",
+    "evidence": "bc21c326f3ff73894d14bde5c4c33501171510543cfed2a9ae9ca585241c2b6e",
     "theorem": "Firth.Proofs.Tools.Inventory.main_contract",
     "module": "proofs.Tools.Inventory.Contract",
     "export": "Tools.Inventory",
@@ -749,7 +749,7 @@
     "target_theorem": "Firth.Proofs.Tools.Inventory.main_target",
     "target_module": "proofs.Tools.Inventory.Contract",
     "target": {
-      "statement_digest": "d4943f433a21bb1b838753da6f4d5251c3903c648775e566f01314804955edfd",
+      "statement_digest": "124e3840bd64472532f0704a446efdb0659a7a8b2b43a3cb9b212d429a0f7b68",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "main",
       "image": [
@@ -989,7 +989,7 @@
     "covers": [
       {"module": "Stdlib.Core", "source": "stdlib/core.firth", "word": "core.max-int", "body_digest": "0dc93a480d6a4ca95ce0d2832f64035868ff9c6ca80031202c0d25e5df11cf4a", "erased_type": "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many)"}]},
   {
-    "evidence": "877d702d6b80356d38e15a0d260e8273cc3888eb9c35baadda530eb211e73073",
+    "evidence": "341a3dffcfa9e3cf2e73544541a781cc76ddd982fe52479b2f22c506bf32440e",
     "theorem": "Firth.Proofs.Stdlib.Sequence.sort_contract",
     "module": "proofs.Stdlib.Sequence",
     "export": "Stdlib.Sequence",
@@ -1037,7 +1037,7 @@
     "target_theorem": "Firth.Proofs.Stdlib.Sequence.sort_target",
     "target_module": "proofs.Stdlib.Sequence",
     "target": {
-      "statement_digest": "408216c41d4371ae42998b2a7ad0b857fc015878c66fe1c301a9a10b558010dc",
+      "statement_digest": "432165a312602b86ee2f17ea6bfd2e59156d3eea29159bfb4f806daa2915430c",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "seq_x2esort_x5bInt_x5d",
       "image": [
@@ -1062,7 +1062,7 @@
         {"word": "seq.after-next..std!!sequence[Int]", "target_word": "seq_x2eafter_hnext_x2e_x2estd_x21_x21sequence_x5bInt_x5d", "body_digest": "433c0ae664399146069f6dd67af10569aef56937382c3d2fcf593c21afd739ee"},
         {"word": "seq.rest..std!!sequence[Int]", "target_word": "seq_x2erest_x2e_x2estd_x21_x21sequence_x5bInt_x5d", "body_digest": "3207c6fa194aa6fc5c99c0f4ac212c8d77c5bc923fdc1cd25cdf96e0f6d823da"}]}},
   {
-    "evidence": "75ddd96c57bdf9a0b9fb42a9b69d0b0bc0f22fee78e55a0167643d1cfa590eef",
+    "evidence": "cd4ac6c8226f479c16307917661a85599adcfa73e1e4e9bc2365daad55c97af4",
     "theorem": "Firth.Proofs.Stdlib.SequenceWords.fold_contract",
     "module": "proofs.Stdlib.SequenceWords",
     "export": "Stdlib.Sequence",
@@ -1102,7 +1102,7 @@
     "target_theorem": "Firth.Proofs.Stdlib.SequenceWords.fold_target",
     "target_module": "proofs.Stdlib.SequenceWords",
     "target": {
-      "statement_digest": "149870a30037d1111834490cd55e42a2fb0a9d985e2f794658e72581f3173a01",
+      "statement_digest": "d5d54e2407bdbe84ab036a6b3d28f8054d420fc9669feadb9b5533d9a0d08db0",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "seq_x2efold_x5bInt_x2cInt_x5d",
       "image": [
@@ -1127,7 +1127,7 @@
         {"word": "seq.after-next..std!!sequence[Int]", "target_word": "seq_x2eafter_hnext_x2e_x2estd_x21_x21sequence_x5bInt_x5d", "body_digest": "433c0ae664399146069f6dd67af10569aef56937382c3d2fcf593c21afd739ee"},
         {"word": "seq.rest..std!!sequence[Int]", "target_word": "seq_x2erest_x2e_x2estd_x21_x21sequence_x5bInt_x5d", "body_digest": "3207c6fa194aa6fc5c99c0f4ac212c8d77c5bc923fdc1cd25cdf96e0f6d823da"}]}},
   {
-    "evidence": "005dd9f1e6a0c41a0b0e533f2b2b75774ad3b2d517ae5b97fbf845717625bd9a",
+    "evidence": "de98e77080043165a693569cff4f799b90cb875a8652523dffe687f9514ef393",
     "theorem": "Firth.Proofs.Stdlib.SequenceWords.map_contract",
     "module": "proofs.Stdlib.SequenceWords",
     "export": "Stdlib.Sequence",
@@ -1168,7 +1168,7 @@
     "target_theorem": "Firth.Proofs.Stdlib.SequenceWords.map_target",
     "target_module": "proofs.Stdlib.SequenceWords",
     "target": {
-      "statement_digest": "4107aed8ffb1636ced9ca2363ae1e8eb462f0ef1f471a5347a07f19e3ef0c614",
+      "statement_digest": "3d5501308e5951f5344920dfebfb7934993d51af6395fe30e9582ad8dc00f095",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "seq_x2emap_x5bInt_x2cInt_x5d",
       "image": [
@@ -1193,7 +1193,7 @@
         {"word": "seq.after-next..std!!sequence[Int]", "target_word": "seq_x2eafter_hnext_x2e_x2estd_x21_x21sequence_x5bInt_x5d", "body_digest": "433c0ae664399146069f6dd67af10569aef56937382c3d2fcf593c21afd739ee"},
         {"word": "seq.rest..std!!sequence[Int]", "target_word": "seq_x2erest_x2e_x2estd_x21_x21sequence_x5bInt_x5d", "body_digest": "3207c6fa194aa6fc5c99c0f4ac212c8d77c5bc923fdc1cd25cdf96e0f6d823da"}]}},
   {
-    "evidence": "268da332b3e1993536ad460e0666362df437e9cc2cb57a67aba912329674a363",
+    "evidence": "ffca795b91370b102725b8545b314bfe7c82f24291712ee558c99d742c7853fb",
     "theorem": "Firth.Proofs.Stdlib.SequenceWords.filter_contract",
     "module": "proofs.Stdlib.SequenceWords",
     "export": "Stdlib.Sequence",
@@ -1234,7 +1234,7 @@
     "target_theorem": "Firth.Proofs.Stdlib.SequenceWords.filter_target",
     "target_module": "proofs.Stdlib.SequenceWords",
     "target": {
-      "statement_digest": "7a45237010bd5ae76d52cab0bb6c9d3d78fbfe2146c042a70df961bb441d074b",
+      "statement_digest": "e763e7325a9b00550b440d6e286f40d06b498e383d46ad57c31b5c9ca36cb5df",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "seq_x2efilter_x5bInt_x5d",
       "image": [
@@ -1259,7 +1259,7 @@
         {"word": "seq.after-next..std!!sequence[Int]", "target_word": "seq_x2eafter_hnext_x2e_x2estd_x21_x21sequence_x5bInt_x5d", "body_digest": "433c0ae664399146069f6dd67af10569aef56937382c3d2fcf593c21afd739ee"},
         {"word": "seq.rest..std!!sequence[Int]", "target_word": "seq_x2erest_x2e_x2estd_x21_x21sequence_x5bInt_x5d", "body_digest": "3207c6fa194aa6fc5c99c0f4ac212c8d77c5bc923fdc1cd25cdf96e0f6d823da"}]}},
   {
-    "evidence": "a035c2b4c6c322e1887bfaa0c3fd0732893ba1e6f31e51256b135158074ac7a3",
+    "evidence": "f1169f7b522870d4a8de23ea8ab6eb7af5a0d38f7d12e2fe79f2a7e3a643aaf4",
     "theorem": "Firth.Proofs.Stdlib.SequenceWords.find_contract",
     "module": "proofs.Stdlib.SequenceWords",
     "export": "Stdlib.Sequence",
@@ -1299,7 +1299,7 @@
     "target_theorem": "Firth.Proofs.Stdlib.SequenceWords.find_target",
     "target_module": "proofs.Stdlib.SequenceWords",
     "target": {
-      "statement_digest": "ede6ac9476d2874fe587aa20e0d1fa0d61fd57518878ce08ef356aed320fffe3",
+      "statement_digest": "b661e2f3d1a5156f9b7aa409d0f34d134873806c6703fb6e90478e115eba68a5",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "seq_x2efind_x5bInt_x5d",
       "image": [
@@ -1324,7 +1324,7 @@
         {"word": "seq.after-next..std!!sequence[Int]", "target_word": "seq_x2eafter_hnext_x2e_x2estd_x21_x21sequence_x5bInt_x5d", "body_digest": "433c0ae664399146069f6dd67af10569aef56937382c3d2fcf593c21afd739ee"},
         {"word": "seq.rest..std!!sequence[Int]", "target_word": "seq_x2erest_x2e_x2estd_x21_x21sequence_x5bInt_x5d", "body_digest": "3207c6fa194aa6fc5c99c0f4ac212c8d77c5bc923fdc1cd25cdf96e0f6d823da"}]}},
   {
-    "evidence": "a9692a9cddd3a23320e2b1a573b0eb8756469649e3ab35274d39ff8deb2267bd",
+    "evidence": "be9aca9e8e009c02bd9fbd1275c909c2efd919334ae57e92366b03f0d824f881",
     "theorem": "Firth.Proofs.Stdlib.Text.lines_contract",
     "module": "proofs.Stdlib.Text",
     "export": "Stdlib.Text",
@@ -1369,7 +1369,7 @@
     "target_theorem": "Firth.Proofs.Stdlib.Text.lines_target",
     "target_module": "proofs.Stdlib.Text",
     "target": {
-      "statement_digest": "40ec6a9c4c1771167d1e3c111415d7663b76e012eac154f2d5adcb422e091ebc",
+      "statement_digest": "ac5156cf7cf6e036a582a45908242b91e71e07f3428d40d6991f151d79282c36",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "text_x2elines",
       "image": [
@@ -1416,7 +1416,7 @@
         {"word": "text.lower", "target_word": "text_x2elower", "body_digest": "3b1479ab9fae894042a702b3831712b9a23c5669ec06a8eb9d81b372dde00a91"},
         {"word": "text.upper", "target_word": "text_x2eupper", "body_digest": "195be2fb304a509ff2dab60541212af4b894242b63cc2d98b47f86a078f5921e"}]}},
   {
-    "evidence": "f92d1042b80138914839d6a1ccd3a3b7bdd5bc1595bcb869ee10970dd9bf0c91",
+    "evidence": "fab3b65267e0d30dc671daf761fbc54001038d4d3804ff9294be2b64eb3430f9",
     "theorem": "Firth.Proofs.Stdlib.Text.words_contract",
     "module": "proofs.Stdlib.Text",
     "export": "Stdlib.Text",
@@ -1461,7 +1461,7 @@
     "target_theorem": "Firth.Proofs.Stdlib.Text.words_target",
     "target_module": "proofs.Stdlib.Text",
     "target": {
-      "statement_digest": "4d2f367b7523200486a65b9972c5c978b870aa10b5b80d83804ffef8f2d309f8",
+      "statement_digest": "a728fa5b4225f041134ead81564d6e44af0f2c166eab5756cfa307ff6e7d41ae",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "text_x2ewords",
       "image": [
@@ -1508,7 +1508,7 @@
         {"word": "text.lower", "target_word": "text_x2elower", "body_digest": "3b1479ab9fae894042a702b3831712b9a23c5669ec06a8eb9d81b372dde00a91"},
         {"word": "text.upper", "target_word": "text_x2eupper", "body_digest": "195be2fb304a509ff2dab60541212af4b894242b63cc2d98b47f86a078f5921e"}]}},
   {
-    "evidence": "fa22f9fb5b6a42388231a6552e09bbe79386309ee6032a3085a84c9fe6a7419e",
+    "evidence": "25b29d7573997e28f8647f81330c3247d763c45a96f2731f2b7a6374aec13f93",
     "theorem": "Firth.Proofs.Stdlib.Decimal.show_contract",
     "module": "proofs.Stdlib.Decimal",
     "export": "Stdlib.Decimal",
@@ -1548,7 +1548,7 @@
     "target_theorem": "Firth.Proofs.Stdlib.Decimal.show_target",
     "target_module": "proofs.Stdlib.Decimal",
     "target": {
-      "statement_digest": "1c8485a446d04d3afd026e55241f95ae9d0dde88b08c381f89158a01e2a415a8",
+      "statement_digest": "58748e65418ac059aa46641a900abd49b504913498bd14f76924d794195eb59b",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "decimal_x2eshow",
       "image": [
@@ -1617,7 +1617,7 @@
         {"word": "decimal.add-digits..std!!decimal", "target_word": "decimal_x2eadd_hdigits_x2e_x2estd_x21_x21decimal", "body_digest": "f68f11f3c5bfabf838eebb154f5fd90c751e04a513d3ae2725bf5a5d3322333e"},
         {"word": "decimal.room?..std!!decimal", "target_word": "decimal_x2eroom_x3f_x2e_x2estd_x21_x21decimal", "body_digest": "c0d60c6a2c036887c058643f67d4fb4edb8382a8ad6d5e6f23ac3511733cf313"}]}},
   {
-    "evidence": "8fe4be407dbeebec1f67a5f03d8a6c19f3cee93dbdc9c8d1ac6d599a2eff9473",
+    "evidence": "d0fb04d2755afc4307e31b10bdc3acd1a96cea2e43660e1599278e3e3f216ea6",
     "theorem": "Firth.Proofs.Stdlib.Decimal.parse_contract",
     "module": "proofs.Stdlib.Decimal",
     "export": "Stdlib.Decimal",
@@ -1671,7 +1671,7 @@
     "target_theorem": "Firth.Proofs.Stdlib.Decimal.parse_target",
     "target_module": "proofs.Stdlib.Decimal",
     "target": {
-      "statement_digest": "f34ef1e4e09621a5f1e57bd96ea58b5379a8055b45187599c286709537533038",
+      "statement_digest": "e4280c2bc4eac2e27939105d37e9ffdbc69255fc23b9b9accc49196081f0d8f6",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "decimal_x2eparse",
       "image": [
@@ -1740,7 +1740,7 @@
         {"word": "decimal.add-digits..std!!decimal", "target_word": "decimal_x2eadd_hdigits_x2e_x2estd_x21_x21decimal", "body_digest": "f68f11f3c5bfabf838eebb154f5fd90c751e04a513d3ae2725bf5a5d3322333e"},
         {"word": "decimal.room?..std!!decimal", "target_word": "decimal_x2eroom_x3f_x2e_x2estd_x21_x21decimal", "body_digest": "c0d60c6a2c036887c058643f67d4fb4edb8382a8ad6d5e6f23ac3511733cf313"}]}},
   {
-    "evidence": "7df298f98231d41234b8ceba419264e63b693e97561a6fbcd253dfe27a08f34a",
+    "evidence": "f18c259ddbdb13b806196dc39a7cb58a7a0bb4047fa6e22ddce1daa5fef47c4b",
     "theorem": "Firth.Proofs.Stdlib.Map.get_contract",
     "module": "proofs.Stdlib.Map",
     "export": "Stdlib.Map",
@@ -1780,7 +1780,7 @@
     "target_theorem": "Firth.Proofs.Stdlib.Map.get_target",
     "target_module": "proofs.Stdlib.Map",
     "target": {
-      "statement_digest": "f7e844575bf115d15a8989d26f308a2dfb895b5bbc3df0a0eec32ac13e015b07",
+      "statement_digest": "127245fd07da3fedd4a0e2c4a9d923b49a195823a2826d5bdb4444f9afca21dd",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "map_x2eget_x5bInt_x5d",
       "image": [
@@ -1799,7 +1799,7 @@
         {"word": "map.lean-left..std!!map[Text,Int]", "target_word": "map_x2elean_hleft_x2e_x2estd_x21_x21map_x5bText_x2cInt_x5d", "body_digest": "c63b935323666ea4bdee43bf2fc4aaec07d86881eb2e755e63a4310d420d024f"},
         {"word": "map.lean-right..std!!map[Text,Int]", "target_word": "map_x2elean_hright_x2e_x2estd_x21_x21map_x5bText_x2cInt_x5d", "body_digest": "ebc5739669c8de83d3d4b366e6bc58ff6aa733d526b7df7f1e2c07af032b7467"}]}},
   {
-    "evidence": "e5903dfe3060d9353a120748b998b1db4058ecf1cb795169f9b274082ed2d33b",
+    "evidence": "e586c5ca5eacac2baeeb18c8096bf77e86d3d71effa4222e4454e74ba65057cd",
     "theorem": "Firth.Proofs.Stdlib.Map.put_contract",
     "module": "proofs.Stdlib.Map",
     "export": "Stdlib.Map",
@@ -1847,7 +1847,7 @@
     "target_theorem": "Firth.Proofs.Stdlib.Map.put_target",
     "target_module": "proofs.Stdlib.Map",
     "target": {
-      "statement_digest": "c53fbc251e9e3de7f365732b4dd0a5e4b95ff45135dd9d9d5f19b087e45d6b05",
+      "statement_digest": "e02fc32a832afe25353190283d3502d02703e720fa019cc460c65c2d51ac80dc",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "map_x2eput_x5bInt_x5d",
       "image": [

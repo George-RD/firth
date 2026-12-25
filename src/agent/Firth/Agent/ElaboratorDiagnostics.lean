@@ -1535,6 +1535,13 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
     | some word => s!" in `{word}`"
     | none => ""
   let before := renderStack diagnostic.state
+  let composed :=
+    let place := if diagnostic.subject.isSome then s!"At `{at_}`{inWord}" else s!"By what `{diagnostic.word.getD "this word"}` leaves,"
+    (s!"{place} it is settled how often each of the two quotations that a `compose` joins may be used, and the quotation made of them is used in another way.",
+      "A quotation made by `compose` may be copied or dropped when both of its parts may, and must be used exactly once, as a `^linear` one must, when one of them must. Where a `^linear` quotation is taken, give `compose` a `^linear` part, or declare the one that is taken without `^linear`." ++
+        (if diagnostic.linearQuotations.isEmpty then "" else
+          let names := ", ".intercalate (diagnostic.linearQuotations.map fun name => s!"`{name}`")
+          s!" The parameter {names} does not make it `^linear` for certain: a call may give one that may be copied."))
   let expected := diagnostic.expected.map stackValues
   let actual := diagnostic.actual.map stackValues
   let rowNote := " Here ρ stands for the caller's values that this word must leave untouched."
@@ -1674,6 +1681,7 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
   | "firth.name.unknown-primitive", _, _ =>
       (s!"`{at_}`{inWord} is not a primitive.", availablePrimitives)
   | "firth.linearity.usage-mismatch", some want, some got =>
+      if diagnostic.ofComposed then composed else
       if diagnostic.subject.isSome && worldUsages .linear .many want.1 got.1 then
         (s!"`{at_}`{inWord} takes a `World^linear`, but it gets a `World` declared without `^linear`.",
           "Write `World^linear` in the word's stack effect, as in `w:World^linear`. A type with no usage is `^many`, a value that may be copied and dropped, and the `World` may not.")
@@ -1696,6 +1704,7 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
       (s!"`{at_}`{inWord} joins two quotations that do not fit: the first leaves {side first.1 diagnostic.expected} where the second takes {side second.1 diagnostic.actual}.",
         "`f g compose` runs `f` and then `g`, so what `f` leaves has to be what `g` takes.")
   | "firth.linearity.usage-mismatch", _, _ =>
+      if diagnostic.ofComposed then composed else
       if diagnostic.linearLeft == some .others then
         (s!"The two branches of `if`{inWord} do not leave the same `^linear` quotation: they leave different ones in the same place.",
           "Leave the same ones after both branches, and call the others inside the branches. Two `^linear` quotation parameters never have the same type, even when they are written alike: each call chooses a usage for each of them.") else
@@ -1742,7 +1751,7 @@ private def stackEffectParams (diagnostic : Firth.Elaborator.StackEffect.Diagnos
   let hint := match rigid with
     | some name => hint ++ s!" `{name}` stands for whatever type a caller chooses, so this word can only move, copy or drop such a value, or pass it to a word or quotation that takes any type or that type."
     | none => hint
-  let hint := if diagnostic.linearQuotations.isEmpty || diagnostic.linearLeft.isSome then hint
+  let hint := if diagnostic.linearQuotations.isEmpty || diagnostic.linearLeft.isSome || diagnostic.ofComposed then hint
     else " ".intercalate ([hint].filter (!·.isEmpty) ++ [linearQuotationsHint diagnostic.linearQuotations])
   let hint := if !diagnostic.searchStopped then hint else
     " ".intercalate ([hint].filter (!·.isEmpty) ++ ["This word may be right all the same, or have another fault: the search for how to run each quotation in a local, or for the two uses that are at odds, stopped at its limit. Split the word into shorter words, with fewer quotations or fewer values on the stack in each."])

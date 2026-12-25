@@ -113,8 +113,13 @@ and, under a well-typed dictionary, no run of the reference `Γ` from a well-typ
 configuration duplicates a linear value or consumes one twice
 (`standardGamma_run_linear`).
 Goal S1 in the [roadmap](roadmap.md) is met on this evidence, and its row lists
-the gaps that remain. No theorem connects the checker to the
-kernel's judgement: that a word it accepts is well typed is tested, not proved
+the gaps that remain. The compiler types every word again by the kernel's rules,
+with a checker that is proved sound, before it makes an image: the words of every
+image that the compiler makes are well typed in the kernel
+(`compileWords_wellTyped` in `src/compiler/Firth/LoweringFacts.lean`). An image
+made before and given to `firth run <image>` is not checked. `firth check`
+compiles, so it does so too. A generic word is typed only at the types it is used
+at, and the starting stack is not yet checked by the same rules
 (`todo.kernel-checked-elaboration`). The program proofs above run over the reference
 interpreter, and `src/proofs/records.json` binds each one to the digests of
 the word bodies it covers.
@@ -234,8 +239,14 @@ eval README.
   or `ulimit -d` says so. A recursion that never ends stops there with status 70, after it has taken
   that memory. Several such runs at once can use up the machine. `firth test` stops a
   case at its `fuel` too.
-- Where the system does not say how much memory is free (macOS), `firth run` stops
-  at 2^20 frames or 2^22 stack values (`todo.run-memory-limit-elsewhere`).
+- On macOS a program has the same limit, and is stopped and reported before what macOS
+  charges it for, or what the VM has allocated, passes it by more than about 5 %. One case
+  is not covered: a program that drops many values and keeps a few small ones among them
+  can hold whole pages that neither number shows. In the worst case measured, a process
+  held 2.9 times what was counted, and more rounds would hold more
+  ([the decision](../meta/decisions/run-memory-limit-macos.md)).
+- On macOS a word on a stack stops at 2^20 frames or 2^22 stack values, and its memory is
+  not limited (`todo.run-memory-limit-elsewhere`).
 - No package manager or language server. The standard library is small:
   [the agent guide's section 2](firth-agent-guide.md#2-lexical-rules-and-source-files)
   lists all of it.

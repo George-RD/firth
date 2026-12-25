@@ -676,7 +676,11 @@ reviewed implementation need is recorded. The system calls for access control
 lists, the rename that gives a new file its name only where no file has it,
 and `getrlimit` and `setrlimit` for the memory limit of a run,
 which Rust's standard library lacks, come from one crate, `rustix`
-(`dec.vm-system-calls`, `dec.run-memory-limit`); a build without `std` has no dependency. The VM may be built `no_std` with
+(`dec.vm-system-calls`, `dec.run-memory-limit`). On macOS the calls that say what a
+process holds and what memory is free, and an allocator for `firth-vm` that counts the
+bytes and passes every call on, are in a crate of the VM's own, `macos-memory`, which
+has the only `unsafe` code of the project's in the VM and depends on `libc`
+(`dec.run-memory-limit-macos`). A build without `std` has no dependency. The VM may be built `no_std` with
 an injected allocator and host adapters supplied only at the embedding layer;
 the core must not require an operating system. Runtime and emitted artefacts
 use the project's MIT/Apache-2.0 dual-licensing posture.
@@ -739,7 +743,8 @@ one byte past `MAX_INPUT_BYTES` (1 MiB) and classify the buffer as
 `InputTooLarge` at zero cost. The caller of `vm-run` may set another limit for
 the request, `--max-request <bytes>`, and for the response,
 `--max-response <bytes>`, since only it knows what it asks for and what the
-machine can hold. They bound the documents: the program in a request keeps the
+machine can hold. `--memory <MiB>` limits the memory of a run on the production executor
+("Running a program"). The first two bound the documents: the program in a request keeps the
 limits of an image, and a trace keeps `MAX_RESPONSE_BYTES`. Per-step rollback restores the stack and
 truncates the append-only trace, cost and frame vectors rather than copying
 the whole machine, so a step costs what the stack holds, not the trace so far: each slot,
@@ -910,20 +915,31 @@ the reference has no answer, it does this:
 
 ### Running a program
 
-`firth-vm exec <image or program file> [--entry <word>] [--fuel <n>] [--args-file <path> | --
-<argument>...]` runs a program on the production executor over the real host.
-The program's arguments are what follows `--`, or what the file of
-`--args-file` holds: each argument's bytes and then a zero byte, at most 16 MiB
-in all. (Linux passes a process at most 6 MiB.) A file that holds more, or that
-does not end in a zero byte, is a usage error. The entry, by default the one a
-program file names and `main` for a plain image,
-must have the type `World^linear -- World^linear` or `World^linear --
-World^linear Int^many` over one row; the `Int` is the exit status. Without
-`--fuel` a run has no step limit. Its other limit is memory: when it starts, `exec`
-limits its own address space (`setrlimit`) to 7/8 of the free memory, or keeps the
-limit it was started with if that is lower (`dec.run-memory-limit`). Where the
-system does not say how much is free, or takes no limit, a run has the frame and
-value-stack budgets of `vm-run` instead. The exit status is:
+`firth-vm exec <image or program file> [--entry <word>] [--fuel <n>] [--memory
+<MiB>] [--args-file <path> | -- <argument>...]` runs a program on the production
+executor over the real host. The program's arguments are what follows `--`, or
+what the file of `--args-file` holds: each argument's bytes and then a zero byte,
+at most 16 MiB in all. (Linux passes a process at most 6 MiB.) A file that holds
+more, or that does not end in a zero byte, is a usage error. The entry, by default
+the one a program file names and `main` for a plain image, must have the type
+`World^linear -- World^linear` or `World^linear -- World^linear Int^many` over one
+row; the `Int` is the exit status. Without `--fuel` a run has no step limit. Its
+other limit is memory: when it starts, `exec` limits its own address space
+(`setrlimit`) to 7/8 of the free memory, or keeps the limit it was started with if
+that is lower (`dec.run-memory-limit`). On macOS the 7/8 are a limit on the larger
+of the footprint of the process and the bytes the VM has allocated, which the VM
+measures itself. `--memory` gives a number of MiB, at least 32, in place of the
+7/8. It has the same meaning on macOS, and on Linux it is a limit on the pages that
+are resident or swapped out. One that the process was started with still holds. The
+VM makes this check from time to time and before each large allocation, so a program
+is stopped and reported before the number it watches, on macOS the larger of the two,
+passes the limit by more than about 5 %. One case is not covered on macOS: a program
+that drops many values and keeps a few small ones among them can hold whole pages that
+neither number shows. In the worst case measured, a process held 2.9 times what was
+counted, and more rounds would hold more (`dec.run-memory-limit-macos`). Where the system does not say how much is free, or
+takes no limit, a run without `--memory` has the frame and value-stack budgets of
+`vm-run` instead. Where it does not say what the process holds, `--memory` is
+refused (69). The exit status is:
 
 | Status | Meaning |
 | --- | --- |
@@ -1037,15 +1053,19 @@ two values hold it. `firth-vm exec` reads the
 stack only of a run that completes, and asks for no other
 (`execute_production_program`).
 
-Memory is limited only by the process that runs the executor, as `firth-vm exec`
-limits its own. A run that has no more ends with `resource-fault/allocation-failure`
-and an empty stack in its report. `src/runtime/vm/src/memory.rs` says how it stays
-clear of the allocations that cannot fail and end the process: every one whose size
-the program chooses can fail and is counted, and after 32,768 steps or 7 MiB counted
-the run checks that 16 MiB can still be had. Without `std` there is no such check,
-and a small allocation can end the process. Loading an image is not covered: a
-process that has too little for it is aborted. One that has less than about 20 MiB
-beside it ends its run at the first instruction, as above.
+Memory is limited by the process that runs the executor, as `firth-vm exec` limits
+its own, or by `--memory`. A run that has no more ends with
+`resource-fault/allocation-failure` and an empty stack in its report.
+`src/runtime/vm/src/memory.rs` says how it stays clear of the allocations that
+cannot fail and end the process: every one whose size the program chooses can fail
+and is counted, and after 32,768 steps or 7 MiB counted the run checks that 16 MiB
+can still be had. Where real memory is limited, that check reads what the process
+holds, a growth to 1 MiB or more is checked before it is made, and a write of more
+than 256 bytes into room that was there already is counted, and must fit first if it
+has 1 MiB or more. Without `std` there is
+no such check, and a small allocation can end the process. Loading an image is not
+covered: a process that has too little for it is aborted. One that has less than
+about 20 MiB beside it ends its run at the first instruction, as above.
 
 These limits do not bound everything. A report that writes its stack out
 (`vm-run`, `execute_production`) can still exhaust memory after the run has
