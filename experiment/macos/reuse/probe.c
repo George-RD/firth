@@ -23,7 +23,7 @@ static void a(void) { fp(); } static void b(void) { used(); } static void c(void
 static int order(const void *a, const void *b) { uintptr_t x = *(uintptr_t *)a, y = *(uintptr_t *)b; return (x > y) - (x < y); }
 static double last;
 int main(int n, char **v) {
-    size_t size = strtoull(v[1], 0, 10), one = strtoull(v[2], 0, 10), grow = n > 3 ? strtoull(v[3], 0, 10) : 0, base = size, bytes = 0, temp = 384u << 20, count = temp / size;
+    size_t size = strtoull(v[1], 0, 10), one = strtoull(v[2], 0, 10), grow = n > 3 ? strtoull(v[3], 0, 10) : 0, base = size, bytes = 0, vm = 0, temp = 384u << 20, count = temp / size;
     uint64_t **t = calloc(count, 8), **k = calloc(8 * count, 8), seed = 1; size_t kept = 0; double worst = 0; uint64_t *seeds = calloc(8 * count, 8); size_t *lens = calloc(8 * count, 8);
     for (int round = 0; round < 6; round++) {
         size = base + round * grow; count = temp / size;
@@ -33,7 +33,7 @@ int main(int n, char **v) {
         size_t m = 0;
         for (size_t i = 0; i < count / 2; i++) {
             uint64_t *p = malloc(size); fill(p, size, seed);
-            if (i % one == 0) { k[kept] = p; lens[kept] = size; bytes += size; seeds[kept++] = seed; } else t[m++] = p;
+            if (i % one == 0) { k[kept] = p; lens[kept] = size; bytes += size; vm += size > 32768 ? (size + 16383) / 16384 * 16384 : (size + 15) / 16 * 16; seeds[kept++] = seed; } else t[m++] = p;
             seed++;
         }
         for (size_t i = 0; i < m; i++) free(t[i]);
@@ -46,8 +46,8 @@ int main(int n, char **v) {
     uintptr_t *pages = calloc(2 * kept * (size / 16384 + 2), 8); size_t held = 0;
     for (size_t i = 0; i < kept; i++) for (uintptr_t p = (uintptr_t)k[i] >> 14; p <= ((uintptr_t)k[i] + lens[i] - 1) >> 14; p++) pages[held++] = p;
     qsort(pages, held, 8, order); size_t pinned = 0; for (size_t i = 0; i < held; i++) pinned += !i || pages[i] != pages[i - 1];
-    double truth = pinned / 64.0, seen = last > bytes / M ? last : bytes / M;
-    printf(" | pages kept in use %5.0f, over the larger of live and footprint %.2f", truth, truth / seen);
+    double truth = pinned / 64.0, seen = last > bytes / M ? last : bytes / M, now = last > vm / M ? last : vm / M;
+    printf(" | pages kept in use %5.0f, over the larger of live and footprint %.2f, over that of the VM's count (%.0f) and footprint %.2f", truth, truth / seen, vm / M, truth / now);
     int ok = 1; for (size_t i = 0; i < kept; i++) ok &= same(k[i], lens[i], seeds[i]);
     printf(" | read back %s\n", ok ? "right" : "WRONG");
     return !ok;

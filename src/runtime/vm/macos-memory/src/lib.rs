@@ -29,9 +29,16 @@ pub fn peak() -> u64 {
 /// The system's allocator, with a count of the bytes that are allocated.
 pub struct Counting;
 
-/// The allocator gives out multiples of 16 bytes, or more.
+/// The most that the allocator puts beside other blocks in a page.
+const SMALL: usize = 32 << 10;
+/// The pages of Apple silicon. Those of Intel are 4 KiB, for which this is too much
+/// and never too little.
+const PAGE: u64 = 16 << 10;
+
+/// What a block of `size` bytes takes: multiples of 16 bytes, or more, and for one
+/// that is not small whole pages.
 fn counted(size: usize) -> u64 {
-    (size as u64).next_multiple_of(16)
+    (size as u64).next_multiple_of(if size > SMALL { PAGE } else { 16 })
 }
 
 // SAFETY: every call is passed to the system's allocator as it came, and what that
@@ -147,6 +154,18 @@ mod tests {
             super::Counting.dealloc(second, layout);
             assert_eq!(super::allocated(), 5008);
             super::Counting.dealloc(first, larger);
+            assert_eq!(super::allocated(), 0);
+            // Of the larger ones each takes pages of its own.
+            let pages = Layout::from_size_align(33_000, 8).expect("a layout");
+            let first = super::Counting.alloc(pages);
+            assert_eq!(super::allocated(), 3 * 16_384);
+            let first = super::Counting.realloc(first, pages, 32_768);
+            assert_eq!(super::allocated(), 32_768);
+            let small = Layout::from_size_align(32_768, 8).expect("a layout");
+            let first = super::Counting.realloc(first, small, 49_153);
+            assert_eq!(super::allocated(), 4 * 16_384);
+            let pages = Layout::from_size_align(49_153, 8).expect("a layout");
+            super::Counting.dealloc(first, pages);
         }
         assert_eq!(super::allocated(), 0);
     }

@@ -36,6 +36,9 @@ if sys.platform == "darwin":
         "src/memory.rs", ".map(|held| held.max(firth_vm_macos_memory::allocated()))", "",
         "memory_that_is_used_again_counts", "again, 1 per MiB, cache None: firth: step-limit",
         "again, 1 per MiB, cache Some(\"0\"): firth: step-limit")
+    DEFECTS["a large block counts without the rest of its last page"] = (
+        "macos-memory/src/lib.rs", "if size > SMALL { PAGE } else { 16 }", "16",
+        "the_pages_of_a_large_text_count", "left: Some(0)")
 else:
     DEFECTS.update({
         "a write into room that was there is not counted": (
@@ -44,6 +47,9 @@ else:
         "a large write into room that was there need not fit": (
             "src/memory.rs", "if written >= LARGE && !held", "if false && !held",
             "a_large_write_into_room_that_was_there_must_fit", "large write held 1."),
+        "a reading that fails is taken for one that fits": (
+            "src/memory.rs", "held_memory().is_some_and(", "held_memory().is_none_or(",
+            "a_reading_that_fails_ends_the_run", "left: [\"refused\", \"finished\"]"),
     })
 
 failed = False
