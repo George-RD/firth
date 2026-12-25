@@ -1,7 +1,8 @@
-"""Shows that `held_memory.rs` rejects a VM whose memory limit is broken.
+"""Shows that the tests of the memory limit reject a VM where it is broken.
 
 Puts one defect at a time into a copy of the VM in a new directory, and runs the test
-that must fail for it: held_memory_planted.py [<name of a defect>...]."""
+that must fail for it: held_memory_planted.py [<name of a defect>...]. The test is one
+of `held_memory.rs`, which run programs, unless `TARGETS` says where it is."""
 import os
 import shutil
 import subprocess
@@ -11,6 +12,14 @@ from pathlib import Path
 
 VM = Path(__file__).resolve().parent.parent
 ENDLESS = "an_endless_program_is_stopped_near_its_limit"
+COUNT = "what_is_allocated_is_counted_and_given_back"
+UNWRITTEN = "memory_that_is_allocated_and_not_written_is_held"
+# On macOS no program shows a defect of the count each time: that takes memory which is
+# used again without a new charge, and whether the system charges it again is not certain.
+TARGETS = {
+    COUNT: ["-p", "firth-vm-macos-memory", "--lib"],
+    UNWRITTEN: ["--bin", "firth-vm"],
+}
 # The file, what is replaced in it and by what, the test, and what it then says: with
 # another allocator another program can be the first to go past.
 DEFECTS = {
@@ -31,11 +40,10 @@ if sys.platform == "darwin":
     # Room is counted there when it is made, so the three for Linux hardly matter.
     DEFECTS["only the footprint counts"] = (
         "src/memory.rs", ".map(|held| held.max(firth_vm_macos_memory::allocated()))", "",
-        "memory_that_is_used_again_counts", "again, 1 per MiB, cache None: firth: step-limit",
-        "again, 1 per MiB, cache Some(\"0\"): firth: step-limit")
+        UNWRITTEN, "with 256 MiB more allocated")
     DEFECTS["a large block counts without the rest of its last page"] = (
         "macos-memory/src/lib.rs", "if size > SMALL { PAGE } else { 16 }", "16",
-        "the_pages_of_a_large_text_count", "left: Some(0)")
+        COUNT, "left: 33008\n right: 49152")
 else:
     DEFECTS.update({
         "a large growth is not checked first": (
@@ -62,7 +70,7 @@ for name in sys.argv[1:] or DEFECTS:
         assert source.count(old) == 1, f"{name}: {file} has changed"
         (copy / file).write_text(source.replace(old, new))
         ran = subprocess.run(
-            ["cargo", "test", "--locked", "--test", "held_memory", test], cwd=copy,
+            ["cargo", "test", "--locked", *TARGETS.get(test, ["--test", "held_memory"]), test], cwd=copy,
             env={**os.environ, "CARGO_TARGET_DIR": str(VM / "target" / "planted")},
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     rejected = ran.returncode != 0 and "test result: FAILED. 0 passed; 1 failed" in ran.stdout \
