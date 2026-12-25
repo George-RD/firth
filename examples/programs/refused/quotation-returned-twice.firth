@@ -1,5 +1,0 @@
-\ `q` is returned twice, to run on any stack, and each output has a stack of its
-\ own. The type of `q` has one. Writing `[ 1 prim + ]` again in place of the
-\ second `q` is accepted.
-: returned-twice (forall ρ; ρ -- ρ f:[ a:Int -- b:Int ] g:[ a:Int -- b:Int ])
-  [ 1 prim + ] locals { q } { q q };

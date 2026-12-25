@@ -355,14 +355,13 @@ after the `]`:
   be run or given to words more than once: with `q` from
   `[ 1 prim + ] locals { xs ys q }`, `xs q seq.map ys q seq.map` works, and so
   do `1 q call 2 q call` and `1 q call q call`. The cost is that of an input
-  quotation. Three things are refused. A quotation can't be returned to run on
-  any stack and also be run in the word (`x q call q`) or returned a second time
-  (`q q`): write it again in place of one `q`, or call again the word that made
-  it. When `q` leaves a quotation, what it leaves can't be run straight away
-  at each use, as in `1 5 q call call 2 6 q call call`: name each one,
-  `5 q call locals { p } { 1 p call }`. And `q` works on one type of value, even
-  if its text would work on any: after `1 q call`, `"a" q call` is refused.
-  Write the quotation again for the other type.
+  quotation. One written in the word can also be run and returned (`x q call q`),
+  returned twice (`q q`), or used at two types (`1 q call "a" q call`): it is
+  written again for you at one of the uses. That fails for a quotation that a word
+  returned, one that an `if` chose, or one that uses a local out of scope at the
+  use: call the word again, write the `if` again, or move the block inside that
+  local's. The copies may add 1,000 operations to a word
+  (`firth.type.quotation-copies`).
   A copy made with `dup` outside a local is not moved out of the way: name the
   quotation instead.
 - `^linear` on an input quotation means that the body uses it exactly once on

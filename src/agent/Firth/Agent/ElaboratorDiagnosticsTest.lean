@@ -297,6 +297,7 @@ private def runQuotationMessageTests : IO Unit := do
   let searched := ": a (forall ρ; ρ x:Int -- ρ h:[ x:Int -- y:Int ]) " ++
     s!"{" ".intercalate (held.map fun _ => "[ 1 prim + ]")} locals \{ x {" ".intercalate held} } \{ " ++
     s!"{" ".intercalate ((held ++ held).map (s!"x [ {·} call ] call drop"))} q0 } ;"
+  let times (count : Nat) (text : String) := " ".intercalate (List.replicate count text)
   let linearUse := "`g` is a `^linear` quotation parameter: use it exactly once on every path"
   let cases : List (String × String × String × String) := [
     (": a (forall ρ; ρ a:Int b:Int -- ρ r:Int) [ prim + ] apply ;",
@@ -336,21 +337,34 @@ private def runQuotationMessageTests : IO Unit := do
       "firth.type.quotation-two-stacks",
       "The quotation in the local `q` in `a` would need two stacks: its use here needs another than its use at line 5, column 26. A quotation has one stack below what it takes, the same wherever it is used.",
       "write the `[ ... ]` again in place of one `q`, or run again there the word or the `if` that left it"),
-    (": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) [ 1 prim + ] locals { x q } { x q call\nq } ;",
+    (": adder (forall ρ; ρ n:Int -- ρ f:[ x:Int -- y:Int ]) locals { n } { [ n prim + ] } ; : a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) 1 adder locals { x q } { x q call\nq } ;",
       "firth.type.quotation-two-stacks",
       "The quotation in the local `q` in `a` would need two stacks: its use here needs another than its use at line 3. A quotation has one stack below what it takes, the same wherever it is used.",
       "Make a quotation for each of the two uses"),
     -- The second use is in a call that the checker had more to say of.
-    (": accept (forall ρ ρ1; ρ ref:[ ρ1 x:Int -- ρ1 y:Int ] f:[ ρ1 x:Int -- ρ1 y:Int ] -- ρ) drop drop ;\n: a (forall ρ ρ1; ρ x:Int ref:[ ρ1 x:Int -- ρ1 y:Int ] -- ρ y:Int)\n[ 1 prim + ] locals { x ref q } { x q apply ref q accept } ;",
+    (": adder (forall ρ; ρ n:Int -- ρ f:[ x:Int -- y:Int ]) locals { n } { [ n prim + ] } ; : accept (forall ρ ρ1; ρ ref:[ ρ1 x:Int -- ρ1 y:Int ] f:[ ρ1 x:Int -- ρ1 y:Int ] -- ρ) drop drop ;\n: a (forall ρ ρ1; ρ x:Int ref:[ ρ1 x:Int -- ρ1 y:Int ] -- ρ y:Int)\n1 adder locals { x ref q } { x q apply ref q accept } ;",
       "firth.type.quotation-two-stacks",
-      "The quotation in the local `q` in `a` would need two stacks: its use here needs another than its use at line 5, column 37. A quotation has one stack below what it takes, the same wherever it is used.",
+      "The quotation in the local `q` in `a` would need two stacks: its use here needs another than its use at line 5, column 32. A quotation has one stack below what it takes, the same wherever it is used.",
       "Make a quotation for each of the two uses"),
+    -- One that can't be written again at a use, as that would make the word too large:
+    -- too many operations, with and without a local that it uses, and too deep.
+    (s!": a (forall ρ; ρ -- ρ g:[ x:Int -- y:Int ] h:[ x:Int -- y:Int ]) [ {times 500 "1 prim +"} ] locals \{ q } \{ q q } ;",
+      "firth.type.quotation-copies",
+      "The quotation in the local `q` in `a` can't have one type here and at its other uses, so it would be written again here. The copies would add 1001 operations to `a`, and may add at most 1000.",
+      "Give what is between the brackets a word of its own, `: name ( effect ) the body ;`, and write `[ name ]` in its place. A copy of that is short."),
+    (s!": a (forall ρ; ρ m:Int n:Int -- ρ g:[ x:Int -- y:Int ] h:[ x:Int -- y:Int ]) locals \{ m n } \{ [ {times 500 "1 prim +"} n prim + m prim + ] locals \{ q } \{ q q } } ;",
+      "firth.type.quotation-copies",
+      "The quotation in the local `q` in `a` can't have one type here and at its other uses, so it would be written again here. The copies would add 1005 operations to `a`, and may add at most 1000.",
+      "Give what is between the brackets a word of its own, `: name ( effect ) locals { n m } { the body } ;`, and write `[ n m name ]` in its place. A copy of that is short."),
+    (": adder (forall ρ; ρ n:Int -- ρ f:[ x:Int -- y:Int ]) locals { n } { [ n prim + ] } ; " ++
+      s!": a (forall ρ; ρ -- ρ g:[ x:Int -- y:Int ] h:[ x:Int -- y:Int ]) 1 adder [ 1 prim + ] locals \{ p q } \{ 1 p call drop {times 40 "1"} 1 p call drop {times 40 "drop"} q q } ;",
+      "firth.type.quotation-copies", "The quotation in the local `q` in `a` can't have one type here and at its other uses, so it would be written again here. Compiled, `a` would then have quotations nested 41 deep, and the most is 32. Running a quotation below values that are in its way nests it once more for each.", "Split `a` into shorter words"),
     -- The search stopped at its limit: the checker's own report, and what to do.
     (searched, "firth.type.occurs-check", "",
       "This word may be right all the same, or have another fault: the search for how to run each quotation in a local, or for the two uses that are at odds, stopped at its limit. Split the word into shorter words, with fewer quotations or fewer values on the stack in each."),
     -- One that never returns has no known effect, so its uses are not brought
-    -- to one stack.
-    (": loop (forall ρ ρ2; ρ -- ρ2) loop ;\n: a (forall ρ; ρ -- ρ r:Int s:Int) [ drop loop ] locals { q } { 1 q apply 2 q apply } ;",
+    -- to one stack. Chosen by an `if`, it has no one text to write again.
+    (": loop (forall ρ ρ2; ρ -- ρ2) loop ;\n: a (forall ρ; ρ -- ρ r:Int s:Int) true [ [ drop loop ] ] [ [ drop loop ] ] if locals { q } { 1 q apply 2 q apply } ;",
       "firth.type.callback-mismatch",
       "`apply` in `a` runs `f` on another stack than the one that the quotation it is given runs on.",
       "make this code a word that takes the quotation as an input"),

@@ -1,5 +1,6 @@
 import elaborator.Firth.Parser
 import elaborator.Firth.Names
+import elaborator.Firth.Copies
 import elaborator.Firth.Erasure
 import elaborator.Firth.StackEffect
 import elaborator.Firth.Account
@@ -517,13 +518,170 @@ private def spend (erased : ErasureResult) : SearchM Bool := modifyGet fun
 
 /-- What `settle` found: the last choice that got further, or the first where
 the search stopped, what the checker said of the first, and the work left for
-`twoStacks`, `none` where the search stopped. -/
+`twoStacks`, `none` where the search stopped. `body` is the word's, with the copies of
+that choice. -/
 private structure Settled (α : Type) where
+  body : List Item
   env : EffectEnv
   erased : ErasureResult
   result : Except StackEffect.Diagnostic α
   first : Option StackEffect.Diagnostic
   left : Option Nat
+
+/-- How deep quotations may nest in a compiled word: `Target.maxNesting`,
+which the compiler checks and `FirthDataTest` holds this to. -/
+def maxQuotationNesting : Nat := 32
+
+/-- The most operations of one body of a compiled word (`Target.maxInstructions`). -/
+def maxBodyOperations : Nat := 4096
+
+/-- The most operations that copies may add to a word (`operations`). -/
+def copyLimit : Nat := 1000
+
+/-- The most operations with which a word is still checked to say in its report that it
+needs copies past `copyLimit`. -/
+private def copyReportLimit : Nat := 20 * copyLimit
+
+/-- What `program` is too large for once compiled, if anything. -/
+private partial def compiledBound (program : KernelProgram) (depth : Nat := 0) : Option CopyBound :=
+  if program.length > maxBodyOperations then some (.length program.length maxBodyOperations)
+  else if depth > maxQuotationNesting then some (.nesting (deepest program depth) maxQuotationNesting)
+  else program.findSome? fun item => match item.atom with
+    | .quotation _ => compiledBound item.children (depth + 1)
+    | _ => none
+where
+  deepest (program : KernelProgram) (depth : Nat) : Nat :=
+    program.foldl (init := depth) fun most item => match item.atom with
+      | .quotation _ => max most (deepest item.children (depth + 1))
+      | _ => most
+
+/-- Each use of a local that holds a quotation written in the word, in source order,
+with the local and the copy that could stand there. -/
+private def copiesFor (word : WordDefinition) (held : List HeldLocal) : List (LocatedName × Copy) :=
+  let all := held.flatMap fun local_ => match local_.written with
+    | some place =>
+        let binding := local_.binding.asWritten
+        (usesOf binding false word.body).map fun use => (binding, { use, place : Copy })
+    | none => []
+  (all.eraseDups.mergeSort fun one other => one.2.use.start.offset ≤ other.2.use.start.offset)
+
+/-- Whether a report is of a type that nothing decides. It comes once all is typed, so
+every quotation runs on a stack that fits, and it is past any other wherever it lies. -/
+private def allTyped (diagnostic : StackEffect.Diagnostic) : Bool :=
+  diagnostic.code == "firth.type.undetermined-type-argument"
+
+/-- What one choice of parked locals and copies came to. -/
+private structure Tried (α : Type) where
+  copies : List Copy := []
+  body : List Item
+  env : EffectEnv
+  erased : ErasureResult
+  result : Except StackEffect.Diagnostic α
+
+/-- Goes on from `start`, where no other choice of parked locals helps, by writing a
+held quotation again at a use of its local (`dec.quotation-copies`). Each step takes the
+first of these that gets the check further: a copy at one use, those nearest before the
+error first; at all uses but the first of the nearest one's local, then at all its uses;
+the same for every such local; one more local parked, and all of them. So a quotation
+that a word returned, which has no text here, is still parked. Parking does not help
+against a report about values (`aboutValues`), but a copy does where a quotation leaves
+an `Option Int` at one use and an `Option Text` at another.
+
+The report is the last one, as when locals are parked. A choice is not taken when its
+error lies in text that is copied: it may be one that only the copy has, and the report
+would not say so.
+
+Running a quotation below the values in its way nests it, so what is found can be too
+large to compile. Then a copy at every use is tried, with nothing parked. Where that is
+no better, or where only copies that add more than `copyLimit` operations would get
+further, the word is refused with `firth.type.quotation-copies`. `plain` is the word as
+it was erased first. -/
+private def copying (env : EffectEnv) (typing : Env) (word : WordDefinition)
+    (check : Env → ErasureResult → Except StackEffect.Diagnostic α) (plain : ErasureResult) (start : Tried α) :
+    SearchM (Tried α) := do
+  let source := Copyable.of word.body
+  let named := { word with body := source.body }
+  let fault (diagnostic : StackEffect.Diagnostic) (local_ : LocatedName) (copy : Copy) (bound : CopyBound) :
+      StackEffect.Diagnostic :=
+    let captures := (((source.quotations.lookup copy.place).map source.free).getD []).map source.asWritten
+    { diagnostic.movedTo "firth.type.quotation-copies" copy.use diagnostic.state local_.name with
+      copyFault := some { held := local_.name, bound, captures } }
+  -- With the operations that the copies add.
+  let attempt (most : Nat) (copies : List Copy) (parked : List LocatedName) : SearchM (Option (Tried α × Nat)) := do
+    if (← get).isNone then pure none else
+    match source.withCopies copies most with
+    | .error _ => pure none
+    | .ok (body, added) =>
+        let env := { env with parked }
+        match erase env word.effect body with
+        | .error _ => pure none
+        | .ok erased => pure (if ← spend erased then
+            some ({ copies, body, env, erased, result := check typing erased }, added) else none)
+  -- `last` is the first copy of the last step, and the report before it.
+  let rec go (fuel : Nat) (current : Tried α)
+      (last : Option (LocatedName × Copy × StackEffect.Diagnostic)) : SearchM (Tried α) := do
+    match fuel, current.result with
+    | _, .ok _ =>
+        let some (local_, copy, diagnostic) := last | pure current
+        -- A word too large as it is written is the compiler's to refuse.
+        if (compiledBound plain.program).isSome then pure current else
+        let some bound := compiledBound current.erased.program | pure current
+        let every := (copiesFor word plain.held).map (·.2)
+        let found ← attempt copyLimit every []
+        pure <| (found.map (·.1)).filter (fun found => found.result matches .ok _ &&
+            (compiledBound found.erased.program).isNone)
+          |>.getD { current with result := .error (fault diagnostic local_ copy bound) }
+    | 0, _ => pure current
+    | fuel + 1, .error diagnostic =>
+        if allTyped diagnostic then pure current else
+        let reached := (PipelineDiagnostic.stackEffect diagnostic).reached word
+        let every := (copiesFor word current.erased.held).filter fun (_, copy) => !current.copies.contains copy
+        let some (nearest, _) := (every.filter (·.2.use.start.offset < reached)).getLast? | pure current
+        let near := (every.filter (·.2.use.start.offset < reached)).reverse
+        let own := every.filter (·.1 == nearest)
+        let butFirst (uses : List (LocatedName × Copy)) := uses.filter fun (local_, copy) =>
+          (uses.find? (·.1 == local_)).any (·.2 != copy)
+        let more := ((near.take 8).map ([·]) ++ [butFirst own, own, butFirst every, every]).filter (!·.isEmpty)
+        let parked := current.env.parked.map fun binding => binding.asWritten.distinct
+        let free := ((heldBefore named reached current.erased.held).map (·.1.binding.asWritten.distinct)).filter
+          (!parked.contains ·)
+        let further (most : Nat) (added : List (LocatedName × Copy)) (parked : List LocatedName) :
+            SearchM (Option (Tried α × Nat)) := do
+          pure <| (← attempt most (added.map (·.2) ++ current.copies) parked).filter fun (found, _) =>
+            match found.result with
+              | .ok _ => true
+              | .error left => (getsPast word diagnostic found.result || allTyped left) &&
+                  !found.copies.any (·.place.contains left.primary)
+        -- A mistake in a value is seldom that of a quotation's one type, so this is asked
+        -- first.
+        if aboutValues diagnostic && (← further copyLimit every parked).isNone then pure current else
+        let step ← more.eraseDups.findSomeM? fun added => do
+          pure <| (← further copyLimit added parked).bind fun (found, _) =>
+            added.head?.map fun (local_, copy) => (found, some (local_, copy, diagnostic))
+        let step ← match step with
+          | some step => pure (some step)
+          | none =>
+              if aboutValues diagnostic then pure none else
+              let all := if free.length > 1 then [free] else []
+              ((free.take 8).map ([·]) ++ all).findSomeM? fun more => do
+                pure <| (← further copyLimit [] (more ++ parked)).map fun (found, _) => (found, last)
+        match step with
+        | some (found, last) => go fuel found last
+        | none =>
+            let large := more.eraseDups.filter fun added =>
+              source.withCopies (added.map (·.2) ++ current.copies) copyLimit matches .error .size
+            let found ← large.findSomeM? fun added => do
+              pure <| (← further copyReportLimit added parked).bind fun (_, count) =>
+                added.head?.map fun (local_, copy) => fault diagnostic local_ copy (.operations count copyLimit)
+            pure (found.elim current fun found => { current with result := .error found })
+  let found ← go (4 * (source.locals.length + (copiesFor word start.erased.held).length + 1)) start none
+  let result := match found.result with
+    | .ok checked => .ok checked
+    | .error diagnostic => .error { diagnostic with
+        subject := diagnostic.subject.map source.asWritten
+        linearQuotations := diagnostic.linearQuotations.map source.asWritten }
+  -- What a copy would be warned of again is warned of where it is written.
+  pure { found with result, erased := { found.erased with warnings := start.erased.warnings } }
 
 /-- A word erased and checked. A value on the stack has one type, so a
 quotation in a local has one row, while two uses of the local can lie on two
@@ -541,8 +699,9 @@ No other choice helps against a report about values (`aboutValues`), and of a
 kind of choice only the nearest eight are tried. Where there are more than four, and neither the nearest one
 nor parking all helps, nor a quotation of its own at every use, no more are
 tried. Not every choice is tried, so a word that only another one makes
-acceptable is refused. The search stops before a check that would take it past
-`limit`, and the word is then refused with its first report. -/
+acceptable is refused. Where the word is still refused, quotations are written again at
+uses of the locals that hold them (`copying`). The search stops before a check that would
+take it past `limit`, and the word is then refused with its first report. -/
 private def settle (limit : Nat) (env : EffectEnv) (typing : Env) (word : WordDefinition)
     (check : Env → ErasureResult → Except StackEffect.Diagnostic α) :
     Except ErasureError (Settled α) := do
@@ -615,9 +774,25 @@ private def settle (limit : Nat) (env : EffectEnv) (typing : Env) (word : WordDe
           if aboutValues diagnostic || erased.split.length ≤ 8 then pure first else
           pure (((← attempt erased.split).filter fun found => getsPast word diagnostic found.2.2).getD first)
     go (4 * (erased.held.length + 1)) start
+  let search : SearchM (Tried α) := do
+    let (env, erased, result) ← search
+    let found := { body := word.body, env, erased, result }
+    if (← get).isNone then pure found else
+    match result with
+    | .ok _ => pure found
+    | .error diagnostic =>
+        let left ← get
+        let copied ← copying env typing word check first.2.1 found
+        -- A report about values is right or repaired by a copy. Where the work ends
+        -- before that is known, it is not left out for one that says less.
+        if (← get).isSome || !aboutValues diagnostic then pure copied else
+          set left
+          pure found
   let (found, left) := search.run (some limit)
-  let (env, erased, result) := if left.isNone then first else found
-  pure { env, erased, result, left, first := match first.2.2 with | .ok _ => none | .error found => some found }
+  let found := if left.isSome then found else
+    { body := word.body, env := first.1, erased := first.2.1, result := first.2.2 }
+  pure { left, body := found.body, env := found.env, erased := found.erased, result := found.result
+         first := match first.2.2 with | .ok _ => none | .error found => some found }
 
 /-- The report for a word refused with `diagnostic`, when it is refused
 because two uses of a local need the quotation it holds to run on two stacks.
@@ -675,10 +850,10 @@ private def twoStacks (env : EffectEnv) (typing : Env) (word : WordDefinition) (
     if ← choices.anyM fun parked => past (parked ++ others local_) shared then pure none else
     -- What the checker says of the call it was at is not about these two uses.
     -- The stacks shown stay those of the checker's report: no others are known.
-    let moved := diagnostic.movedTo "firth.type.quotation-two-stacks" here diagnostic.state local_.binding.name
+    let moved := diagnostic.movedTo "firth.type.quotation-two-stacks" here diagnostic.state local_.binding.asWritten.name
     pure <| some { moved with
       expected := diagnostic.expected, actual := diagnostic.actual, word := some word.name
-      twoStacks := some { held := local_.binding.name, other } }
+      twoStacks := some { held := local_.binding.asWritten.name, other } }
 
 /-- What checking a word within a limit came to. A search that stopped is no
 answer, so it is neither of the others. -/
@@ -1844,10 +2019,6 @@ where
           diagnostic.subject else none
     | _ => none
 
-/-- How deep quotations may nest in a compiled word: `Target.maxNesting`,
-which the compiler checks and `FirthDataTest` holds this to. -/
-def maxQuotationNesting : Nat := 32
-
 /-- The innermost match around the first quotation of `program` that is
 nested deeper than that. -/
 private def matchTooDeep (matches_ : List MatchInfo) (program : KernelProgram) : Option MatchFault := do
@@ -1941,7 +2112,7 @@ private def checkWord (config : PipelineConfig) (source : String)
       | some (.inr (.inr diagnostic)) => mistyped diagnostic
       | some (.inr (.inl error)) | none =>
           uncounted error
-  | .ok { env, erased, result, left, first } =>
+  | .ok { body, env, erased, result, left, first } =>
   match declared with
   | .error diagnostic => .refused [.stackEffect (namedUnknownType word diagnostic)]
   | .ok declared =>
@@ -1950,13 +2121,14 @@ private def checkWord (config : PipelineConfig) (source : String)
       -- What the first check says of a match may be only that the search is needed.
       if left.isNone then stopped (first.getD diagnostic) else
       let diagnostic := { diagnostic with word := some word.name }
+      if diagnostic.copyFault.isSome then .refused [.stackEffect diagnostic] else
       match (matchError config source words word (.inr diagnostic)).run' (some searchLimit) with
       | some (.inl fault) => .refused [.matched word.name fault]
       | some (.inr (.inr diagnostic)) => mistyped diagnostic
       | some (.inr (.inl error)) => uncounted error
       | none =>
         let (named, left) := if nameTwoStacks then
-            (twoStacks env typing word erased.held check diagnostic).run left
+            (twoStacks env typing { word with body } erased.held check diagnostic).run left
           else (none, left)
         match named, left with
         | some diagnostic, some _ => .refused [.stackEffect diagnostic]

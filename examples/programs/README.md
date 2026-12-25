@@ -145,19 +145,21 @@ A quotation written in the word, or returned to it, can also be used more than
 once as a local (`reused-quotation.firth`). Where two uses lie above different
 values, each is run in the same way and at the same price: `x q call q call`
 takes 13 steps with `[ 1 prim + ]` for `q`.
+Where one value can't do for two uses, a quotation written in the same word is
+written again at one of them by the checker (`copied-quotation.firth`): one that
+is run and also returned, or returned twice, one whose own results are run at each
+use, or one used at two types. A copy costs what it does when written by hand. The
+copies may add 1,000 operations to a word; past that it is refused with
+`firth.type.quotation-copies`. Give the quotation's body a word of its own then,
+and write `[ name ]`.
 Some valid programs are still refused, each with a way out:
 
-- A quotation in a local can't be returned to run on any stack and also be run
-  in the word (`refused/quotation-two-stacks.firth`) or returned a second time
-  (`refused/quotation-returned-twice.firth`). Write it again in place of one use
-  (`todo.returned-quotation-reuse`).
-- Where a quotation in a local leaves another one, what it leaves can't be run
-  straight away at each use (`refused/quotation-left-twice.firth`). Name each
-  one, as `left-twice` does in `reused-quotation.firth`
-  (`todo.returned-quotation-reuse`).
-- A quotation in a local works on one type of value, even if its text would work
-  on any (`refused/quotation-two-types.firth`). Write it again for the other type
-  (`todo.returned-quotation-reuse`).
+- A quotation that has no text to write again can't be used in two such ways. For
+  one that a word returned (`refused/quotation-from-word.firth`), call the word
+  again. For one that uses a local out of scope at the use
+  (`refused/quotation-out-of-scope.firth`), move the block that holds it inside
+  that local's. For one that an `if` chose, write the `if` again
+  (`todo.uncopied-quotation-uses`).
 - A quotation left by another quotation has to take exactly the values its
   declared type gives it if it runs a quotation that the word was given. Let
   it name the ones it does not need and put them back first, as in

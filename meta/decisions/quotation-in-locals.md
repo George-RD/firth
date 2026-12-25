@@ -109,12 +109,12 @@ needed: it moves the values in its way off the stack around the call and back
   here, under the same approval: `both`, `twice` and `returned` are accepted with
   the results it states, and its report until then gives way to criteria for what
   is still refused.
-- Still refused, each with a way out (`todo.returned-quotation-reuse`): a
+- Still refused by this decision, each with a way out (`dec.quotation-copies` accepts
+  them where the quotation is written in the word): a
   quotation run in the word and also returned to run on any stack, one returned
   twice, and one that leaves a quotation which is run each time, as what it
   leaves is held by no local. So is one used at two types of value, as section 2.2
-  has it: `[ some-seq ] locals { q } { 1 q call "a" q call }`. Making a copy of
-  the quotation for each use would accept them where it is written in the word.
+  has it: `[ some-seq ] locals { q } { 1 q call "a" q call }`.
 - The search does not try every choice of locals, so it can refuse a word that
   another choice makes acceptable. Of 6,465 random words that the checker first
   refuses, 5,181 of them from a generator that also writes values of an undecided

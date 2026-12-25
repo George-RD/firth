@@ -224,6 +224,26 @@ structure TwoStacks where
   other : Span
   deriving Repr, BEq
 
+/-- What a word would be too large for with the copies it needs. -/
+inductive CopyBound where
+  /-- So many operations would be added, and at most so many may be. -/
+  | operations (added most : Nat)
+  /-- Compiled, quotations would nest so deep, and at most so deep. -/
+  | nesting (depth most : Nat)
+  /-- Compiled, one body would have so many operations, and at most so many. -/
+  | length (count most : Nat)
+  deriving Repr, BEq
+
+/-- A local holding a quotation that the word needs written again at a use, where that
+would make the word too large. Diagnostics only. -/
+structure CopyFault where
+  /-- The local's name. -/
+  held : String
+  bound : CopyBound
+  /-- The locals that the quotation uses, first use first. -/
+  captures : List String := []
+  deriving Repr, BEq
+
 structure Diagnostic where
   code : String
   primary : Span
@@ -285,6 +305,8 @@ structure Diagnostic where
   typeMaker : Option (String × String) := none
   /-- For `firth.type.quotation-two-stacks`: the local, and its other use. -/
   twoStacks : Option TwoStacks := none
+  /-- For `firth.type.quotation-copies`: the local, and what the copy is too large for. -/
+  copyFault : Option CopyFault := none
   /-- For `firth.type.occurs-check`: whether what would contain itself is the
   stack a quotation runs on, or a quotation's type. -/
   quotationLoop : Bool := false

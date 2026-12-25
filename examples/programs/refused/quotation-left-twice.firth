@@ -1,7 +1,0 @@
-\ `q` leaves a quotation, and the two that it leaves run on two stacks: the
-\ second above the result of the first. Naming each one is accepted
-\ (`left-twice` in `../reused-quotation.firth`).
-: adder (forall ρ; ρ n:Int -- ρ f:[ x:Int -- y:Int ])
-  locals { n } { [ n prim + ] };
-: left-twice (forall ρ; ρ -- ρ a:Int b:Int)
-  [ adder ] locals { q } { 1 5 q call call 2 6 q call call };

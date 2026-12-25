@@ -11,8 +11,9 @@ is not.
 
 A word whose search for the stacks of held quotations stops at its limit
 (`dec.quotation-in-locals`, point 5) is refused with the checker's first report and the
-sentence "This word may be right all the same, or have another fault". Some first
-reports show a real mistake that no choice of stacks repairs, and the sentence is then
+sentence "This word may be right all the same, or have another fault". One that stops at
+a `match` is the exception: it is reported at the `match`, with a sentence of its own,
+and is not meant here. Some first reports show a real mistake that no choice of stacks repairs, and the sentence is then
 wrong. The first one found is a quotation given to a word that declares it for values of
 another plain type:
 

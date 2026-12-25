@@ -446,6 +446,8 @@ that is known exactly. -/
 structure HeldLocal where
   binding : LocatedName
   effect : Option (Nat × Nat)
+  /-- Where the word writes that quotation, when it does. -/
+  written : Option Span := none
   deriving Repr, BEq
 
 structure ErasureResult where
@@ -472,6 +474,13 @@ structure Carried where
   anchored : Bool := false
   leaves : List Carried := []
   home : Option Nat := none
+  deriving Repr, BEq
+
+/-- The place of a quotation written in the word. `unclosed` while erasure has yet to
+put before it the values of the locals it captures (`closeQuotation`). -/
+structure Written where
+  span : Span
+  unclosed : Bool := false
   deriving Repr, BEq
 
 structure Slot where
@@ -501,6 +510,8 @@ structure Slot where
   leaves : List Carried := []
   /-- See `StackEntry.home`. -/
   home : Option Nat := none
+  /-- See `StackEntry.written`. -/
+  written : Option Written := none
   deriving Repr, BEq
 
 structure StackEntry where
@@ -539,6 +550,10 @@ structure StackEntry where
   runs on, 0 for this one. A quotation around that body need not run on its
   own caller's stack for it. `none` for one that a declared type anchors. -/
   home : Option Nat := none
+  /-- Where the word writes this quotation, when it is one that it writes and that has
+  only been moved, copied or named since. For copies (`Copies.lean`): it changes no
+  program that erasure makes. -/
+  written : Option Written := none
   deriving Repr, BEq
 
 structure State where
@@ -573,7 +588,7 @@ the local holds (effect, exactness and where it lost track). -/
 def slotEntry (slot : Slot) : StackEntry :=
   { slot := some slot, usage := slot.usage, effect := slot.effect, exact := slot.exact,
     lost := slot.lost, anchored := slot.anchored, parameter := slot.parameter
-    leaves := slot.leaves, home := slot.home }
+    leaves := slot.leaves, home := slot.home, written := slot.written }
 
 /-- What the entry says of its value. -/
 def StackEntry.carried (entry : StackEntry) : Carried :=
@@ -894,7 +909,8 @@ private def composeMove : List StackEntry → Option (List StackEntry × Bool)
               lost := first.lost <|> second.lost
               anchored := first.anchored || second.anchored
               leaves := composeLeaves first second
-              home := joinHomes [(first.anchored, first.home), (second.anchored, second.home)] } :: rest, true)
+              home := joinHomes [(first.anchored, first.home), (second.anchored, second.home)]
+              written := (second.written.filter (·.unclosed)).map ({ · with unclosed := false }) } :: rest, true)
   | _ => none
 
 /-- The nearest value marked `id` sits `depth` places below the top; moving it
@@ -1087,7 +1103,8 @@ private def boundSlots (marked : List String) (names : List LocatedName) (state 
       family := state.nextId,
       restoredId := entry.slot.map (·.id), effect := entry.effect, exact := entry.exact,
       lost := entry.lost, anchored := entry.anchored || parked, parameter := entry.parameter
-      leaves := entry.leaves, home := if parked then some 0 else entry.home })
+      leaves := entry.leaves, home := if parked then some 0 else entry.home
+      written := entry.written })
   slots.zip (List.range slots.length) |>.map (fun (slot, index) =>
     { slot with id := state.nextId + index })
 
@@ -1490,7 +1507,7 @@ code that reaches into it, grow with the number of uses. -/
 private def demandCopies (slot : Slot) (name : String) (count : Nat) (state : State) : List Slot :=
   List.range (if count > 1 then 1 else 0) |>.map (fun index =>
     Slot.mk (state.nextId + index) name slot.usage slot.origin none slot.family true true slot.effect
-      slot.exact slot.lost slot.anchored slot.parameter slot.leaves slot.home)
+      slot.exact slot.lost slot.anchored slot.parameter slot.leaves slot.home slot.written)
 
 /-- `dup` applied to the value `depth` places below the top, leaving the
 values above it where they are: `[dup]`, `[[dup] dip]`, `[[[dup] dip] dip]`... -/
@@ -1536,7 +1553,7 @@ inductive DemandCopiesRel (slot : Slot) (name : String) (count : Nat) (state : S
       DemandCopiesRel slot name count state
         (List.range (if count > 1 then 1 else 0) |>.map (fun index =>
           Slot.mk (state.nextId + index) name slot.usage slot.origin none slot.family true true slot.effect
-            slot.exact slot.lost slot.anchored slot.parameter slot.leaves slot.home))
+            slot.exact slot.lost slot.anchored slot.parameter slot.leaves slot.home slot.written))
 
 inductive DemandStateRel (slot : Slot) (state : State) (focused : List StackEntry)
     (copies : List Slot) : State → Prop where
@@ -1803,6 +1820,12 @@ def closureSeeds (body : List Item) (span : Span) (stack : List StackEntry) : Li
       else []
   | _, _ => []
 
+/-- Whether `body` is what `closeQuotation` makes of the quotation at `span`. -/
+def isClosure (body : List Item) (span : Span) : Bool :=
+  match body with
+  | [.locals names _ blockSpan] => blockSpan == span && names.all (·.span == span)
+  | _ => false
+
 /-- What is known of a quotation whose body, erased on `seeds` values, ended
 in `final`. One that leaves a quotation tied to the stack it runs on itself
 is anchored with it, so that both run on one stack. -/
@@ -2057,7 +2080,8 @@ inductive ErasureRel (env : EffectEnv) :
       (closed : captureIn visible body = none)
       (bodyRun : ErasureRel env (.items body visible []) { stack := seeds, inQuotation := true } program bodyFinal) :
       ErasureRel env (.item (.quotation body span) visible after) state [locatedQuotation span program]
-        { state with stack := quotationEntry seeds.length bodyFinal :: state.stack }
+        { state with stack := { quotationEntry seeds.length bodyFinal with
+            written := some { span, unclosed := isClosure body span } } :: state.stack }
   | locals {names : List LocatedName} {body : List Item} {span : Span}
       {state entered final : State} {visible : List String} {after : List (List Item)} {slots : List Slot}
       {program : KernelProgram}
@@ -2491,10 +2515,12 @@ private def parkedNames (env : EffectEnv) (names : List LocatedName) : List Stri
 
 /-- Keeps what a block binds for `ErasureResult.held`. A quotation's body may
 be erased more than once. -/
-private def noteHeld (names : List LocatedName) (slots : List Slot) : EraseM Unit :=
+private def noteHeld (names : List LocatedName) (slots : List Slot) (state : State) : EraseM Unit :=
   modify fun tried => { tried with
     held := (names.zip slots).foldl (init := tried.held) fun held (binding, slot) =>
-      let local_ : HeldLocal := { binding, effect := if slot.exact then slot.effect else none }
+      let written := if state.untracked || state.inexact then none else
+        (slot.written.filter (!·.unclosed)).map (·.span)
+      let local_ : HeldLocal := { binding, effect := if slot.exact then slot.effect else none, written }
       let declared := slot.anchored && slot.home != some 0
       if slot.usage == .linear || declared || held.contains local_ then held else local_ :: held }
 
@@ -2755,7 +2781,8 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
                 { stack := seeds, inQuotation := true })) >>= fun bodyRun => pure {
               program := [locatedQuotation quotationSpan bodyRun.program]
               final := { state with
-                stack := quotationEntry bodyRun.seeds.length bodyRun.final :: state.stack }
+                stack := { quotationEntry bodyRun.seeds.length bodyRun.final with
+                  written := some { span := quotationSpan, unclosed := isClosure body quotationSpan } } :: state.stack }
               evidence := .quotation closedEq bodyRun.evidence }
       | .locals names body span => match uniqueEq : duplicateName names with
         | some duplicate => throw (.duplicateLocal duplicate.name duplicate.span)
@@ -2763,7 +2790,7 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
           | .error error => throw error
           | .ok binding =>
             let nestedVisible := names.map (·.name) ++ visible
-            noteHeld names binding.slots >>= fun _ =>
+            noteHeld names binding.slots state >>= fun _ =>
             eraseSubjectWithProof depth env
                 (.localBody (liftCaptures nestedVisible body) binding.slots nestedVisible
                   (shadowAfter names span after))

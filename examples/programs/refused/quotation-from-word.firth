@@ -1,0 +1,8 @@
+\ `q` runs above the word's own stack and is then returned, to run on any stack.
+\ Its type has one stack below what it takes, so it cannot do both, and a word made
+\ it, so there is no text here to write again. Writing `3 adder` again in place of
+\ the second `q` is accepted.
+: adder (forall ρ; ρ n:Int -- ρ f:[ x:Int -- y:Int ])
+  locals { n } { [ n prim + ] };
+: used-then-returned (forall ρ; ρ -- ρ y:Int f:[ a:Int -- b:Int ])
+  3 adder locals { q } { 1 q call q };
