@@ -139,7 +139,7 @@ fn push_literal_accepts_only_scalars_and_canonical_sequences() {
         "main",
         vec![instruction(
             Op::PushLiteral,
-            Some(Operand::Literal(Value::Quotation(Quotation {
+            Some(Operand::Literal(Value::quotation(Quotation {
                 code: vec![],
                 captures: vec![],
                 consumed: vec![],

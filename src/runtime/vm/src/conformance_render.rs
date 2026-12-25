@@ -23,6 +23,18 @@ const INVALID_FRAME: &str = "invalid-frame";
 /// quotations render alike exactly when their code and every capture slot are
 /// equal. Braces occur in no other alphabet of this grammar.
 fn render_conformance_value(value: &Value, registry: &PrimitiveRegistry, out: &mut String) {
+    if let Some(quotation) = render_conformance_flat(value, registry, out) {
+        render_conformance_slots(&quotation.captures, &quotation.consumed, registry, out);
+    }
+}
+
+/// Renders a value up to its slots, which are those of the quotation it gives
+/// back, if it is one.
+fn render_conformance_flat<'a>(
+    value: &'a Value,
+    registry: &PrimitiveRegistry,
+    out: &mut String,
+) -> Option<&'a Quotation> {
     match value {
         Value::Int(value) => out.push_str(&value.to_string()),
         Value::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
@@ -59,11 +71,13 @@ fn render_conformance_value(value: &Value, registry: &PrimitiveRegistry, out: &m
             });
             out.push(':');
             out.push_str(&render_hex(&sha256(&canonical_code(&quotation.code))));
-            render_conformance_slots(&quotation.captures, &quotation.consumed, registry, out);
+            return Some(quotation);
         }
     }
+    None
 }
 
+/// Renders slots in braces, and those of the quotations in them, however deep.
 fn render_conformance_slots(
     values: &[Value],
     consumed: &[bool],
@@ -71,17 +85,25 @@ fn render_conformance_slots(
     out: &mut String,
 ) {
     out.push('{');
-    for (index, value) in values.iter().enumerate() {
-        if index != 0 {
+    let mut open = vec![(values, consumed, 0)];
+    while let Some((values, consumed, index)) = open.last_mut() {
+        let Some(value) = values.get(*index) else {
+            out.push('}');
+            open.pop();
+            continue;
+        };
+        if *index != 0 {
             out.push(',');
         }
-        if consumed.get(index).copied().unwrap_or(false) {
+        let gone = consumed.get(*index).copied().unwrap_or(false);
+        *index += 1;
+        if gone {
             out.push_str("consumed");
-        } else {
-            render_conformance_value(value, registry, out);
+        } else if let Some(quotation) = render_conformance_flat(value, registry, out) {
+            out.push('{');
+            open.push((&quotation.captures, &quotation.consumed, 0));
         }
     }
-    out.push('}');
 }
 
 /// Renders a residual stack bottom-to-top, comma separated. Scalar spellings

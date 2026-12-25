@@ -282,28 +282,35 @@ private def obj (values : List (String × String)) : String := "{" ++ String.int
 private def arr (values : List String) : String := "[" ++ String.intercalate "," values ++ "]"
 private def number (value : Nat) : String := toString value
 mutual
-  private def programJson (decls : Decls) : Program → String
-    | .empty => arr []
-    | .cons head tail => arr (atomJson decls head :: atomsJson decls tail)
-  private def atomsJson (decls : Decls) : Program → List String
-    | .empty => [] | .cons head tail => atomJson decls head :: atomsJson decls tail
-  private def atomJson (decls : Decls) : Atom → String
-    | .lit value => obj [("kind", quote "lit"), ("value", (Firth.Agent.literalJson decls value).compress)]
-    | .push value => obj [("kind", quote "push"), ("value", valueJson decls value)]
-    | .quotation body => obj [("kind", quote "quotation"), ("body", programJson decls body)]
-    | .dup => obj [("kind", quote "dup")] | .drop => obj [("kind", quote "drop")] | .swap => obj [("kind", quote "swap")]
-    | .pick depth => obj [("kind", quote "pick"), ("depth", number depth)]
-    | .roll depth => obj [("kind", quote "roll"), ("depth", number depth)]
-    | .dip => obj [("kind", quote "dip")] | .call => obj [("kind", quote "call")] | .compose => obj [("kind", quote "compose")]
-    | .quote => obj [("kind", quote "quote")] | .ifThenElse => obj [("kind", quote "if")]
-    | .word name => obj [("kind", quote "word"), ("name", quote name)]
-    | .prim key => obj [("kind", quote "prim"), ("name", quote key.render)]
-  private def valueJson (decls : Decls) : Value → String
-    | .literal value => obj [("kind", quote "literal"), ("literal", (Firth.Agent.literalJson decls value).compress)]
-    | .quotation body usage => obj [("kind", quote "quotation"), ("body", programJson decls body),
-        ("usage", quote (match usage with | .many => "many" | .linear => "linear"))]
-    | .world state => obj [("kind", quote "world"), ("state", (Firth.Agent.worldJson state).compress)]
+  /- Each of these writes at the end of `out`. A text made for each value and put
+  into that of the value around it would be copied once for every quotation
+  around it, and those nest as deep as a run makes them. -/
+  private def writeProgram (decls : Decls) : Program → String → String
+    | .empty, out => out ++ "[]"
+    | .cons head tail, out => writeAtoms decls tail (writeAtom decls head (out ++ "[")) ++ "]"
+  private def writeAtoms (decls : Decls) : Program → String → String
+    | .empty, out => out | .cons head tail, out => writeAtoms decls tail (writeAtom decls head (out ++ ","))
+  private def writeAtom (decls : Decls) : Atom → String → String
+    | .lit value, out => out ++ obj [("kind", quote "lit"), ("value", (Firth.Agent.literalJson decls value).compress)]
+    | .push value, out => writeValue decls value (out ++ "{\"kind\":\"push\",\"value\":") ++ "}"
+    | .quotation body, out => writeProgram decls body (out ++ "{\"kind\":\"quotation\",\"body\":") ++ "}"
+    | .dup, out => out ++ obj [("kind", quote "dup")] | .drop, out => out ++ obj [("kind", quote "drop")]
+    | .swap, out => out ++ obj [("kind", quote "swap")]
+    | .pick depth, out => out ++ obj [("kind", quote "pick"), ("depth", number depth)]
+    | .roll depth, out => out ++ obj [("kind", quote "roll"), ("depth", number depth)]
+    | .dip, out => out ++ obj [("kind", quote "dip")] | .call, out => out ++ obj [("kind", quote "call")]
+    | .compose, out => out ++ obj [("kind", quote "compose")] | .quote, out => out ++ obj [("kind", quote "quote")]
+    | .ifThenElse, out => out ++ obj [("kind", quote "if")]
+    | .word name, out => out ++ obj [("kind", quote "word"), ("name", quote name)]
+    | .prim key, out => out ++ obj [("kind", quote "prim"), ("name", quote key.render)]
+  private def writeValue (decls : Decls) : Value → String → String
+    | .literal value, out =>
+        out ++ obj [("kind", quote "literal"), ("literal", (Firth.Agent.literalJson decls value).compress)]
+    | .quotation body usage, out => writeProgram decls body (out ++ "{\"kind\":\"quotation\",\"body\":") ++
+        (match usage with | .many => ",\"usage\":\"many\"}" | .linear => ",\"usage\":\"linear\"}")
+    | .world state, out => out ++ obj [("kind", quote "world"), ("state", (Firth.Agent.worldJson state).compress)]
 end
+private def valueJson (decls : Decls) (value : Value) : String := writeValue decls value ""
 private def stackJson (decls : Decls) (stack : Stack) : String :=
   arr (stack.reverse.map (valueJson decls))
 /-- A value as a trace event shows it. A quotation is without its body and a

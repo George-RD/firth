@@ -1,0 +1,11 @@
+\ Quotations that hold one another, n deep: `faults` ends with a fault while
+\ the outermost is on the stack, and `finishes` drops it.
+: nest
+  (forall ρ; ρ n:Int^many q:[ ρ -- ρ a:Int^many ]^many -- ρ q:[ ρ -- ρ a:Int^many ]^many)
+  locals { n q }
+  { n 0 prim =
+    [ q ]
+    [ n 1 prim - [ q call ] nest ]
+    if };
+: finishes (n:Int^many -- r:Int^many) [ 7 ] nest drop 1;
+: faults (n:Int^many -- r:Int^many) [ 7 ] nest 1 0 prim div swap drop;
