@@ -135,11 +135,14 @@ For the coordinating session's approval. It holds from the next pin of the scrip
 - **To point 7.** The six places of `serverClassifierContext` that hold the path of the working directory and `George-RD/firth` are not searched for a
   language, if they hold exactly that and stand beside the result of a call of the author's. Then the sample needs no ruling for them. Every other place and value is
   searched as before. The label of another sample in the field is a void, and the name of the sample's task there is an item to rule on. If
-  the field proves to be shown to authors, what the pre-registration says of the samples kept in this way holds for these too.
+  the field proves to be shown to authors, what the pre-registration says of the samples kept in this way holds for these too. The raw log is not
+  archived, so `log.json` keeps the numbers of the lines on which the field stood, and which of them a turn of the author's followed (`field`).
 - **To the known items.** The harness's note that a turn of the session around the author "was answered or interrupted in a way not shown
   here" is an item of its own, `background-note`, and may be a known one. A fresh agent ruled in pool 1 that it is neutral, for this text with one recorded
-  turn. It is compared whole, but for its ids and its time, and only one in a log counts. Any other text of that kind, or a second note, is
-  ruled on. A language, another sample or the sample's task that is named elsewhere on its line is found.
+  turn. Its text is compared whole, but for its ids and its time, and only one in a log counts. Any other text of that kind, or a second note, is
+  ruled on. The other fields of its line are compared by their form: ids, a time, a version, true or false, the working directory of the trial, a
+  branch that names no language, short words, names of tools. A field of another form makes the line an item to rule on. The words of a branch, of an entry
+  point or of a slug can be any others, but another sample or the sample's task there is found, and so is a language.
 - **To point 9.** An item that is compared by digest has the first twelve characters of the digest in its name, so a ruling covers that one alone.
 - **To point 6.** An extract that shows both messages of the driver is a record of both rounds. `programs.py` did not look there before.
 

@@ -627,7 +627,9 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
     whether a list of its tools was another than the three, or a tool was added. `other_source`:
     whether another model or a tool of the server's took part in a turn. `advisor`: the models that the
     harness had on offer as an advisor. `shown`: the SHA-256 of each system prompt, list of tools and
-    `model` item, by which the authors of a session are compared. `harness`: its versions."""
+    `model` item, by which the authors of a session are compared. `harness`: its versions.
+    `field`: by their numbers, the `lines` of the log on which FIELD stands, and those `followed` by a turn that the author began after them. The
+    raw log is not archived, and if the field proves to be shown, the samples with such a turn are void (`pre-registration.md`)."""
     rounds: list[dict] = []
     reads, shown, total = set(), set(), 0
     injected = dict.fromkeys(INJECTED, 0)
@@ -635,6 +637,7 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
     open_, source, advisor, shown_by = False, False, set(), {"system prompt": set(), "list of tools": set(), "model item": set()}
     sha, versions = lambda x: hashlib.sha256(json.dumps(x, sort_keys=True).encode()).hexdigest(), set()
     tokens: dict[str, int] = {}
+    field, followed, turns = [], [], set()
     events = [json.loads(line) for line in lines]
     failed, calls, note = errored(events), set(), background_note(events)
     for n, (line, ev) in enumerate(zip(lines, events), 1):
@@ -655,6 +658,13 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
         others |= {name.lower() for t in looked for name in re.findall(r"r8-[0-9]+", t, re.I)} - {sample}
         if any(re.search(re.escape(task), t, re.I) for t in looked):
             injected[TASK_NAMED + named] = 1 + injected.get(TASK_NAMED + named, 0)
+        if FIELD in ev:
+            field.append(n)
+        if ev.get("type") == "assistant" and msg.get("model") != "<synthetic>":
+            # The log has a line for each part of a turn, and a part may come after the result of a call that the same turn made.
+            if msg.get("id") is None or msg["id"] not in turns:
+                followed = [at for at in field if at != n]
+            turns.add(msg.get("id"))
         if ev.get("type") == "assistant":
             used = (msg.get("usage") or {}).get("output_tokens") or 0
             tokens[msg.get("id")] = max(used, tokens.get(msg.get("id"), 0))
@@ -715,7 +725,7 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
             "efforts": sorted(efforts, key=str), "other_tools": other_tools, "other_source": source,
             "open": bool(rounds) and open_ and rounds[-1]["ending"] != "handed back",
             "advisor": sorted(advisor - {None}), "harness": sorted(versions), "shown": {k: sorted(v) for k, v in shown_by.items()},
-            "injected": {k: n for k, n in injected.items() if n}}
+            "field": {"lines": field, "followed": followed}, "injected": {k: n for k, n in injected.items() if n}}
 
 
 # Scoring the kept samples

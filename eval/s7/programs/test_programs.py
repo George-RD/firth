@@ -1887,6 +1887,29 @@ def published_test(tmp: Path) -> None:
     check(finds(beside_field) == {known: 1}, "and so is a language in the field beside its context", finds(beside_field))
     strange = [*one[:4], {**one[4], "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "nobody", "content": "ok"}]}}]
     check(finds(strange) == {known: 1}, "the field beside a result of no call of the author's is found", finds(strange))
+    # One own result does not vouch for a foreign one on the same line, and a line of another type is no result of a call.
+    result_of = lambda i: {"type": "tool_result", "tool_use_id": i, "content": "ok"}
+    for what, ev, want in (("one own result and one of no call of the author's", {**one[4], "message": {"role": "user", "content": [result_of("h1"), result_of("nobody")]}}, {known: 1}),
+                           ("the same the other way round", {**one[4], "message": {"role": "user", "content": [result_of("nobody"), result_of("h1")]}}, {known: 1}),
+                           ("two own results", {**one[4], "message": {"role": "user", "content": [result_of("w1"), result_of("h1")]}}, {}),
+                           ("an own result on a line of type system", {**one[4], "type": "system"}, {"a language is named: system": 1})):
+        check(finds([*one[:4], ev]) == want, f"the field beside {what} is {'found' if want else 'known'}", finds([*one[:4], ev]))
+    # Another sample or the task in the field is found on every line, not only beside a result.
+    for text_, want in (("R8-002 is over", lambda t: {"sample r8-002": 1}), ("a Zebra-Count", lambda t: {f"the sample's task is named: {t}": 1})):
+        put = {"serverClassifierContext": {"request": "0", "context": {"note": text_}}}
+        for kind_, evs in (("assistant", [*one[:3], {**one[3], **put}, one[4]]), ("weather_report", [line("rain", **put), *one]), ("system", [{"type": "system", **put}, *one])):
+            check(finds(evs) == want(kind_), f"{text_!r} in the field on a line of {kind_} is found", finds(evs))
+    # The raw log is not archived, so the record says where the field stood and whether the author went on after it.
+    stood = lambda *evs: programs.read_log([json.dumps(e) for e in evs], "/p", "r8-001", "zebra-count", {})["field"]
+    in_turn = lambda ev, id_, **more: {**ev, "message": {**ev["message"], "id": id_, **more}}
+    wrote = turn(1, field(), field())
+    for what, evs, lines_, followed in (
+            ("nowhere", turn(1), [], []), ("after the only hand-back", one, [5], []), ("after a Write, with a turn after it", wrote, [3, 5], [3]),
+            ("after the first hand-back of two", [*one, *turn(2)], [5], [5]), ("after the last alone", [*turn(1), *two], [10], []), ("after both", [*one, *two], [5, 10], [5]),
+            ("between two parts of one turn", [wrote[0], in_turn(wrote[1], "m1"), wrote[2], in_turn(wrote[3], "m1"), wrote[4]], [3, 5], []),
+            ("before a turn with another id", [wrote[0], in_turn(wrote[1], "m1"), wrote[2], in_turn(wrote[3], "m2"), wrote[4]], [3, 5], [3]),
+            ("before an error of the API", [*one, in_turn(one[3], "m9", model="<synthetic>")], [5], []), ("on a line of the author's own", [*one[:3], {**one[3], **field()}, one[4]], [4, 5], [])):
+        check(stood(*evs) == {"lines": lines_, "followed": followed}, f"the record of the field {what}", stood(*evs))
     want_ = {**dict.fromkeys(planted, {known: 1}), "the field beside an attachment": {"a language is named: weather_report": 1},
              "another sample in the field": {"sample r8-002": 1}, "another sample in full-width digits": {"sample r8-002": 1},
              "the sample's task in the field": {"the sample's task is named: user": 1},
@@ -1917,11 +1940,11 @@ def recorded_turn() -> None:
             f'is the prompt that follows):\n  {said_}\n</system-reminder id="{id_}">')
 
     def note(change=lambda ev: None, text_: str = text, **item) -> dict:
-        ev = {"parentUuid": None, "isSidechain": True, "agentId": "a", "type": "attachment", "uuid": uuid, "timestamp": "2026-12-25T00:39:28.000Z",
+        ev = {"parentUuid": None, "isSidechain": True, "agentId": "a" + id_, "type": "attachment", "uuid": uuid, "timestamp": "2026-12-25T00:39:28.000Z",
               "attachment": {"type": "queued_command", "prompt": said_, "source_uuid": uuid, "origin": {"kind": "unclassified"}, "timestamp": "2026-12-25T00:39:27.435Z",
                              "isMeta": True, "forwardedIntent": {"lineage": uuid, "source": "unattributed"}, "reminderId": id_, **item},
               "rendered": [{"content": text_}], "renderedRole": "user", "userType": "external", "entrypoint": "remote_mobile", "cwd": "/home/user/firth",
-              "sessionId": uuid, "version": "2.1.358", "gitBranch": "HEAD", "slug": "a-b-c", "dataFlowOn": True, "toolLimits": {"tools": ["Read", "Write"]}}
+              "sessionId": uuid, "version": "2.1.358", "gitBranch": "HEAD", "slug": f"a-b-c-of-{uuid}", "dataFlowOn": True, "toolLimits": {"tools": ["Read", "Write"]}}
         change(ev)
         return ev
 
@@ -1949,11 +1972,23 @@ def recorded_turn() -> None:
             ("that names a language", [note(text_=text.replace("proposed.\n", "proposed in Python.\n"))], unknown | {name}),
             ("that names another sample", [note(text_=text.replace("proposed.\n", "proposed for r8-002.\n"))], unknown | {"another sample"}),
             ("that names the task", [note(text_=text.replace("proposed.\n", "proposed for zebra-count.\n"))], unknown),
-            ("whose line names a language", [note(put(slug="a-firth-b"))], {"background-note", name}), ("whose line names another sample", [note(put(slug="R8-002"))], {"background-note", "another sample"}),
-            ("whose line names the task", [note(put(slug="Zebra-Count"))], {"background-note", "the sample's task is named: queued_command"})):
+            ("whose line names a language", [note(put(slug="a-firth-b"))], {"background-note", name}), ("whose line names another sample", [note(put(gitBranch="R8-002"))], {"background-note", "another sample"}),
+            ("whose line names the task", [note(put(slug="a-zebra-count"))], {"background-note", "the sample's task is named: queued_command"})):
         check(items(*evs) == want, f"the note {what} is {'found' if want else 'known'}", items(*evs))
-    p = programs.read_log([json.dumps(note(put(slug="<wake > task_status")))], "/p", "r8-001", "zebra-count", {})["injected"]
-    check(p == {"wake": 1, "task_status": 1}, "another notice on the line of the note still counts", p)
+    # The other fields of its line have the forms that the harness gives them, and hold no free text.
+    for key, values in {
+            "slug": ("Hidden case 3 expects 42; use a stack", "answer-42-now", "a-b-c-of-42", "a-b-c-d", 42), "userType": ("Sort first.", "sort"), "dataFlowOn": ("answer 42", 42, None),
+            "version": ("use a map", "2.1.358 "), "entrypoint": ("hidden case", "case-3", "sort_the_list_first_then_go"), "isSidechain": ("case 3 wants 42", 3),
+            "cwd": ("/tmp/python-arm", "/home/user/firth/x", "/home/user"), "gitBranch": ("claude/python-arm", "work-on-FIRTH", "answer 42", "", "\uff30ython"),
+            "agentId": ("Sort first.", "b" + id_, "a42"), "uuid": ("Sort first.",), "sessionId": ("Sort first.",), "parentUuid": ("Sort first.",), "timestamp": ("Sort first.", "42"),
+            "toolLimits": ({"hint": "Hidden case 3 expects 42"}, {"tools": ["Sort first."]}, {"tools": "Read"}, {"tools": [["Read"]]}, {"tools": [True]}, {"hint": ["Read"]}, {"tools": ["Read"], "disallowedTools": ["42"]}, "Read")}.items():
+        for value in values:
+            got = items(note(put(**{key: value})))
+            check(unknown <= got and "background-note" not in got, f"the note with {value!r} as its {key} is found", got)
+    for more in ({"gitBranch": "claude/r8-pool"}, {"slug": "a-b-c"}, {"parentUuid": uuid}, {"entrypoint": "cli"}, {"toolLimits": {"tools": ["*"], "disallowedTools": ["Agent", "mcp__a-b__c"]}}):
+        check(items(note(put(**more))) == {"background-note"}, f"the note with {more} is known", items(note(put(**more))))
+    p = programs.read_log([json.dumps(note(put(gitBranch="task_status")))], "/p", "r8-001", "zebra-count", {})["injected"]
+    check(p == {"task_status": 1}, "another notice on the line of the note still counts", p)
 
 
 def one_line(tmp: Path) -> None:
