@@ -841,12 +841,36 @@ one, all but one. Locals used more than once come first, and among them those
 used nearest before the error; at most eight of a kind are tried. With more than
 four locals to choose from, the search ends where neither the nearest one, nor
 all, nor a quotation of its own at every use would get the check further. The
-search ends at once at an error between two values of different types, both
-fully known, that are no quotations: no stack is to blame for it. Every use of a
-parked local runs its quotation on the stack below all that the body around the
-local's block took or made: in a word, its row. The values above that, other
-than the ones the quotation takes, are moved away first and back after, as for a
-quotation the word declares as an input. So
+search ends at once where a primitive or a word is given a value of another type
+than it takes, or a word leaves one of another type than it declares, or the two
+branches of an `if` leave values of different types, when both types are fully
+known and neither is a quotation's: no stack is to blame for it. It goes on where
+a quotation that is run does not fit the stack, as the types may differ below what
+the quotation takes.
+
+The search has a limit, which is counted in work and not in time, so that a word
+is accepted or refused alike on every machine. Checking an erased word is as much
+work as the sum, over its kernel program and each quotation in it, of the
+operations of that body times one more than the most values that erasure saw on
+its stack, those that its last operation leaves included. Erasure does not see the
+values that a word leaves whose effect changes the row, so they do not count. The
+search, with the checks that look for two uses to report, may do 20,000,000 in
+all, not counting the first check. It stops before a check that would pass that.
+The word is then refused with the checker's first report, which says that the
+search was stopped and that the word may be right, unless a mistake of the kinds
+that end the search at once is found, or a value is missing, which is then
+reported instead. A search that stops at a `match` is reported there, with
+`firth.type.match-arm-mismatch`, and the report says that it is not known whether
+the arms are right. Where the arms of a `match` do not agree or one is wrong, the
+checks that look for which one have one more limit of the same size, together, not
+counting the first check of each arm and of each comparison. Once it is spent, the
+report is of the `match` and does not name an arm. The count is that of the
+reference elaborator's own erasure and search, so another implementation may
+accept a word that this one refuses at the limit. Every use of a parked local runs
+its quotation on the stack below all that the body around the local's block took
+or made: in a word, its row. The values above that, other than the ones the
+quotation takes, are moved away first and back after, as for a quotation the word
+declares as an input. So
 `[ 1 prim + ] locals { x q } { x q call q call }` erases to
 
     [ 1 ; prim + ] ; swap ; pick 1 ; roll 2 ; [ call ] ; dip ; call

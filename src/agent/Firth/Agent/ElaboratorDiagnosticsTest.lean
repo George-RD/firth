@@ -212,6 +212,78 @@ private def runSyntaxMessageTests : IO Unit := do
           fail s!"syntax message: the hint for {source} does not contain {hint}: {gotHint}"
     | _ => fail s!"syntax message: expected a refusal for {source}"
 
+/-- What a hint says of a word that is too large to be checked with its edit:
+the search for the stacks of `q0` and `q1` stops within the limit of an edit,
+and not within that of a word. The first report of such a search is no error of
+the edited word, so the hint names none. -/
+private def runUndecidedEditTests : IO Unit := do
+  let pipelineContext := contextWithSource "pipeline-undecided-edit" "main.fth"
+  let agentConfig : Firth.Elaborator.PipelineConfig :=
+    { erasureEnv := Elaborate.gammaErasure, typingEnv := Elaborate.gammaTyping }
+  let ints (text : String) := " ".intercalate (List.replicate 1200 text)
+  let quotations := "[ 1 prim + ] [ 1 prim + ] locals { q0 q1 }"
+  let search := "true [ 7 q0 call 8 q1 call ] [ 7 q1 apRow 0 q0 call ] if " ++ s!"[ 1 {ints "1"} {ints "prim +"} ] call drop"
+  let program (effect body : String) := ": apRow (forall ρ; ρ x:Int f:[ ρ a:Int -- ρ b:Int ] -- ρ y:Int) call ;\n" ++
+    ": sub (forall ρ; ρ t:Text n:Int -- ρ r:Int) swap drop ;\n: add (forall ρ; ρ i:Int v:Int -- ρ r:Int) prim + ;\n" ++
+    ": take (forall ρ; ρ n:Int b:Bool -- ρ r:Int) drop ;\n" ++
+    ": f (forall ρ; ρ xs:Seq Int i:Int v:Int -- ρ r:Int) drop drop drop 0 ;\n" ++
+    s!": a (forall ρ; {effect} -- ρ a:Int b:Int c:Int)\n{body} ;"
+  let stopped := " With that edit, `a` was not checked to the end: the check stopped at its limit."
+  let codeAndHint (envelope : Envelope) : String × String :=
+    match Lean.Json.parse (encode envelope) with
+    | .ok json =>
+        let body := json.getObjValD "body"
+        ((body.getObjValD "code").getStr?.toOption.getD "",
+          ((body.getObjValD "message_params").getObjValD "hint").getStr?.toOption.getD "")
+    | .error _ => ("", "")
+  for (code, source, hint) in [
+      ("firth.type.word-input-mismatch", program "ρ" s!"{quotations} \{ 3 \"t\" sub {search} }",
+        "write `\"t\" 3` in place of `3 \"t\"` on line 7." ++ stopped),
+      -- What fills the stack may be only the uses of a local.
+      ("firth.type.word-input-mismatch",
+        program "ρ i:Int" ("locals { i } { 3 \"t\" sub " ++
+          s!"{quotations} \{ true [ 7 q0 call 8 q1 call ] [ 7 q1 apRow 0 q0 call ] if " ++
+          s!"[ [ {" ".intercalate (List.replicate 900 "i")} ] drop ] drop } }"),
+        "write `\"t\" 3` in place of `3 \"t\"` on line 7." ++ stopped),
+      ("firth.type.stack-underflow", program "ρ" s!"{quotations} \{ 3 add 4 {search} }",
+        "Write `4 add` in place of `add 4` on line 7." ++ stopped),
+      ("firth.type.branch-mismatch",
+        program "ρ xs:Seq Int i:Int v:Int"
+          s!"locals \{ xs i v } \{ i v prim < [ i 1 prim + v f ] [ 0 ] if {quotations} \{ {search} } }",
+        "write `xs i 1 prim + v f` in place of `i 1 prim + v f` on line 7." ++ stopped),
+      ("firth.type.expected-bool", program "ρ" s!"{quotations} \{ true [ [ 1 ] [ 2 ] true if 3 4 ]\n[ 1 {search} ] if }",
+        "write `true [ 1 ] [ 2 ] if` in place of `[ 1 ] [ 2 ] true if` on line 7." ++ stopped),
+      ("firth.name.locals-order", program "ρ i:Int v:Int" s!"locals \{ v i } \{ i v prim - {quotations} \{ {search} } }",
+        "In `a` the block that binds the inputs by their own names is `locals { i v }`. Whether the body can stay as it is with that block was not found out, as the check stopped at its limit."),
+      -- Whether `n` after `take` is for `take` or for `prim +` is told by how far
+      -- each edit gets, and that is not known.
+      ("firth.type.stack-underflow",
+        program "ρ n:Int" s!"locals \{ n } \{ true take n prim + {quotations} \{ {search} } }", "") ] do
+    match elaboratePipeline pipelineContext source agentConfig with
+    | .failure (envelope :: _) =>
+        let (gotCode, got) := codeAndHint envelope
+        expectEqual s!"undecided edit: code for {hint}" gotCode code
+        unless (got.splitOn hint).length > 1 || hint.isEmpty do
+          fail s!"undecided edit: the hint does not contain {hint}: {got}"
+        if hint.isEmpty && (got.splitOn "in place of").length > 1 then
+          fail s!"undecided edit: the hint names an edit: {got}"
+    | _ => fail s!"undecided edit: expected a refusal: {hint}"
+  let many (text : String) := " ".intercalate (List.replicate 1300 text)
+  -- The first report of the stopped search is of a quotation given to `apRow`. Moved
+  -- to `take`, which lacks a value and takes no quotation, it says nothing of one.
+  match elaboratePipeline pipelineContext (program "ρ n:Int" (s!"[ {quotations.replace "{ q0" "{ n q0"} \{ true take drop " ++
+      "2 q1 apRow drop true [ 0 q1 apRow q0 apRow ] [ 7 q1 apRow 0 q1 call prim + ] if " ++
+      s!"[ 1 {many "1"} {many "prim +"} ] call drop 1 1 } ] call")) agentConfig with
+  | .failure (envelope :: _) =>
+      let text := encode envelope
+      unless (text.splitOn "`take` in `a` takes 2 values (n:Int, b:Bool), bottom to top, but only 1 value is on the stack before it").length > 1 do
+        fail s!"undecided edit: the value `take` lacks is not reported: {text}"
+  | _ => fail "undecided edit: expected a refusal of `take`"
+  -- So the hint may not speak of an error: with the first edit made there is none.
+  match elaboratePipeline pipelineContext (program "ρ" s!"{quotations} \{ \"t\" 3 sub {search} }") agentConfig with
+  | .success .. => pure ()
+  | .failure _ => fail "undecided edit: the edited word is refused"
+
 /-- What a word that takes quotations is told when it is given the wrong one,
 and what a quotation type written wrongly is told: each names the parameter
 or the row, and says what to write. -/
@@ -221,6 +293,10 @@ private def runQuotationMessageTests : IO Unit := do
     { erasureEnv := Elaborate.gammaErasure, typingEnv := Elaborate.gammaTyping }
   let prelude := ": apply (forall ρ; ρ x:Int f:[ x:Int -- y:Int ] -- ρ y:Int) call ;\n" ++
     ": once (forall ρ; ρ x:Int f:[ x:Int -- y:Int ]^linear -- ρ y:Int) call ;\n"
+  let held := (List.range 64).map fun index => s!"q{index}"
+  let searched := ": a (forall ρ; ρ x:Int -- ρ h:[ x:Int -- y:Int ]) " ++
+    s!"{" ".intercalate (held.map fun _ => "[ 1 prim + ]")} locals \{ x {" ".intercalate held} } \{ " ++
+    s!"{" ".intercalate ((held ++ held).map (s!"x [ {·} call ] call drop"))} q0 } ;"
   let linearUse := "`g` is a `^linear` quotation parameter: use it exactly once on every path"
   let cases : List (String × String × String × String) := [
     (": a (forall ρ; ρ a:Int b:Int -- ρ r:Int) [ prim + ] apply ;",
@@ -264,6 +340,14 @@ private def runQuotationMessageTests : IO Unit := do
       "firth.type.quotation-two-stacks",
       "The quotation in the local `q` in `a` would need two stacks: its use here needs another than its use at line 3. A quotation has one stack below what it takes, the same wherever it is used.",
       "Make a quotation for each of the two uses"),
+    -- The second use is in a call that the checker had more to say of.
+    (": accept (forall ρ ρ1; ρ ref:[ ρ1 x:Int -- ρ1 y:Int ] f:[ ρ1 x:Int -- ρ1 y:Int ] -- ρ) drop drop ;\n: a (forall ρ ρ1; ρ x:Int ref:[ ρ1 x:Int -- ρ1 y:Int ] -- ρ y:Int)\n[ 1 prim + ] locals { x ref q } { x q apply ref q accept } ;",
+      "firth.type.quotation-two-stacks",
+      "The quotation in the local `q` in `a` would need two stacks: its use here needs another than its use at line 5, column 37. A quotation has one stack below what it takes, the same wherever it is used.",
+      "Make a quotation for each of the two uses"),
+    -- The search stopped at its limit: the checker's own report, and what to do.
+    (searched, "firth.type.occurs-check", "",
+      "This word may be right all the same, or have another fault: the search for how to run each quotation in a local, or for the two uses that are at odds, stopped at its limit. Split the word into shorter words, with fewer quotations or fewer values on the stack in each."),
     -- One that never returns has no known effect, so its uses are not brought
     -- to one stack.
     (": loop (forall ρ ρ2; ρ -- ρ2) loop ;\n: a (forall ρ; ρ -- ρ r:Int s:Int) [ drop loop ] locals { q } { 1 q apply 2 q apply } ;",
@@ -3012,6 +3096,7 @@ private def runWorldPrimitiveTests : IO Unit := do
 private def runMessageTests : IO Unit := do
   runSyntaxMessageTests
   runQuotationMessageTests
+  runUndecidedEditTests
   runGenericMessageTests
   runGenericExpectedTest
   runHiddenWordTest

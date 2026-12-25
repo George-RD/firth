@@ -184,6 +184,10 @@ private def runRefusalTests : IO Unit := do
         -- no wrong value.
         ("variant Option T { some:T none }\n: a (forall ρ; ρ x:Int -- ρ y:Int o:Option Int h:[ a:Int -- b:Int ]) [ 1 prim + ] locals { x q } { x q call Option.none q } ;",
           ("firth.type.quotation-two-stacks", some "q", [])),
+        -- A type that nothing decides is reported once every stack fits, so no
+        -- two uses are to blame: without `Option.none drop` this is accepted.
+        ("variant Option T { some:T none }\n: a (forall ρ; ρ -- ρ) [ ] locals { q } { 8 q call Option.none drop [ q call ] locals { r } { r call r call } drop } ;",
+          ("firth.type.undetermined-type-argument", none, [])),
         -- Two of three uses returned, all returned and none run, two locals,
         -- and two uses in one arm of an `if`.
         (": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ] g:[ x:Int -- y:Int ]) [ 1 prim + ] locals { x q } { x q call q q } ;",
@@ -568,6 +572,14 @@ private def runParkingChoiceTests : IO Unit := do
   match elaborateWith agentConfig undecided with
   | .success _ => pure ()
   | .failure diagnostics => throw (IO.userError s!"{undecided} was refused: {repr diagnostics}")
+  -- `wants` runs `q` above a `Text`, and the `call` finds a `Bool` there. Both
+  -- are known and differ, but the `Text` lies below what `q` takes: once both uses
+  -- run on the stack of the quotation around them, the `Bool` is moved away, so
+  -- the search must not end at this report. 5 + 1.
+  let wants := ": wants (forall ρ ρ1; ρ f:[ ρ1 t:Text x:Int -- ρ1 t:Text y:Int ] -- ρ) drop ;\n" ++
+    ": f (forall ρ; ρ x:Int -- ρ r:Int) \"a\" swap " ++
+    "[ [ 1 prim + ] locals { x q } { q wants true x q call swap drop } ] call swap drop ;"
+  expectEq (← runWord wants [int 9, int 5]).1 [int 9, int 6] s!"result of {wants}"
   -- `a` and `b` have to run on the word's stack, and `i`, which `rowi` and the
   -- last use take at other rows, must not.
   let one := [("a", "[ 1 prim + ]"), ("i", "[ ]"), ("b", "[ 1 prim + ]")]
@@ -580,6 +592,88 @@ private def runParkingChoiceTests : IO Unit := do
     run order "a i compose rowi x b call i apply drop x i"
   for order in orders other do
     run order "x q2 call [ locals { a } { a q3 call q1 call } ] call drop x x q0 dip drop drop 4 q0 row2 drop x q1"
+
+/-- A word that holds `count` quotations. With the uses of `once` for each and
+then for each again, then `ending`. -/
+private def holding (count : Nat) (output : String) (once : String → String) (ending : String) : String :=
+  let names := (List.range count).map fun index => s!"q{index}"
+  let uses := " ".intercalate ((names ++ names).map once)
+  s!": a (forall ρ; ρ x:Int t:Text -- ρ {output}) " ++
+    s!"{" ".intercalate (names.map fun _ => "[ 1 prim + ]")} locals \{ x t {" ".intercalate names} } \{ {uses} {ending} } ;"
+
+/-- Where the search ends (`searchLimit`). A word whose search is stopped has the
+first report of the checker, says so, and names no pair of uses. -/
+private def runSearchLimitTests : IO Unit := do
+  let report (source : String) : IO (String × Bool × Option String) :=
+    match elaborateWith agentConfig source with
+    | .failure (.stackEffect found :: _) =>
+        pure (found.code, found.searchStopped, found.twoStacks.map (·.held))
+    | result => fail s!"unexpected result for {source}: {repr result}"
+  -- Each use is in a quotation, and `q0` is returned too. With few held the two
+  -- uses are found.
+  -- The report is at the match, names no arm, and says no more than is known.
+  let atMatch (reason : MatchReason) (source label : String) : IO Unit :=
+    match elaborateWith agentConfig source with
+    | .failure (.matched _ fault :: _) =>
+        expectEq (fault.type, fault.arm, fault.reason, fault.code) ("Shape", none, reason, "firth.type.match-arm-mismatch") label
+    | result => fail s!"{label}: unexpected result: {(repr result).pretty.take 400}"
+  let captured (count : Nat) := holding count "h:[ x:Int -- y:Int ]" (s!"x [ {·} call ] call drop") "q0"
+  expectEq (← report (captured 6)) ("firth.type.quotation-two-stacks", false, some "q0")
+    "six held quotations, one returned"
+  expectEq (← report (captured 64)) ("firth.type.occurs-check", true, none)
+    "64 held quotations, one returned"
+  let accepted (source label : String) : IO Unit :=
+    match elaborateWith agentConfig source with
+    | .success .. => pure ()
+    | result => fail s!"{label} is refused: {(repr result).pretty.take 400}"
+  let times (count : Nat) (text : String) := " ".intercalate (List.replicate count text)
+  let apply := ": apI (forall ρ; ρ x:Int f:[ a:Int -- b:Int ] -- ρ y:Int) call ;\n" ++
+    ": apRow (forall ρ; ρ x:Int f:[ ρ a:Int -- ρ b:Int ] -- ρ y:Int) call ;\n"
+  let deep (count : Nat) := s!"[ 1 {times count "1"} {times count "prim +"} ] call"
+  -- Branches that leave an `Int` and a `Text` are wrong on every stack, so the
+  -- search ends there. The limit leaves room for one check, which gets there.
+  expectEq (← report (holding 9 "r:Int" (s!"x {·} call drop") s!"{deep 1900} {deep 1900} drop drop true [ 1 ] [ t ] if"))
+    ("firth.type.branch-mismatch", false, none) "9 held quotations and two unlike branches"
+  -- It fits the limit only if no check is made that the choice of the locals to
+  -- park does not need.
+  accepted (apply ++ ": a (forall ρ; ρ -- ρ o:Int p:Int q:Int r:Int) [ 1 prim + ] [ 1 prim + ] locals { q0 q1 } " ++
+    "{ true [ true [ 2 q0 call 8 q1 call ] [ 7 q1 apRow 0 q0 call ] if ] [ 4 8 q0 apI ] if " ++
+    s!"{deep 1200} {deep 1200} } ;") "a word that fits the limit"
+  -- The same values count alike at the end of a `locals` block.
+  let big := s!": big (forall ρ; ρ -- ρ {" ".intercalate ((List.range 1000).map (s!"o{·}:Int"))}) {times 1000 "1"} ;\n"
+  let held := (List.range 8).map (s!"q{·}")
+  for (last, label) in [("0 drop big", "a last call"), ("0 locals { z } { big }", "a last call in a block")] do
+    let source := big ++ s!": a (forall ρ; ρ x:Int -- ρ r:Int) {times 8 "[ 1 prim + ]"} locals \{ x {" ".intercalate held} } \{ 0 " ++
+      " ".intercalate (held.map fun name => s!"x {name} call x {name} call prim + prim +") ++
+      s!" [ {times 1750 "1 drop"} {last} ] drop } ;"
+    expectEq (← report source) ("firth.type.occurs-check", true, none) label
+  -- A match that is right is not blamed where the search stops. Only `b` and `c`
+  -- need it: each arm alone is accepted, and so is each beside `a`.
+  let chosen (count : Nat) := "variant Shape { a b c }\n" ++ apply ++
+    ": a (forall ρ; ρ o:Shape -- ρ a:Int b:Int c:Int d:Int) [ 1 prim + ] [ 1 prim + ] locals { o q0 q1 } " ++
+    "{ o Shape match { a [ 1 2 ] b [ 7 q0 call 8 q1 call ] c [ 7 q1 apRow 0 q0 call ] } " ++
+    s!"{deep count} {deep count} } ;"
+  accepted (chosen 5) "a match that needs the search"
+  atMatch .searchStopped (chosen 1900) "a match, and a search that stops"
+  -- Checking the arms of a match alone takes more than an edit may.
+  let names := (List.range 34).map fun index => s!"q{index}"
+  match elaborateWith agentConfig (s!"variant Shape \{ a b c }\n: a (forall ρ; ρ x:Int o:Shape -- ρ r:Int s:Int) " ++
+      s!"{times 34 "[ 1 prim + ]"} locals \{ x o {" ".intercalate names} } \{ 0 " ++
+      " ".intercalate (names.map fun name => s!"x [ {name} call ] call x [ {name} call ] call prim + prim +") ++
+      " o Shape match { a [ 1 ] b [ \"t\" ] c [ 2 ] } } ;") with
+  | .failure (.matched _ { arm := some "b", .. } :: _) => pure ()
+  | result => fail s!"the arm `b` is not named: {(repr result).pretty.take 400}"
+  -- The limit is reached while the arms are compared, so nothing is known of them
+  -- and none is named: not `c`, which is right, nor `b`, which is right in the
+  -- second. The report is of the match, as the word has no `if`.
+  for (held, count, arms) in
+      [ (4, 900, s!"b [ {deep 900} drop \"t\" ] c [ \"t\" ]"), (4, 850, s!"b [ \"t\" ] c [ {deep 850} drop \"t\" ]"),
+        (2, 1300, s!"b [ {deep 1300} drop \"t\" ] c [ \"t\" ]") ] do
+    let names := (List.range held).map (s!"q{·}")
+    atMatch .notCompared ("variant Shape { a b c }\n: a (forall ρ; ρ x:Int o:Shape -- ρ r:Int s:Text) " ++
+        s!"{times held "[ 1 prim + ]"} locals \{ x o {" ".intercalate names} } \{ 0 " ++
+        " ".intercalate (names.map fun name => s!"x {name} call x {name} call prim + prim +") ++
+        s!" o Shape match \{ a [ {deep count} ] {arms} } } ;") s!"arms that are not all compared: {held} held, {count}"
 
 /-- The programs that the hint for a quotation taking too few values gives
 when it is applied word for word, each with its result. -/
@@ -635,6 +729,7 @@ def main : IO Unit := do
   runLeftTests
   runReuseTests
   runParkingChoiceTests
+  runSearchLimitTests
   runShortQuotationHintTests
   runWarningTests
   IO.println "quotation tests passed"

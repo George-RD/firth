@@ -536,6 +536,12 @@ inductive MatchReason where
   | leavesLinear (others : List String) (left : StackEffect.LinearLeft)
   /-- The arms do not agree, and nothing more is known. -/
   | unlike
+  /-- The arms do not agree, or one of them is wrong. The word is too large for
+  its arms to be checked one by one within the limit, so which is not known. -/
+  | notCompared
+  /-- The search for how to run the quotations held in locals stopped, and the
+  report it began from is at the match. The word may be right. -/
+  | searchStopped
   /-- The match has too many quotations inside each other. -/
   | nesting
   deriving Repr, BEq
@@ -551,7 +557,7 @@ structure MatchFault where
 def MatchFault.code (fault : MatchFault) : String :=
   match fault.reason with
   | .notVariant _ | .onLinear => "firth.type.match-not-variant"
-  | .leaves .. | .depth .. | .unlike => "firth.type.match-arm-mismatch"
+  | .leaves .. | .depth .. | .unlike | .notCompared | .searchStopped => "firth.type.match-arm-mismatch"
   | .takes .. | .short _ => "firth.type.match-arm-input"
   | .spends .. | .leavesLinear .. => "firth.linearity.match-arm-usage"
   | .nesting => "firth.type.match-nesting"

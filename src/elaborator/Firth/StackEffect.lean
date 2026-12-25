@@ -288,11 +288,22 @@ structure Diagnostic where
   /-- For `firth.type.occurs-check`: whether what would contain itself is the
   stack a quotation runs on, or a quotation's type. -/
   quotationLoop : Bool := false
+  /-- Whether the pipeline stopped looking for the stacks that the word's held
+  quotations can run on, as it had done the work it may do. -/
+  searchStopped : Bool := false
   /-- For `firth.linearity.usage-mismatch`: whether the usage at fault is that
   of a quotation made by `compose`, whose parts were not known where it was
   used. -/
   ofComposed : Bool := false
   deriving Repr, BEq, Nonempty
+
+/-- A report at another operation of the same word than `diagnostic`, with `state`
+the stack there. It is made new and not changed from `diagnostic`, so that nothing
+said of the old operation is said of this one: only what is known of the word stays. -/
+def Diagnostic.movedTo (diagnostic : Diagnostic) (code : String) (primary : Span) (state : AStack)
+    (subject : String) : Diagnostic :=
+  { code, primary, state, subject := some subject, word := diagnostic.word
+    linearQuotations := diagnostic.linearQuotations, implicitRows := diagnostic.implicitRows }
 
 structure TypedHole where
   span : Span
@@ -388,13 +399,31 @@ mutual
             (resolveUsage state usage), budget - 1)
       | other => some (other, budget - 1)
 
-  private partial def resolveStack (state : InferState) : AStack → AStack
-    | .empty => .empty
-    | .row (.rigid name) => .row (.rigid name)
-    | .row (.mvar id) => match state.rows[id]? with
-      | none => .row (.mvar id)
-      | some stack => resolveStack state stack
-    | .snoc rest value => .snoc (resolveStack state rest) (resolveType state value)
+  private partial def resolveStack (state : InferState) (stack : AStack) : AStack :=
+    (changedStack state stack).getD stack
+
+  /-- `resolveStack` for a stack that something is now known of, and `none`
+  for one that stays as it is. Most operations look at the whole stack and
+  change its top, and each quotation that is run keeps the stack it ran on, so
+  a stack is built again only from its lowest changed value. -/
+  private partial def changedStack (state : InferState) : AStack → Option AStack
+    | .empty | .row (.rigid _) => none
+    | .row (.mvar id) => state.rows[id]?.map (resolveStack state)
+    | .snoc rest value => match changedStack state rest, changedType state value with
+      | none, none => none
+      | below, top => some (.snoc (below.getD rest) (top.getD value))
+
+  /-- `changedStack` for a type. -/
+  private partial def changedType (state : InferState) (type : AType) : Option AType :=
+    match type with
+    | .quotation input output usage =>
+        let known := resolveUsage state usage
+        match changedStack state input, changedStack state output with
+        | none, none => if known == usage then none else some (.quotation input output known)
+        | takes, leaves => some (.quotation (takes.getD input) (leaves.getD output) known)
+    | _ =>
+        let known := resolveType state type
+        if known == type then none else some known
 end
 
 mutual
@@ -693,8 +722,13 @@ mutual
   private partial def unifyStack (code : String) (span : Span) (current : AStack)
       (expected actual : AStack) : InferM Unit := do
     let state ← get
-    let expected := resolveStack state expected
-    let actual := resolveStack state actual
+    unifyResolved code span current (resolveStack state expected) (resolveStack state actual)
+
+  /-- `unifyStack` for two resolved stacks. The values are compared from the
+  lowest up, so nothing is learnt on the way down. -/
+  private partial def unifyResolved (code : String) (span : Span) (current : AStack)
+      (expected actual : AStack) : InferM Unit := do
+    let state ← get
     match expected, actual with
     | .empty, .empty => pure ()
     | .row (.rigid left), .row (.rigid right) =>
@@ -707,7 +741,7 @@ mutual
           failAt "firth.type.occurs-check" span current (some expected) (some actual) (quotationLoop := true)
         else set { state with rows := state.rows.insert id stack }
     | .snoc expectedRest expectedValue, .snoc actualRest actualValue => do
-        unifyStack code span current expectedRest actualRest
+        unifyResolved code span current expectedRest actualRest
         unifyType code span current expectedValue actualValue
     | _, _ => failAt code span current (some expected) (some actual)
 end
@@ -717,22 +751,32 @@ private def requireMany (span : Span) (current : AStack) (type : AType) : InferM
 
 private def push (stack : AStack) (type : AType) : AStack := .snoc stack type
 
-private def pop (code : String) (span : Span) (diagnosticState source : AStack) :
+/-- The top value of `source`, which is resolved, and the stack below it. -/
+private def popResolved (code : String) (span : Span) (diagnosticState source : AStack) :
     InferM (AStack × AType) := do
   let rest ← freshRow
   let value ← freshType
-  unifyStack code span diagnosticState (.snoc rest value) source
-  let state ← get
-  pure (resolveStack state rest, resolveType state value)
+  match source with
+  | .snoc below top => if top == .tooLarge then refuseSize span else pure (below, top)
+  | _ =>
+      unifyResolved code span diagnosticState (.snoc rest value) source
+      let state ← get
+      pure (resolveStack state rest, resolveType state value)
+
+private def pop (code : String) (span : Span) (diagnosticState source : AStack) :
+    InferM (AStack × AType) := do
+  popResolved code span diagnosticState (resolveStack (← get) source)
 
 /-- Pop `count` values, top first. -/
-private def popMany (span : Span) (diagnosticState : AStack) :
-    Nat → AStack → InferM (AStack × List AType)
-  | 0, source => pure (source, [])
-  | count + 1, source => do
-      let (rest, value) ← pop "firth.type.stack-underflow" span diagnosticState source
-      let (rest, values) ← popMany span diagnosticState count rest
-      pure (rest, value :: values)
+private def popMany (span : Span) (diagnosticState : AStack) (count : Nat) (source : AStack) :
+    InferM (AStack × List AType) := do
+  let rec go : Nat → AStack → InferM (AStack × List AType)
+    | 0, source => pure (source, [])
+    | count + 1, source => do
+        let (rest, value) ← popResolved "firth.type.stack-underflow" span diagnosticState source
+        let (rest, values) ← go count rest
+        pure (rest, value :: values)
+  go count (resolveStack (← get) source)
 
 /-- Unify two whole stacks, reporting the whole stacks rather than the
 innermost pair that disagreed, so a reader sees every value involved. -/

@@ -204,10 +204,19 @@ inductive BranchFix where
   | missing (names : List String) (reordered : Bool)
   deriving Repr, BEq
 
+/-- What checking a word again with an edit came to. Diagnostics only. -/
+inductive AfterEdit where
+  /-- The word is accepted. -/
+  | checks
+  /-- The word's next error, as a line and column of the edited source. -/
+  | nextError (line column : Nat)
+  /-- The check stopped at its limit: the word may be right or not. -/
+  | undecided
+  deriving Repr, BEq
+
 /-- An edit for a refused `if`: the source from `start` to `stop`,
-`written`, becomes `replacement`. `after` is where the word's next error is
-once the edit is made, as a line and column of the edited source, or `none`
-when the word then checks. Diagnostics only. -/
+`written`, becomes `replacement`. `after` is what checking the word with the
+edit came to. Diagnostics only. -/
 structure BranchEdit where
   fix : BranchFix
   start : Nat
@@ -220,7 +229,7 @@ structure BranchEdit where
   column : Option Nat := none
   written : String
   replacement : String
-  after : Option (Nat × Nat) := none
+  after : AfterEdit
   /-- The words whose declared effects checking the edit read. -/
   consulted : List String := []
   deriving Repr, BEq
@@ -238,9 +247,8 @@ structure IfAccount where
 
 /-- An edit that pushes an operation's values in the order it takes them:
 the source from `start` to `stop` (byte offsets) replaced by `replacement`,
-the pieces of source that pushed each value, reordered. `after` is where the
-word's next error is once the edit is made, as a line and column of the edited
-source, or `none` when the word then checks. Diagnostics only. -/
+the pieces of source that pushed each value, reordered. `after` is what
+checking the word with the edit came to. Diagnostics only. -/
 structure CallEdit where
   start : Nat
   stop : Nat
@@ -250,7 +258,7 @@ structure CallEdit where
   column : Option Nat := none
   written : String
   replacement : String
-  after : Option (Nat × Nat) := none
+  after : AfterEdit
   /-- The words whose declared effects checking the edit read. -/
   consulted : List String := []
   /-- For an operation handed fewer values than it takes, the locals the
@@ -265,7 +273,7 @@ structure CallEdit where
   /-- How far checking the edited word got: the stage that refused it
   (`PipelineDiagnostic.stage`) and where in the source as written, as a byte
   offset (the end of the text replaced when that is inside the edit), or
-  `none` when it then checks. -/
+  `none` when it then checks. Where `after` is `undecided`, it says nothing. -/
   reached : Option (Nat × Nat) := none
   /-- For an operation handed one value more than it takes, the local or
   literal the edit removes, as written, and where it starts, as a line and
@@ -450,6 +458,8 @@ structure ErasureResult where
   or in where they hold quotations, so that it would need two (`noteRuns`). A
   hint only, which the type checker confirms or not. -/
   split : List LocatedName := []
+  /-- The work of checking the program (`workOf`). -/
+  work : Nat := 0
   deriving Repr, BEq
 
 /-- What is known of a value that a quotation leaves: what `StackEntry` says
@@ -1000,11 +1010,11 @@ def rowValues (signature : Signature) (stack : List StackEntry) : Option Nat :=
   else if anchoredOutput signature then rowExtra signature stack
   else none
 
-/-- The usage of the output at `index`, declared as `declared`: of an output
-of a variable type, the usage of the value given for that type. -/
-def outputUsage (signature : Signature) (stack : List StackEntry) (declared : Usage) (index : Nat) :
-    Usage :=
-  match (signature.outputVariables[index]?).join with
+/-- The usage of an output declared as `declared`. Where its type is a variable,
+`output`, it is the usage of the value given for that type. -/
+def outputUsage (signature : Signature) (stack : List StackEntry) (declared : Usage)
+    (output : Option String) : Usage :=
+  match output with
   | none => declared
   | some name =>
       if (signature.inputVariables.zip stack).any fun (given, entry) =>
@@ -1015,10 +1025,12 @@ top first. A quotation among them has the effect its type declares. One at
 the word's own row is anchored, and takes what that row starts with too. One
 at another row runs on any stack: the call chooses that row. -/
 def outputEntries (signature : Signature) (stack : List StackEntry) : List StackEntry :=
-  let known := declaredValues (rowValues signature stack) true signature.outputShapes
+  -- Arrays, as a word may leave many values.
+  let known := (declaredValues (rowValues signature stack) true signature.outputShapes).toArray
+  let variables := signature.outputVariables.toArray
   signature.output.zipIdx.map fun (usage, index) =>
     { (known[index]?.elim { usage } Carried.entry : StackEntry) with
-        usage := outputUsage signature stack usage index }
+        usage := outputUsage signature stack usage (variables[index]?).join }
 
 private def initialState (effect : StackEffect) : State :=
   let row := rowOfItems effect.input
@@ -2339,6 +2351,12 @@ private structure Tried where
   the local, and the effect of each value of that body below what the quotation
   takes. A quotation may be erased more than once: the last time counts. -/
   runs : Std.HashMap (LocatedNameKey × Nat) (List (Option (Nat × Nat))) := {}
+  /-- The most values seen so far on the stack of the body being erased. -/
+  peak : Nat := 0
+  /-- The same for each quotation written and each branch of an `if`, and for each
+  item that runs in quotations of its own, below values moved out of its way, by
+  where it starts and ends. One erased more than once counts at its deepest. -/
+  peaks : Std.HashMap (Nat × Nat) Nat := {}
 
 /-- Erasure keeps what it learns about a quotation after an attempt around it
 fails: each attempt erases the quotations inside again, so without that the
@@ -2498,6 +2516,41 @@ where
         some (entry, stack.drop signature.input.length)
       else none
 
+/-- The work of checking a program: for its own body and for that of each quotation
+in it, the operations there times the most values on the stack of that body and one
+more, as most operations look at the whole stack. `peak` is that of the body, and
+`peaks` has those of the quotations. One that erasure made is found by the item it
+is for. If nothing is kept of it, it counts as the body around it does. -/
+private partial def workOf (peaks : Std.HashMap (Nat × Nat) Nat) (peak : Nat) (program : KernelProgram) : Nat :=
+  program.foldl (init := program.length * (peak + 1)) fun work item =>
+    work + workOf peaks (peaks.getD (item.span.start.offset, item.span.stop.offset) peak) item.children
+
+/-- Keeps how many values there are in `state`, for `ErasureResult.work`. -/
+private def noteDepth (state : State) : EraseM Unit :=
+  modify fun tried => { tried with peak := max tried.peak state.stack.length }
+
+/-- Notes the values that a subject starts on and those it ends with. -/
+private def counted {env : EffectEnv} {subject : ErasureSubject} {state : State}
+    (erasing : EraseM (ErasureRun env subject state)) : EraseM (ErasureRun env subject state) := do
+  noteDepth state
+  let run ← erasing
+  noteDepth run.final
+  pure run
+
+/-- Erases what runs in a quotation of its own at `span`: the body of one written, a
+branch, or an item below values moved out of its way. Its values are counted apart
+from those of the body around it. -/
+private def inBody (span : Span) (action : EraseM α) : EraseM α := do
+  let around := (← get).peak
+  modify ({ · with peak := 0 })
+  let result ← outcome action
+  modify fun tried =>
+    let place := (span.start.offset, span.stop.offset)
+    { tried with peak := around, peaks := tried.peaks.insert place (max (tried.peaks.getD place 0) tried.peak) }
+  match result with
+  | .ok found => pure found
+  | .error error => throw error
+
 /-- Keeps the runs of held quotations for `ErasureResult.split`. -/
 private def noteRuns (env : EffectEnv) (state : State) (item : Item) : EraseM Unit :=
   if state.untracked || state.inexact then pure () else
@@ -2516,12 +2569,16 @@ private def Tried.split (tried : Tried) : List LocatedName :=
     | [] => false
     | first :: rest => rest.any (· != first)
 
+/-- Erasure of `subject` on `state`. Every stack that a body comes to is the one a
+subject starts on or the one it ends with, as what follows an operation is a
+subject too. So the work is counted here and at no operation. -/
 private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
     (subject : ErasureSubject) (state : State) :
     EraseM (ErasureRun env subject state) :=
   match depth with
   | 0 => throw (.effectUnderflow "erasure-depth" emptySpan)
-  | depth + 1 => match subject with
+  | depth + 1 =>
+    counted (match subject with
     | .items items visible after => match items with
       | [] => pure { program := [], final := state, evidence := .nil }
       | item :: rest => match foundEq : literalIf (item :: rest) with
@@ -2541,8 +2598,8 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
     | .item item visible after =>
       let count := (state.stack.takeWhile hiddenEntry).length
       if takesValues item && count > 0 then
-        eraseSubjectWithProof depth env (.item item visible after)
-            { state with stack := state.stack.drop count } >>= fun inner => pure {
+        inBody (itemSpan item) (eraseSubjectWithProof depth env (.item item visible after)
+            { state with stack := state.stack.drop count }) >>= fun inner => pure {
             program := dipWrap (itemSpan item) count inner.program
             final := { inner.final with stack := state.stack.take count ++ inner.final.stack }
             evidence := .beneath (Nat.le_refl _) inner.evidence }
@@ -2576,9 +2633,9 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
             evidence := .deepened shallowEq inner.evidence }
       | none => match gapEq : anchoredGap env state.stack item with
       | some (reach, count) =>
-        eraseSubjectWithProof depth env (.item item visible after)
+        inBody (itemSpan item) (eraseSubjectWithProof depth env (.item item visible after)
             { state with
-              stack := state.stack.take reach ++ state.stack.drop (reach + count) } >>= fun inner => pure {
+              stack := state.stack.take reach ++ state.stack.drop (reach + count) }) >>= fun inner => pure {
             program := anchoredProgram (itemSpan item) reach count
               (anchoredResults reach count state inner.final)
               (movedValues reach count state.stack) inner.program
@@ -2694,8 +2751,8 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
         | none =>
           let known := closureSeeds body quotationSpan state.stack
           quotationWithProof (quotationInferenceFuel env known body) quotationSpan known
-              (fun seeds => eraseSubjectWithProof depth env (.items body visible [])
-                { stack := seeds, inQuotation := true }) >>= fun bodyRun => pure {
+              (fun seeds => inBody quotationSpan (eraseSubjectWithProof depth env (.items body visible [])
+                { stack := seeds, inQuotation := true })) >>= fun bodyRun => pure {
               program := [locatedQuotation quotationSpan bodyRun.program]
               final := { state with
                 stack := quotationEntry bodyRun.seeds.length bodyRun.final :: state.stack }
@@ -2855,11 +2912,12 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
         | some _ =>
         if aboveEq : (state.stack.take position).all hiddenEntry = true then
           startBranch branches true after (branchState position state.nextId state) >>= fun trueStart =>
-          eraseSubjectWithProof depth env (.localBody (liftCaptures visible branches.onTrue) [] visible after)
-              trueStart.final >>= fun onTrue =>
+          -- The locals that `startBranch` drops are on its stack at first.
+          inBody branches.trueSpan (noteDepth state >>= fun _ => eraseSubjectWithProof depth env
+              (.localBody (liftCaptures visible branches.onTrue) [] visible after) trueStart.final) >>= fun onTrue =>
           startBranch branches false after (branchState position onTrue.final.nextId state) >>= fun falseStart =>
-          eraseSubjectWithProof depth env (.localBody (liftCaptures visible branches.onFalse) [] visible after)
-              falseStart.final >>= fun onFalse =>
+          inBody branches.falseSpan (noteDepth state >>= fun _ => eraseSubjectWithProof depth env
+              (.localBody (liftCaptures visible branches.onFalse) [] visible after) falseStart.final) >>= fun onFalse =>
           match lostEq : losesBranches onTrue.final onFalse.final with
           | true => pure {
               program := focusProgram branches.span position ++
@@ -2921,7 +2979,7 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
             | .ok other =>
                 let below := cheaperApart branches after run other
                 decide below >>= fun _ => pure (if below then other else run)
-            | .error _ => decide false >>= fun _ => pure run
+            | .error _ => decide false >>= fun _ => pure run)
   termination_by structural depth
 
 private def eraseItemsWithProof (depth : Nat) (env : EffectEnv) (items : List Item)
@@ -2939,9 +2997,9 @@ private def eraseLocalBodyWithProof (depth : Nat) (env : EffectEnv) (items : Lis
   eraseSubjectWithProof depth env (.localBody items slots visible after) state
 
 private def eraseItems (env : EffectEnv) (items : List Item) (state : State)
-    (visible : List String) : Except ErasureError (KernelProgram × List HeldLocal × List LocatedName) :=
+    (visible : List String) : Except ErasureError (KernelProgram × List HeldLocal × List LocatedName × Nat) :=
   let ran := (eraseItemsWithProof (erasureDepth items) env items state visible).run.run {}
-  ran.1.map (fun run => (run.program, ran.2.held.reverse, ran.2.split.reverse))
+  ran.1.map (fun run => (run.program, ran.2.held.reverse, ran.2.split.reverse, workOf ran.2.peaks ran.2.peak run.program))
 
 private def localDepthWarningsWithFuel (fuel : Nat) (items : List Item) : List LintWarning :=
   match fuel with
@@ -2978,8 +3036,8 @@ private def longestStructuralRun (items : List Item) : Nat :=
   (go (itemsFuel items) items 0 0).2
 
 def erase (env : EffectEnv) (effect : StackEffect) (body : List Item) : Except ErasureError ErasureResult :=
-  eraseItems env body (initialState effect) [] |>.map (fun (program, held, split) =>
-    { program, held, split,
+  eraseItems env body (initialState effect) [] |>.map (fun (program, held, split, work) =>
+    { program, held, split, work,
       warnings := localDepthWarnings body ++
         (if longestStructuralRun body > 4 then [{ code := "STACK_JUGGLE", span := effect.span }] else []) })
 

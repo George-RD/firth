@@ -143,6 +143,49 @@ private def comparing : EffectEnv :=
       if name == "+" || name == "<" then some { input := [.many, .many], output := [.many] } else none }
 
 def main : IO Unit := do
+  -- The work of a check: each body's operations, times one more than the most
+  -- values on its own stack, those that its last operation leaves included.
+  for (body, expected) in
+      [ ("1 2 3", 3 * 4), ("[ 1 2 3 ] drop", 2 * 2 + 3 * 4), ("1 [ drop 2 ] call", 3 * 3 + 2 * 2),
+        ("[ 1 2 ] drop 1 2 3 4", 6 * 5 + 2 * 3) ] do
+    let word ← parsed s!": w ( -- ) {body} ;"
+    match erase arithmetic word.effect word.body with
+    | .ok result =>
+        if result.work != expected then fail s!"work of `{body}`: {result.work}, expected {expected}"
+    | .error error => fail s!"`{body}` is refused: {repr error}"
+  -- Values that a `locals` block puts on the stack count as any others, whether a use
+  -- of a local, a last operation, a call or an `if` does it, and locals that nothing
+  -- uses count while they are dropped. The numbers are of the operations written in
+  -- the comments.
+  let many : EffectEnv := { arithmetic with
+    word := fun name => if name == "forty" then some { input := [.many], output := List.replicate 40 .many } else none }
+  for (effect, body, expected) in
+      [ ("--", "1 locals { x } { x 2 3 }", 3 * 4),  -- 1 2 3
+        ("--", "1 locals { x } { x x x x }", 5 * 5),  -- 1 dup pick1 pick2 roll3
+        ("--", "1 locals { x } { x forty }", 2 * 41),  -- 1 forty
+        ("a:Int b:Int c:Int --", "locals { a b c } { }", 3 * 4),  -- drop drop drop
+        -- 7 1 [ forty ] dip
+        ("--", "7 1 locals { x } { forty x }", 4 * 42 + 41),
+        -- 1 2 3 true [ ] [ ] if, with drop drop drop in each branch.
+        ("--", "1 2 3 locals { a b c } { true [ ] [ ] if }", 7 * 5 + 2 * (3 * 5)),
+        ("--", "true [ 1 2 3 ] [ 4 5 6 ] if", 4 * 4 + 2 * (3 * 4)),
+        ("--", "1 locals { x } { true [ x 2 3 ] [ x 5 6 ] if }", 5 * 4 + 2 * (2 * 4)) ] do
+    let word ← parsed s!": w ( {effect} ) {body} ;"
+    match erase many word.effect word.body with
+    | .ok result =>
+        if result.work != expected then
+          fail s!"work of `{body}`: {result.work}, expected {expected}: {repr (shapes result.program)}"
+    | .error error => fail s!"`{body}` is refused: {repr error}"
+  -- A body of uses alone is as much work as the same body of numbers, but for the
+  -- operations that give it the local.
+  let workIn (before item : String) : IO Nat := do
+    let word ← parsed s!": w ( -- ) {before} [ [ {" ".intercalate (List.replicate 300 item)} ] drop ] drop {if before.isEmpty then "" else "}"} ;"
+    match erase arithmetic word.effect word.body with
+    | .ok result => pure result.work
+    | .error error => fail s!"a body of 300 times `{item}` is refused: {repr error}"
+  let (uses, numbers) := (← workIn "1 locals { x } {" "x", ← workIn "" "1")
+  if numbers < 300 * 301 || uses < numbers || uses > numbers + 1000 then
+    fail s!"work of 300 uses: {uses}, of 300 numbers: {numbers}"
   -- Refusing a chain of `if`s takes work in proportion to its square at
   -- most: an `if` inside another tells its own error, and the ones around it
   -- do not try again to tell it, which would double the work at each level.
