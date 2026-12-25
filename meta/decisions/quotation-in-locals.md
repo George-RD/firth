@@ -92,31 +92,49 @@ needed: it moves the values in its way off the stack around the call and back
   of a local that is not to blame: two others had to be parked.
 - **A word that needs parking takes longer to check, whether it is accepted or
   refused.** The word is erased and checked again after each step of the search,
-  up to about 33 times where nothing helps, and some dozens of times more to find
-  the two uses to report. Each of those takes as long as the word itself, which
-  grows with its uses and with the values it moves. Parking many at once and
-  asking first whether two stacks can be to blame keeps most words to a few
-  checks. An error between two values of different known types ends the search at
-  once. Measured with `firth check` on a shared machine, each quotation used
-  twice (before: 0.05 to 0.2 s for all of these, as the first use was refused):
+  and more times to find the two uses to report. Each of those takes as long as
+  the word itself, which grows with its uses and with the values it moves.
+  Parking many at once and asking first whether two stacks can be to blame saves
+  most of these checks in many words, but parking at once does not see a use
+  inside a quotation, such as `[ q call ]`. An error between two values of
+  different known types ends the search at once. Nothing limits the work of the
+  search as a whole (`todo.returned-quotation-reuse`). These are examples, not
+  bounds, measured with `firth check` on a shared machine, each quotation used
+  twice. The first five rows are elapsed time, the others processor time:
 
   | Word | 24 held | 48 held |
   |---|---|---|
   | accepted, `x q call x q call prim + prim +` for each | 1.1 s | 3.8 s, then past a limit of the compiler |
-  | the same with a wrong value at the end | 0.2 s | 1.8 s |
-  | results left on the stack, a wrong value at the end | 0.7 s | 9 s |
-  | `if` whose branches leave different stacks at the end | 1.5 s | 21 s |
-  | a quotation also returned (`firth.type.quotation-two-stacks`) | 1.6 s | 15 s |
+  | the first row with a wrong value at the end | 0.2 s | 1.8 s |
+  | the first row with one quotation also returned | 1.6 s | 15 s |
+  | `x q call x q call` for each, the results left on the stack, a wrong value at the end | 0.7 s | 9 s |
+  | `x q call drop` for each, then for each again, then an `if` whose branches leave different stacks | 1.5 s | 21 s |
+  | `x q call drop` for each, then for each again, one also returned | 4 to 5 s | 79 to 100 s |
+  | `x q call` for each, then for each again, the results left on the stack, one also returned | 5 s | 58 to 71 s |
+  | accepted, `x [ q call ] call x [ q call ] call prim + prim +` for each | 5 to 7 s | 111 s, then past a limit of the compiler |
+  | the row above with one quotation also returned | 4 to 6 s | 72 to 74 s |
+
+  Other shapes can take longer: a word with 24 held, made to be slow, took 20 s. The
+  sixth row takes about 14 s with 32. The longest of these is the 111 s above. With 12 held and all of them used in
+  each of four quotations, a word took 1 to 2 s and about 400 MB. A longer chain
+  of such quotations can use up the memory, which is not new
+  (`todo.quotation-type-size`).
 
   A word that calls other refused words is checked again for each of them, but the
-  two uses are looked for only once: with 12 held quotations and 6 refused
-  callees 0.2 to 3.3 s, with 24 and 3 callees 0.8 to 1.3 s, and with 8, each used
-  four times, and 6 callees 3.7 s.
+  two uses are looked for only once. Measured with callees of the caller's own
+  shape, `x q call drop` for each and then for each again: 12 held and 6 callees
+  took 0.5 s with a wrong value at the end and 3.3 s with a quotation left where a
+  number is declared, and 24 held and 3 callees, with one quotation also returned,
+  12 to 15 s. With 8 held, each used four times, and 6 callees it took 3.7 s.
+
+  Memory grows too: with the results left on the stack and one quotation also
+  returned, 93 MB with 12 held, 376 MB with 24, 916 MB with 32 and 4,032 MB with
+  48, where main refuses the last in 62 MB.
 - Parking many at once can park one that need not be, which costs its uses the
   steps of the moves. It is done only above eight locals.
 - In a word with more than four held locals the search can end sooner than it
   could, with a true report of an earlier place.
-- That bound can cost a better report: in a word with many held quotations the
+- That can cost a better report: in a word with many held quotations the
   checker's own report may stand where the new code would apply.
 
 ## Alternatives rejected
