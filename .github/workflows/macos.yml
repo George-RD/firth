@@ -70,7 +70,7 @@ jobs:
         if: success() || failure()
         working-directory: src/runtime/vm
         run: cargo test --locked --no-fail-fast
-      - name: Check, build, run and test programs
+      - name: Check, build and run a program
         if: success() || failure()
         run: |
           firth=$PWD/.lake/build/bin/firth
@@ -78,10 +78,17 @@ jobs:
           "$firth" build examples/tools/calc/calc.firth -o "$RUNNER_TEMP/calc"
           # 3 * 1250 = 3750, and a fifth of that more is 4500.
           for program in examples/tools/calc/calc.firth "$RUNNER_TEMP/calc"; do
-            test "$(printf 'net = 3 * 1250\nnet + net / 5\n' | "$firth" run "$program")" = 4500
+            # On a line of its own, since `test` would drop a status other than 0.
+            result=$(printf 'net = 3 * 1250\nnet + net / 5\n' | "$firth" run "$program")
+            test "$result" = 4500
           done
-          "$firth" test --trace examples/programs/cases.json | tail -1
-          "$firth" test --trace examples/tools/calc/calc.cases.json | tail -1
+      # Without the lines of the cases that pass.
+      - name: Test the example programs
+        if: success() || failure()
+        run: .lake/build/bin/firth test --trace examples/programs/cases.json | grep -v '^ok '
+      - name: Test calc
+        if: success() || failure()
+        run: .lake/build/bin/firth test --trace examples/tools/calc/calc.cases.json | grep -v '^ok '
       - name: Check that a planted wrong expected value fails
         if: success() || failure()
         run: |
