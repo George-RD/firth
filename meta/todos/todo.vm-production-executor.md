@@ -130,7 +130,8 @@ adds `src/runtime/vm/src/production.rs`):
 - Partly met: `firth run` has no step limit unless `--fuel` gives one, and no time
   limit, and memory in place of a number of frames and stack values
   (`dec.run-memory-limit`, `dec.run-memory-limit-macos`). On a system other than Linux
-  and macOS it stops at 2^20 frames and 2^22 values.
+  and macOS it stops at 2^20 frames and 2^22 values, and so does a word on a stack on
+  macOS when the VM does not answer `free-memory`, as one older than the command.
 - Partly met: the benchmark set (`examples/production_bench`), with numbers
   in the PR. The scalar loop ran at 28 to 32 million kernel steps a second
   on the development container (16 December 2026, two runs, load average 3

@@ -64,7 +64,8 @@ runners of CI was 401,126 MiB on macOS 15 (job 159767172526) and 425,130 MiB on 
    that the process had already (`ulimit`) still holds. On `vm-run` it holds for the
    production executor. This takes up the option that `dec.run-memory-limit` rejected for
    the time being. `firth run --memory` passes it on, for a program and for a word on a
-   stack, and the message at the limit names it in both, also with `--vm`.
+   stack, and the message at the limit names it in both. For a word on a stack
+   and a VM given with `--vm` it says that this is the most, since that VM can set less.
 7. **Where nothing can be read.** If the free memory or what the process holds cannot be
    read at the start, the counts of 2^20 frames and 2^22 values stay. If what the process
    holds cannot be read, `--memory` is refused (69, and 1 for `vm-run`), since it could

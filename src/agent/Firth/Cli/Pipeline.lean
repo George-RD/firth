@@ -869,13 +869,14 @@ def remainingMemory : IO (Option Nat) := do
 
 /-- What a run that needed more memory than it could have (`limit`, from `runMemory`) is
 told, after the place. A VM that the user `named` can be a script that sets another
-limit, so then nothing is said about it.
+limit, so then no more is said than what `--memory` has `given`, in MiB: the most it can be.
 `explained` in `src/runtime/vm/src/memory_limit.rs` says the same for a program. -/
-def memoryLimitText (named : Bool) (limit : Option (Nat × String)) : String :=
+def memoryLimitText (named : Bool) (limit : Option (Nat × String)) (given : Option Nat := none) : String :=
   "a recursion that never ends is a usual cause, or a value that only grows" ++
-    match named, limit with
-    | false, some (_, told) => "; " ++ told
-    | _, _ => ""
+    match named, limit, given with
+    | false, some (_, told), _ => "; " ++ told
+    | true, _, some mib => s!"; `--memory` lets it have at most {mib} MiB, and the VM that was named, or a `ulimit`, may set less"
+    | _, _, _ => ""
 
 /-- The memory of a run without a case's `fuel`: what `--memory` has `given`, or what is
 free less an eighth, which is for others while the run lasts, or the limit of address `space` or of `data` that this
@@ -1124,7 +1125,9 @@ def wordMemory (vm : String) (given : Option Nat) (known : IO (Option Nat) := fr
   if let some limit := runMemory (← known) space data then
     return { limit := some limit, measured := none }
   match runMemory (← vmFreeMemory vm) none none with
-  | some (bytes, told) => pure { limit := some (bytes, told), measured := some (max leastMemory (bytes / mib)) }
+  | some (bytes, told) =>
+      if bytes / mib ≥ leastMemory then pure { limit := some (bytes, told), measured := some (bytes / mib) }
+      else pure { limit := some (leastMemory * mib, s!"it may have {leastMemory} MiB, the least that a run gets, since less was free when it started; with more free it gets more, and `--memory <MiB>` sets another limit"), measured := some leastMemory }
   | none => pure { limit := none, measured := none }
 
 /-- Runs the Lean target semantics on the request the VM ran. -/
