@@ -677,8 +677,9 @@ lists, the rename that gives a new file its name only where no file has it,
 and `getrlimit` and `setrlimit` for the memory limit of a run,
 which Rust's standard library lacks, come from one crate, `rustix`
 (`dec.vm-system-calls`, `dec.run-memory-limit`). On macOS the calls that say what a
-process holds and what memory is free are in a crate of the VM's own, `macos-memory`,
-which has the only `unsafe` code of the project's in the VM and depends on `libc`
+process holds and what memory is free, and an allocator for `firth-vm` that counts the
+bytes and passes every call on, are in a crate of the VM's own, `macos-memory`, which
+has the only `unsafe` code of the project's in the VM and depends on `libc`
 (`dec.run-memory-limit-macos`). A build without `std` has no dependency. The VM may be built `no_std` with
 an injected allocator and host adapters supplied only at the embedding layer;
 the core must not require an operating system. Runtime and emitted artefacts
@@ -925,16 +926,18 @@ the one a program file names and `main` for a plain image, must have the type
 row; the `Int` is the exit status. Without `--fuel` a run has no step limit. Its
 other limit is memory: when it starts, `exec` limits its own address space
 (`setrlimit`) to 7/8 of the free memory, or keeps the limit it was started with if
-that is lower (`dec.run-memory-limit`). On macOS the 7/8 are a limit on real
-memory (the footprint of the process), which the VM measures itself. `--memory`
-gives a number of MiB, at least 32, in place of the 7/8. It is a limit on real
-memory on Linux too (resident pages), and one that the process was started with
-still holds. The VM makes this check from time to time and before each large
-allocation, so a run can pass such a limit by a few per cent before it is stopped:
-the most seen was 3.6 %, on macOS 26 (`dec.run-memory-limit-macos`). Where the
-system does not say how much is free, or takes no limit, a run without `--memory`
-has the frame and value-stack budgets of `vm-run` instead. Where it does not say what
-the process holds, `--memory` is refused (69). The exit status is:
+that is lower (`dec.run-memory-limit`). On macOS the 7/8 are a limit on the larger
+of the footprint of the process and the bytes the VM has allocated, which the VM
+measures itself. `--memory` gives a number of MiB, at least 32, in place of the
+7/8. It has the same meaning on macOS, and on Linux it is a limit on resident
+pages. One that the process was started with still holds. The VM makes this check
+from time to time and before each large allocation, so a run can pass such a limit
+by up to about 5 % before it is stopped. On macOS a run can hold more than that if
+it keeps a few small values from many that it drops
+(`dec.run-memory-limit-macos`). Where the system does not say how much is free, or
+takes no limit, a run without `--memory` has the frame and value-stack budgets of
+`vm-run` instead. Where it does not say what the process holds, `--memory` is
+refused (69). The exit status is:
 
 | Status | Meaning |
 | --- | --- |

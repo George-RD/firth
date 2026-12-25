@@ -24,7 +24,7 @@ recorded. This is that record.
 - (Extended by `dec.run-memory-limit`: the feature `process` too, for `getrlimit`
   and `setrlimit` in `src/runtime/vm/src/memory_limit.rs`.)
 - (Extended by `dec.run-memory-limit-macos`: on macOS a crate of our own with `unsafe`
-  code for calls that read, which depends on `libc`.)
+  code for calls that read and for an allocator that counts, which depends on `libc`.)
 - The VM uses the crate `rustix`, features `fs` and `std` alone, for five calls:
   `lgetxattr` on the old file; `fgetxattr`, `fsetxattr` and `fremovexattr` on
   the new one, by its descriptor; and `renameat2` with `RENAME_NOREPLACE`, for a

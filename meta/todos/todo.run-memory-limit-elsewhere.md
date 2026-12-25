@@ -14,7 +14,10 @@ too for a program, since `firth-vm exec` measures what it holds
 (`dec.run-memory-limit-macos`). A word on a stack still stops there at 2^20 frames or
 2^22 stack values, and its memory is not limited: `firth` does not know what is free
 there, and `vm-run` limits memory only with `--memory`, which `firth` does not give it.
-`firth run` has no `--memory` of its own yet.
+`firth run` has no `--memory` of its own yet. And a program that keeps a few small values
+from many large lists, of another size each time, can hold more than its limit on macOS,
+since the system does not charge for pages that are used again (2.9 times after six
+rounds in a C program; "Consequences" in that decision).
 
 ## Acceptance criteria
 
@@ -34,4 +37,6 @@ there, and `vm-run` limits memory only with `--memory`, which `firth` does not g
   0.7 to 1 GiB on macOS 15, but on macOS 26 a process still got the 3 GiB it asked for
   in blocks of up to 40,000 bytes.
 - `firth run --memory <MiB>` sets the limit on both systems, and the messages name it.
+- What a program can hold beyond its limit in pages that are not charged again is
+  bounded, or the decision says why it is left.
 - A test on that system shows both, through `firth run`.

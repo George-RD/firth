@@ -532,8 +532,8 @@ counts it too, so for less than that limit the memory of the process with a cont
 (`systemd-run --scope -p MemoryMax=1G firth run ...`), or give `--vm` a script that
 sets `ulimit -v` and starts the VM (the message for a word on a stack then does not
 say how much the run could have). On macOS a program's limit is 7/8 of the free memory
-too, but on the memory it really holds, and it can pass that by up to about 5 % before
-it is stopped; `ulimit -v` does not help there, and `firth-vm exec --memory <MiB>` sets
+too, but on the memory it holds, and it can pass that by up to about 5 % before it is
+stopped, or by more if it keeps a few small values from each of many large lists; `ulimit -v` does not help there, and `firth-vm exec --memory <MiB>` sets
 another limit. A word on a stack stops there at 2^20 frames or 2^22 stack values
 instead, and its memory is not limited.
 

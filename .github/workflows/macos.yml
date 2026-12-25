@@ -86,10 +86,6 @@ jobs:
             result=$(printf 'net = 3 * 1250\nnet + net / 5\n' | "$firth" run "$program")
             test "$result" = 4500
           done
-          printf '#!/bin/sh\n[ $# -gt 1 ] || exit 64\necho "$MallocLargeCache"\n' > "$RUNNER_TEMP/setting"
-          chmod +x "$RUNNER_TEMP/setting"
-          result=$("$firth" run "$RUNNER_TEMP/calc" --vm "$RUNNER_TEMP/setting")
-          test "$result" = 0
       # Without the lines of the cases that pass.
       - name: Test the example programs
         if: success() || failure()

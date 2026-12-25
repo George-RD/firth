@@ -25,22 +25,26 @@ DEFECTS = {
     "a large growth is not checked first": (
         "src/memory.rs", "if room >= LARGE && !held_memory_fits(", "if false && !held_memory_fits(",
         ENDLESS, "of its limit"),
-    "a write into room that was there is not counted": (
-        "src/memory.rs", "if written > SMALL_PER_STEP {", "if false {",
-        "a_write_into_room_that_was_there_counts", "room: 1."),
-    "a large write into room that was there need not fit": (
-        "src/memory.rs", "if written >= LARGE && !held", "if false && !held",
-        "a_large_write_into_room_that_was_there_must_fit", "large write held 1."),
     "a file is read whole before it is counted": (
         "src/host_real.rs", "    let size = file.metadata()",
         "    std::io::Read::read_to_end(&mut file, out)?;\n    let size = file.metadata()",
         "a_file_larger_than_the_limit_is_not_read_whole", "of its limit"),
 }
 if sys.platform == "darwin":
+    # Room is counted there when it is made, so the two for other systems change nothing.
     DEFECTS["only the footprint counts"] = (
         "src/memory.rs", ".map(|held| held.max(firth_vm_macos_memory::allocated()))", "",
         "memory_that_is_used_again_counts", "again, 1 per MiB, cache None: firth: step-limit",
         "again, 1 per MiB, cache Some(\"0\"): firth: step-limit")
+else:
+    DEFECTS.update({
+        "a write into room that was there is not counted": (
+            "src/memory.rs", "if written > SMALL_PER_STEP {", "if false {",
+            "a_write_into_room_that_was_there_counts", "room: 1."),
+        "a large write into room that was there need not fit": (
+            "src/memory.rs", "if written >= LARGE && !held", "if false && !held",
+            "a_large_write_into_room_that_was_there_must_fit", "large write held 1."),
+    })
 
 failed = False
 for name in sys.argv[1:] or DEFECTS:
