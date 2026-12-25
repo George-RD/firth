@@ -1,15 +1,16 @@
 ---
 id: dec.run-memory-limit-macos
 nodes: [firth.runtime.vm, firth.toolchain.agent]
-status: proposed
+status: accepted
 related: [dec.run-memory-limit, dec.vm-system-calls, dec.real-software-direction]
 date: 2026-12-25
 ---
 # On macOS, and with `--memory`, the VM measures the memory it holds
 
-Proposed. The mechanism, the option and the limits of the promise were decided by the
-coordinating session (https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K) before
-the work; the record waits for its approval after an independent review.
+Approved by the coordinating session
+(https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K) under
+`dec.real-software-direction`, 25 December 2026, after an independent review of 42944d1,
+which found the mechanism right and whose findings are in this text.
 
 ## Context
 
@@ -165,6 +166,7 @@ hardly matter there, and the test does not see them on macOS 15.
 - `firth-vm-macos-memory` and `libc` join the trusted base on macOS
   (`specs/tcb-boundary.toml`).
 - macOS is tested by a job that blocks nothing, since a runner is not always to be had.
+  It stays so when `firth run --memory` lands.
   The ordinary CI on Linux lints the code for macOS, so a change that does not compile
   there is stopped.
 
