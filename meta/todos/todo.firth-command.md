@@ -218,8 +218,8 @@ by hand) and `firth test examples/programs/cases.json` unless named.
 - Open: on macOS the answer of a word on a stack may have 64 MiB (`vmOutputLimit`),
   however much memory is free and whatever `--memory` says, and a larger one is a tool
   failure (69). `remainingMemory` (`Firth/Cli/Pipeline.lean`) reads `/proc`, which macOS
-  has not. For the limit of the run `firth` asks the VM what is free (`wordMemory`), and
-  it does not for the answer.
+  has not. For the limit of the run, where `--memory` gives none and the system does
+  not say what is free, `firth` asks the VM (`wordMemory`), and it does not for the answer.
 - Open: `firth` reads an answer by native recursion over its nesting, as Lean's own
   `Json.parse` does, on the 1 GiB of stack that Lean gives a program. With 15 GB
   of memory free, `deep` of the program below printed its value for 2,000,000 on Linux.

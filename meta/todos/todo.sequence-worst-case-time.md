@@ -44,7 +44,8 @@ One of the two:
   replacement time that grows with the old element, and no read time that grows with
   what it frees, shown by a count of the bytes moved in the worst append and freed in
   the worst replacement and read at several sizes, or by their time, on Linux and
-  macOS. The count rejects a VM whose sequences double, and one that frees an old
+  macOS. A count of bytes needs a time beside it for the read, the replacement and the
+  append, since it does not show a search for the element. The count rejects a VM whose sequences double, and one that frees an old
   element, or a sequence after its last read, in one step.
 - A decision, approved as rule 2 of `AGENTS.md` asks, says that the row means constant
   time on average, with what is freed charged to the steps that made it, and why that
