@@ -10,8 +10,8 @@
 //    fewer is ever moved to a larger one. So an append moves at most a leaf, and one
 //    path to it, however long the sequence is.
 // 2. `in_tree` is a whole number of leaves. The tail has at most a leaf's items: a full
-//    one goes into the tree at the next append, so that items added and removed at the
-//    edge of a leaf do not move it each time. A `Far` that has been cut has a tree.
+//    one goes into the tree at the next append, so that items added and removed one
+//    at a time at the edge of a leaf do not move it each time. A `Far` that has been cut has a tree.
 // 3. A slice leaves a tree as it is, but for the paths to its two ends. The leaves before
 //    `start` and after the end are gone, and so are the items before `start` in its
 //    leaf: `BLANK` is there instead. Nothing outside a sequence is kept by it, but for
@@ -1519,6 +1519,8 @@ enum Defect {
     /// A drop frees all that was in its value.
     #[cfg(feature = "std")]
     FreesAtOnce,
+    /// A branch that is freed loses the last of its children.
+    LosesChild,
     /// The allocator is left to join the small blocks that were freed.
     #[cfg(feature = "std")]
     NeverJoins,

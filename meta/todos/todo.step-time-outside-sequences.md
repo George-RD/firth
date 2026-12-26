@@ -6,8 +6,9 @@ created: 2026-12-26
 
 # Some steps that touch no sequence still take time with what the run holds
 
-`dec.sequence-blocks` bounds the time of a step on one element of a sequence. Row R4 asks
-for no more. These steps of the production executor are outside it:
+`dec.sequence-blocks` bounds the work of a step on one element of a sequence, and says where
+its time has no such bound (`todo.sequence-worst-case-time`). These steps of the production
+executor are outside it:
 
 - The value stack, the frames and the values set aside by `dip` are each one `Vec`. The step
   that finds one full moves all of it to a block of twice the size.

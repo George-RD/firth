@@ -218,6 +218,7 @@ fn let_go_of_block() {
 /// (`dec.sequence-blocks`, "What glibc does"). It does so in a request of a kilobyte or
 /// more that is not met from a block of just that size on the way. So this asks for one
 /// that is larger than any block can be, which it refuses after that.
+/// AddressSanitizer ends a process that asks for it, unless `allocator_may_return_null=1` is set.
 #[inline(never)]
 fn join_freed() {
     #[cfg(all(feature = "std", target_env = "gnu"))]
@@ -435,6 +436,9 @@ impl Waiting {
             } else {
                 *child = None;
             }
+        }
+        if has(Defect::LosesChild) {
+            core::mem::forget(list.pop());
         }
         if !list.is_empty() {
             self.push(T::garbage(list));

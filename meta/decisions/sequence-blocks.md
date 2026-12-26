@@ -90,9 +90,11 @@ it held, until a check needs them.
 What is marked S is read in `malloc/malloc.c` of glibc 2.39, the version of the container and
 of Ubuntu 24.04. M is measured, and I is inferred.
 
-- S: a freed block below about a kilobyte goes to a list of its size, unmerged, once the
-  thread keeps 7 of that size. A larger one is merged with free neighbours and goes to one
-  unsorted list.
+- S: a freed block of up to about 120 bytes goes to a list of its size, unmerged, once the
+  thread keeps 7 of that size (it keeps 7 of each size up to about a kilobyte). Any other is
+  merged with free neighbours and goes to one unsorted list.
+- M: of 40 blocks freed apart from each other, `malloc_info` gave 33 as unmerged at 100 and 120
+  bytes, and none at 121, 200, 500 and 1,000.
 - S: a request of a kilobyte or more first merges all the small ones and puts them in the
   unsorted list. It then takes blocks from that list one by one, puts each in the list of
   its size, and **stops at the first of exactly the size that it wants**, or after 10,000.
@@ -186,6 +188,8 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   and that nothing else holds. It rejects five VMs that leave one count out: the branches that a
   cut copies, the list of the root, what a cut lets go of in one block or in the first leaf, and
   the smaller block that it moves the last items to.
+- `a_drop_frees_every_block_of_a_sequence` finds no byte left of sequences with one and two
+  levels of branches that share them, and rejects a VM whose freed branches lose a child.
 - Three queues of 10^6 items that lose one from the front at each turn took 0.98 to 1.08
   times as long as at 410116a, which moved nothing for that, and three that stay at 1,000
   to 3,000 items 0.95 to 1.17 times. The longest step of the latter took 17 microseconds.
@@ -193,11 +197,12 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   change, 160580168365 on 410116a and 160656256362 on fc84295.
   In the last the longest append took 84 microseconds, read 39, drop 252 (the sequences
   that hold 2,048 others, as on Linux) and pause 41. A fourth run, on b94c587, gave 63, 25,
-  270 and 116, and a fifth, on 17d45f7 (160737093604), 66, 39, 300 and 162. The versions
-  after that have not run there.
+  270 and 116, and a fifth, on 17d45f7 (160737093604), 66, 39, 300 and 162. The sixth,
+  51989102210, is the same code with a clock in the step. The versions after that have not run
+  there.
 - **The first write to a row of n integers that n dropped rows held takes longer with n on
-  macOS, and the cause is not shown.** Microseconds at 2^14, 2^20, 2^22 and 2^23, the fastest
-  of 3 processes, with at most 3 page faults:
+  macOS, in the copying of references, whose number is fixed.** Microseconds at 2^14, 2^20, 2^22
+  and 2^23, the fastest of 3 processes, with at most 3 page faults:
 
   | b94c587, macOS | 2^14 | 2^20 | 2^22 | 2^23 |
   |---|---:|---:|---:|---:|
@@ -216,7 +221,7 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   a branch of 128 counted places at 2^14, where the VM copies a list of 15. It now copies such
   a list too. Two runs on fc84295
   gave the VM 67, 85 and 231 at the first three sizes, and 71 and 339 at 2^14 and 2^23. So
-  the VM grew 9 to 10 times and the control 2 to 5 times, mostly by its copied references (0.4
+  the VM grew 9 to 10 times and the control 2 to 5.5 times, mostly by its copied references (0.4
   to 191 and 0.5 to 24). It depends on the order. On Linux the VM took 53, 68, 78 and 96 and
   the control 38, 59, 53 and 61. On Linux again, on the present code and a busy machine: the VM
   69, 71, 87 and 151 first and 68, 112, 121 and 106 after the control, which took 42 to 114 and
@@ -242,12 +247,28 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
     freed branch when it listed them, one in each page, for one branch or two. It looks at
     each in its turn now, which are 119 to 244 pages less. The pages of the parts of the
     control's step add up to 219 at 2^23, so the two now touch about as many.
-  - **Inferred, not shown**: if the growth were in the pages that the step touches beyond those
-    at 2^14, it would be (621 - 67) / (414 - 165) = 2.2 microseconds for each, and 1.6 in the
-    slow run of the control. A plain access to memory takes about 0.1. On a virtual
-    machine one that misses every cache of addresses can take 15 to 24 accesses one after the
-    other, so 2.2 is possible, but only if nearly all of them miss. It does not explain why
-    the control took 0.2 for each when it ran first.
+  - **Where the time goes.** The step was timed in parts on 849cda6, whose code for it is that
+    of 17d45f7 (run 51989102210, twice; the fastest of 3 processes, the VM first, no more than 3
+    page faults):
+
+    | macOS, microseconds | 2^14 | 2^20 | 2^22 | 2^23 |
+    |---|---:|---:|---:|---:|
+    | the whole step | 62, 77 | 77, 108 | 263, 343 | 489, 648 |
+    | all its freeing | 57, 61 | 71, 70 | 87, 82 | 95, 89 |
+    | last block and list of the root copied | 3, 10 | 2, 14 | 47, 59 | 129, 153 |
+    | branch and leaf copied | 0.6, 0.7 | 3, 23 | 102, 88 | 263, 362 |
+
+    So freeing hardly grows, and the two copies do. Beside 8 KiB each, they raise the counts
+    of the 64 branches in the root and of the 128 children of one branch at 2^23, each in a
+    block of its own, far from the others. That is a fixed number, and 1 to 2.8
+    microseconds for each at 2^23, after the control too.
+  - **Inferred, not shown**: why one such access takes so long. A plain one takes about
+    0.1. On a virtual machine one that misses every cache of addresses can take 15 to 24
+    accesses one after the other, so 2 is possible, but only if nearly all of them miss.
+  - **Open**: why the control's references took less, 30 and 92 microseconds for the same 192 at
+    2^23 after the VM and 14 and 41 first. By its code it refers to blocks of the same sizes,
+    made in the same order, with as many rows made after them, so they are no closer together and
+    were not touched later. The addresses on macOS were not compared.
   - `the_first_write_to_a_row_that_garbage_holds_does_a_fixed_amount_of_work` holds the step to
     20,480 bytes copied and 2,584 units freed, at 2^14 to 2^24.
   - Fewer counts could be written with 32 children to a branch: at most 64 at 2^20 integers
@@ -258,15 +279,15 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   and copies it, and not a step on an element ("Not covered"). "128 n bytes of integers freed
   below a small block" has one of 162 and a pause of 116 at 2^22, from 63 and 20 at 2^20.
   Each frees at most 32 leaves of 8 KiB. Why that takes longer at 2^22 is not known.
-- On macOS a step that freed part of a long text took 0.69 to 1.0 ms, for a text of 16 MiB and
-  one of 64, and 1,005 microseconds at 17d45f7, which fails `step_times`. **By its source**
-  (libmalloc 646.40.3; which version the runner has was not checked) `realloc` there
-  gives nothing back of a block made shorter by less than half. Of a longer one it frees the
-  upper half at once, and one that comes down to 8 MiB or less from above that it copies to a new
-  place. That fits one step of about 1 ms at both sizes, and is not measured yet. So the VM no
-  longer makes a text shorter there: `macos-memory` puts new pages in the place of the last
-  256 KiB (`mmap`, `Block`), which copies nothing, and a text of up to 8 MiB goes at once. The
-  times of both are not known before a run on macOS.
+- On macOS a step that freed part of a long text took 0.69 to 1.22 ms, for a text of 16 MiB and
+  one of 64, with 1,005 and 1,222 microseconds in the last two runs, which fails `step_times`.
+  **By its source** (libmalloc 646.40.3; which version the runner has was not checked) `realloc`
+  there gives nothing back of a block made shorter by less than half. Of a longer one it frees
+  the upper half at once, and one that comes down to 8 MiB or less from above that it copies to
+  a new place. That fits one step of about 1 ms at both sizes, and is not measured yet. So the
+  VM no longer makes a text shorter there: `macos-memory` puts new pages in the place of the
+  last 256 KiB (`mmap`, `Block`), which copies nothing, and a text of up to 8 MiB goes at once.
+  The times of both are not known before a run on macOS.
 - glibc never copied, by its source (2.39: `mremap` makes a mapped block shorter where it is, and
   another is split) and by the addresses of blocks of 1 MiB to 1 GiB made shorter 256 KiB at a
   time, with its own mapping threshold and with 32 MiB: the longest such step took 23
@@ -310,14 +331,16 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   that does little else with a few hundred 1.8 times. Dropping 500,000 quotations, one in
   the other, took about 1.2 times as long.
 - **A slice can hide one place for each 16 of its items.** Until the version after 410116a
-  it could hide up to a block, whatever its length: 100,000 kept versions of 8 integers
-  that were cut from inside a block held 832,776 KiB, and hold 22,000 now, as many as
-  versions of 8 integers that were never part of another sequence.
-  `a_slice_needs_no_more_than_its_items` holds such programs to 8 MiB more than ones made
-  of the items alone. A slice that nothing else holds keeps room in its last block for at
-  most four times its items. If it would keep more, it gets room for twice as many. Until this version it kept all: 10,000 slices of the last 8 of 1,024 integers held
-  82.8 MB, as at 3735328. `a_slice_keeps_no_room_to_spare` compares the bytes that a slice asks
-  for and keeps with those of its items alone: where its last block is new they are the same.
+  it could hide up to a block, whatever its length: 100,000 kept versions of 8 integers that
+  were cut from inside a block held 832,776 KiB, and hold 22,000 now, as many as versions of
+  8 integers that were never part of another sequence.
+  `a_slice_needs_no_more_than_its_items` holds such programs to 8 MiB more than ones made of
+  the items alone. A slice that nothing else holds keeps room in its last block for at most
+  four times its items, or for 16 where they are fewer than 4. If it would keep more, it
+  gets room for twice as many. Until this version it kept all: 10,000 slices of the last 8
+  of 1,024 integers held 82.8 MB, as at 3735328. `a_slice_keeps_no_room_to_spare` compares
+  the bytes that a slice asks for and keeps with those of its items alone: where its last
+  block is new they are the same.
 - **On macOS kept slices can need more**: 277,153 KiB against 267,105 for 20,000 of 740 texts,
   on b94c587, and 277,201 against 267,121 on fc84295. The room to spare that b94c587 took away,
   448 bytes for each, was not the cause: 3,648 bytes and 4,096 are both given as 4,096 there.

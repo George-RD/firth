@@ -223,11 +223,16 @@ pub fn free() -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use std::alloc::{GlobalAlloc, Layout};
+    use std::sync::{Mutex, PoisonError};
+
+    /// The counts and the footprint are those of the process, so these tests take turns.
+    static TURN: Mutex<()> = Mutex::new(());
 
     /// Every call in turn. The tests of this crate use the system's allocator, so
     /// nothing else is counted.
     #[test]
     fn what_is_allocated_is_counted_and_given_back() {
+        let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
         let layout = Layout::from_size_align(1000, 8).expect("a layout");
         let larger = Layout::from_size_align(5000, 8).expect("a layout");
         // SAFETY: each block is used with the layout it has, and freed once.
@@ -259,6 +264,7 @@ mod tests {
 
     #[test]
     fn what_is_held_follows_what_is_written() {
+        let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
         const SIZE: usize = 256 << 20;
         let before = super::held().expect("the footprint");
         let written = std::hint::black_box(vec![1u8; SIZE]);
@@ -271,10 +277,11 @@ mod tests {
         );
     }
 
-    /// The end of a text goes in pieces, one that ends inside a page too. What `realloc`
-    /// does to it is none of these: it keeps all, or half of it.
+    /// The end of a text goes in pieces, one that ends inside a page too. `realloc`
+    /// would hold all of the block here, since more than half of it is left.
     #[test]
     fn a_text_goes_from_its_end_on_and_keeps_its_place() {
+        let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
         const SIZE: usize = 256 << 20;
         let before = super::held().expect("the footprint");
         let mut block = super::Block::of(vec![1u8; SIZE]);

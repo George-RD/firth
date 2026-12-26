@@ -449,6 +449,41 @@ fn what_cannot_be_listed_is_freed_at_once() {
     }
 }
 
+/// All that long sequences held is free again, with one and two levels of branches, also
+/// where another shares them. A freed branch that loses a child is noticed.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn a_drop_frees_every_block_of_a_sequence() {
+    fn stays<T: Cell>(item: T, length: usize, levels: u32) -> usize {
+        let before = firth_vm_glibc_memory::held();
+        let deferring = Deferring::start();
+        let items = Chunks::from_vec(vec![item.clone(); length]);
+        let Chunks::Far(far) = &items else {
+            panic!("one block");
+        };
+        assert_eq!(far.shift, T::LEAF_BITS + levels * BRANCH_BITS);
+        let mut other = items.clone();
+        // A path of its own, and the rest of the branches held by both.
+        *other.get_mut(length / 2).expect("an item").0 = item;
+        drop(items);
+        free_all();
+        drop(other);
+        free_all();
+        // With the run a last block of the list of what waits goes too.
+        drop(deferring);
+        firth_vm_glibc_memory::held().wrapping_sub(before)
+    }
+    // Leaves of 1,024 and 256: 200, and 128 * 128 + 200.
+    let one = || stays(7_i64, 200 << 10, 1);
+    let two = || stays(ProdSlot::Int(7), ((1 << 14) + 200) << 8, 2);
+    assert_eq!((one(), two()), (0, 0));
+    // A leaf for each branch at least: of 200 leaves there are two.
+    with_defect(Defect::LosesChild, || {
+        assert!(one() >= 2 << 13);
+        assert!(two() >= 129 << 12);
+    });
+}
+
 /// A slice that copies references out of a leaf that something else holds raises as many
 /// counts: all 100 where too much would be hidden before them, or else the 132 = 900 - 3 * 256
 /// in the leaf that it ends in.

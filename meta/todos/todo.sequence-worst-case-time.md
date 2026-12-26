@@ -57,17 +57,24 @@ Left:
   the alternative that was tried, an allocator whose time has a bound (TLSF), with its cost.
   That decision keeps glibc for now: what is left to do is an allocator with a bound that can
   also give memory back, so that the tests of the memory limit pass.
-- **macOS.** The first write to a row that dropped rows hold too took 68, 86, 169 and 671
-  microseconds at 2^14, 2^20, 2^22 and 2^23 first in its process, and 67, 91, 491 and 621 after
-  plain Rust that does the same to memory. That took 46, 67, 75 and 256 after the VM, and 50, 64,
-  82 and 96 first. By count the step touches a fixed amount of memory, on Linux: about 3,100
-  lines of 128 bytes from 2^20 on, in 114 to 233 pages of 16 KiB up to 2^24, by the counts of at
-  most 128 references for each level of the tree. It touched up to 414 before, and 17d45f7, which
-  touches those, took 76, 84, 211 and 366 first and 63, 146, 194 and 493 after the plain Rust,
-  which took 48 to 98 and 45 to 104. Why the time grows and depends on the order is not
-  explained. And a step that freed part of a long text took 0.69 to 1.0 ms there. The VM gives
-  such a text back in another way now (`dec.sequence-blocks`, "Evidence"), which has not run on
-  macOS.
+- **macOS.** The first write to a row that dropped rows hold too took 62 to 77 microseconds at
+  2^14, 77 to 108 at 2^20, 211 to 343 at 2^22 and 366 to 648 at 2^23, first in its process in
+  three runs of the present code for it. Plain Rust that does the same to memory took 76 to 110
+  at 2^23 when it was first. By count the step does a fixed amount of work. Its freeing hardly
+  grows, and what grows is the time of raising at most 128 counts for each level of the tree,
+  which lie in blocks far apart: 1 to 2.8 microseconds for each at 2^23. Why one takes so long,
+  and why the plain Rust takes less, is not shown. Two ways to make it less, neither built:
+  - 32 children to a branch in place of 128: at most 64 counts at 2^20 integers and 96 up to
+    2^25, not 136 to 256. Each read and write of a long sequence goes through one or two
+    more blocks.
+  - The counts of the children beside each other, in a block for each branch, and not in the
+    leaves. A copy then touches a few lines of memory in place of 128. But a child that two
+    branches share has its count in the block of one of them, which has to stay as long as any
+    child does, and each reference needs a second word to find it. `Rc` cannot do that, so the VM
+    would count by itself, in a table with indices or in `unsafe` code.
+- **A long text on macOS.** A step that freed part of one took 0.69 to 1.22 ms, over the limit of
+  `step_times` in the last two runs. The VM gives such a text back in another way now
+  (`dec.sequence-blocks`, "Measured"), which has not run on macOS.
 - **The row.** A PR of its own moves R4, with this evidence, if it meets the row.
 
 ## Acceptance criteria
