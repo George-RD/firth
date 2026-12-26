@@ -1027,3 +1027,19 @@ of the results repeats them from the archives.
 
 Approved by the coordinating session (`https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K`), under the delegation in `dec.real-software-direction`,
 on 26 December 2026, on condition that the independent review of the commit that is merged passes.
+
+### 26 December 2026: the seven pins of the scored run
+
+This is the second addition that the one above asks for. It gives the seven pins and changes nothing else. It is committed before the first scored author starts.
+
+| What | Pin |
+| --- | --- |
+| The order, languages and numbers of the 120 samples, from the seed 4228304017 | sha256 of the plan: `[GAP 1: PLAN]` |
+| The prompts | sha256 of their list, as `sha256sum *` prints it in the kit's `prompts/`: `[GAP 2: PROMPTS]` |
+| The steps for the scoring session, `scoring-prompt.template.md`, which are not in this repository | sha256 `f0d72188d9c754f8cdbbe855c0b6b3e3c03f847cbf748bf917fea29ad12182cd` |
+| The branch of the run and its first commit, with the driver's script, the plan, the prompts and the known items | `claude/r8-run-scored-sonnet`, commit `[GAP 3: RUN COMMIT]` |
+| The encrypted archive for the scoring session, pushed after the driver's last `DONE` to `claude/r8-set-scored-sonnet` | commit `[GAP 4: SET COMMIT]` |
+| Samples of each language in each part | `[GAP 5: COUNTS OF THE THREE PARTS]` |
+| The repair of the compiler, #381 (rule 7) | `[GAP 6: MERGED COMMIT, OR THE WORD THAT IT IS NOT MERGED AND THE COUNT IS LEFT OUT]` |
+
+Approved by `[GAP 7: APPROVAL AND DATE]`.
