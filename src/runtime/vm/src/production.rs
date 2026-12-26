@@ -120,17 +120,25 @@ pub struct ProductionReport {
     pub fault_kernel: u64,
     /// How many times the run called the host.
     pub io_ops: u64,
-    /// Bytes of sequences and texts the run copied because they were shared:
-    /// the whole value when a primitive writes to one that is held elsewhere
-    /// too (`set`, `push`, the lower operand of `concat`), and the slice when
-    /// `slice` cuts such a value. An item that is itself a text, a sequence or
+    /// Bytes of sequences and texts the run copied because they were shared.
+    /// When a primitive writes to a value that is held elsewhere too (`set`,
+    /// `push`, the lower operand of `concat`) that is all of a text or of a
+    /// sequence of one block, and of a longer sequence its last block and, for
+    /// `set`, the leaf that it writes to (`chunks.rs`). When `slice` cuts such a
+    /// value it is the slice, or of a long one the items at its two ends: of a leaf that
+    /// something else holds, so none of an unshared one. A slice that is moved to blocks of
+    /// its own, since its first leaf would hide more than one place for 16 items, counts
+    /// whole, also where the value was held once. An item that is itself a text, a sequence or
     /// a unit counts as 16 bytes, the size of the reference that is copied.
     /// Copying or reading a value (`DUP`, `PICK`, a literal, a capture) shares it and adds zero,
-    /// and so does writing to a value held once. Not counted: the bytes a
+    /// and so does writing to a value held
+    /// once. One that only what waits to be freed
+    /// holds too (`garbage.rs`) counts as shared. Not counted: the bytes a
     /// primitive reads or writes to build its result, the lists of captures
     /// and code ranges that `COMPOSE` copies when it extends a shared
-    /// quotation (not the bytes the captures hold), the allocator moving a
-    /// value that grows (amortised by `Vec` growth), and turning the final
+    /// quotation (not the bytes the captures hold), the branches of a sequence,
+    /// the block of at most a leaf that a `push` moves, a text that is moved
+    /// when it grows (amortised by `Vec` growth), and turning the final
     /// stack into `stack`. A measure of copying, not part of the cost model.
     pub copied_bytes: u64,
     /// Test builds only: whether a trap without a location was found when a
@@ -194,9 +202,11 @@ enum ProductionMutant {
     /// The fast paths of `int.add`, `int.sub` and `int.mul` wrap where the
     /// primitive faults.
     FastWraps,
-    /// The fast paths of `seq.len` and `seq.at` take a sequence of another
-    /// element type.
+    /// The fast paths of `seq.len`, `seq.at`, `seq.set` and `seq.push` take a
+    /// sequence of another element type.
     FastAnyElement,
+    /// Those of `seq.set` and `seq.push` put in an item of another type.
+    FastAnyItem,
     /// The fast paths of `node.case` and `node.get` take a value of another
     /// declared type.
     FastAnyType,
@@ -252,7 +262,9 @@ enum CopySite {
 /// Texts, sequences and quotations are shared by a reference count, so copying
 /// any slot takes constant time, and so does taking an item out of a sequence.
 /// They are changed only after `PrimitiveContext::held_once` or `slice`, which
-/// copy one that another slot or sequence holds too, so no program can tell a shared value from a copied one.
+/// make one of its own of a value that another slot or sequence holds too, and a block
+/// that two sequences share is copied before it is written to (`chunks.rs`), so no
+/// program can tell a shared value from a copied one.
 /// The count is `Rc`'s, so a loaded program stays on one thread.
 #[derive(Debug, Clone)]
 enum ProdSlot {
@@ -260,7 +272,7 @@ enum ProdSlot {
     Bool(bool),
     Bytes(Rc<Vec<u8>>),
     Unit,
-    Text(Rc<Vec<u8>>),
+    Text(Rc<TextBytes>),
     /// A sequence, whose items are slots that share in the same way.
     Seq(Rc<ProdSeq>),
     /// A value of a declared type, whose fields are slots that share in the
@@ -293,22 +305,10 @@ struct DynQuote {
     linear: bool,
 }
 
-/// Iterative, so dropping quotations nested to any depth does not use the
-/// native stack.
 impl Drop for DynQuote {
+    #[inline]
     fn drop(&mut self) {
-        let nested = |slot: &ProdSlot| matches!(slot, ProdSlot::Dyn(_));
-        if !self.captures.iter().any(nested) {
-            return;
-        }
-        let mut pending = core::mem::take(&mut self.captures);
-        while let Some(slot) = pending.pop() {
-            if let ProdSlot::Dyn(quote) = slot
-                && let Some(mut quote) = Rc::into_inner(quote)
-            {
-                queue_dropped(&mut pending, &mut quote.captures, nested);
-            }
-        }
+        drop_slots(&mut self.captures);
     }
 }
 
@@ -716,6 +716,9 @@ impl ProductionProgram {
         report_stack: ReportStack,
         #[cfg(test)] mutant: Option<ProductionMutant>,
     ) -> ProductionReport {
+        // Dropped before the stack is written out, or after all that a run made that stops
+        // sooner, so nothing waits when it has ended.
+        let deferring = Deferring::start();
         let Ok(word) = self
             .words
             .binary_search_by(|word| word.name.as_bytes().cmp(entry.as_bytes()))
@@ -741,6 +744,7 @@ impl ProductionProgram {
                 code.fast_by_name();
             }
         }
+        let keeps_freed = KeepsFreed::start();
         let mut stack = Vec::new();
         if reserve(&mut stack, initial_stack.len()).is_err() {
             return refused(VmError::AllocationFailure);
@@ -832,9 +836,18 @@ impl ProductionProgram {
         // Their memory is needed to write the stack out.
         machine.frames = Vec::new();
         machine.dips = Vec::new();
+        // From here on a drop frees all, but in a run inside another.
+        free_all();
+        drop(deferring);
+        drop(keeps_freed);
         let stack = stack
             .into_iter()
-            .map(|slot| machine.code.export(slot))
+            .map(|slot| {
+                let value = machine.code.export(slot);
+                #[cfg(test)]
+                assert!(!waits(), "a value that was written out is still held");
+                value
+            })
             .collect();
         ProductionReport {
             status,

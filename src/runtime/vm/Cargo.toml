@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "macos-memory"]
+members = [".", "macos-memory", "glibc-memory"]
 resolver = "2"
 
 [package]
@@ -14,7 +14,9 @@ publish = false
 [features]
 default = ["std"]
 # The library without `std` has no dependency.
-std = ["dep:rustix", "dep:firth-vm-macos-memory"]
+std = ["dep:rustix", "dep:firth-vm-macos-memory", "dep:firth-vm-glibc-memory"]
+# Times each step, for the example `step_times`.
+steptime = ["std"]
 
 # Access control lists, a rename that never replaces a file, and the limit of
 # address space, which the standard library lacks
@@ -27,12 +29,27 @@ rustix = { version = "1.1.7", default-features = false, features = ["fs", "proce
 [target.'cfg(target_os = "macos")'.dependencies]
 firth-vm-macos-memory = { path = "macos-memory", optional = true }
 
+# Keeps the memory that a run frees, and gives it back when memory seems to be out
+# (meta/decisions/sequence-blocks.md).
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+firth-vm-glibc-memory = { path = "glibc-memory", optional = true }
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dev-dependencies]
+firth-vm-glibc-memory = { path = "glibc-memory", features = ["counting"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+firth-vm-macos-memory = { path = "macos-memory", features = ["faults"] }
+
 [lib]
 path = "src/lib.rs"
 
 [[bin]]
 name = "firth-vm"
 path = "src/main.rs"
+
+[[example]]
+name = "step_times"
+required-features = ["steptime"]
 
 [lints.rust]
 unsafe_code = "forbid"

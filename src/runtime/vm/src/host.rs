@@ -314,7 +314,7 @@ impl IoSlot for ProdSlot {
     }
 
     fn of_text(bytes: Vec<u8>) -> Self {
-        ProdSlot::Text(Rc::new(bytes))
+        ProdSlot::Text(Rc::new(TextBytes(bytes)))
     }
 }
 

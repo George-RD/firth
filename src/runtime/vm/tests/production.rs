@@ -172,8 +172,8 @@ fn copied_by(program: &ProductionProgram, size: i64, count: i64, body: &str) -> 
 
 /// Whether `body` copies none of the sequence's bytes at any size. This is
 /// what the test checks, not a proof of constant time: `copied_bytes` does
-/// not count the allocator moving a sequence when `push` grows it (amortised
-/// by `Vec` growth), and an operation can be slow without copying.
+/// not count the block of at most a leaf that a `push` moves to a larger one, and an
+/// operation can be slow without copying.
 fn copies_nothing(body: &str) -> Result<(), String> {
     let program = ProductionProgram::load(
         &image(&programs::sequence_operation(body)),
@@ -191,8 +191,9 @@ fn copies_nothing(body: &str) -> Result<(), String> {
 
 /// `set` and `push` on a sequence held once, and a read of a sequence that is
 /// kept, copy none of it, at 1e3, 1e4 and 1e5 elements. A `set` on a copy of a
-/// sequence that is kept must copy the whole sequence each time, so the same
-/// check rejects it: that is the known-bad input showing the check can fail.
+/// sequence that is kept must copy what it writes to each time, so the same
+/// check rejects it: that is the known-bad input showing the check can fail. What it
+/// copies is known by hand, and less than the whole of a long sequence.
 #[test]
 fn element_operations_copy_nothing_at_any_size() {
     copies_nothing(programs::SET_BODY).expect("set copies nothing");
@@ -204,10 +205,16 @@ fn element_operations_copy_nothing_at_any_size() {
         &default_registry(),
     )
     .expect("loads");
-    for size in [1_000, 10_000] {
+    // 1,000 integers are one block. 10,000 are nine leaves of 1,024 and 784 in the last
+    // block, which is copied with the leaf of element 0. 100,000 are 97 leaves and 672.
+    for (size, integers) in [
+        (1_000, 1_000),
+        (10_000, 784 + 1_024),
+        (100_000, 672 + 1_024),
+    ] {
         assert_eq!(
             copied_by(&set_copy, size, 100, programs::SET_COPY_BODY),
-            100 * 8 * size as u64
+            100 * 8 * integers
         );
     }
 }

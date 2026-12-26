@@ -7,10 +7,14 @@ license = "MIT OR Apache-2.0"
 description = "What the memory limit of the Firth VM needs to know on macOS"
 publish = false
 
-# The one crate of the VM's own with `unsafe` code. It is empty on other systems
-# (meta/decisions/run-memory-limit-macos.md).
+# With `glibc-memory` the only crates of the VM's own with `unsafe` code. It is empty on
+# other systems (meta/decisions/run-memory-limit-macos.md).
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = { version = "0.2.192", default-features = false }
+
+[features]
+# Page faults, for the example `step_times` only.
+faults = []
 
 [lints.clippy]
 all = "deny"

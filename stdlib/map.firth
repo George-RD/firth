@@ -37,7 +37,8 @@ vocab map {
 
   \ Adds the key with its value, or replaces the value it has. To change the
   \ value that a key has, use `map.update`: after `get` the map still holds a
-  \ sequence or a text, so adding to it copies all of it.
+  \ sequence or a text, so adding to it copies all of it, or the last block of a
+  \ long sequence.
   : put
     (forall ρ V; ρ m:Map Text V key:Text value:V -- ρ m:Map Text V)
     [ prim text.lt ] put-by;

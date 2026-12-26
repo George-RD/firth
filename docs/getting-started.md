@@ -528,7 +528,8 @@ wrote is whole.
 `firth run --memory 1024 ...` gives a run 1,024 MiB, whatever is free. It is a limit on
 the memory that the run really holds. The 7/8 are on Linux a limit on address space, as is
 `ulimit -v`. A run can end at any of the three with half of it or more not in use, since
-a stack or a sequence that grows is copied to a larger place first. With a `--memory`
+a stack or a text that grows is copied to a larger place first, and memory that lies
+between values still in use cannot serve one large block. With a `--memory`
 above what is free a run can use up the machine, and the system may then kill it or
 another program. `firth` itself, though
 not the VM, takes about 4.5 GiB of address space that it does not use, and `ulimit -d`

@@ -77,7 +77,8 @@ same PR.
   recursion that the type bounds is not enough there, and the requirement comes
   back with recursive declared types (`todo.first-class-data`).
 - An element that is itself a sequence is copied by a write to it while the
-  outer sequence still holds it (`todo.nested-element-update`).
+  outer sequence still holds it (`todo.nested-element-update`). Since
+  `dec.sequence-blocks` a long one is copied only in part.
 
 ## Rejected
 
