@@ -971,10 +971,11 @@ and the text of one answer.
 
 - *For an incomplete run* it scores every kept answer once, counts by language and task, and prints "incomplete run: no answer for S7, no proposal for R8". It refuses a run that reached `DONE` or
   whose samples are all over, a run that was scored before, and a run in which somebody was started and has no status. Whoever was at work when the run ended is counted as lost first, as after a lost
-  container.
-- *For a pool that became a miss* it needs the record of both scorings of both pools, from the archives. It counts them itself and refuses if both pools stay cleared, if one had been a miss before, if
-  the answers or cases differ, or if the runner is not the repaired one. "Firth materially higher" then gets the answer "Higher on this set. S7 stays open until a further set." Every other answer
-  stays word for word.
+  container. Once every sample is over and none is left to start, the run can no longer be ended, by the maintainer either. Whoever takes over runs the driver to `DONE`, and everything is scored and
+  reported. This narrows the stop of rule 2. No result is known at that point.
+- *For a pool that became a miss* it needs the record of both scorings of both arms of pool 1, Python and Firth, from the archives. Pool 2 was never run. It counts them itself and refuses if both arms
+  stay cleared, if one had been a miss before, if the answers or cases differ, or if the runner is not the repaired one. "Firth materially higher" then gets the answer "Higher on this set. S7 stays
+  open until a further set." Every other answer stays word for word.
 - *In every other case* the pinned scripts alone give the result for S7, but for a cell that rule 10 closes. If a line of a script and this text differ, the text decides.
 
 *Side:* none. In both cases it can only withhold an answer.
@@ -982,19 +983,26 @@ and the text of one answer.
 **10. Three points that were left open.**
 
 - *"Complete" has one meaning.* A run that reached `DONE` with more than two tasks left out is incomplete for S7 and for R8 alike: no proposal for R8. For "one pass in each of the five shapes" only
-  the samples count that the analysis counts, so none of a task that a closed cell has taken out. An answer that is withheld counts as failed. `outcome.py r8` prints the conditions at every scoring:
-  complete, a Firth pass within two rounds in each of the five shapes, and one of these on a task whose Firth reference has over 500 lines. "Met" is the ground for a proposal in a pull request for
-  the row, and no more. *Side:* against R8, and so against Firth. *Rejected:* to ask of R8 only `DONE` and the passes. A run too thin for S7 would then carry R8.
-- *A void or crash that is found after `DONE`.* The rule stands: its files decide, its hidden results are moved aside and reported, and its replacement is run and scored whatever they show. It takes
-  a ruling, committed on `main`, that names the sample and the cause and was written without a look at how the sample did. The coordinating session then starts the replacement in a session of its
-  own, with the same kit, freeze and driver. `outcome.py` writes the ruling into the sample's files, which makes it a void for the pinned scripts, and the pinned driver gives the replacement the next
-  unused number. What was scored stays, and the replacement alone is scored. That needs the same tools byte for byte, and two builds in different directories were the same. If they are not, every
-  kept answer is scored again, which is a third cause for a second pass, and the second pass counts. The report gives both and every difference. If the kit can no longer be made byte for byte, or the
-  model or its effort is no longer offered, the sample is lost without a replacement and its cell is closed. The ruling says who wrote it and which results they knew. An unknown item in the
-  replacement's log is ruled on by a fresh agent that is told no result. The scripts find only what they were written to find, and a void that they miss has to be noticed by somebody. Anybody may find such a void. The reviewer of the results looks for one once, before they are published, with the pinned scripts and without reading an answer. *Side:* not known;
-  the rule is the same for both languages. *Rejected:* to leave the sample out without a replacement. It is easier, but it would thin a cell after its result is known.
-- *A container that is lost with an item not ruled on.* The sample is void, in both languages. This is the rule for a log that is gone before the test has read it, applied to an item whose text is
-  gone. *Side:* not known. *Rejected:* to rule from the name of the item alone.
+  the samples count that the analysis counts, so none of a task that a closed cell has taken out. An answer that is withheld counts as failed. `outcome.py r8` prints the conditions at every scoring,
+  also after a cell was closed as the next point says: complete, a Firth pass within two rounds in each of the five shapes, and one of these on a task whose Firth reference has over 500 lines. "Met"
+  is the ground for a proposal in a pull request for the row, and no more. *Side:* against R8, and so against Firth. *Rejected:* to ask of R8 only `DONE` and the passes. A run too thin for S7 would
+  then carry R8.
+- *A void or crash that is found after `DONE`.* The rule stands: its files decide, its hidden results are moved aside and reported, and its replacement is run and scored whatever they show. It takes a
+  ruling, committed on `main`, that names the sample and the cause and was written without a look at how the sample did. The cause must be one that this file already calls a void or a crash, and the
+  kept files of the sample must show it. Before the ruling is written, the same look is taken at every kept sample of both languages, by a script or by somebody who is told no result. One ruling names
+  all that this look finds, and says how many samples of each language were looked at. Without this, somebody who knows the results could look for a cause in one language or one task alone. The report
+  gives the answer before and after. The coordinating session then starts the replacement in a session of its own, with the same kit, freeze and driver. `outcome.py` adds to the sample's log file an
+  item of its own, `found after the end` with the commit of the ruling, and a ruling on it. That makes it a void for the pinned scripts, a late crash too. The item is a mark and nothing that stood in
+  the author's context, and the earlier archive keeps the file as it was. The pinned driver gives the replacement the next unused number. What was scored stays, and the replacement alone is scored.
+  That needs the same tools byte for byte, and two builds in different directories were the same. If they are not, every kept answer is scored again, which is a third cause for a second pass, and the
+  second pass counts. The report gives both and every difference. If the kit can no longer be made byte for byte, or the model or its effort is no longer offered, the sample is lost without a
+  replacement and its cell is closed. The ruling then says what was tried. The ruling says who wrote it and which results they knew. An unknown item in the replacement's log is ruled on by a fresh
+  agent that is told no result. The scripts find only what they were written to find, and a void that they miss has to be noticed by somebody. Anybody may report such a void, and the look at every
+  sample follows. The reviewer of the results looks for one once, before they are published, with the pinned scripts and without reading an answer. *Side:* not known; the rule is the same for both
+  languages. *Rejected:* to leave the sample out without a replacement. It is easier, but it would thin a cell after its result is known.
+- *A container that is lost with an item not ruled on.* If the author was over, the sample is void, in both languages. This is the rule for a log that is gone before the test has read it, applied to
+  an item whose text is gone. If the author was still at work or waited for feedback, it is a crash like every other lost container, and its item needs no ruling. Both are replaced, and both count
+  towards closing the cell. *Side:* not known. *Rejected:* to rule from the name of the item alone.
 
 A second scoring, the marks of samples that are void because the harness's field proves to have been seen, and the figures of the report are done by hand. They follow the written rule, and the reviewer
 of the results repeats them from the archives.
@@ -1011,8 +1019,9 @@ of the results repeats them from the archives.
 | The known fault of the frozen compiler stays in, and its failures count | Python |
 | A script beside the pinned ones carries out rules 1 and 2 in two cases | none: it can only withhold an answer |
 | "Complete" means the same for R8 as for S7, and R8 counts only what the analysis counts | against R8, and so against Firth |
-| A void found after `DONE` is replaced through a committed ruling, and closes its cell if the kit cannot be made again | not known |
-| A sample is void if its container is lost with an item not ruled on | not known |
+| A void found after `DONE` is replaced through a committed ruling, after the same look at every sample of both languages, and closes its cell if the kit cannot be made again | not known |
+| A sample whose author is over is void if its container is lost with an item not ruled on | not known |
+| A run whose samples are all over can no longer be ended | none: no result is known then |
 | Six names of tasks are not looked for any more, four of them of scored tasks | not known |
 | Hidden cases were added at the request of arbiters who had seen both references | Firth, if either: the holes were looked for mostly with slips of the Python program, so the added cases may catch a Python author's mistakes more often. The rules they test are the page's and hold for both languages |
 

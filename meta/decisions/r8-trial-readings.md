@@ -302,7 +302,7 @@ K. **The known fault of the frozen compiler.** After a word that changes the row
    on the tools with the fault.
 L. **Two endings that the pinned scripts do not have.** The scripts stay at `fc06cc9`. They cannot score an incomplete run (I), and with a pool that became a miss after the first scored author (H)
    they would still print "Yes" below the ceiling. A script beside the driver's, `outcome.py`, written, tested and pinned before the first scored author, does what H and I say in these two cases and
-   refuses in every other. The text decides if a line of a script differs from it.
+   refuses in every other. The text decides if a line of a script differs from it. A run whose samples are all over can no longer be ended.
    *Side:* none. It can only withhold an answer.
    *Rejected:* to change the pinned scripts. That is one script fewer, but the seed comes from their commit and the driver was rehearsed with them. *Also rejected:* to do it by hand when it is needed.
    Results would be known by then.
@@ -311,13 +311,15 @@ M. **Three points that were left open, and the count of K.**
       answer as failed. `outcome.py` prints the conditions of R8, and "met" is only the ground for a proposal.
       *Side:* against R8, and so against Firth. It is the stricter reading of a word that the registration left open.
       *Rejected:* to ask of R8 only `DONE` and the passes. A run too thin for S7 would then carry R8.
-   2. *A void or crash found after `DONE`.* It is replaced, as registered, after a ruling committed on `main` that names the sample and the cause and was written without a look at how the sample did.
-      The coordinating session starts the replacement in a session of its own, with the same kit, freeze and driver. If the kit cannot be made byte for byte, or the model or its effort
-      is no longer offered, the sample is lost and its cell closed. If the tools of the scoring are not the same byte for byte, every kept answer is scored again and that pass counts; nobody chooses. The
-      reviewer of the results looks for such voids once, before publication, with the pinned scripts.
+   2. *A void or crash found after `DONE`.* It is replaced, as registered, after a ruling committed on `main` that names the sample and the cause and was written without a look at how the sample did. The
+      cause must be one that the registration already calls a void or a crash, and the kept files of the sample must show it. Before the ruling is written, the same look is taken at every kept sample
+      of both languages, by a script or by somebody who is told no result. The coordinating session starts the replacement in a session of its own, with the same kit, freeze and driver. If the kit
+      cannot be made byte for byte, or the model or its effort is no longer offered, the sample is lost and its cell closed. If the tools of the scoring are not the same byte for byte, every kept
+      answer is scored again and that pass counts; nobody chooses. The reviewer of the results looks for such voids once, before publication, with the pinned scripts.
       *Side:* not known.
       *Rejected:* to leave the sample out without a replacement. That would thin a cell after its result is known.
-   3. *A container lost with an item not ruled on.* The sample is void, in both languages, as when a log is gone before the test has read it.
+   3. *A container lost with an item not ruled on.* If the author was over, the sample is void, in both languages, as when a log is gone before the test has read it. If not, it is a crash like every
+      other lost container.
       *Side:* not known.
       *Rejected:* to rule from the name of the item alone.
    4. *The count of K* is done by a script that was written and tested before the run, with the merged commit of #381 as a pin of the second addition. If #381 is not
