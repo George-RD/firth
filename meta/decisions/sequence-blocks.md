@@ -110,7 +110,7 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   were at most 3,952 more than with drops that free at once, and the longest step on an
   element, drop or pause was under 0.5 ms at the fastest of five times. No program of the
   script is in the repository.
-- The programs of `examples/production_bench` other than the scalar loop took 0.6 to 1.0
+- The programs of `examples/production_bench` other than the scalar loop took 0.7 to 1.0
   times as long as at 3735328. The scalar loop, run 24 times by turns with each, had medians
   of 83.2 million steps a second then and 80.4 now, in runs that spread from 70 to 100. A
   loop that reads one item of a kept sequence took 123 to 134 nanoseconds a turn, then 117
