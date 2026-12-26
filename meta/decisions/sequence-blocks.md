@@ -172,7 +172,7 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   clock, an address or a random number.
 - `src/runtime/vm/src/tests_chunks.rs` counts the bytes moved and the parts freed in each
   step: at most one bound at every length from 255 to 2^20 items.
-- On the present code the longest step on an element, drop or pause took 220 microseconds up to
+- On the present code the longest step on an element, drop or pause took 232 microseconds up to
   2^22 items, the longest append 70 and replacement 78. On fc84295:
   no append, replacement, read, drop or pause took more than 288 microseconds up to 2^22
   items in twelve programs, on one element or not. At 3735328 it was 443 milliseconds in
