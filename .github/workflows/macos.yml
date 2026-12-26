@@ -74,6 +74,12 @@ jobs:
         if: success() || failure()
         working-directory: src/runtime/vm
         run: python3 tests/held_memory_planted.py
+      - name: Time giving a long block back
+        if: success() || failure()
+        working-directory: src/runtime/vm
+        run: |
+          sysctl -n hw.memsize machdep.cpu.brand_string kern.osproductversion
+          cargo run --release --locked --example give_back | tee -a "$GITHUB_STEP_SUMMARY"
       # For the summary of the run: whether steps stay short with the allocator of macOS.
       - name: Time the steps on long sequences
         if: success() || failure()
