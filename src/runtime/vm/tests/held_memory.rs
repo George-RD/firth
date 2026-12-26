@@ -8,6 +8,9 @@
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+
+use firth_vm::{CaseDecl, DataType, Declarations, TypeDecl};
 
 mod endless;
 use endless::programs as bench;
@@ -429,6 +432,153 @@ fn values_made_and_dropped_in_each_round_do_not_add_up() {
     }
 }
 
+/// Versions of a long sequence that is kept share its blocks, and are let go of one after
+/// the other or many at a time. What waits to be freed is then mostly references to blocks
+/// that stay. After five times as many turns no more is held. A turn makes 4 KiB or more.
+/// The measure is never less than the 14 MiB of what starts the VM, so 0.7 KiB that a turn
+/// leaves would be found.
+#[test]
+fn versions_of_a_kept_sequence_do_not_add_up() {
+    let mut last = Vec::new();
+    // Its element, an item, and how often its first 1,024 items are joined: 128 leaves.
+    for (element, item, joined) in [
+        ("Int", "pushi:7", 128),
+        ("Bool", "pushb:true", 1024),
+        ("Text", "pushv:text:61", 32),
+        ("Seq(Int)", "prim:seq.empty[Int]", 32),
+    ] {
+        let push = format!("{item} prim:seq.push[{element}]");
+        let set = format!("pushi:7 {item} prim:seq.set[{element}]");
+        let length = joined * 1024;
+        let slice = format!("pushi:7 pushi:{} prim:seq.slice[{element}]", length - 7);
+        let batch = "pushi:7 prim:int.mod";
+        // Each turn has the kept sequence and the number of the turn on the stack.
+        for (name, turn) in [
+            ("push", format!("pick:1 {push} drop")),
+            ("set", format!("pick:1 {set} drop")),
+            ("slice", format!("pick:1 {slice} drop")),
+            // The new version is the one that is kept.
+            ("replaced", format!("swap dup {set} swap drop swap")),
+            // Seven at a time are held by another sequence.
+            (
+                "batches",
+                format!(
+                    "roll:2 pick:2 {push} prim:seq.push[Seq({element})] roll:2 roll:2 \
+                     dup {batch} pushi:0 prim:eq[Int] \
+                     pushq:[ roll:2 drop prim:seq.empty[Seq({element})] roll:2 roll:2 ] \
+                     pushq:[ ] if"
+                ),
+            ),
+        ] {
+            let again = format!(
+                "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+                 pushq:[ pushi:1 prim:int.sub {turn} word:turns ] if"
+            );
+            let filled = format!(
+                "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+                 pushq:[ pushi:1 prim:int.sub swap {push} swap word:filled ] if"
+            );
+            let joins = format!(
+                "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+                 pushq:[ pushi:1 prim:int.sub roll:2 pick:2 prim:seq.concat[{element}] \
+                         roll:2 roll:2 word:joined ] if"
+            );
+            let program = format!(
+                "prim:seq.empty[Seq({element})] prim:seq.empty[{element}] \
+                 prim:seq.empty[{element}] pushi:1024 word:filled pushi:{joined} word:joined \
+                 drop {push} roll:2 word:turns drop"
+            );
+            let words = [
+                ("program", program.as_str()),
+                ("turns", &again),
+                ("filled", &filled),
+                ("joined", &joins),
+            ];
+            let name = format!("{name} {element}");
+            let [few, many] = [4_000, 20_000].map(|turns| most_held(&name, &words, turns));
+            if many > few + (1 << 20) {
+                last.push(format!("{name}: {} KiB more", (many - few) >> 10));
+            }
+        }
+    }
+    assert!(last.is_empty(), "{last:?}");
+}
+
+/// Values nested 1,000,000 deep, of which each holds the next twice, are dropped and freed
+/// by a VM that has the stack of any process. Were one reference dropped with the other,
+/// each level would call the next.
+#[test]
+fn a_deep_value_that_is_held_twice_at_each_level_is_dropped() {
+    let tree = |name: &str| DataType::Named(Arc::from(name));
+    let case = |name: &str, fields: Vec<(&str, DataType)>| CaseDecl {
+        name: name.into(),
+        fields: fields
+            .into_iter()
+            .map(|(name, of)| (name.into(), of))
+            .collect(),
+    };
+    let types = Declarations::new(vec![TypeDecl {
+        name: "Tree".into(),
+        cases: vec![
+            case("leaf", vec![]),
+            case(
+                "fork",
+                vec![("left", tree("Tree")), ("right", tree("Tree"))],
+            ),
+            case(
+                "list",
+                vec![("trees", DataType::Seq(Arc::new(tree("Tree"))))],
+            ),
+        ],
+    }])
+    .expect("types");
+    let nest = |level: &str| {
+        format!(
+            "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+             pushq:[ pushi:1 prim:int.sub swap {level} swap word:nest ] if"
+        )
+    };
+    for (name, first, level, depth) in [
+        (
+            "quotations",
+            "pushq:[ ]",
+            "dup quote swap quote compose",
+            1_000_000,
+        ),
+        (
+            "nodes",
+            "prim:node.make[Tree,0]",
+            "dup prim:node.make[Tree,1]",
+            1_000_000,
+        ),
+        (
+            "short lists",
+            "prim:node.make[Tree,0]",
+            "dup prim:seq.empty[@Tree] swap prim:seq.push[@Tree] swap prim:seq.push[@Tree] \
+             prim:node.make[Tree,2]",
+            1_000_000,
+        ),
+        // The two are in one leaf, and the 300 items of a list are made by doubling.
+        (
+            "long lists",
+            "prim:node.make[Tree,0]",
+            "prim:seq.empty[@Tree] swap prim:seq.push[@Tree] dup prim:seq.concat[@Tree] \
+             prim:node.make[Tree,0] prim:seq.push[@Tree] \
+             dup prim:seq.concat[@Tree] dup prim:seq.concat[@Tree] dup prim:seq.concat[@Tree] \
+             dup prim:seq.concat[@Tree] dup prim:seq.concat[@Tree] dup prim:seq.concat[@Tree] \
+             dup prim:seq.concat[@Tree] prim:node.make[Tree,2]",
+            20_000,
+        ),
+    ] {
+        let scratch = Scratch::new("twice");
+        let main = format!("{first} pushi:{depth} word:nest drop pushi:20000 word:spin");
+        let nest = nest(level);
+        let words = decoded(&[("main", &main), ("nest", &nest), bench::SPIN]);
+        let run = measured(&["exec", &scratch.image_with(types.clone(), words)]);
+        assert_eq!(run.status, Some(0), "{name}: {}", run.said);
+    }
+}
+
 /// What a program let go of and is not freed yet does not end a run that has room
 /// without it. Each limit is the least at which the program completed when all was freed
 /// at once, and a sequence was one block (commit 3735328, built as this is), and
@@ -511,6 +661,48 @@ fn memory_that_was_let_go_is_there_when_it_is_needed() {
         let run = measured(&["exec", &scratch.image(&words), "--memory", &mib.to_string()]);
         assert_eq!(run.status, Some(0), "{name} in {mib} MiB: {}", run.said);
     }
+}
+
+/// A limit on address space (`ulimit -v`) counts free memory between values that are still
+/// held, which cannot serve one large block. The program fills 2^21 integers, keeps a small
+/// row for every 1,024th, so for every leaf, lets the integers go and builds a text of
+/// 8 MiB. It needs room for all of these together: 17 MiB for the integers, 1 for the
+/// rows, 12 for the text and the half that it is made of, 16 that a check asks for, and 8
+/// for the process. When a sequence was one block, 39 MiB were enough, since the integers
+/// left no gaps. In pages that are held, which `--memory` limits, it needs less than then:
+/// 42 MiB in place of 50 or more.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn address_space_between_kept_values_is_needed_once_more() {
+    let words = [
+        (
+            "main",
+            "prim:seq.empty[Seq(Int)] prim:seq.empty[Int] pushi:2097152 word:both drop \
+             pushv:text:61 pushi:8388608 word:grow prim:text.len drop drop",
+        ),
+        (
+            "both",
+            "dup pushi:0 prim:eq[Int] pushq:[ drop ] pushq:[ pushi:1 prim:int.sub \
+             swap pick:1 prim:seq.push[Int] swap dup pushi:1024 prim:int.mod pushi:0 \
+             prim:eq[Int] pushq:[ roll:2 prim:seq.empty[Int] pick:2 prim:seq.push[Int] \
+             prim:seq.push[Seq(Int)] roll:2 roll:2 ] pushq:[ ] if word:both ] if",
+        ),
+        bench::GROW,
+    ];
+    let scratch = Scratch::new("address-space");
+    let image = scratch.image(&words);
+    let status = |mib: usize| {
+        let output = Command::new("/bin/sh")
+            .args(["-c", "ulimit -v \"$1\" && exec \"$2\" exec \"$3\"", "sh"])
+            .arg((mib << 10).to_string())
+            .args([env!("CARGO_BIN_EXE_firth-vm"), &image])
+            .output()
+            .expect("sh starts");
+        output.status.code()
+    };
+    assert_eq!(status(17 + 1 + 12 + 16 + 8), Some(0));
+    let run = measured(&["exec", &image, "--memory", "46"]);
+    assert_eq!(run.status, Some(0), "{}", run.said);
 }
 
 /// `vm-run` has the same limit, for the production executor. Without it this run

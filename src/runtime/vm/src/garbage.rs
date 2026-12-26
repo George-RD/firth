@@ -2,88 +2,101 @@
 // fixed time however large it is: its parts wait in a list, and the steps that come
 // after free a few of them each (`pay`).
 //
-// 1. Time. A drop frees at most `UNITS_AT_DROP` parts, a step that allocates
-//    `UNITS_AT_STEP` and one for each 16 bytes that it counts, and a pause of the run
-//    `UNITS_AT_PAUSE`. A part is one value, or a piece of a block, and what is inside
-//    a value is parts of its own. Only where memory seems to be out are all freed at
-//    once (`waiting_or`).
-// 2. Memory. A part is at least 16 bytes. So while anything waits, a step frees at
-//    least what it allocates, before it allocates it (`memory_counted`, `memory_for`,
-//    `grow`, and for the small ones `SMALL_PER_STEP`), and what the program holds and
-//    what waits are together no more than what the program held at one time. A block
-//    goes when its last item is freed, so at most one block for each level of the
-//    list can be counted as free and still be there.
-// 3. A run ends for want of memory only when nothing waits.
-// 4. The list takes no more memory than what it frees: an entry is 32 bytes, and there
-//    is one for each value that is being taken apart, whose own box of more than that
-//    was freed first, and a few for the levels of a sequence. It is not counted
-//    (`memory.rs`), and grows by blocks of `LISTED` entries, which are never moved.
-//    Where the system has no memory for one, what it was to hold is never freed.
-// 5. The list is one for each thread and is used only during a run (`Deferring`).
+// 1. Time. Work is counted in units. A unit lets go of one reference, and what that was
+//    the last reference to is freed with it, if it is one or two blocks, or listed in
+//    turn. A drop pays `UNITS_AT_DROP`, a step that allocates `UNITS_AT_STEP` and one for
+//    each 16 bytes that it counts, and a pause of the run `UNITS_AT_PAUSE`. Each may take
+//    up to `WINDOW` units more, to finish the block that it is at. Only where memory
+//    seems to be out is everything freed at once (`waiting_or`).
+// 2. Ownership is looked at when a reference is let go of, one reference at a time
+//    (`has_parts`, `Tree::is_shared`). If another is left, only the count goes down. So a
+//    value that a block holds twice is let go of once, and then listed. Everything in the
+//    list is held by the list alone, and nothing that Rust drops has a value with parts
+//    inside. So nothing calls itself for each level, and no drop lists more while the
+//    list is worked on, which `with_list` checks.
+// 3. Memory. The sizes here are those asked for. While anything waits, a step pays for
+//    what it allocates, before it does, and a unit gives 16 bytes back or more:
+//    - A list of slots (fields, captures, the last block of a sequence) takes 16 bytes for
+//      each. It is freed from its end, up to `WINDOW` slots at a time, and is then made
+//      shorter before anything else is freed.
+//    - A slot with parts gives back a box as well: 72 bytes or more, for the 32 of an
+//      entry in the list, or for the 64 of two where the sequence had a `Far` too.
+//    - A leaf of slots goes in one piece: 4,112 bytes for 256 units. One of numbers gives
+//      back 8 KiB for 8.
+//    - The children of a branch are 16 bytes each. Those that something else holds are let
+//      go of, a unit for each, and the others become a list just as long as they need,
+//      which is made shorter for each that goes. Its entry and the counts of the branch
+//      are paid by the first leaf below it.
+//    - A long text gives back `PIECE` bytes or more for 128 units.
+//    So the units that were paid never are more than the memory that came back, but for
+//    what is under way in one step. What a program holds and what waits are together no
+//    more than the program held at one time and 7 KiB: 1 for a block of the list that is
+//    not full, 2 for the list of the children of the branch that is being freed, and 4
+//    that `join_freed` asks for and gives back. That is so for any program, however its
+//    values share their parts.
+// 4. A run ends for want of memory only when nothing waits.
+// 5. The entries of the list are in blocks of `LISTED`, which are never moved, and are not
+//    counted (`memory.rs`), but point 3 has them. Where the system has no memory for one,
+//    what it was to hold is never freed.
+// 6. The list is one for each thread and is used only during a run (`Deferring`).
 //    Outside one, and without `std`, a drop frees everything before it returns, in a
-//    loop, so how deep values nest does not matter. Nothing is left when a run ends,
-//    by a panic too, or when a thread does. A drop that comes while the list is in
-//    use, which none does, would use a list of its own.
+//    loop. Nothing is left when a run ends, by a panic too, or when a thread does.
 
 /// The most of a long text that is given back at once.
 const PIECE: usize = 1 << 18;
+/// The largest text that waits and is then given back in one piece. The allocator of macOS
+/// seems to copy a block that shrinks to 8 MiB or less from the place for large ones to
+/// another: in its first run there a step took 0.9 ms, for a text of 16 MiB and one of 64.
+const TEXT_IN_ONE: usize = if cfg!(target_os = "macos") {
+    8 << 20
+} else {
+    PIECE
+};
+/// The largest text that a slot is let go of with. A larger one is listed.
+const TEXT_AT_ONCE: usize = 1 << 14;
 #[cfg(feature = "std")]
 const UNITS_AT_DROP: usize = 256;
 const UNITS_AT_STEP: usize = 24;
 /// What is freed at each pause of the run.
 const UNITS_AT_PAUSE: usize = 256;
-/// The steps between two pauses while anything waits. Otherwise a run pauses only to
-/// check its memory (`STEPS_BETWEEN`).
+/// The steps between two pauses.
 const STEPS_BETWEEN_PAUSES: u64 = 1 << 10;
-/// The parts of 16 bytes or more that a step frees, for what it takes without a count.
+/// The units that a step pays, for what it takes without a count.
 const _: () = assert!(UNITS_AT_STEP * 16 >= SMALL_PER_STEP);
 
-/// The parts after which the allocator of glibc is made to join the small blocks that
-/// it was given back. It puts that off until the next request of a kilobyte or more,
-/// which would then take time that grows with their number.
-#[cfg(target_env = "gnu")]
-const JOINED_AFTER: usize = 512;
+/// The most slots that are let go of without a look at how many units are left: a leaf.
+const WINDOW: usize = 1 << <ProdSlot as Cell>::LEAF_BITS;
+/// The most slots of one list that a drop frees itself, if none of them has parts.
+const FEW: usize = 64;
 
-/// The most parts that a leaf is freed for in one piece: twice its items.
-const PLAIN: usize = 512;
+/// The slots after which the allocator of glibc is made to join the small blocks that
+/// it was given back. It puts that off until the next request of a kilobyte or more,
+/// which would then take time that grows with their number. A pause does it too, for the
+/// few blocks that each step frees by itself.
+#[cfg(all(feature = "std", target_env = "gnu"))]
+const JOINED_AFTER: usize = 512;
 
 /// The entries in one block of the list.
 const LISTED: usize = 32;
+
+/// The children of a branch or of the root of a sequence (`chunks.rs`).
+type Children<T> = Vec<Option<Tree<T>>>;
 
 enum Garbage {
     Slots(Vec<ProdSlot>),
     /// A long text.
     Bytes(Vec<u8>),
-    Ints(Part<i64>),
-    Bools(Part<bool>),
-    Items(Part<ProdSlot>),
+    Ints(Children<i64>),
+    Bools(Children<bool>),
+    Items(Children<ProdSlot>),
 }
 
 const _: () = assert!(size_of::<Garbage>() <= 32);
-
-/// A part of the tree of a sequence (`chunks.rs`): children of the root, or a leaf or a
-/// branch and the first of its items or children that is still there.
-enum Part<T: Cell> {
-    Root(Vec<Option<Tree<T>>>),
-    Leaf(Rc<T::Leaf>, u32),
-    Branch(Rc<Branch<T>>, u32),
-}
-
-impl<T: Cell> From<Tree<T>> for Part<T> {
-    fn from(tree: Tree<T>) -> Self {
-        match tree {
-            Tree::Leaf(leaf) => Self::Leaf(leaf, 0),
-            Tree::Branch(branch) => Self::Branch(branch, 0),
-        }
-    }
-}
 
 /// A stack, since a value is taken apart before what came before it.
 struct Waiting {
     top: Vec<Garbage>,
     below: Option<Box<Below>>,
-    #[cfg(target_env = "gnu")]
-    unjoined: usize,
 }
 
 struct Below {
@@ -91,7 +104,8 @@ struct Below {
     below: Option<Box<Below>>,
 }
 
-/// Whether freeing the slot takes more than one part.
+/// Whether the slot is the last to hold something that has values or many blocks inside
+/// it. Any other can be dropped: at most a value and its block go with it.
 #[inline]
 fn has_parts(slot: &ProdSlot) -> bool {
     match slot {
@@ -105,45 +119,60 @@ fn has_parts(slot: &ProdSlot) -> bool {
                     ProdSeq::Items { items, .. } => items.len() != 0 || items.is_far(),
                 }
         }
-        ProdSlot::Text(bytes) => Rc::strong_count(bytes) == 1 && bytes.capacity() > PIECE,
+        ProdSlot::Text(bytes) => {
+            Rc::strong_count(bytes) == 1 && bytes.capacity() > TEXT_AT_ONCE
+        }
         _ => false,
     }
 }
 
-/// The parts that a slot without any inside it counts for: giving the pages of a text
-/// back takes time.
+/// Lets go of slots from the last on, if they are few, up to one with parts. That one
+/// and those before it are left, to be listed.
 #[inline]
-fn weight(slot: &ProdSlot) -> usize {
-    match slot {
-        ProdSlot::Text(bytes) if Rc::strong_count(bytes) == 1 => 1 + (bytes.capacity() >> 11),
-        _ => 1,
+fn let_go_of_few(slots: &mut Vec<ProdSlot>) {
+    let count = slots.len();
+    if count <= FEW {
+        while slots.pop_if(|slot| !has_parts(slot)).is_some() {}
     }
+    let_go(count - slots.len());
 }
 
-/// The parts that a leaf counts for where no item has any inside it, unless they are many.
-#[inline]
-fn plain_weight(items: &[ProdSlot]) -> Option<usize> {
-    let mut weights = 0;
-    for slot in items {
-        if has_parts(slot) {
-            return None;
-        }
-        weights += weight(slot);
-    }
-    (weights <= PLAIN).then_some(weights)
-}
-
-/// Whether slots are few and have no parts, so that they can be freed at once.
-#[inline]
-fn small(slots: &[ProdSlot]) -> bool {
-    slots.len() <= 64 && !slots.iter().any(|slot| has_parts(slot) || weight(slot) > 8)
-}
-
-/// Drops slots: small ones now, and any others by and by.
+/// Drops slots: few now, and any others by and by.
 #[inline]
 fn drop_slots(slots: &mut Vec<ProdSlot>) {
-    if !small(slots) {
-        defer([Garbage::Slots(core::mem::take(slots))]);
+    if !slots.is_empty() {
+        let_go_of_few(slots);
+        if !slots.is_empty() {
+            defer([Garbage::Slots(core::mem::take(slots))]);
+        }
+    }
+}
+
+/// Counts slots that were let go of, each of which may have freed a few small blocks, and
+/// has the allocator join those when they are many.
+#[inline]
+fn let_go(slots: usize) {
+    #[cfg(all(feature = "std", target_env = "gnu"))]
+    {
+        let unjoined = UNJOINED.get() + slots;
+        UNJOINED.set(unjoined);
+        if unjoined >= JOINED_AFTER {
+            join_freed();
+        }
+    }
+    let _ = slots;
+}
+
+/// Has the allocator of glibc join the small blocks that it was given back.
+#[inline(never)]
+fn join_freed() {
+    #[cfg(all(feature = "std", target_env = "gnu"))]
+    {
+        UNJOINED.set(0);
+        if !has(Defect::NeverJoins) {
+            // Longer than the blocks that it keeps apart.
+            can_have(1 << 12);
+        }
     }
 }
 
@@ -152,8 +181,6 @@ impl Waiting {
         Self {
             top: Vec::new(),
             below: None,
-            #[cfg(target_env = "gnu")]
-            unjoined: 0,
         }
     }
 
@@ -189,6 +216,14 @@ impl Waiting {
         self.top.pop()
     }
 
+    /// Lets go of a slot: lists what is inside it, or drops it if that is little.
+    #[inline]
+    fn let_go_of(&mut self, slot: ProdSlot) {
+        if has_parts(&slot) {
+            self.take_apart(slot);
+        }
+    }
+
     /// Lists what is inside a slot that has parts, and frees the slot.
     fn take_apart(&mut self, slot: ProdSlot) {
         match slot {
@@ -209,15 +244,15 @@ impl Waiting {
             }
             ProdSlot::Seq(items) => match Rc::into_inner(items) {
                 Some(ProdSeq::Ints(mut items)) => {
-                    self.push(Garbage::Ints(Part::Root(items.take_parts().0)));
+                    self.push(Garbage::Ints(items.take_parts().0));
                 }
                 Some(ProdSeq::Bools(mut items)) => {
-                    self.push(Garbage::Bools(Part::Root(items.take_parts().0)));
+                    self.push(Garbage::Bools(items.take_parts().0));
                 }
                 Some(ProdSeq::Items { mut items, .. }) => {
                     let (root, tail) = items.take_parts();
                     if !root.is_empty() {
-                        self.push(Garbage::Items(Part::Root(root)));
+                        self.push(Garbage::Items(root));
                     }
                     if !tail.is_empty() {
                         self.push(Garbage::Slots(tail));
@@ -229,153 +264,141 @@ impl Waiting {
         }
     }
 
-    /// Frees up to about `units` parts. Gives `false` once nothing waits.
+    /// Frees until `units` are used up. Gives `false` once nothing waits.
     fn free(&mut self, units: usize) -> bool {
-        #[cfg(target_env = "gnu")]
-        {
-            self.unjoined += units;
-            if self.unjoined >= JOINED_AFTER {
-                self.unjoined = 0;
-                // Longer than the blocks that it keeps apart.
-                can_have(1 << 12);
-            }
-        }
         let mut left = Units(units);
         while left.0 > 0 {
             let Some(garbage) = self.pop() else {
                 break;
             };
-            left.take(1);
             match garbage {
                 Garbage::Slots(slots) => self.free_slots(slots, &mut left),
-                Garbage::Bytes(mut bytes) => {
-                    left.take(128);
-                    let kept = bytes.capacity().saturating_sub(PIECE);
-                    if kept > 0 {
-                        let block = bytes.as_ptr();
-                        bytes.truncate(kept);
-                        bytes.shrink_to(kept);
-                        // An allocator that copies a block to shrink it would copy the
-                        // rest again for each piece, so there it goes in one.
-                        if bytes.as_ptr() == block {
-                            self.push(Garbage::Bytes(bytes));
-                        }
-                    }
-                }
-                Garbage::Ints(part) => self.free_part(part, Garbage::Ints, &mut left),
-                Garbage::Bools(part) => self.free_part(part, Garbage::Bools, &mut left),
-                Garbage::Items(Part::Leaf(leaf, next)) => {
-                    self.free_leaf(leaf, next as usize, &mut left);
-                }
-                Garbage::Items(part) => self.free_part(part, Garbage::Items, &mut left),
+                Garbage::Bytes(bytes) => self.free_bytes(bytes, &mut left),
+                Garbage::Ints(children) => self.free_children(children, &mut left),
+                Garbage::Bools(children) => self.free_children(children, &mut left),
+                Garbage::Items(children) => self.free_children(children, &mut left),
             }
         }
         !self.is_empty()
     }
 
-    /// Frees slots from the last on.
-    fn free_slots(&mut self, mut slots: Vec<ProdSlot>, left: &mut Units) {
-        while let Some(slot) = slots.pop() {
-            left.take(weight(&slot));
-            let parts = has_parts(&slot);
-            if slots.is_empty() {
-                slots = Vec::new();
-            } else if parts || left.0 == 0 {
-                // The list of a quotation's captures can be long.
-                if slots.capacity() - slots.len() > PIECE / size_of::<ProdSlot>() {
-                    slots.shrink_to_fit();
-                }
-                self.push(Garbage::Slots(core::mem::take(&mut slots)));
-            }
-            if parts {
-                self.take_apart(slot);
-                return;
+    fn free_bytes(&mut self, mut bytes: Vec<u8>, left: &mut Units) {
+        left.take(128.min(1 + bytes.capacity() / 2048));
+        if bytes.capacity() > TEXT_IN_ONE {
+            let kept = bytes.capacity() - PIECE;
+            let block = bytes.as_ptr();
+            bytes.truncate(kept);
+            bytes.shrink_to(kept);
+            // An allocator that copies a block to shrink it would copy the rest again for
+            // each piece, so there it goes in one.
+            if bytes.as_ptr() == block {
+                self.push(Garbage::Bytes(bytes));
             }
         }
     }
 
-    /// Frees the items of a leaf from `next` on, if nothing else holds it.
-    fn free_leaf(
-        &mut self,
-        mut leaf: Rc<<ProdSlot as Cell>::Leaf>,
-        mut next: usize,
-        left: &mut Units,
-    ) {
-        let Some(items) = Rc::get_mut(&mut leaf) else {
+    /// Frees slots from the last on. What is inside them goes below the rest, whose
+    /// block is given back as far as it is empty.
+    fn free_slots(&mut self, mut slots: Vec<ProdSlot>, left: &mut Units) {
+        let count = slots.len().min(WINDOW);
+        for slot in slots.drain(slots.len() - count..).rev() {
+            self.let_go_of(slot);
+        }
+        left.take(count);
+        let_go(count);
+        if !slots.is_empty() {
+            give_back_end(&mut slots);
+            self.push(Garbage::Slots(slots));
+        }
+    }
+
+    /// Lets go of the children up to the first that nothing else holds, and frees that
+    /// one, or lists what is inside it.
+    fn free_children<T: Cell>(&mut self, mut children: Children<T>, left: &mut Units) {
+        while left.0 > 0
+            && let Some(child) = children.pop()
+        {
+            let shared = child.as_ref().is_none_or(Tree::is_shared);
+            left.take(1);
+            if shared {
+                continue;
+            }
+            if !children.is_empty() {
+                give_back_end(&mut children);
+                self.push(T::garbage(core::mem::take(&mut children)));
+            }
+            match child {
+                Some(Tree::Leaf(leaf)) => T::free_leaf(leaf, self, left),
+                Some(Tree::Branch(branch)) => self.free_branch(branch, left),
+                None => {}
+            }
+        }
+        if !children.is_empty() {
+            give_back_end(&mut children);
+            self.push(T::garbage(children));
+        }
+    }
+
+    /// Lets go of the children of a branch that something else holds too, and lists the
+    /// others.
+    fn free_branch<T: Cell>(&mut self, mut branch: Rc<Branch<T>>, left: &mut Units) {
+        let Some(children) = Rc::get_mut(&mut branch) else {
             return;
         };
-        // Most leaves have nothing more inside, and go in one piece.
-        if next == 0
-            && let Some(weight) = plain_weight(items)
-        {
-            left.take(weight);
-            return;
-        }
-        let mut found = None;
-        while let Some(item) = items.get_mut(next) {
-            let slot = core::mem::replace(item, ProdSlot::Unit);
-            next += 1;
-            left.take(weight(&slot));
-            if has_parts(&slot) {
-                found = Some(slot);
-            }
-            if found.is_some() || left.0 == 0 {
-                break;
+        let own = |child: &Option<Tree<T>>| child.as_ref().is_some_and(|child| !child.is_shared());
+        let count = children.iter().filter(|child| own(child)).count();
+        left.take(BRANCH - count);
+        let mut list = Vec::new();
+        let listed = list.try_reserve_exact(count).is_ok();
+        for child in children {
+            // Looked at again, since one that the branch has twice is its own by now.
+            if !own(child) {
+                *child = None;
+            } else if listed && list.len() < count {
+                list.push(child.take());
+            } else {
+                self.push(T::garbage(vec![child.take()]));
             }
         }
-        if next < items.len() {
-            self.push(Garbage::Items(Part::Leaf(leaf, next as u32)));
-        }
-        if let Some(slot) = found {
-            self.take_apart(slot);
+        if !list.is_empty() {
+            self.push(T::garbage(list));
         }
     }
 
-    /// Frees a leaf of numbers, or lets go of one child and lists what is left.
-    fn free_part<T: Cell>(&mut self, part: Part<T>, of: fn(Part<T>) -> Garbage, left: &mut Units) {
-        match part {
-            Part::Root(mut root) => {
-                while let Some(child) = root.pop() {
-                    if let Some(child) = child {
-                        if !root.is_empty() {
-                            self.push(of(Part::Root(root)));
-                        }
-                        self.push(of(child.into()));
-                        return;
-                    }
-                }
+    /// Frees a leaf of slots, or lists what is inside them.
+    fn free_leaf(&mut self, mut leaf: Rc<<ProdSlot as Cell>::Leaf>, left: &mut Units) {
+        left.take(WINDOW);
+        if let Some(items) = Rc::get_mut(&mut leaf) {
+            for item in items {
+                self.let_go_of(core::mem::replace(item, ProdSlot::Unit));
             }
-            Part::Leaf(..) => left.take(7),
-            Part::Branch(mut branch, next) => {
-                let Some(children) = Rc::get_mut(&mut branch) else {
-                    return;
-                };
-                let mut rest = children.iter_mut().enumerate().skip(next as usize);
-                if let Some((at, child)) =
-                    rest.find_map(|(at, child)| child.take().map(|child| (at, child)))
-                {
-                    if at + 1 < BRANCH {
-                        self.push(of(Part::Branch(branch, at as u32 + 1)));
-                    }
-                    self.push(of(child.into()));
-                }
-            }
+            let_go(WINDOW);
         }
     }
 }
 
-/// The parts that may still be freed.
+/// Gives the end of a list that holds nothing any more back to the allocator, which has
+/// the rest stay where it is, but for some that copy it to a smaller block. Without
+/// `std` it is not known to do so, and nothing waits then.
+#[inline]
+fn give_back_end<T>(list: &mut Vec<T>) {
+    #[cfg(feature = "std")]
+    list.shrink_to_fit();
+    let _ = list;
+}
+
+/// The units that are left.
 struct Units(usize);
 
 impl Units {
     #[inline]
-    fn take(&mut self, parts: usize) {
+    fn take(&mut self, units: usize) {
         #[cfg(test)]
         STEP_WORK.with(|work| {
             let (moved, freed) = work.get();
-            work.set((moved, freed + parts));
+            work.set((moved, freed + units));
         });
-        self.0 = self.0.saturating_sub(parts);
+        self.0 = self.0.saturating_sub(units);
     }
 }
 
@@ -386,8 +409,29 @@ std::thread_local! {
     static WAITS: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
     /// Empty outside a run, so it needs no destructor, and can be reached from those of
     /// other values when the thread ends.
-    static WAITING: core::cell::RefCell<core::mem::ManuallyDrop<Waiting>> =
-        const { core::cell::RefCell::new(core::mem::ManuallyDrop::new(Waiting::new())) };
+    static WAITING: core::cell::Cell<core::mem::ManuallyDrop<Waiting>> =
+        const { core::cell::Cell::new(core::mem::ManuallyDrop::new(Waiting::new())) };
+    /// The slots let go of since the blocks that they freed were joined.
+    #[cfg(target_env = "gnu")]
+    static UNJOINED: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
+/// Works on the list, which is out of its place meanwhile. So a drop could list more
+/// then, but none does (point 2). `WAITS` is set to what `work` gives.
+#[cfg(feature = "std")]
+fn with_list(work: impl FnOnce(&mut Waiting) -> bool) -> bool {
+    let empty = || core::mem::ManuallyDrop::new(Waiting::new());
+    let mut waiting = WAITING.replace(empty());
+    let mut waits = work(&mut waiting);
+    let mut more = WAITING.replace(empty());
+    debug_assert!(more.is_empty(), "a drop inside a drop that lists more");
+    while let Some(garbage) = more.pop() {
+        waiting.push(garbage);
+        waits = true;
+    }
+    WAITING.set(waiting);
+    WAITS.set(waits);
+    waits
 }
 
 /// While one lives, what is dropped waits. The last one of a thread frees all.
@@ -408,10 +452,9 @@ impl Drop for Deferring {
             RUNS.set(RUNS.get() - 1);
             if RUNS.get() == 0 {
                 free_all();
-                WAITING.with(|waiting| {
-                    if let Ok(mut waiting) = waiting.try_borrow_mut() {
-                        waiting.top = Vec::new();
-                    }
+                with_list(|waiting| {
+                    waiting.top = Vec::new();
+                    false
                 });
             }
         }
@@ -423,19 +466,13 @@ impl Drop for Deferring {
 fn defer(garbage: impl IntoIterator<Item = Garbage>) {
     #[cfg(feature = "std")]
     if RUNS.get() > 0 {
-        let mut garbage = garbage.into_iter();
-        let listed = WAITING.with(|waiting| {
-            let Ok(mut waiting) = waiting.try_borrow_mut() else {
-                return false;
-            };
-            garbage.by_ref().for_each(|garbage| waiting.push(garbage));
+        with_list(|waiting| {
+            garbage
+                .into_iter()
+                .for_each(|garbage| waiting.push(garbage));
             while has(Defect::FreesAtOnce) && waiting.free(1 << 20) {}
-            WAITS.set(waiting.free(UNITS_AT_DROP));
-            true
+            waiting.free(UNITS_AT_DROP)
         });
-        if !listed {
-            free_now(garbage);
-        }
         return;
     }
     free_now(garbage);
@@ -457,8 +494,7 @@ fn waits() -> bool {
     false
 }
 
-/// Frees `units` parts of what waits, if anything does. Gives `false` once nothing
-/// waits.
+/// Frees what `units` pay for, if anything waits. Gives `false` once nothing does.
 #[inline(always)]
 fn pay(units: usize) -> bool {
     #[cfg(feature = "std")]
@@ -472,13 +508,13 @@ fn pay(units: usize) -> bool {
 #[cfg(feature = "std")]
 #[inline(never)]
 fn free_some(units: usize) -> bool {
-    let waits = WAITING.with(|waiting| {
-        waiting
-            .try_borrow_mut()
-            .is_ok_and(|mut waiting| waiting.free(units))
-    });
-    WAITS.set(waits);
-    waits
+    with_list(|waiting| waiting.free(units))
+}
+
+/// `pay` for `bytes` that are to be allocated.
+#[inline(always)]
+fn pay_for(bytes: usize) -> bool {
+    pay(bytes.div_ceil(16))
 }
 
 fn free_all() {
@@ -518,7 +554,7 @@ fn give_back() -> bool {
 #[inline(never)]
 fn settle(others: impl Fn() -> bool, copied: usize) {
     if others() {
-        pay(copied / 16);
+        pay_for(copied);
     }
     #[cfg(feature = "std")]
     if copied >= LARGE {
@@ -533,7 +569,7 @@ fn settle(others: impl Fn() -> bool, copied: usize) {
 
 #[cfg(test)]
 std::thread_local! {
-    /// The bytes that the running step has moved or copied, and the parts it has freed.
+    /// The bytes that the running step has moved or copied, and the units it has paid.
     static STEP_WORK: core::cell::Cell<(usize, usize)> = const { core::cell::Cell::new((0, 0)) };
     /// The most of each in one step or pause.
     static MOST_WORK: core::cell::Cell<(usize, usize)> = const { core::cell::Cell::new((0, 0)) };

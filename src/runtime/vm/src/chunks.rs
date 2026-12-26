@@ -45,7 +45,10 @@ trait Cell: Clone {
     /// A leaf of what is in `tail`, which is then empty, and of two lists, which together
     /// are as many items as a leaf has.
     fn leaf(tail: &mut Vec<Self>, one: &[Self], two: &[Self]) -> Rc<Self::Leaf>;
-    fn garbage(part: Part<Self>) -> Garbage;
+    /// What the list of `garbage.rs` holds of a tree.
+    fn garbage(children: Children<Self>) -> Garbage;
+    /// Frees a leaf that nothing else holds.
+    fn free_leaf(leaf: Rc<Self::Leaf>, waiting: &mut Waiting, left: &mut Units);
     /// What is left to free of items that were let go, or none if they are gone.
     fn let_go(items: Vec<Self>) -> Option<Garbage>;
 }
@@ -82,8 +85,11 @@ macro_rules! packed_cell {
             fn leaf(tail: &mut Vec<Self>, one: &[Self], two: &[Self]) -> Rc<Self::Leaf> {
                 packed_leaf($blank, tail, one, two)
             }
-            fn garbage(part: Part<Self>) -> Garbage {
-                $garbage(part)
+            fn garbage(children: Children<Self>) -> Garbage {
+                $garbage(children)
+            }
+            fn free_leaf(_: Rc<Self::Leaf>, _: &mut Waiting, left: &mut Units) {
+                left.take(7);
             }
             #[inline]
             fn let_go(_: Vec<Self>) -> Option<Garbage> {
@@ -114,12 +120,16 @@ impl Cell for ProdSlot {
         items.extend_from_slice(two);
         Self::whole_leaf(items.into())
     }
-    fn garbage(part: Part<Self>) -> Garbage {
-        Garbage::Items(part)
+    fn garbage(children: Children<Self>) -> Garbage {
+        Garbage::Items(children)
+    }
+    fn free_leaf(leaf: Rc<Self::Leaf>, waiting: &mut Waiting, left: &mut Units) {
+        waiting.free_leaf(leaf, left);
     }
     #[inline]
-    fn let_go(items: Vec<Self>) -> Option<Garbage> {
-        (!small(&items)).then_some(Garbage::Slots(items))
+    fn let_go(mut items: Vec<Self>) -> Option<Garbage> {
+        let_go_of_few(&mut items);
+        (!items.is_empty()).then_some(Garbage::Slots(items))
     }
 }
 
@@ -130,6 +140,17 @@ type Branch<T> = [Option<Tree<T>>; BRANCH];
 enum Tree<T: Cell> {
     Leaf(Rc<T::Leaf>),
     Branch(Rc<Branch<T>>),
+}
+
+impl<T: Cell> Tree<T> {
+    /// Whether something else holds it too.
+    #[inline]
+    fn is_shared(&self) -> bool {
+        match self {
+            Self::Leaf(leaf) => Rc::strong_count(leaf) > 1,
+            Self::Branch(branch) => Rc::strong_count(branch) > 1,
+        }
+    }
 }
 
 impl<T: Cell> Clone for Tree<T> {
@@ -159,7 +180,7 @@ struct Far<T: Cell> {
     start: usize,
     /// The children of the root of the tree. It is a list, since the tree of most
     /// sequences has few leaves.
-    root: Vec<Option<Tree<T>>>,
+    root: Children<T>,
     /// How far a place is shifted for its index in `root`: `LEAF_BITS` where the
     /// children are leaves, and `BRANCH_BITS` more for each level of branches.
     shift: u32,
@@ -197,7 +218,7 @@ impl<T: Cell> Drop for Chunks<T> {
 impl<T: Cell> Drop for Far<T> {
     fn drop(&mut self) {
         let root = core::mem::take(&mut self.root);
-        let root = (!root.is_empty()).then(|| T::garbage(Part::Root(root)));
+        let root = (!root.is_empty()).then(|| T::garbage(root));
         let tail = T::let_go(core::mem::take(&mut self.tail));
         if root.is_some() || tail.is_some() {
             defer(root.into_iter().chain(tail));
@@ -236,7 +257,7 @@ fn grow_block<T: Cell>(items: &mut Vec<T>, additional: usize) -> Result<(), VmEr
         return Err(VmError::AllocationFailure);
     }
     let room = needed.max(items.capacity() * 2).clamp(4, 1 << T::LEAF_BITS);
-    pay(room * size_of::<T>() / 16);
+    pay_for(room * size_of::<T>());
     waiting_or(|| items.try_reserve_exact(room - items.len()).is_ok())?;
     moved(items.len() * size_of::<T>());
     allocated(room * size_of::<T>())
@@ -271,7 +292,7 @@ fn room_for_leaves<T: Cell>(
     )
 }
 
-/// Empties `items` from `from` to `to` and gives what is then to be freed.
+/// Empties `items` and gives what is then to be freed.
 fn blank<T: Cell>(items: &mut [T]) -> Option<Garbage> {
     if let [item] = items {
         // Its own drop leaves it to be freed, if it is large.
@@ -553,7 +574,7 @@ impl<T: Cell> Chunks<T> {
     }
 
     /// Takes out what is inside.
-    fn take_parts(&mut self) -> (Vec<Option<Tree<T>>>, Vec<T>) {
+    fn take_parts(&mut self) -> (Children<T>, Vec<T>) {
         match self {
             Self::Near(items) => (Vec::new(), core::mem::take(items)),
             Self::Far(far) => (
@@ -608,7 +629,7 @@ impl<T: Cell> Far<T> {
 
     #[inline(always)]
     fn get(&self, index: usize) -> Option<&T> {
-        let place = index + self.start;
+        let place = index.checked_add(self.start)?;
         if place >= self.in_tree {
             self.tail.get(place - self.in_tree)
         } else {
@@ -703,7 +724,7 @@ impl<T: Cell> Far<T> {
 
     #[inline]
     fn get_mut(&mut self, index: usize) -> Option<(&mut T, usize)> {
-        let place = index + self.start;
+        let place = index.checked_add(self.start)?;
         if place >= self.in_tree {
             return Some((self.tail.get_mut(place - self.in_tree)?, 0));
         }
@@ -713,7 +734,7 @@ impl<T: Cell> Far<T> {
 
     #[inline(always)]
     fn own_mut(&mut self, index: usize) -> Option<&mut T> {
-        let place = index + self.start;
+        let place = index.checked_add(self.start)?;
         if place >= self.in_tree {
             self.tail.get_mut(place - self.in_tree)
         } else {
@@ -901,7 +922,7 @@ impl<T: Cell> Far<T> {
                 let items = leaf[..end - place].iter_mut();
                 tail.extend(items.map(|item| core::mem::replace(item, T::BLANK)));
             } else {
-                tail.extend_from_slice(&self.run(place - self.start)[..end - place]);
+                tail.extend_from_slice(&self.leaf_at(place).unwrap_or(&[])[..end - place]);
                 copied += end - place;
             }
             gone.extend(T::let_go(core::mem::replace(&mut self.tail, tail)));
@@ -912,9 +933,12 @@ impl<T: Cell> Far<T> {
             let front = start - self.in_tree;
             let root = core::mem::take(&mut self.root);
             if !root.is_empty() {
-                gone.push(T::garbage(Part::Root(root)));
+                gone.push(T::garbage(root));
             }
-            gone.extend(T::let_go(self.tail.drain(..front).collect()));
+            let front = self.tail.drain(..front);
+            if core::mem::needs_drop::<T>() {
+                gone.extend(T::let_go(front.collect()));
+            }
             (self.start, self.in_tree, self.shift) = (0, 0, T::LEAF_BITS);
         } else if start > self.start {
             let from = self.start.max(start & !(Self::LEAF - 1));
@@ -966,7 +990,7 @@ impl<T: Cell> Far<T> {
         let length = kept.map_or(0, |kept| (kept >> self.shift) + 1);
         let root = self.root.split_off(length);
         if !root.is_empty() {
-            gone.push(T::garbage(Part::Root(root)));
+            gone.push(T::garbage(root));
         }
         let (Some(kept), Some(child)) = (kept, self.root.last_mut()) else {
             return;
@@ -991,7 +1015,7 @@ impl<T: Cell> Far<T> {
             let before = self.start >> self.shift;
             if before > 0 {
                 let root = self.root.drain(..before).collect();
-                gone.push(T::garbage(Part::Root(root)));
+                gone.push(T::garbage(root));
                 self.start -= before << self.shift;
                 self.in_tree -= before << self.shift;
             }
@@ -1035,7 +1059,7 @@ fn keep<T: Cell>(
             .map(|(_, child)| child.take())
             .collect();
         if !others.is_empty() {
-            gone.push(T::garbage(Part::Root(others)));
+            gone.push(T::garbage(others));
         }
         return;
     }
@@ -1306,6 +1330,9 @@ enum Defect {
     /// A drop frees all that was in its value.
     #[cfg(feature = "std")]
     FreesAtOnce,
+    /// The allocator is left to join the small blocks that were freed.
+    #[cfg(feature = "std")]
+    NeverJoins,
 }
 
 #[cfg(any(test, feature = "steptime"))]

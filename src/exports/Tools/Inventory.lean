@@ -33,7 +33,7 @@ def importedSources : List (String × String) := [
   ("std:decimal.firth", "32d0c3ab27610be7f1744ed74ec269cf8b456ac4b7307130f433f756dc560675"),
   ("examples/tools/inventory/batch.firth", "4699bcf0956b67d4134c51d350e5c2ca2af4594d86cce7c7f42d5da9b06d8b89"),
   ("examples/tools/inventory/problem.firth", "fd909d53468a0ca4e4b34b0962c805ac023d86adf5335f44818937bde507270d"),
-  ("std:map.firth", "6dee881882511d8b0a95ae51153d42db62f6abdc686fcbe216f43253a7cee734"),
+  ("std:map.firth", "860d0d3720172963f8b19ace646569cb4dc7f8bee8fc60fcff5770d200d12b52"),
   ("examples/tools/inventory/reading.firth", "65ed3d9f20975284eb966bd3144d7071dbad9453fc47cfe8a4579e7dceb8f11a")]
 
 /-- The types the program declares, in the order an image has them. -/

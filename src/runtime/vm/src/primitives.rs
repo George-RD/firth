@@ -155,7 +155,8 @@ fn seq_at(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     let index = context.pop_int()?;
     let items = context.pop_run::<ProdSeq>()?;
     let item = items.get(position(index)?).ok_or(VmError::PrimitiveFault)?;
-    // The sequence goes first, so that an item of one held once is held once.
+    // The sequence goes first. A short one is freed here, so its item is then held once.
+    // One that waits to be freed (`garbage.rs`) holds the item until then.
     drop(items);
     context.push_slot(item)
 }

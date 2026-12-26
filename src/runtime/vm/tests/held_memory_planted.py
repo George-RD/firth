@@ -14,6 +14,8 @@ VM = Path(__file__).resolve().parent.parent
 ENDLESS = "an_endless_program_is_stopped_near_its_limit"
 COUNT = "what_is_allocated_is_counted_and_given_back"
 CHURN = "values_made_and_dropped_in_each_round_do_not_add_up"
+VERSIONS = "versions_of_a_kept_sequence_do_not_add_up"
+TWICE = "a_deep_value_that_is_held_twice_at_each_level_is_dropped"
 LET_GO = "memory_that_was_let_go_is_there_when_it_is_needed"
 UNWRITTEN = "memory_that_is_allocated_and_not_written_is_held"
 # On macOS no program shows a defect of the count each time: that takes memory which is
@@ -40,8 +42,16 @@ DEFECTS = {
 }
 DEFECTS.update({
     "what is freed does not follow the blocks that are made": (
-        "src/memory.rs", "    pay(bytes / 16);\n    #[cfg(feature", "    #[cfg(feature",
+        "src/memory.rs", "    pay_for(bytes);\n    #[cfg(feature", "    #[cfg(feature",
         CHURN, "integers: "),
+    "a block that stays is paid for as if it were freed": (
+        "src/garbage.rs", "            left.take(1);\n            if shared {",
+        "            left.take(9);\n            if shared {",
+        VERSIONS, "KiB more"),
+    "the last reference to a value is dropped with the others": (
+        "src/garbage.rs", "        while slots.pop_if(|slot| !has_parts(slot)).is_some() {}\n",
+        "        if !slots.iter().any(has_parts) {\n            slots.clear();\n        }\n",
+        TWICE, "quotations: "),
 })
 if sys.platform == "darwin":
     # Room is counted there when it is made, so the three for Linux hardly matter.
@@ -53,6 +63,12 @@ if sys.platform == "darwin":
         COUNT, "left: 33008\n right: 49152")
 else:
     DEFECTS.update({
+        "the leaves of integers are lost": (
+            "src/chunks.rs",
+            "            fn free_leaf(_: Rc<Self::Leaf>, _: &mut Waiting, left: &mut Units) {\n",
+            "            fn free_leaf(leaf: Rc<Self::Leaf>, _: &mut Waiting, left: &mut Units) {\n"
+            "                core::mem::forget(leaf);\n",
+            "address_space_between_kept_values_is_needed_once_more", "memory-limit at"),
         "a large growth is not checked first": (
             "src/memory.rs", "    large_fits(room)?;\n", "",
             ENDLESS, "of its limit"),

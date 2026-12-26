@@ -145,14 +145,15 @@ jobs:
           git checkout -- macos-memory/src/lib.rs
           cargo test --locked --workspace
           python3 tests/held_memory_planted.py
-      # R4: no step on a sequence takes time with its size.
+      # R4: no step on one element of a sequence takes time with its size.
       - name: Time the steps on long sequences
         working-directory: src/runtime/vm
         run: |
           step_times() { cargo run --release --locked --features steptime --example step_times -- "$@"; }
           step_times
-          # Rule 9: it must fail on a VM whose sequences double, and on one that frees at once.
-          for planted in doubling freed-at-once; do
+          # Rule 9: it must fail on a VM whose sequences double, on one that frees at once, also
+          # what one leaf holds many times, and on two that leave the allocator alone.
+          for planted in doubling freed-at-once freed-with-its-leaf given-back unjoined; do
             status=0
             step_times --planted "$planted" | tee "$RUNNER_TEMP/planted.txt" || status=${PIPESTATUS[0]}
             if [ "$status" -ne 1 ] || ! grep -q 'grows with n' "$RUNNER_TEMP/planted.txt"; then

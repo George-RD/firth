@@ -251,6 +251,14 @@ pub const GROW: (&str, &str) = (
      pushq:[ pushi:2 prim:int.div swap dup prim:text.concat swap word:grow ] if",
 );
 
+/// `s t n -- s' t`: appends the integers of `t` to `s`, n times.
+pub const LEAVES: (&str, &str) = (
+    "leaves",
+    "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+     pushq:[ pushi:1 prim:int.sub roll:2 pick:2 prim:seq.concat[Int] roll:2 roll:2 \
+             word:leaves ] if",
+);
+
 /// `texts t n -- texts' t`: appends n texts, each a new one of `t` and an `a`.
 pub const TEXTS: (&str, &str) = (
     "texts",

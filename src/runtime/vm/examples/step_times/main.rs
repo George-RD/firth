@@ -8,8 +8,15 @@
 //! sizes and more than `TIMES` as long as at the smallest: a step that does work for
 //! each item takes 64 or 256 times as long there.
 //!
-//! `--planted doubling` and `--planted freed-at-once` run the program that shows it on a
-//! VM with that defect, which must fail.
+//! So a step counts only if it is slow at the same place in every process. That takes for
+//! granted that a run is deterministic: that the VM decides when to pause, to free and to
+//! check its memory by the steps and the bytes that it counts, and never by a clock, an
+//! address or a random number. A long step whose place depended on one of these would not be
+//! seen here.
+//!
+//! `--planted <defect>` runs the program that shows it on a VM with that defect, at the
+//! smallest size and at the one where it shows, which must fail. There the step takes at
+//! least 2.5 times `BOUND` on the machine that this was written on, since others are faster.
 
 use std::collections::BTreeMap;
 use std::process::{Command, ExitCode};
@@ -24,15 +31,17 @@ use firth_vm::{
 #[allow(dead_code)]
 #[path = "../production_bench/programs.rs"]
 mod programs;
-use programs::{FILL, GROW, ROWS, SPIN};
+use programs::{FILL, GROW, LEAVES, ROWS, SPIN};
 
 const PROCESSES: usize = 5;
 const SIZES: [u32; 3] = [14, 20, 22];
 const ALWAYS: usize = 2;
 const BOUND: Duration = Duration::from_millis(1);
 const TIMES: u32 = 10;
-/// The steps with that bound. Another primitive may take time with what it makes.
-const BOUNDED: [&str; 5] = ["push", "set", "at", "drop", "pause"];
+/// The kinds of step with that bound: all but the other primitives, which may take time
+/// with what they make. The step of a call that doubles the list of the frames is one of
+/// them, and no program here has more than 2^14 frames.
+const BOUNDED: [&str; 6] = ["push", "set", "at", "drop", "pause", "other"];
 
 type Words = &'static [(&'static str, &'static str)];
 
@@ -108,18 +117,60 @@ const PROGRAMS: &[Program] = &[
         |_| 1,
     ),
     (
-        "n rows freed below a small block, and then that block",
+        "8 n bytes of integers freed below a small block, and then that block",
         &[
             (
                 "main",
-                "dup prim:seq.empty[Seq(Int)] swap word:rows prim:seq.empty[Int] pushi:300 \
-                 word:fill swap drop swap word:spin drop pushi:9000 word:spin pushi:1",
+                "pushi:64 prim:int.div dup prim:seq.empty[Int] swap prim:seq.empty[Int] \
+                 pushi:1024 word:fill swap word:leaves prim:seq.empty[Int] pushi:1000 word:fill \
+                 roll:2 drop roll:2 word:spin drop pushi:9000 word:spin drop pushi:1",
             ),
+            LEAVES,
             FILL,
+            SPIN,
+        ],
+        |_| 1,
+    ),
+    (
+        "a write that lets go of 300 references to n rows, in one leaf",
+        &[
+            (
+                "main",
+                "prim:seq.empty[Seq(Int)] swap word:rows prim:seq.empty[Seq(Seq(Int))] pushi:300 \
+                 word:same prim:seq.empty[Seq(Seq(Seq(Int)))] swap \
+                 prim:seq.push[Seq(Seq(Seq(Int)))] pushi:0 prim:seq.empty[Seq(Seq(Int))] \
+                 prim:seq.set[Seq(Seq(Seq(Int)))] drop pushi:20000 word:spin pushi:1",
+            ),
+            (
+                "same",
+                "dup pushi:0 prim:eq[Int] pushq:[ drop swap drop ] \
+                 pushq:[ pushi:1 prim:int.sub swap pick:2 prim:seq.push[Seq(Seq(Int))] swap \
+                 word:same ] if",
+            ),
             ROWS,
             SPIN,
         ],
         |_| 1,
+    ),
+    (
+        "n / 4 rows dropped by 64 at a time, then 300 appends",
+        &[
+            (
+                "main",
+                "pushi:256 prim:int.div word:made prim:seq.empty[Int] pushi:300 word:fill \
+                 prim:seq.len[Int]",
+            ),
+            // All are made first, and then each call drops its own.
+            (
+                "made",
+                "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+                 pushq:[ pushi:1 prim:int.sub prim:seq.empty[Seq(Int)] pushi:64 word:rows swap \
+                 word:made drop ] if",
+            ),
+            FILL,
+            ROWS,
+        ],
+        |_| 300,
     ),
     (
         "n quotations, one in the other, dropped",
@@ -140,13 +191,15 @@ const PROGRAMS: &[Program] = &[
 ];
 
 /// Runs one program and prints its slow steps, one on a line.
-fn one(program: usize, size: u32, planted: Option<Planted>) {
+fn one(program: usize, size: u32, shown: Option<&Shown>) {
     let (name, words, expected) = PROGRAMS[program];
     let image = decode_fixture_line(&programs::fixture_row(words, &[]))
         .expect("well-formed program")
         .image;
-    firth_vm::keep_freed_memory();
-    step_times::start(planted);
+    if shown.is_none_or(|shown| shown.planted.is_some()) {
+        firth_vm::keep_freed_memory();
+    }
+    step_times::start(shown.and_then(|shown| shown.planted));
     let n = 1_i64 << size;
     let report = execute_production(
         &image,
@@ -189,13 +242,51 @@ fn slow_steps(program: usize, size: u32, planted: Option<&str>) -> Steps {
         .collect()
 }
 
-/// A defect and the program that shows it.
-fn planted(name: &str) -> Option<(Planted, usize)> {
-    match name {
-        "doubling" => Some((Planted::Doubling, 0)),
-        "freed-at-once" => Some((Planted::FreedAtOnce, 2)),
-        _ => None,
-    }
+/// A defect, the program that shows it, and the size at which it does.
+struct Shown {
+    name: &'static str,
+    /// None for a VM that does not call `keep_freed_memory`.
+    planted: Option<Planted>,
+    program: usize,
+    size: u32,
+}
+
+const PLANTED: [Shown; 5] = [
+    Shown {
+        name: "doubling",
+        planted: Some(Planted::Doubling),
+        program: 0,
+        size: 22,
+    },
+    Shown {
+        name: "freed-at-once",
+        planted: Some(Planted::FreedAtOnce),
+        program: 2,
+        size: 20,
+    },
+    Shown {
+        name: "freed-with-its-leaf",
+        planted: Some(Planted::FreedAtOnce),
+        program: 7,
+        size: 20,
+    },
+    // The last two show with the allocator of glibc.
+    Shown {
+        name: "given-back",
+        planted: None,
+        program: 6,
+        size: 20,
+    },
+    Shown {
+        name: "unjoined",
+        planted: Some(Planted::Unjoined),
+        program: 8,
+        size: 20,
+    },
+];
+
+fn planted(name: &str) -> Option<&'static Shown> {
+    PLANTED.iter().find(|shown| shown.name == name)
 }
 
 fn main() -> ExitCode {
@@ -207,16 +298,18 @@ fn main() -> ExitCode {
             one(
                 number(program) as usize,
                 number(size),
-                rest.first()
-                    .and_then(|name| planted(name))
-                    .map(|(defect, _)| defect),
+                rest.first().and_then(|name| planted(name)),
             );
             return ExitCode::SUCCESS;
         }
         [] | ["--large"] => None,
         ["--planted", name] if planted(name).is_some() => Some(name),
         _ => {
-            eprintln!("usage: step_times [--large | --planted doubling|freed-at-once]");
+            let names: Vec<&str> = PLANTED.iter().map(|shown| shown.name).collect();
+            eprintln!(
+                "usage: step_times [--large | --planted {}]",
+                names.join("|")
+            );
             return ExitCode::from(64);
         }
     };
@@ -226,18 +319,18 @@ fn main() -> ExitCode {
         defect.map_or(String::new(), |name| format!(", planted: {name}")),
         step_times::LEAST / 1000
     );
-    let sizes = if args[..] == ["--large"] {
-        &SIZES[..]
-    } else {
-        &SIZES[..ALWAYS]
+    let shows = defect.and_then(planted);
+    let sizes = match (shows, &args[..]) {
+        (Some(shown), _) => &[SIZES[0], shown.size][..],
+        (None, ["--large"]) => &SIZES[..],
+        _ => &SIZES[..ALWAYS],
     };
     let heads: Vec<String> = sizes.iter().map(|size| format!("n = 2^{size}")).collect();
     println!("| program | step | {} |", heads.join(" | "));
     println!("|---|---|{}", "---:|".repeat(sizes.len()));
     let mut failed = false;
-    let shows = defect.and_then(planted).map(|(_, program)| program);
     for (program, (name, ..)) in PROGRAMS.iter().enumerate() {
-        if shows.is_some_and(|shows| shows != program) {
+        if shows.is_some_and(|shown| shown.program != program) {
             continue;
         }
         let mut longest: BTreeMap<String, [u64; SIZES.len()]> = BTreeMap::new();

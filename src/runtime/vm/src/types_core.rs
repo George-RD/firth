@@ -825,7 +825,11 @@ impl PrimitiveContext<'_> {
     /// first, so that value does not change.
     fn held_once<T: Run>(&mut self, mut value: Rc<T>, additional: usize) -> Result<Rc<T>, VmError> {
         if let Some(own) = Rc::get_mut(&mut value) {
-            own.grow(additional)?;
+            // The production executor has made room before the operands were taken
+            // (`PrimGuard`), so here nothing can fail and lose them.
+            if matches!(self.stack, ContextStack::Conformance(_)) {
+                own.grow(additional)?;
+            }
             return Ok(value);
         }
         self.copy_of(&value, 0, value.len(), additional)
@@ -952,7 +956,7 @@ impl PrimitiveContext<'_> {
             (PoppedNode::Production(node), ContextStack::Production { stack, .. }) => {
                 let value = field_of(node.case == case, &node.fields, field)?;
                 // The node goes first, so that a field of one held once is
-                // held once.
+                // held once, unless the node waits to be freed (`garbage.rs`).
                 drop(node);
                 push_reserved(stack, value)
             }

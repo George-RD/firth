@@ -137,7 +137,7 @@ fn held_memory_fits(more: usize) -> bool {
 /// Counts `bytes` that are allocated, or written to room that was there, and
 /// checks now if that is due. As much of what waits is freed first.
 fn memory_counted(bytes: usize) -> Result<(), VmError> {
-    pay(bytes / 16);
+    pay_for(bytes);
     allocated(bytes)
 }
 
@@ -167,7 +167,7 @@ fn memory_for(bytes: usize) -> Result<(), VmError> {
     if planted_failure() {
         return Err(VmError::AllocationFailure);
     }
-    pay(bytes / 16);
+    pay_for(bytes);
     #[cfg(feature = "std")]
     {
         use core::sync::atomic::Ordering::Relaxed;
@@ -227,9 +227,9 @@ fn can_have_blocks(bytes: usize) -> bool {
         })
 }
 
-/// Whether `keep_freed_memory` was called.
+/// Whether `keep_freed_memory` was called, and the runs that go on.
 #[cfg(all(feature = "std", target_os = "linux", target_env = "gnu"))]
-static KEEPS_FREED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static KEEPS_FREED: std::sync::Mutex<(bool, usize)> = std::sync::Mutex::new((false, 0));
 
 /// Has the allocator keep the memory that this process frees while a program runs, where
 /// it is that of glibc, so that no step has to give a large part of it back. For a process
@@ -238,22 +238,42 @@ static KEEPS_FREED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicB
 #[doc(hidden)]
 pub fn keep_freed_memory() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    KEEPS_FREED.store(true, core::sync::atomic::Ordering::Relaxed);
+    if let Ok(mut kept) = KEEPS_FREED.lock() {
+        kept.0 = true;
+    }
 }
 
-/// At the start of a run, and at its end before the stack is written out: that needs a
-/// block for each sequence, and could not use what lies below it in the heap.
-fn keep_freed_in_run(running: bool) {
-    #[cfg(all(feature = "std", target_os = "linux", target_env = "gnu"))]
-    if KEEPS_FREED.load(core::sync::atomic::Ordering::Relaxed) {
-        if running {
-            firth_vm_glibc_memory::keep_freed();
-        } else {
-            firth_vm_glibc_memory::return_freed();
-            firth_vm_glibc_memory::give_back();
+/// While one lives, the allocator keeps what is freed, if `keep_freed_memory` was called.
+/// The settings are those of the process, so the last run that ends puts them back, one
+/// that a panic of its host ends too, and one inside another leaves them.
+struct KeepsFreed;
+
+impl KeepsFreed {
+    fn start() -> Self {
+        #[cfg(all(feature = "std", target_os = "linux", target_env = "gnu"))]
+        if let Ok(mut kept) = KEEPS_FREED.lock() {
+            kept.1 += 1;
+            if *kept == (true, 1) {
+                firth_vm_glibc_memory::keep_freed();
+            }
+        }
+        Self
+    }
+}
+
+impl Drop for KeepsFreed {
+    /// What was kept goes back too: to write the stack out takes a block for each
+    /// sequence, which could not use what lies below it in the heap.
+    fn drop(&mut self) {
+        #[cfg(all(feature = "std", target_os = "linux", target_env = "gnu"))]
+        if let Ok(mut kept) = KEEPS_FREED.lock() {
+            kept.1 -= 1;
+            if *kept == (true, 0) {
+                firth_vm_glibc_memory::return_freed();
+                firth_vm_glibc_memory::give_back();
+            }
         }
     }
-    let _ = running;
 }
 
 /// Makes room for `additional` more values, which are written before the next step.
@@ -292,7 +312,7 @@ fn grow<T>(values: &mut Vec<T>, additional: usize) -> Result<(), VmError> {
         .max(values.capacity().saturating_mul(2))
         .saturating_mul(size_of::<T>());
     // First, so that the new block can go where the freed ones were.
-    pay(room / 16);
+    pay_for(room);
     large_fits(room)?;
     waiting_or(|| values.try_reserve(additional).is_ok())?;
     allocated(values.capacity().saturating_mul(size_of::<T>()))

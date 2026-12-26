@@ -25,26 +25,37 @@ other choice that the todo names. It would have changed the row, and not the VM.
    up to 1,024 integers, 8,192 booleans or 256 other items is one block, as before. A
    longer one has leaves of that size under a tree with 128 children to a branch, and a
    last block that appends fill. Leaves and branches have reference counts. An append
-   moves at most one leaf, and a write copies at most one path, for a shared sequence too.
-   A slice shares the leaves inside it and holds no item outside it, but for numbers.
+   moves at most one leaf, and a write copies at most one leaf and its path. Where
+   something else holds the sequence, either first copies the last block and the root too.
+   A slice of a sequence held once shares the leaves inside it and holds no item outside
+   it, but for numbers. So does a longer slice of a shared one. A slice of up to 128 KiB of
+   a shared one is copied (16,384 integers, 131,072 booleans or 8,192 other items): it
+   would otherwise keep up to a leaf and some branches that it does not need.
 2. **Freeing** (`src/runtime/vm/src/garbage.rs`). A drop frees about 256 parts and lists
    what is left. While anything waits, a step that allocates `b` bytes first frees `b / 16`
    parts of at least 16 bytes, one that allocates little frees 24, and the run frees 256
-   more after every 1,024 steps. So what a program holds and what waits are together no
-   more than the program held at one time, apart from partly emptied blocks.
+   more after every 1,024 steps. Whether a part is the program's own is looked at when each
+   reference to it is let go of. So what a program holds and what waits are together no
+   more than what the program held at one time and 7 KiB, however its values share their
+   parts. The argument is point 3 at the head of the file.
 3. **Where memory seems to be out** all that waits is freed, and free memory is given
    back to the system, before the run ends with its limit. That step takes time with the
    size of both. A run ends for want of memory only when nothing waits.
 4. **A second small crate with `unsafe` code**, `src/runtime/vm/glibc-memory`, calls
    `mallopt` and `malloc_trim` of glibc, on Linux only. By default glibc gives memory back
    to the system in whichever `free` finds enough of it at the end of the heap, which
-   takes time with its size, and that step would then not be constant. `rustix` has no
+   takes time with its size, and that step would then not be constant. "Measured" has a
+   program for each of the two settings. The VM also has glibc join small freed blocks a few
+   at a time, by asking it for 4 KiB: it would otherwise join all of them in one step, some
+   time later. `rustix` has no
    such calls, and the main crate forbids `unsafe` code, so a crate of its own keeps that
    ban, as `macos-memory` does. It has no dependency.
 5. **Freed memory stays with the process** of `firth-vm` while a program runs, but for
-   single blocks of 32 MiB or more, until the run ends or memory is short. When the run
-   ends the allocator goes back to its first settings and gives back what is free, before
-   the stack is written out. Only the program `firth-vm` and the benches ask for this
+   single blocks of 32 MiB or more (512 KiB where a pointer has 32 bits), until the run
+   ends or memory is short. When the last run of the process ends, by a panic of its host
+   too, the allocator gives back what is free, and from then on frees as glibc does at
+   first, before the stack is written out. Thresholds that the user set in the environment
+   (`MALLOC_TRIM_THRESHOLD_`, `MALLOC_MMAP_THRESHOLD_`) are lost. Only the program `firth-vm` and the benches ask for this
    (`keep_freed_memory`): a library must not change the allocator of its host.
 6. **An allocation of a leaf cannot fail in Rust.** An operation therefore counts all that
    it will make first, and where a check is due asks for that much and the 16 MiB. The
@@ -62,14 +73,35 @@ it held, until a check needs them.
 On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
 
 - The longest step is given by `examples/step_times`, which CI runs. It must stay under
-  1 ms, or under ten times the time at 2^14 items, at 2^20. CI also runs it with sequences
-  that double and with drops that free at once, and both must fail.
+  1 ms, or under ten times the time at 2^14 items, at 2^20. CI also runs it on five VMs with
+  a defect, which must fail: sequences that double (an append of 5.6 ms at 2^22), drops
+  that free at once (a read of 39 ms), the same for a value that one leaf holds many times
+  (a replacement of 39 ms), and two that leave the allocator alone (a drop of 3.3 ms and an
+  append of 19 ms).
+- A step is counted at the fastest of its times in five processes. That assumes that a run
+  does the same work at the same step each time. It does: nothing in it depends on a clock,
+  an address or a random number.
 - `src/runtime/vm/src/tests_chunks.rs` counts the bytes moved and the parts freed in each
   step: at most one bound at every length from 255 to 2^20 items.
-- The longest append, replacement, read, drop or pause in eight programs took 125
-  microseconds up to 2^22 items, and the longest step that made a quotation 135. At 3735328 it was 443 milliseconds. What took longest is
-  the first write to a row that dropped values hold too, and a step or a pause that frees
-  part of what waits.
+- No step with that bound took more than @MAXSTEP@ microseconds up to 2^22 items in ten
+  programs, on one element or not. At 3735328 it was 443 milliseconds in the eight that it was
+  measured with. What took longest: @LONGEST@
+- On macOS (the job of run 51901025580, on the first version of this change) the longest
+  append took 54 microseconds, the longest read 16, drop 18 and pause 15, up to 2^22 items.
+  The first write to a row of n integers that n dropped rows held took 63, 72 and 122 at
+  2^14, 2^20 and 2^22, and here @SETROW@. By count that step does the same work at each size, but for the one more
+  level of the tree: 16 KiB copied and 1,800 parts freed at 2^14 and at 2^17, 18 KiB and
+  2,057 at 2^20. The rest may be parts that lie further apart in memory, or noise. One run
+  cannot tell. Several would, with 2^24 beside them.
+- There a step that freed part of a long text took 0.75 to 0.91 ms, for a text of 16 MiB and
+  one of 64. The likely reason is one copy of up to 8 MiB when the block becomes small enough
+  for another part of the allocator. This version frees the last 8 MiB in one piece there. It
+  has not run on macOS yet.
+- The settings of glibc: the drop of a small block above @N@ of free memory took 3.3 to 4.7
+  ms without the trim threshold, and 7 to 8 microseconds with it (143 MiB in one call, seen
+  with `strace`). A program that makes and drops a text of 900 KB 3,000 times took 0.48 s
+  without the mapping threshold and 0.09 s with it, as at 3735328.
+- @GEN@
 - No program of `examples/production_bench` was slower than at 3735328 beyond the noise. The
   scalar loop, run 24 times by turns with each, had medians of 104.0 and 102.7 million
   steps a second.
@@ -90,22 +122,31 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   integers its least limits were at most 1.6 MiB higher than before. A caller of the
   library that takes such a stack out as a `Value` can need the second copy: 113 MiB more
   under `ulimit -v` for 2^24 integers. `firth-vm exec` writes no stack out.
+- **Address space can be needed twice.** The leaves of a long sequence lie among other
+  blocks. Where small values that are still held lie between them, their address space
+  cannot serve one large block after they are freed, as the one block of before could. A
+  limit on address space (`ulimit -v`, which `firth run` sets to 7/8 of the free memory on
+  Linux) counts that. So a program can need as much address space as its values took and
+  the largest blocks that it asks for later, together. One that fills 2^24 integers, keeps a
+  small row for every 1,024th, and then builds a text needs 244 to 260 MiB, and needed 180 to
+  190. `address_space_between_kept_values_is_needed_once_more` holds such a program to that
+  sum. With `--memory`, which counts pages, it needs less than before (42 MiB in place of
+  50 or more at 2^21).
 - Freeing costs the steps that come after: up to about 0.13 ms in one of them while much
   waits.
 - Without `std` there is no list, and everything is freed at once as before.
-- Not covered: a text, the value stack and the frames are still one block each, which
-  doubles, and the end of a run frees all (`todo.step-time-outside-sequences`).
-- On macOS nothing was measured. Its job prints the step times
-  (`todo.sequence-worst-case-time`). A long text is freed in pieces of 256 KiB by shrinking
-  it. An allocator that copies a block for that gets the rest back in one call, which takes
-  time with the text, and one that keeps the end counts as freed what is not yet.
+- Not covered: a step at which a check finds too little memory (point 3). Nor is what is
+  still one block, which doubles: a text, the value stack and the frames. And the end of a
+  run frees all (`todo.step-time-outside-sequences`).
+- Without `keep_freed_memory`, or with another allocator than those of glibc and macOS, the
+  time of a step is not measured. That is so for a library in another program.
 
 ## Alternatives rejected
 
 - **Say that constant on average is enough.** No code, but the row says constant time, and
   a decision to read it so would narrow the goal to what was built (rule 2). One append
-  to 2^26 integers took 1.9 ms (Rust's `Vec` alone), and it would have come back with the first program that
-  has a deadline.
+  to 2^26 integers took 1.9 ms (Rust's `Vec` alone), and it would have come back with the
+  first program that has a deadline.
 - **Two arrays, the old one moved a few items at each append.** Little code and one
   block for most of the time, but each read has to choose between two, a shared sequence is
   still copied whole, the block of twice the size must still be had at once, and freeing
@@ -117,3 +158,6 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
 - **Leave the allocator alone.** No second `unsafe` crate, but the step that frees the last
   block before a large free area took time with that area, in the program with a small
   block above it.
+- **Look at who owns the parts of a group once, before all of it is freed.** Fewer looks,
+  and the first version did so. A value that a group held twice was then freed whole in
+  that step, by a call for each level, which ended the process at 150,000 levels.

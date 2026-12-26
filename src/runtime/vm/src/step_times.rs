@@ -26,6 +26,8 @@ pub enum Planted {
     Doubling,
     /// What is dropped is freed at once.
     FreedAtOnce,
+    /// The allocator joins the small blocks that were freed when it sees fit.
+    Unjoined,
 }
 
 std::thread_local! {
@@ -37,6 +39,7 @@ pub fn start(planted: Option<Planted>) {
     DEFECT.set(planted.map(|planted| match planted {
         Planted::Doubling => Defect::Doubles,
         Planted::FreedAtOnce => Defect::FreesAtOnce,
+        Planted::Unjoined => Defect::NeverJoins,
     }));
     LOG.with(|log| {
         let mut log = log.borrow_mut();

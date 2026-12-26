@@ -128,7 +128,8 @@ pub struct ProductionReport {
     /// value it is the slice, or of a long one the items at its two ends. An item that is itself a text, a sequence or
     /// a unit counts as 16 bytes, the size of the reference that is copied.
     /// Copying or reading a value (`DUP`, `PICK`, a literal, a capture) shares it and adds zero,
-    /// and so does writing to a value held once. Not counted: the bytes a
+    /// and so does writing to a value held once. One that only what waits to be freed
+    /// holds too (`garbage.rs`) counts as shared. Not counted: the bytes a
     /// primitive reads or writes to build its result, the lists of captures
     /// and code ranges that `COMPOSE` copies when it extends a shared
     /// quotation (not the bytes the captures hold), the branches of a sequence,
@@ -711,8 +712,9 @@ impl ProductionProgram {
         report_stack: ReportStack,
         #[cfg(test)] mutant: Option<ProductionMutant>,
     ) -> ProductionReport {
-        // Dropped after all that the run made, so nothing waits when it has ended.
-        let _deferring = Deferring::start();
+        // Dropped before the stack is written out, or after all that a run made that stops
+        // sooner, so nothing waits when it has ended.
+        let deferring = Deferring::start();
         let Ok(word) = self
             .words
             .binary_search_by(|word| word.name.as_bytes().cmp(entry.as_bytes()))
@@ -738,6 +740,7 @@ impl ProductionProgram {
                 code.fast_by_name();
             }
         }
+        let keeps_freed = KeepsFreed::start();
         let mut stack = Vec::new();
         if reserve(&mut stack, initial_stack.len()).is_err() {
             return refused(VmError::AllocationFailure);
@@ -781,7 +784,6 @@ impl ProductionProgram {
             #[cfg(test)]
             unlocated_at_end: false,
         };
-        keep_freed_in_run(true);
         // The root frame counts against the frame budget, so a budget of
         // zero frames stops the run before its first instruction.
         let status = if machine.max_frames == 0 {
@@ -830,11 +832,18 @@ impl ProductionProgram {
         // Their memory is needed to write the stack out.
         machine.frames = Vec::new();
         machine.dips = Vec::new();
+        // From here on a drop frees all, but in a run inside another.
         free_all();
-        keep_freed_in_run(false);
+        drop(deferring);
+        drop(keeps_freed);
         let stack = stack
             .into_iter()
-            .map(|slot| machine.code.export(slot))
+            .map(|slot| {
+                let value = machine.code.export(slot);
+                #[cfg(test)]
+                assert!(!waits(), "a value that was written out is still held");
+                value
+            })
             .collect();
         ProductionReport {
             status,

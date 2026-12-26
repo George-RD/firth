@@ -38,8 +38,10 @@ pub fn keep_freed() -> bool {
 }
 
 /// From now on this process gives freed memory back as glibc does at first: what is free
-/// at the end of the heap, and each block of 128 KiB or more. Gives `false` if the
-/// allocator refuses.
+/// at the end of the heap, and each block of 128 KiB or more. That is not quite how the
+/// process began: glibc raises both by itself until they are first set, and takes other
+/// values from the environment (`MALLOC_TRIM_THRESHOLD_`), and has no call that gives them.
+/// Gives `false` if the allocator refuses.
 pub fn return_freed() -> bool {
     // SAFETY: as in `keep_freed`.
     unsafe {

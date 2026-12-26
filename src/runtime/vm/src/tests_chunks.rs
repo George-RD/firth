@@ -15,7 +15,12 @@ fn fails(test: impl FnOnce()) -> bool {
 }
 
 fn nothing_waits() -> bool {
-    !waits() && RUNS.get() == 0 && WAITING.with(|waiting| waiting.borrow().is_empty())
+    !waits() && RUNS.get() == 0 && WAITING.with(|waiting| {
+        let list = waiting.replace(core::mem::ManuallyDrop::new(Waiting::new()));
+        let empty = list.is_empty();
+        waiting.set(list);
+        empty
+    })
 }
 
 fn numbered(n: usize) -> ProdSlot {
@@ -40,13 +45,18 @@ impl Random {
         (self.0 % (n as u64).max(1)) as usize
     }
 
-    /// Two places up to `n`, in order: anywhere, or near an end.
-    fn range(&mut self, n: usize) -> (usize, usize) {
+    /// Two places up to `n`, in order: anywhere, or near an end or the edge of a leaf.
+    fn range(&mut self, n: usize, leaf: usize) -> (usize, usize) {
         let near = self.below(n.min(3) + 1);
-        let (one, other) = match self.below(3) {
+        let kind = self.below(5);
+        let mut edge = || (self.below(n / leaf + 1) * leaf + self.below(7)).saturating_sub(3);
+        let (one, other) = match kind {
             0 => (self.below(n + 1), self.below(n + 1)),
             1 => (0, n - near),
-            _ => (near, n),
+            2 => (near, n),
+            // Both in the first leaf, where an earlier cut may have left a start.
+            3 => (near, edge().min(leaf - 1).min(n)),
+            _ => (edge().min(n), edge().min(n)),
         };
         (one.min(other), one.max(other))
     }
@@ -94,14 +104,14 @@ fn agrees_with_vectors<T: Cell>(
                 }
             }
             5 => {
-                let (start, end) = random.range(length);
+                let (start, end) = random.range(length, leaf);
                 let (items, model) = &mut all[at];
                 items.cut_room(start, end).expect("memory");
                 items.cut(start, end);
                 *model = model[start..end].to_vec();
             }
             6 => {
-                let (start, end) = random.range(length);
+                let (start, end) = random.range(length, leaf);
                 // Sometimes a whole number of leaves, so that the last block is full.
                 let whole = leaf << random.below(4);
                 let end = match random.below(2) {
@@ -169,6 +179,24 @@ fn sequences_that_share_blocks_agree_with_vectors() {
     assert!(nothing_waits());
     assert!(fails(|| with_defect(Defect::LosesFirst, || texts(77_777))));
     DEFECT.set(None);
+}
+
+/// A cut inside the first leaf of a slice that starts there and shares it, and an index
+/// so large that the start of the slice cannot be added to it.
+#[test]
+fn a_slice_that_starts_inside_a_leaf_is_cut_and_read() {
+    let whole = Chunks::from_vec((0..40_000_i64).collect());
+    let (part, _) = whole.copy_range(1, 39_000, 0).expect("memory");
+    let mut again = part.clone();
+    again.cut_room(5, 15).expect("memory");
+    again.cut(5, 15);
+    assert!(again.parts().copied().eq(6..16));
+    let mut own = part.clone();
+    assert_eq!(part.get(38_998), Some(&38_999));
+    for past in [38_999, usize::MAX] {
+        assert_eq!(part.get(past), None);
+        assert!(own.own_mut(past).is_none() && own.get_mut(past).is_none());
+    }
 }
 
 /// The packed forms are taken apart in one piece.
@@ -275,8 +303,8 @@ const MOVED_IN_A_STEP: usize = 2 * 8_192 + 2_048;
 /// The most parts that a step may free. That append allocates 8 KiB for the tail, 8 for
 /// the leaf and three branches, less than 24 KiB with their lists, and frees a part for
 /// each 16 bytes, 1,536. Any allocating step frees 24, and a drop 256. The last thing
-/// that each of these takes can count for 512: a leaf of texts, freed whole.
-const FREED_IN_A_STEP: usize = 1_536 + 24 + 256 + 3 * PLAIN;
+/// that each of these takes can count for 256 more: a leaf of texts, freed whole.
+const FREED_IN_A_STEP: usize = 1_536 + 24 + 256 + 3 * WINDOW;
 
 /// The most work of one step of `work`, which leaves nothing, when `make` has made its
 /// operands, in steps that may take any time.
@@ -451,24 +479,56 @@ fn a_drop_frees_a_fixed_number_of_parts() {
     let at_once = with_defect(Defect::FreesAtOnce, || {
         work("prim:seq.empty[Seq(Int)] pushi:16384 word:rows")
     });
-    // Each row is a part at least, and a step may free no more than 3,352.
+    // Each row is a part at least, and a step may free no more than 2,584.
     assert!(at_once >= 16_384);
 }
 
-/// A row of 600 texts is read out of a sequence of two, which is dropped. The other row
-/// is freed first, 256 parts at a drop, so for a while what waits still holds the one
-/// that was read. The first write copies what it shares: its last block, of 600 - 512
+/// A sequence of n rows is held by all 300 items of another, 256 of them in one leaf. That
+/// one is replaced in a third, by a step that frees no more than any other.
+#[test]
+fn a_write_that_lets_go_of_many_references_to_one_value_frees_a_fixed_number_of_parts() {
+    let same = "dup pushi:0 prim:eq[Int] { drop swap drop } \
+                { pushi:1 prim:int.sub swap pick:2 prim:seq.push[Seq(Seq(Int))] swap \
+                word:same } if";
+    let [rows, spin] = [bench::ROWS, bench::SPIN].map(|(name, code)| (name, braced(code)));
+    let words = [
+        (rows.0, rows.1.as_str()),
+        (spin.0, &spin.1),
+        ("same", same),
+    ];
+    let work = |n: usize| {
+        let make = format!(
+            "prim:seq.empty[Seq(Seq(Seq(Int)))] prim:seq.empty[Seq(Int)] pushi:{n} word:rows \
+             prim:seq.empty[Seq(Seq(Int))] pushi:300 word:same prim:seq.push[Seq(Seq(Seq(Int)))]"
+        );
+        let write = "pushi:0 prim:seq.empty[Seq(Seq(Int))] prim:seq.set[Seq(Seq(Seq(Int)))] \
+                     pushi:3000 word:spin drop";
+        most_work(&words, &make, write, &[]).1
+    };
+    for n in [1 << 14, 1 << 17] {
+        let freed = work(n);
+        assert!(freed <= FREED_IN_A_STEP, "{freed} units: {n} rows");
+        assert!(freed >= UNITS_AT_DROP);
+    }
+    assert!(with_defect(Defect::FreesAtOnce, || work(1 << 14)) >= 16_384);
+}
+
+/// A row of 600 texts is read out of a sequence of 300 rows, which is dropped. Its last 44
+/// rows are not in the leaf of the first one, and are let go of before it: with the 600
+/// texts of the last they are more than the 256 units of a drop, so for a while what waits
+/// still holds the row that was read. The first write copies what it shares: its last block, of 600 - 512
 /// = 88 texts, and one leaf of 256, at 16 bytes each. The write after it, in the same
 /// leaf, and the append copy nothing.
 #[test]
 fn a_row_that_only_garbage_holds_too_is_copied_by_the_path() {
-    let row = |first: usize| {
+    let row = |at: usize| {
         let name = |n: usize| Value::text(n.to_string().into_bytes());
-        seq_of(DataType::Text, (first..first + 600).map(name).collect())
+        let length = if at == 0 || at == 299 { 600 } else { 0 };
+        seq_of(DataType::Text, (0..length).map(name).collect())
     };
     let rows = seq_of(
         DataType::Seq(Arc::new(DataType::Text)),
-        vec![row(0), row(600)],
+        (0..300).map(row).collect(),
     );
     let write = "pushi:3 pushv:text:78 prim:seq.set[Text] ";
     let code =
@@ -533,6 +593,16 @@ fn a_write_without_memory_leaves_a_long_sequence() {
             vec![long.clone(), int(7)],
             1,
         ),
+        // It makes sure of the room for what it adds once, before it takes the operands.
+        (
+            "concat",
+            "pushi:5 pushi:3000 prim:seq.slice[Int] prim:seq.empty[Int] pushi:7 \
+             prim:seq.push[Int] roll:1 prim:seq.concat[Int]"
+                .to_owned(),
+            7,
+            vec![seq_int(&[7]), seq_int(&items[5..3_000])],
+            1,
+        ),
         (
             "slice",
             "pushi:5 pushi:3000 prim:seq.slice[Int]".to_owned(),
@@ -549,6 +619,22 @@ fn a_write_without_memory_leaves_a_long_sequence() {
             assert_eq!((report.cost.kernel, report.fault_kernel), (pc as u64, 0));
         }
     }
+}
+
+/// A sequence holds one of 5,000 rows twice, so that one is let go of whole when it was
+/// written out. During a run a drop would free 256 units of it. `run_reporting` checks
+/// that none waits when the next value is written out.
+#[test]
+fn a_value_that_was_written_out_is_not_held_any_more() {
+    let row = DataType::Seq(Arc::new(DataType::Int));
+    let rows = seq_of(row.clone(), (0..5_000).map(|n| seq_int(&[n])).collect());
+    let twice = "dup prim:seq.empty[Seq(Seq(Int))] roll:1 prim:seq.push[Seq(Seq(Int))] \
+                 roll:1 prim:seq.push[Seq(Seq(Int))] pushi:1";
+    let image = production_image(&[("main", twice)]);
+    let program = ProductionProgram::load(&image, &default_registry()).expect("loads");
+    let report = program.run("main", vec![rows.clone()], ProductionLimits::default());
+    let both = seq_of(DataType::Seq(Arc::new(row)), vec![rows.clone(), rows]);
+    assert!(report.stack == [both, Value::Int(1)]);
 }
 
 /// Outside a run nothing waits: not after a value that no run dropped, nor after a run,

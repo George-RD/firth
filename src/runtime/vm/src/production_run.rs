@@ -38,8 +38,8 @@ fn compose(composed: &mut Rc<DynQuote>, right: &mut Rc<DynQuote>) -> Result<(), 
 
 impl ProdMachine<'_, '_> {
     /// Runs to the end. Every `STEPS_BETWEEN` steps it makes sure that memory is left
-    /// (`memory.rs`), and while anything waits to be freed it frees some more often
-    /// (`garbage.rs`).
+    /// (`memory.rs`), and every `STEPS_BETWEEN_PAUSES` it frees some of what waits and has
+    /// the allocator join what the steps have freed (`garbage.rs`).
     fn run(&mut self) -> Result<(), Halt> {
         let mut check = 0;
         loop {
@@ -49,11 +49,9 @@ impl ProdMachine<'_, '_> {
                 memory_left().map_err(|error| self.trap(error))?;
                 check = self.cost.steps.saturating_add(STEPS_BETWEEN);
             }
-            let next = if pay(UNITS_AT_PAUSE) {
-                check.min(self.cost.steps.saturating_add(STEPS_BETWEEN_PAUSES))
-            } else {
-                check
-            };
+            pay(UNITS_AT_PAUSE);
+            join_freed();
+            let next = self.cost.steps.saturating_add(STEPS_BETWEEN_PAUSES);
             self.pause = next.min(self.max_steps);
             #[cfg(feature = "steptime")]
             step_times::note(self.cost.steps, "pause", clock);

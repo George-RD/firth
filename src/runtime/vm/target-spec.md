@@ -679,11 +679,12 @@ which Rust's standard library lacks, come from one crate, `rustix`
 (`dec.vm-system-calls`, `dec.run-memory-limit`). On macOS the calls that say what a
 process holds and what memory is free, and an allocator for `firth-vm` that counts the
 bytes and passes every call on, are in a crate of the VM's own, `macos-memory`, which
-depends on `libc` (`dec.run-memory-limit-macos`). With glibc on Linux, three settings of
-the allocator are made through a second one, `glibc-memory`, which depends on nothing
-(`dec.sequence-blocks`). These two have the only `unsafe` code of the project's in the VM. A build without `std` has no dependency. The VM may be built `no_std` with
-an injected allocator and host adapters supplied only at the embedding layer;
-the core must not require an operating system. Runtime and emitted artefacts
+depends on `libc` (`dec.run-memory-limit-macos`). With glibc on Linux, two settings of the
+allocator are changed, and a call that gives free memory back is made, through a second
+one, `glibc-memory`, which depends on nothing (`dec.sequence-blocks`). These two have the
+only `unsafe` code of the project's in the VM. A build without `std` has no dependency.
+The VM may be built `no_std` with an injected allocator and host adapters supplied only at
+the embedding layer; the core must not require an operating system. Runtime and emitted artefacts
 use the project's MIT/Apache-2.0 dual-licensing posture.
 
 ### Surfaced forks for v0.2+
@@ -1027,22 +1028,25 @@ blocks of that many, with 128 children to a branch, and a last block that is fil
 appends (`chunks.rs`; `dec.sequence-blocks`). Copies share its blocks. So a `set` or a
 `push` moves or copies at most one path of the tree and the last block, however long the
 sequence is and whether it is shared or not, and an append never moves the whole. A
-shorter sequence, and a text of any length, is one block. A primitive that writes to its first input (`set`, `push`, `concat`) does it
-in place when the value is held once, and otherwise copies what it writes to first: such
-a block whole, or of a longer sequence one path. The items are shared in any case.
-`slice` keeps the blocks inside the slice, and copies the items of its last one; of a
-shared value it copies a slice of up to 128 KiB whole.
+shorter sequence, and a text of any length, is one block. A primitive that writes to its
+first input (`set`, `push`, `concat`) does it in place when the value is held once, and
+otherwise copies what it writes to first: such a block whole, or of a longer sequence its
+last block and one path. The items are shared in any case. `slice` keeps the blocks inside
+the slice, and copies the items of its last one; of a shared value it copies a slice of up
+to 128 KiB whole (16,384 integers, 131,072 booleans or 8,192 other items).
 
 What a program lets go of is not freed in the step that lets it go. The step frees a
 fixed number of its parts and lists the rest, and later steps free that: each that
 allocates frees at least as many bytes as it takes, before it takes them, and while
 anything waits the run also frees some after every 1,024 steps (`garbage.rs`). So a step
-on one element takes no time that grows with a sequence, and what waits adds nothing to
-the most that the program held at one time, but for blocks that are partly empty. All is
-freed before a run ends for want of memory. A copied text, `text.concat`, a bulk `seq.concat`, `eq` and
-the other primitives that go through a value still take time with its size, and so do
-the growth of the value stack and of the frames, which double, and the freeing at
-the end of a run. Without `std` everything is freed at once.
+on one element takes no time that grows with a sequence, but for one at which a check of
+the memory is due and finds too little: that one frees all that waits, if it must, and has
+the allocator give back what is free, which takes time with the size of both. What a
+program holds and what waits are together no more than what it held at one time and 7 KiB.
+All is freed before a run ends for want of memory. A copied text, `text.concat`, a bulk
+`seq.concat`, `eq` and the other primitives that go through a value still take time with
+its size, and so do the growth of the value stack and of the frames, which double, and the
+freeing at the end of a run (`todo.step-time-outside-sequences`). Without `std` everything is freed at once.
 
 `eq` reads both values whole unless they are one shared value. A capture read for the last time is moved out
 of a quotation held once, and `IF` lets go of the branch it does not run
@@ -1091,8 +1095,9 @@ much too. A check that finds too little frees all that waits and gives free memo
 to the system before it ends the run.
 
 With glibc `firth-vm` has the allocator keep the memory that the process frees while a
-program runs, but for blocks of 32 MiB or more: giving it back takes time in the step
-that happens to do it. So a process may hold more than its program does then, at most
+program runs, but for blocks of 32 MiB or more (512 KiB where a pointer has 32 bits, the
+most that glibc takes there): giving it back takes time in the step that happens to do
+it. So a process may hold more than its program does then, at most
 what the program held before, until the run ends or a check finds too little
 (`dec.sequence-blocks`). Without `std` there is
 no such check, and a small allocation can end the process. Loading an image is not
