@@ -770,7 +770,7 @@ ones in `test_programs.py`. Neither arm is judged again. The coordinating sessio
 **Still open.** What follows if a runner that proves wrong is repaired and the second scoring moves a pool across its line is not settled here. That comes in a dated addition of its own, before the first scored
 sample (`dec.r8-trial-readings`, 25 December, A, and `todo.s7-real-software-tier`).
 
-### DATE December 2026: the scored run
+### 26 December 2026: the scored run
 
 This is the addition that "Later parts" asks for, and it settles the point that the addition of 26 December left open. It is committed before the first scored author starts. Task numbers `t01` to
 `t20` stand for the tasks here, four to a shape. The table of numbers and names is in the encrypted archives.
@@ -968,4 +968,5 @@ has to call it exploratory. The report gives the number of known limits for each
 | Six names of tasks are not looked for any more, four of them of scored tasks | not known |
 | Hidden cases were added at the request of arbiters who had seen both references | Firth, if either: the holes were looked for mostly with slips of the Python program, so the added cases may catch a Python author's mistakes more often. The rules they test are the page's and hold for both languages |
 
-Approved by APPROVAL.
+Approved by the coordinating session (`https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K`), under the delegation in `dec.real-software-direction`,
+on 26 December 2026, on condition that the independent review of the commit that is merged passes.

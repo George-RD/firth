@@ -20,7 +20,7 @@ author's own prompt in its notice that a file was cut. An answer whose text is w
 
 The section "Added on 25 December 2026" changes point 6 and clarifies points 3 and 7. It was written after the result of pool 1 in Python was known, and has an approval of its own.
 The section "Added on 26 December 2026" changes point 8: it raises the limit and leaves out the Haiku row. It clarifies point 6. It has an approval of its own too.
-The section about the scored run, dated later in December 2026, settles what point A of 25 December left open. It changes who starts after a loss (point 6) and the number of sessions (point 8), and says where point 7 is not kept by the coordinating session. It has an approval of its own too.
+The section "Added on 26 December 2026: the scored run" settles what point A of 25 December left open. It changes who starts after a loss (point 6) and the number of sessions (point 8), and says where point 7 is not kept by the coordinating session. It has an approval of its own too.
 
 ## Context
 
@@ -262,9 +262,10 @@ Rejected for F:
   and would reach Firth's authors first.
 - *Decide on Haiku after Sonnet's run.* By then Sonnet's results are known.
 
-## Added on DATE December 2026
+## Added on 26 December 2026: the scored run
 
-Accepted on DATE by APPROVAL. It was written after both arms of pool 1 had been scored (13 of 24 in Python, 15 of 24 in Firth) and the hidden cases of the scored set were final, and before any scored
+Accepted on 26 December 2026 by the coordinating session (`https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K`), under the delegation in `dec.real-software-direction`, on condition that the independent review of the commit that is merged passes.
+It was written after both arms of pool 1 had been scored (13 of 24 in Python, 15 of 24 in Firth) and the hidden cases of the scored set were final, and before any scored
 author had started. The addition of the same day to the pre-registration has the figures.
 
 H. **A repaired runner that moves a pool across its line** (left open by A of 25 December). A pool that stays cleared changes nothing. If one becomes a miss or not decided before the first scored
