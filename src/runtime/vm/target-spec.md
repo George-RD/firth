@@ -1038,16 +1038,21 @@ or 8,192 other items), and where its first block would hide more places before t
 than one for each 16 items of it.
 
 What a program lets go of is not freed in the step that lets it go. The step frees a fixed
-number of its parts and lists the rest, and later steps free that. A text is one part. With
-glibc 256 KiB of a long one go at a time, but with any other allocator, that of macOS too,
-one step frees all of it, in time that grows with its size. Each later step that allocates
-frees at least as many bytes as it takes, before it takes them, and while anything waits
-the run also frees some after every 1,024 steps (`garbage.rs`). So a step on one element
-takes no time that grows with a sequence, but for one that frees a long text at once, and
-one at which a check of the memory is due and finds too little: that one frees all that
-waits, if it must, and has the allocator give back what is free, which takes time with the
-size of both. With glibc the time of a step that frees also grows with the number of
-different sizes that the free blocks of the process have (`dec.sequence-blocks`, "What
+number of its parts and lists the rest, and later steps free that. A text is one part. In a
+build for Linux with glibc 256 KiB of a long one go at a time. In any other, that for macOS
+too, one step frees all of it, in time that grows with its size. The build decides, not the
+allocator that a host puts in the place of glibc's: with one that leaves a block where it
+is when it is made shorter, a text still goes in pieces, and with one that moves it, what
+is left goes at once. If there is no memory for the list, the step frees a long text or a
+long sequence of numbers at once too, in time that grows with its size, and what may be
+nested is not freed at all. Each later step that allocates frees at least as many bytes as
+it takes, before it takes them, and while anything waits the run also frees some after
+every 1,024 steps (`garbage.rs`). So a step on one element takes no time that grows with a
+sequence, but for one that frees a long text at once, one that finds no memory for the
+list, and one at which a check of the memory is due and finds too little: that one frees
+all that waits, if it must, and has the allocator give back what is free, which takes time
+with the size of both. With glibc the time of a step that frees also grows with the number
+of different sizes that the free blocks of the process have (`dec.sequence-blocks`, "What
 glibc does"). What a program holds and what waits are together no more than what it held at
 one time and 3 KiB. All is freed before a run ends for want of memory. A copied text,
 `text.concat`, a bulk `seq.concat`, `eq` and the other primitives that go through a value

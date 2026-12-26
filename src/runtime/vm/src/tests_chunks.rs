@@ -476,6 +476,25 @@ fn what_cannot_be_listed_is_freed_at_once() {
     LIST_IS_FULL.set(false);
     let left = firth_vm_glibc_memory::held().wrapping_sub(before);
     assert!(left >= (3 * 300 - 44) * 16, "{left}");
+    // What something else holds is let go of, and stays with that alone.
+    let shared = row(ProdSlot::Int(7));
+    assert_eq!(stays(&|| vec![shared.clone(), shared.clone()], true), 0);
+    let ProdSlot::Seq(items) = &shared else {
+        unreachable!()
+    };
+    assert_eq!(Rc::strong_count(items), 1);
+    // The children of two branches of 128 leaves, whose own lists find no memory.
+    for slot in [&ints as &dyn Fn() -> ProdSlot, &bools] {
+        let before = firth_vm_glibc_memory::held();
+        let mut waiting = Waiting::new();
+        waiting.let_go_of(slot());
+        assert!(!waiting.is_empty());
+        LIST_IS_FULL.set(true);
+        while waiting.free(1_000) {}
+        LIST_IS_FULL.set(false);
+        drop(waiting);
+        assert_eq!(firth_vm_glibc_memory::held().wrapping_sub(before), 0);
+    }
 }
 
 /// All that long sequences held is free again, with one and two levels of branches, also

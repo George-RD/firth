@@ -46,12 +46,15 @@ other choice that the todo names. It would have changed the row, and not the VM.
    reference to it is let go of. So what a program holds and what waits are together no
    more than what the program held at one time and 3 KiB, however its values share their
    parts.
-   The argument is point 3 at the head of the file. With glibc a long text goes 256 KiB at a
-   time, by `realloc`. With any other allocator, that of macOS too, **it goes at once, in a step
-   that takes time with its size** ("Measured" has the ways that were tried there). Where there
-   is no memory to list something, texts, numbers (a long sequence of them in a slot too) and
-   values without parts are freed at once. Any other value in a slot that has parts of its own,
-   and may so be nested, and trees of slots are then never freed.
+   The argument is point 3 at the head of the file. In a build for Linux with glibc a long text
+   goes 256 KiB at a time, by `realloc`. In any other, that for macOS too, **it goes at once, in
+   a step that takes time with its size** ("Measured" has the ways that were tried there). The
+   target decides, not the allocator that is installed. If a host puts another in the place of
+   glibc's, a text goes in pieces as long as `realloc` keeps the address, and once it moves the
+   block, what is left goes at once. Where there is no memory to list something, texts, numbers
+   (a long sequence of them in a slot too) and values without parts are freed at once. Any other
+   value in a slot that has parts of its own, and may so be nested, and trees of slots are then
+   never freed.
 3. **Where memory seems to be out** all that waits is freed, and free memory is given back
    to the system, before the run ends with its limit. That step takes time with the size of
    both. A run ends for want of memory only when nothing waits.
@@ -202,7 +205,8 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   (160737093604), 66, 39, 300 and 162. The sixth, 51989102210, is the same code with a clock in
   the step. The seventh, run 52000537457, is on a9fa75d, which is 37297e4 with one more example
   program and a step of CI for it, and passes: 76, 82, 314 and 36. The 36 is in the program that
-  drops a text, which has one step now that frees all of it.
+  drops a text, which has one step now that frees all of it. The present version, which frees a
+  text at once, has not run on macOS.
 - **The first write to a row of n integers that n dropped rows held takes longer with n on
   macOS, in the copying of references, whose number is fixed.** Microseconds at 2^14, 2^20, 2^22
   and 2^23, the fastest of 3 processes, with at most 3 page faults:
@@ -228,7 +232,7 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   gave the VM 67, 85 and 231 at the first three sizes, and 71 and 339 at 2^14 and 2^23. So
   the VM grew 9 to 10 times and the control 2 to 5.5 times, mostly by its copied references (0.4
   to 191 and 0.5 to 24). It depends on the order. On Linux the VM took 53, 68, 78 and 96 and
-  the control 38, 59, 53 and 61. On Linux again, on the present code and a busy machine: the VM
+  the control 38, 59, 53 and 61. On Linux again, on 849cda6 and a busy machine: the VM
   69, 71, 87 and 151 first and 68, 112, 121 and 106 after the control, which took 42 to 114 and
   55 to 82.
   - **By count** the step touches a fixed amount of memory. Every load and store of it was
@@ -281,10 +285,10 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   - Fewer counts could be written with 32 children to a branch: at most 64 at 2^20 integers
     and 96 up to 2^25, in place of 136 to 256. Each read would go through one or two more
     blocks, on every read of a long sequence. It was not built.
-- Two other lines of that run grow. "A text of 16 n bytes dropped" has a primitive of 28, 1,547
-  and 5,569 microseconds at 2^14, 2^20 and 2^22: that is `text.concat`, which builds the text
-  and copies it, and not a step on an element ("Not covered"). "128 n bytes of integers freed
-  below a small block" has one of 162 and a pause of 116 at 2^22, from 63 and 20 at 2^20.
+- Two other lines of the run on b94c587 grow. "A text of 16 n bytes dropped" has a primitive of
+  28, 1,547 and 5,569 microseconds at 2^14, 2^20 and 2^22: that is `text.concat`, which builds
+  the text and copies it, and not a step on an element ("Not covered"). "128 n bytes of integers
+  freed below a small block" has one of 162 and a pause of 116 at 2^22, from 63 and 20 at 2^20.
   Each frees at most 32 leaves of 8 KiB. Why that takes longer at 2^22 is not known.
 - **A long text on macOS goes at once.** Two ways to give it back in pieces were tried, and both
   are gone. Blocks alone, five of each size, were timed by run 52000537457 (a9fa75d, which is
@@ -337,10 +341,10 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   more than the 60 seconds of the script here, on a busy machine: one of them gave the
   same when it had more time (40 seconds against 25, with the clock of `step_times` in the
   one alone), and the other with fewer turns. At most 4,096 bytes more than with drops
-  that free at once, and at most 0.6 MiB more than at 3735328. 240 more on the present code: 237 gave
+  that free at once, and at most 0.6 MiB more than at 3735328. 240 more on 849cda6: 237 gave
   the results of 3735328 and three ran out of 3 GB there and completed here. None held more
   than with drops that free at once, and none more than 9 KiB above 3735328.
-- On the present code the programs of `examples/production_bench` took 0.77 to 1.07 times as
+- On 849cda6 the programs of `examples/production_bench` took 0.77 to 1.07 times as
   long as at 3735328 (the fastest of 3 runs, by turns, on a busy machine).
 - On 410116a the programs of `examples/production_bench` other than the scalar loop took
   0.7 to 1.0 times as long as at 3735328, and 0.7 to 1.1 now (the fastest of 3 runs, or of

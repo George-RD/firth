@@ -362,6 +362,10 @@ impl Waiting {
                 return;
             }
         }
+        #[cfg(feature = "steptime")]
+        if !TEXT_IN_PIECES {
+            step_times::text_freed();
+        }
         left.take(1 + size / 2048);
     }
 
@@ -416,7 +420,7 @@ impl Waiting {
         let_go_of_block();
         let count = children.iter().flatten().count();
         let mut list = Vec::new();
-        let listed = list.try_reserve_exact(count).is_ok();
+        let listed = !planted_full() && list.try_reserve_exact(count).is_ok();
         asked_outside(count * size_of::<Option<Tree<T>>>());
         for child in children.iter_mut().filter(|child| child.is_some()) {
             if listed {
@@ -457,7 +461,7 @@ fn give_back_end<T>(list: &mut Vec<T>) {
     let _ = list;
 }
 
-/// Whether a test has the list of what waits find no memory.
+/// Whether a test has the lists of what waits and of the children of a branch find no memory.
 #[inline(always)]
 fn planted_full() -> bool {
     #[cfg(test)]

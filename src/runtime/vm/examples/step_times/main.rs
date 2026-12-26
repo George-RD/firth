@@ -14,9 +14,9 @@
 //! address or a random number. A long step whose place depended on one of these would not be
 //! seen here.
 //!
-//! A long text goes in pieces with glibc alone. With another allocator, as on macOS, one step
-//! frees all of it. The longest step that is no primitive of the program that drops one is
-//! then a line of its own, which is held to no bound. All others are.
+//! A long text goes in pieces on Linux with glibc alone. In another build, as on macOS, one step
+//! frees all of it. In the program that drops one, the `drop` that does this is then a line
+//! of its own, which is held to no bound. All others are.
 //!
 //! `--at <program> <size>` runs one program, counted from 0, at the smallest size and at
 //! 2^size. Above 2^22 only steps of 20 microseconds or more are noted.
@@ -555,15 +555,12 @@ fn main() -> ExitCode {
                     })
                 });
             }
-            if program == TEXT_DROPPED && !step_times::TEXT_IN_PIECES {
-                let bounded = steps.iter().filter(|((_, kind), _)| is_bounded(kind));
-                if let Some((step, time)) = bounded.max_by_key(|&(_, time)| *time) {
-                    let ((step, kind), time) = (step.clone(), *time);
-                    steps.remove(&(step, kind));
-                    steps.insert((step, String::from(TEXT_FREED)), time);
-                }
-            }
             for ((_, kind), time) in steps {
+                let kind = match kind.as_str() {
+                    "text" if program == TEXT_DROPPED => String::from(TEXT_FREED),
+                    "text" => String::from("drop"),
+                    _ => kind,
+                };
                 let longest = &mut longest.entry(kind).or_default()[at];
                 *longest = (*longest).max(time);
             }

@@ -10,7 +10,8 @@ use crate::{DEFECT, Defect};
 #[derive(Debug, Clone, Copy)]
 pub struct Slow {
     pub step: u64,
-    /// `push`, `set`, `at`, another primitive, `drop`, `pause` or `other`.
+    /// `push`, `set`, `at`, another primitive, `drop`, `pause` or `other`, or `text` for a
+    /// `drop` that freed the whole of a long text where texts do not go in pieces.
     pub kind: &'static str,
     pub nanoseconds: u64,
     /// The page faults in it, minor and major, if `watch` was called.
@@ -41,6 +42,7 @@ pub enum Planted {
 std::thread_local! {
     static LOG: RefCell<Vec<Slow>> = const { RefCell::new(Vec::new()) };
     static LEAST: Cell<u64> = const { Cell::new(0) };
+    static TEXT_FREED: Cell<bool> = const { Cell::new(false) };
     static WATCH: Cell<Option<Faults>> = const { Cell::new(None) };
 }
 
@@ -83,6 +85,11 @@ pub fn take() -> Vec<Slow> {
     log
 }
 
+/// Marks the running step as one that freed the whole of a long text.
+pub(crate) fn text_freed() {
+    TEXT_FREED.set(true);
+}
+
 pub(crate) fn note(
     step: u64,
     kind: &'static str,
@@ -90,6 +97,13 @@ pub(crate) fn note(
     before: Option<[u64; 2]>,
 ) {
     let nanoseconds = clock.elapsed().as_nanos() as u64;
+    let kind = match kind {
+        "drop" if TEXT_FREED.take() => "text",
+        _ => {
+            TEXT_FREED.set(false);
+            kind
+        }
+    };
     if nanoseconds >= LEAST.get() || before.is_some() {
         let faults = before.and_then(|before| {
             let after = faults(kind)?;

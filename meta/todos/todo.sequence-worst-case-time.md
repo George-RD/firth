@@ -73,7 +73,7 @@ Left:
     branches share has its count in the block of one of them, which has to stay as long as any
     child does, and each reference needs a second word to find it. `Rc` cannot do that, so the VM
     would count by itself, in a table with indices or in `unsafe` code.
-- **A long text on macOS, or with any allocator but that of glibc.** It is freed in one step,
+- **A long text on macOS, or in any build but one for Linux with glibc.** It is freed in one step,
   which takes time with its size: on macOS 0.65 to 2.6 ms for 48 and 64 MiB, 1.6 to 2.9 for 128
   and 13 to 27 for 1 GiB (run 52000537457, blocks timed alone). So `step_times` prints that step
   there and **does not hold it to its limit of 1 ms**, and says so in its output. All other
@@ -82,6 +82,18 @@ Left:
   `MADV_FREE_REUSABLE` for each piece, alone or before the `mmap`. Either needs a test that
   reads the pages that are resident (`VM_REGION_TOP_INFO`, or the free pages of the machine),
   since the footprint does not show them, and that rejects the `mmap` alone.
+- **What is lost where there is no memory for the list of what waits.** This is memory and not
+  time. The list grows by blocks of 32 entries, and the children of a branch get a list of their
+  own. If the system has no memory for one, as under `ulimit -v`, a value in a slot that may
+  hold others (a node, a quotation with captures, a sequence of slots) and a tree of slots are
+  never freed (`free_unlisted` and `free_branch` in `src/runtime/vm/src/garbage.rs`). All that
+  they alone hold stays with the process until it ends, so the run has less left and can reach
+  its limit early, and in a host a later run has less too. Outside a run `queue_dropped` in
+  `memory.rs` loses the shorter of two lists in the same way, as it did before there were
+  blocks. No program was seen to lose any: the tests plant the failure. A repair needs a list
+  that takes no new memory, such as one that goes through the blocks that are being freed, since
+  it can grow with the depth of the value and a reserve of fixed size is not enough. Then
+  `what_cannot_be_listed_is_freed_at_once` in `tests_chunks.rs` asserts 0 for nested values too.
 - **The row.** A PR of its own moves R4, with this evidence, if it meets the row.
 
 ## Acceptance criteria
