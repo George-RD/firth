@@ -78,11 +78,12 @@ would have held.
 
 A local can't be used after `call`, `dip` or `if` runs a quotation whose stack
 effect isn't known at that point: one like `[ call ]`, which runs whatever
-quotation it finds on the stack, or one chosen by an `if` whose
-branches leave quotations of different effects. A quotation the word takes as
-an input, or that a word returned, has the effect its declared type says. The
-checker can't tell
-where the local sits afterwards, so it refuses the program with
+quotation it finds on the stack, or an input `g:[ ρ -- ρ2 ]` that leads to
+another row (`refused/call-leads-away.firth`; `g ap` works, with `ap` as
+declared there). Any other quotation the word takes as an input, or that a word
+returned, has the effect its declared type says, and so has one that an `if`
+chooses (`chosen-quotation.firth`). The checker can't tell where the local sits
+afterwards, so it refuses the program with
 `firth.elaboration.untracked-local` rather than guess. Quotations written
 inline, like `[ 1 prim + ] call` or `[ 1 prim + ] [ ] compose call`, are fine
 (`quotations.firth`). An `if` whose two branches leave different numbers of
@@ -163,9 +164,10 @@ Some valid programs are still refused, each with a way out:
   it name the ones it does not need and put them back first, as in
   `[ drop [ locals { x } { x b f call drop } ] ]`, and not reach below them
   (`todo.returned-quotation-inputs`).
-- Two quotations that an `if` chooses between have to take the same number of
-  values. Write `[ locals { y } { y } ]` rather than `[ ]` beside one that
-  takes a value (`todo.chosen-quotation-depths`).
+- Where an `if` chooses between two quotations and one runs a quotation the word
+  was given, the other cannot take more values than it. Beside `[ swap ]` write
+  `[ locals { x y } { x y f call } ]` rather than `[ f call ]`
+  (`todo.chosen-quotation-depths`).
 - `[ call ]` can't run the quotation it finds on the stack with other values
   in the way. Name the quotation: `[ x f call ]`, not `x f [ call ]`
   (`todo.chosen-quotation-depths`).

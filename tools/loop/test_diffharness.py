@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -657,6 +658,76 @@ class RowWordTests(unittest.TestCase):
                 made += 1
                 called |= set(generated[0].split("\n: ap ")[0].split())
         self.assertEqual(set(erasure.ROW_WORDS) - called, set())
+
+    def test_the_ci_seeds_make_words_of_every_form(self):
+        """The first version of the campaign had only words from a list, always
+        pushed what a quotation declares, and named every input. It could not
+        show the fault that a review found."""
+        effects, unnamed = [], 0
+        for seed in range(3):
+            rng, made = random.Random(seed), 0
+            while made < 100:
+                generated = erasure.rows_program(rng, made)
+                if generated is None:
+                    continue
+                made += 1
+                effects += [effect for effect, _ in erasure.MADE.values()]
+                unnamed += len(generated[1]) > len(generated[3][0][1])
+        self.assertGreater(unnamed, 100)
+        for form in (r"f:\[ ρ( x:Int)* -- ρ1 y:Int",  # an output below which the base may lie
+                     r"f:\[ ρ x:Int x:Int -- ρ1 \]",  # one that takes more than it leaves
+                     r"f:\[ ρ1( x:Int)* -- ρ2( y:Int)* \]",  # a row between
+                     r"-- ρ[12]( y:Int)* h:\[",  # a quotation that leaves one
+                     r"-- ρ[1-9] r:Int r:Int",  # several outputs on another row
+                     r"-- ρ[1-9]( r:Int)* h:\[ ρ "):  # one returned at the first row
+            with self.subTest(form=form):
+                self.assertGreater(sum(bool(re.search(form, effect)) for effect in effects), 5)
+
+    def test_an_overflow_stops_the_direct_interpreter(self):
+        with self.assertRaises(erasure.Stuck):
+            erasure.run([("lit", 2**62), ("lit", 2), ("prim", "*")], [], {})
+
+    def campaign(self, refused) -> int:
+        """`--rows` with a compiler that refuses what `refused` names in each
+        program, and gives the right answer to the others."""
+        def rebuild(case, directory, stack):
+            word = refused()
+            if word:
+                raise erasure.gate.GateError(
+                    "locals elaborate: status 'failure', expected 'success': [{'body': {'code': "
+                    f"'firth.elaboration.untracked-local', 'message_params': {{'word': '{word}'}}}}}}]")
+            left = list(stack)
+            erasure.run(self.items, left, {})
+            return {"stack": [{"literal": {"value": value}} for value in left], "closure_atoms": 0}
+
+        make = erasure.rows_program
+
+        def program(*given):
+            generated = make(*given)
+            if generated:
+                self.items = generated[3]
+            return generated
+
+        with patch.object(erasure.gate, "build_toolchain"), patch.object(erasure.gate, "rebuild", rebuild), \
+                patch.object(erasure, "rows_program", program), patch("builtins.print"):
+            return erasure.main(["--rows", "--seed", "0", "--cases", "40"])
+
+    def test_a_refusal_fails_unless_its_word_is_of_a_known_kind(self):
+        known = lambda: next((word for word in sorted(erasure.MADE) if erasure.MADE_KINDS[word]), None)
+        self.assertEqual(self.campaign(lambda: None), 0)
+        self.assertEqual(self.campaign(known), 0)
+        # One refusal of a word of no known kind, or of the word that calls it.
+        for other in (lambda: next((word for word in sorted(erasure.MADE) if not erasure.MADE_KINDS[word]), None),
+                      lambda: "w0"):
+            left = [1]
+            self.assertEqual(self.campaign(lambda: other() if left and left.pop() else None), 1)
+
+    def test_too_many_refusals_of_a_known_kind_fail(self):
+        def refuse():
+            erasure.MADE_KINDS["m0"] = {"call-away"}
+            return "m0"
+        left = [1] * 5
+        self.assertEqual(self.campaign(lambda: refuse() if left and left.pop() else None), 1)
 
 
 class ExecutionTests(unittest.TestCase):

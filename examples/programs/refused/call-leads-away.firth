@@ -1,0 +1,7 @@
+\ Nothing says how much deeper `ρ2` is than `ρ`, so `i` cannot be located once
+\ `call` has run `g`. This must be refused, not guessed. The way out is a word
+\ `ap (forall ρ ρ2; ρ f:[ ρ -- ρ2 ] -- ρ2)` with the body `call`: `g ap i`.
+: call-leads-away
+  (forall ρ ρ2; ρ i:Int g:[ ρ -- ρ2 ] -- ρ2 r:Int)
+  locals { i g } { g call i };
+: call-leads-away-main (forall ρ; ρ -- ρ q:Int r:Int) 2 [ 8 ] call-leads-away;

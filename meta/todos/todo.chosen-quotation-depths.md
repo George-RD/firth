@@ -6,78 +6,124 @@ created: 2026-12-22
 
 ## Goal
 
-Some valid programs run a quotation whose effect erasure does not know. They
-are refused, which is safe, but the reports mislead.
-
-### An `if` that chooses between quotations of different depths
-
-Both effects are exact and change the depth by the same amount, but one
-quotation takes fewer values than the other:
+Some valid programs run a quotation whose effect erasure does not know. They are
+refused, which is safe, but the reports mislead. The words below that are used
+and not declared are
 
 ```
-: a (forall ρ; ρ x:Int c:Bool f:[ x:Int -- y:Int ] -- ρ r:Int)
-  locals { x c f } { 7 x c [ f ] [ [ ] ] if call prim - };
+: ap (forall ρ ρ2; ρ f:[ ρ -- ρ2 ] -- ρ2) call ;
+: chain (forall ρ ρ2 ρ3; ρ f:[ ρ -- ρ2 ] g:[ ρ2 -- ρ3 ] -- ρ3) locals { f g } { f ap g ap } ;
+: same (forall ρ ρ2; ρ f:[ ρ2 -- ρ2 ] -- ρ g:[ ρ2 -- ρ2 ]) ;
+: stop (forall ρ ρ2; ρ -- ρ2) stop ;
 ```
 
-This gives `firth.type.quotation-input-mismatch`. Others, with
-`locals { x c }` or `locals { x c f }` before each body:
+The name in brackets is the one in `KINDS` of `check_locals_erasure.py`, whose
+`--rows` campaign counts the refusals of that kind and fails on any other.
 
-| Body | Code |
-| --- | --- |
-| `7 x c [ f ] [ [ ] ] if app prim -`, where `app` takes `x:Int f:[ x:Int -- y:Int ]` | `firth.type.callback-mismatch` |
-| `x c [ [ 2 prim * ] ] [ [ ] ] if call x prim +` | `firth.elaboration.untracked-local` |
-| `x c [ [ 5 6 7 ] ] [ [ dup 5 6 ] ] if call drop drop drop drop` | `firth.type.stack-underflow`, "`drop` needs more values than the stack holds here", which is false: there are four |
+### An `if` that chooses beside a quotation the word was given
 
-`joinValues` (`Erasure.lean`) keeps an effect only when both are equal. The
-review of #279 suggests `branchEffect left.effect right.effect` when both are
-exact, and an unknown value only when the shallower quotation runs one the
-word was given. That has not been built or tested.
+Since 2026-12-26 an `if` may choose between two quotations that take different
+numbers of values, if both change the depth alike: `x c [ f ] [ [ ] ] if call`
+is accepted. One case is left. A quotation that runs one the word was given is
+tied to the caller's stack, so the other cannot take more values than it:
 
-The way out is to let both take the same values: `[ locals { y } { y } ]` for
-`[ ]`, and `[ locals { y } { y 5 6 7 } ]` for `[ 5 6 7 ]`.
+```
+: w (forall ρ; ρ a:Int b:Int c:Bool f:[ x:Int -- y:Int ] -- ρ r:Int s:Int)
+  locals { a b c f } { a b c [ [ f call ] ] [ [ swap ] ] if call } ;
+```
+
+This gives `firth.type.branch-mismatch`. The way out is to let the first take
+what the second takes: `[ [ locals { x y } { x y f call } ] ]`. Without the
+quotations inside, `a b c [ f call ] [ swap ] if` is accepted.
 
 ### A body that runs a quotation it finds on the stack
 
-With a value in the way, `[ call ]` is refused:
+`[ call ]` or `[ ap ]` is refused with a value in the way, with a use of a
+local after it in a quotation, and with a use after it of a quotation that the
+word was given:
 
-| Body, after `locals { x f }` or `locals { x f b }` | Code |
+| Body | Code |
 | --- | --- |
-| `7 x f [ call ] call prim -` | `firth.type.quotation-input-mismatch` |
-| `7 x f b [ call ] [ drop ] if prim -` | `firth.type.branch-mismatch` |
+| `7 x f [ call ] call prim -`, after `locals { x f }` | `firth.type.quotation-input-mismatch` |
+| `[ 5 [ [ 1 prim + ] ] [ call ] chain i ] call`, after `locals { i }` | `firth.elaboration.untracked-local` |
+| `5 [ [ 1 prim + ] [ call ] ap ] same call i`, after `locals { i }` | `firth.elaboration.untracked-local` |
+| `60 [ ] [ call ] ap [ p call prim - ] ap i`, after `locals { i p }` with `p:[ ρ -- ρ x:Int ]` | `firth.type.stack-underflow` |
 
-The way out is to name the quotation: `7 [ x f call ] call prim -` and
-`7 b [ x f call ] [ x ] if prim -`.
+The compiler accepted the last three before 2026-12-26 and gave the right
+answer. It did not count what `chain` and `ap` leave, which is nothing in the
+first two, and did not know that `ap` runs `p` on the caller's stack.
 
-### A word whose effect names two rows
+The way out is to name the quotation, `7 [ x f call ] call prim -`, or to run
+it without `[ call ]`: `5 1 prim + i` and `60 [ ] ap [ p call prim - ] ap i`.
 
-Erasure works out how many values a word leaves from the effects of the
-quotations it is given (`depthChange`, `Erasure.lean`). Two kinds stay refused
-with `firth.elaboration.untracked-local`. In the first the effect of `h` is
-that of its two inputs together, but `declaredValues` gives no effect to a
-returned quotation whose two sides name different rows:
+### A local after `call` of an input that leads to another row
 
-```
-: co (forall ρ ρ3 ρ4 ρ5; ρ f:[ ρ3 -- ρ4 ] g:[ ρ4 -- ρ5 ] -- ρ h:[ ρ3 -- ρ5 ]) compose ;
-: b (forall ρ; ρ i:Int j:Int -- ρ r:Int s:Int t:Int u:Int)
-  locals { i j } { 7 [ 8 ] [ ] co call i j };
-```
-
-In the second, a quotation runs one of the word's own inputs, of which no
-effect is known, where `ap` is `( ρ f:[ ρ -- ρ2 ] -- ρ2 )` with body `call`:
+The effect of an input `g:[ ρ -- ρ2 ]` is not known in the word: nothing says
+how much deeper `ρ2` is than `ρ`. After a word like `ap` has run it, erasure
+goes by what its type takes and leaves above the two rows (`countedStack`,
+`Erasure.lean`). It does not do so for `call`, nor in the body of a quotation,
+so a local used after it is refused (`call-away`):
 
 ```
-: c (forall ρ ρ2; ρ i:Int g:[ ρ -- ρ2 ] -- ρ2 r:Int)
-  locals { i g } { [ g ap ] call i };
+: c (forall ρ ρ2; ρ i:Int g:[ ρ -- ρ2 ] -- ρ2 r:Int) locals { i g } { g call i } ;
+: d (forall ρ ρ2; ρ i:Int g:[ ρ -- ρ2 ] -- ρ2 r:Int) locals { i g } { [ g ap ] call i } ;
 ```
 
-The way out is to write `[ 8 ] [ ] compose call` and `g ap i`.
+Both give `firth.elaboration.untracked-local`. So does a `locals` block that
+names what such a `call` left:
+
+```
+: e (forall ρ ρ2; ρ g:[ ρ -- ρ2 y:Int z:Int ] -- ρ2 r:Int)
+  locals { g } { g call locals { y z } { z y prim - } } ;
+```
+
+With two blocks, `g call locals { z } { locals { x y } { x y } }`, where `g`
+leaves three values, the code is `firth.type.stack-underflow`, "A `locals` block
+or an operation here needs more values than the stack holds", which is false.
+
+The way out is a word like `ap`: `g ap i` and `g ap locals { y z }`.
+
+### Operations after a word that never returns
+
+In a quotation, the operations after a word that never returns count as if they
+ran. Where they take more values than there were, the quotation takes values
+that its other branch does not:
+
+```
+: w (forall ρ; ρ c:Bool -- ρ r:Int)
+  locals { c } { [ c [ 5 ] [ stop drop drop 1 ] if ] call } ;
+```
+
+This gives `firth.type.stack-underflow`. The compiler accepted it before
+2026-12-26. The way out is to write nothing after the word that never returns:
+`[ stop ]`.
+
+### A quotation in a local run on one stack and left for another
+
+When the checker refuses a word, erasure searches among choices that it makes
+for the whole word: on which stack each local's quotation runs, and whether
+calls are made on the caller's stack or where they stand. Some words need a mix
+that is not tried:
+
+```
+: m (forall ρ; ρ -- ρ r:Int)
+  6 2 1 prim < [ [ ] locals { a } { a call a } ] [ [ drop 7 ] ] if drop ;
+```
+
+`a` runs on the 6, and the other branch leaves a quotation that takes the 6, so
+both need `a` to have the 6 below it. This gives
+`firth.type.quotation-two-stacks`. Before 2026-12-26 the compiler accepted a few
+larger words of this kind, with a `match` or with a returned quotation used
+twice, and gave the right answer: 2 in 23,200 words of a random campaign. The
+way out is to write the quotation out at both its uses, `[ [ ] call [ ] ]`.
 
 ## Acceptance criteria
 
-- Each body above is accepted. For `x` = 5, `f` = `[ 1 prim + ]` and a true
-  condition, `7 x c [ f ] [ [ ] ] if call prim -` leaves `1`, and with a false
-  one `2`; `7 x f [ call ] call prim -` leaves `1`.
-- `2 3 b` leaves `7 8 2 3`, and `2 [ 8 ] c` leaves `8 2`.
+- Each word and body above is accepted. For `x` = 5 and `f` = `[ 1 prim + ]`,
+  `7 x f [ call ] call prim -` leaves `1`. For `i` = 2 the next two bodies of
+  that section leave `6 2`, and the last one `53 2` with `p` = `[ 7 ]`.
+- `m` leaves `6`.
+- `2 [ 8 ] c` and `2 [ 8 ] d` leave `8 2`, and `[ 9 4 ] e` leaves `-5`.
 - A program that is still refused for a quotation of unknown effect says so,
   names the `if` or the body it comes from, and gives the way out.
-- `check_locals_erasure.py --callbacks` generates both kinds.
+- `KINDS` in `check_locals_erasure.py` is empty, and `--rows` passes.

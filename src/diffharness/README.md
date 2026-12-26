@@ -222,7 +222,8 @@ Each program then runs through the real elaborator, compiler and both hosts;
 the final stack must equal the interpreter's. Only the documented checker
 limits (`firth.elaboration.untracked-local` and `firth.elaboration.hidden-local`)
 are counted as refusals; any other refusal of a generated program fails, and
-so does a run in which fewer programs are accepted than refused.
+so does a run in which fewer programs are accepted than refused. `--rows` is
+stricter, as said below.
 
 ```sh
 python3 src/diffharness/check_locals_erasure.py --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-locals
@@ -267,7 +268,14 @@ With `--rows` the words call other words that run what they are given on the
 caller's stack, where it may leave more or fewer values or reach the ones
 below: `ap (forall ρ ρ2; ρ f:[ ρ -- ρ2 ] -- ρ2)`, and others that are
 recursive, take two quotations with a row between them, run one that a
-quotation leaves, or return the one they were given. Locals are used after
-each call. The planted bug `lost-depth` binds the names of a block that follows
+quotation leaves, or return the one they were given. Two more are made at
+random for each program: what quotations they take, at which rows, what those
+take, leave and return, and what the word does with them. A quotation may pass
+on values it finds as the outputs it declares, and up to two inputs of the
+calling word stay on the stack without a name, below what it does. Locals are
+used after each call. A refusal fails the run, whatever its code, unless each
+word it names does something of a kind in `KINDS`, which
+`todo.chosen-quotation-depths` describes. Those are counted by kind, and more
+than one program in ten of them fails the run too. The planted bug `lost-depth` binds the names of a block that follows
 such a call one place off, so that each has another one's value, where all
 have one type.

@@ -152,9 +152,7 @@ private def runRefusalTests : IO Unit := do
         (": same (forall ρ1; ρ1 b:Bool g:[ ρ1 b:Bool x:Int -- ρ1 b:Bool y:Int ] -- ρ1 g:[ ρ1 b:Bool x:Int -- ρ1 b:Bool y:Int ]) swap drop ;\n" ++
           ": a (forall ρ; ρ -- ρ r:Int) true [ 1 prim + ] same 5 swap apply ;",
           ("firth.type.callback-mismatch", some "f", [])),
-        -- Branches that leave quotations of different effects.
-        (": a (forall ρ; ρ x:Int b:Bool -- ρ r:Int) locals { x b } { 1 b [ [ 2 ] ] [ [ dup ] ] if call prim + x prim + } ;",
-          ("erasure untracked", some "x", [])),
+        -- Branches that leave quotations which change the depth differently.
         -- One of them was on the stack below the `if` and passes through.
         (": a (forall ρ; ρ x:Int g:[ x:Int -- y:Int ] c:Bool -- ρ r:Int) locals { x g c } { [ 5 ] c [ 1 g call drop ] [ drop [ drop ] ] if call x prim + } ;",
           ("erasure untracked", some "x", [])),
@@ -411,17 +409,37 @@ private def rowWords : String :=
   ": stop (forall ρ ρ2; ρ -- ρ2) stop ;\n" ++
   ": either (forall ρ ρ2; ρ c:Bool f:[ ρ -- ρ2 ] g:[ ρ -- ρ2 ] -- ρ2) if ;\n" ++
   ": ways (forall ρ ρ2 ρ3; ρ c:Bool f:[ ρ -- ρ2 ] g:[ ρ2 -- ρ3 ] h:[ ρ -- ρ3 ] -- ρ3) " ++
-    "locals { c f g h } { c [ f ap g ap ] [ h ap ] if } ;\n"
+    "locals { c f g h } { c [ f ap g ap ] [ h ap ] if } ;\n" ++
+  ": ap-int (forall ρ ρ2; ρ f:[ ρ -- ρ2 z:Int ] -- ρ2 z:Int) call ;\n" ++
+  ": ap-less (forall ρ ρ2; ρ f:[ ρ -- ρ2 z:Int ] -- ρ2) call drop ;\n" ++
+  ": ap-sum (forall ρ ρ2; ρ f:[ ρ -- ρ2 x:Int y:Int ] -- ρ2 z:Int) call prim + ;\n" ++
+  ": ap-more (forall ρ ρ2; ρ f:[ ρ -- ρ2 x:Int ] -- ρ2 x:Int y:Int) call 1 prim + 1 ;\n" ++
+  ": there-back-int (forall ρ ρ2; ρ f:[ ρ -- ρ2 x:Int ] g:[ ρ2 x:Int -- ρ ] -- ρ) " ++
+    "locals { f g } { f ap 1 prim + g ap } ;\n" ++
+  ": set-five (forall ρ ρ2 ρ3; ρ f:[ ρ2 -- ρ3 y:Int ] g:[ ρ3 y:Int -- ρ2 ] -- ρ h:[ ρ2 -- ρ2 ]) " ++
+    "locals { f g } { f [ drop 5 ] compose g compose } ;\n" ++
+  ": less-twice (forall ρ ρ2 ρ3; ρ m:[ ρ -- ρ2 f:[ ρ2 -- ρ3 x:Int ] ] -- ρ3) call call drop ;\n" ++
+  -- Given `f`, one that pushes a number for it.
+  ": prep (forall ρ ρ2 ρ3; ρ f:[ ρ2 x:Int -- ρ3 ] -- ρ g:[ ρ2 -- ρ3 ]) [ 7 ] swap compose ;\n" ++
+  ": prep-here (forall ρ ρ2; ρ f:[ ρ x:Int -- ρ2 ] -- ρ g:[ ρ -- ρ2 ]) [ 7 ] swap compose ;\n" ++
+  ": tee (forall ρ ρ2; ρ f:[ ρ -- ρ2 ] -- ρ2 g:[ ρ -- ρ2 ]) locals { f } { f ap f } ;\n" ++
+  ": undo (forall ρ ρ2; ρ f:[ ρ -- ρ2 ] g:[ ρ2 -- ρ ] -- ρ2 f:[ ρ -- ρ2 ] g:[ ρ2 -- ρ ]) locals { f g } { f ap f g } ;\n" ++
+  ": held (forall ρ ρ2; ρ f:[ ρ -- ρ2 ] -- ρ h:[ ρ -- ρ2 ]) ;\n" ++
+  ": chain (forall ρ ρ2 ρ3; ρ f:[ ρ -- ρ2 ] g:[ ρ2 -- ρ3 ] -- ρ3) swap dip call ;\n" ++
+  ": composed (forall ρ ρ3 ρ4 ρ5; ρ f:[ ρ3 -- ρ4 ] g:[ ρ4 -- ρ5 ] -- ρ h:[ ρ3 -- ρ5 ]) compose ;\n" ++
+  ": never (forall ρ ρ2 ρ3; ρ f:[ ρ3 -- ρ2 ] -- ρ2) never ;\n"
 
 /-- A local used after a word whose effect does not say how it leaves the stack
 below its inputs, `ρ f:[ ρ -- ρ2 ] -- ρ2`, or that is given a quotation that
 reaches further than the word declares. A block's locals are off the stack
 (`spec/surface/syntax.md`, section 5), so neither the word nor the quotation
-sees one, and it keeps its value. In each word `i` is 2, `a` is 4, and the 100
-is the caller's. -/
+sees one, and it keeps its value. In each word `i` is 2, `a` is 4, `b` is 5,
+`c` is false, and the 100 is the caller's. -/
 private def runRowTests : IO Unit := do
   let one := "ρ i:Int --"
   let two := "ρ a:Int i:Int --"
+  let three := "ρ a:Int b:Int i:Int --"
+  let test := "ρ a:Int c:Bool i:Int --"
   for (effect, body, expected) in
       -- `ap` leaves 9 and 8, and `i` is still 2.
       [ (s!"{one} ρ r:Int s:Int", "locals { i } { 9 [ 8 ] ap locals { a b } { i b } }", [2, 8]),
@@ -486,9 +504,80 @@ private def runRowTests : IO Unit := do
         -- `[ stop ]` and `[ 1 ]` would leave one value more; `[ 8 7 ]` leaves
         -- two, and is the one that runs.
         (s!"{one} ρ r:Int s:Int t:Int",
-          "locals { i } { 9 false [ stop ] [ 1 ] [ 8 7 ] ways locals { a b c } { i b c } }", [2, 8, 7]) ] do
+          "locals { i } { 9 false [ stop ] [ 1 ] [ 8 7 ] ways locals { a b c } { i b c } }", [2, 8, 7]),
+        -- `[ ]` leaves none of its own for the value it declares, so the word
+        -- has the 4 that lay below it.
+        (s!"{two} ρ r:Int", "locals { i } { [ ] ap-int }", [4]),
+        (s!"{two} ρ r:Int s:Int", "locals { i } { [ ] ap-int i }", [4, 2]),
+        -- The word drops the 5, adds 1 to the 8, or adds the 9 and the 8.
+        (s!"{three} ρ r:Int s:Int", "locals { i } { [ ] ap-less i }", [4, 2]),
+        (s!"{two} ρ r:Int s:Int t:Int", "locals { i } { 9 8 [ ] ap-less i }", [4, 9, 2]),
+        (s!"{two} ρ r:Int s:Int t:Int u:Int v:Int", "locals { i } { 9 8 [ ] ap-more i }", [4, 9, 9, 1, 2]),
+        (s!"{two} ρ r:Int s:Int t:Int", "locals { i } { 9 [ 8 ] ap-sum i }", [4, 17, 2]),
+        -- One that takes as many, or two, and leaves one fewer than declared:
+        -- 9 + (8 + 1) and 9 + (8 + 7).
+        (s!"{two} ρ r:Int s:Int t:Int", "locals { i } { 9 8 [ 1 prim + ] ap-sum i }", [4, 18, 2]),
+        (s!"{two} ρ r:Int s:Int t:Int", "locals { i } { 9 8 7 [ prim + ] ap-sum i }", [4, 24, 2]),
+        -- In two quotations that are run.
+        (s!"{three} ρ r:Int s:Int", "locals { i } { [ [ [ ] ap-less ] ap 1 ] ap prim + i }", [5, 2]),
+        -- There and back, and in a quotation that is made of two such: the 4
+        -- becomes 4 + 1, and is replaced by 5.
+        (s!"{two} ρ r:Int s:Int", "locals { i } { [ ] [ ] there-back-int i }", [5, 2]),
+        (s!"{two} ρ r:Int s:Int", "locals { i } { [ ] [ ] set-five call i }", [5, 2]),
+        -- The quotation that another one leaves passes the 9 on.
+        (s!"{two} ρ r:Int s:Int", "locals { i } { 9 [ [ ] ] less-twice i }", [4, 2]),
+        -- A word that returns the quotation it ran, for the stack that this one
+        -- ran on: 4 + 1 + 1, or 2 pushed twice.
+        (s!"{two} ρ r:Int s:Int", "locals { i } { [ 1 prim + ] tee ap i }", [6, 2]),
+        (s!"{two} ρ r:Int s:Int", "locals { i } { [ 1 prim + ] tee locals { g } { g call } i }", [6, 2]),
+        (s!"{one} ρ r:Int s:Int t:Int", "locals { i } { [ i ] tee ap i }", [2, 2, 2]),
+        (s!"{two} ρ r:Int s:Int", "locals { i } { [ [ 1 prim + ] tee ap ] same call i }", [6, 2]),
+        -- What `d` leads to is only left: the quotation runs on the 4 or 9
+        -- where it stands (`EffectEnv.tiedInPlace`).
+        (s!"{two} ρ r:Int s:Int",
+          "locals { i } { [ [ 1 prim + ] locals { d } { d call d prep } ] call drop i }", [5, 2]),
+        (s!"{two} ρ r:Int s:Int",
+          "locals { i } { drop 9 [ [ ] locals { d } { d call d prep } ] call drop i }", [9, 2]),
+        -- `prep-here` is called above the 9, as the other branch reaches it
+        -- (`Signature.inPlace`).
+        (s!"{two} ρ r:Int s:Int", "locals { i } { 9 2 1 prim < [ [ drop ] prep-here ] " ++
+          "[ [ locals { p q } { p q } ] ] if drop drop i }", [4, 2]),
+        -- With its way back: the 7 is pushed and dropped.
+        (s!"{two} ρ r:Int s:Int", "locals { i } { [ 7 ] [ drop ] undo locals { f g } { g ap } i }", [4, 2]),
+        -- One that returns it unrun: 9 and 8.
+        (s!"{one} ρ r:Int s:Int t:Int", "locals { i } { 9 [ [ 8 ] ap ] held ap i }", [9, 8, 2]),
+        -- Chosen by an `if` whose two quotations change the depth alike, while
+        -- one takes a value more: (4 + 1) * 2.
+        (s!"{test} ρ r:Int s:Int",
+          "locals { c i } { [ 1 prim + ] c [ [ ] ] [ [ 2 prim * ] ] if with call i }", [10, 2]),
+        (s!"{test} ρ r:Int s:Int",
+          "locals { c i } { [ [ 1 prim + ] c [ [ ] ] [ [ 2 prim * ] ] if chain i ] call }", [10, 2]),
+        -- 5 + 1 + 2, as 2 is not below 0.
+        (s!"{one} ρ r:Int",
+          "locals { i } { [ 5 2 [ 0 prim < [ [ ] ] [ [ 1 prim + ] ] if ] run-made i prim + ] call }", [8]),
+        -- A word that cannot return, in the branch that is not run.
+        (s!"{one} ρ r:Int s:Int", "locals { i } { [ false [ [ ] never 1 ] [ 5 ] if i ] call }", [5, 2]),
+        -- `[ stop ]` would leave one value fewer than the other, whose own first
+        -- branch would leave one more than its second. Only `[ 5 ]` returns.
+        (s!"{two} ρ r:Int s:Int t:Int u:Int",
+          "locals { i } { 9 [ false [ stop ] [ false [ stop 1 ] [ 5 ] if ] either ] call i }", [4, 9, 5, 2]),
+        -- The branch that is not taken takes nothing and leaves 7, the other
+        -- makes the 4 a 9, and only that one returns: in place, from locals,
+        -- and the other way round.
+        (s!"{test} ρ r:Int s:Int", "locals { c i } { c [ 7 stop ] [ 5 prim + ] if i }", [9, 2]),
+        (s!"{test} ρ r:Int s:Int", "locals { c i } { c [ [ 7 ] ap stop ] [ 5 prim + ] if i }", [9, 2]),
+        (s!"{test} ρ r:Int s:Int",
+          "locals { c i } { [ 7 stop ] [ 5 prim + ] locals { p q } { c p q if i } }", [9, 2]),
+        (s!"{test} ρ r:Int s:Int",
+          "locals { c i } { [ 1 2 prim < [ 5 prim + ] [ i 7 stop ] if i ] call }", [9, 2]),
+        -- Two put together by a word: its result takes and leaves what the two
+        -- do one after the other.
+        (s!"{two} ρ r:Int s:Int t:Int u:Int", "locals { a i } { 7 [ 8 ] [ ] composed call a i }", [7, 8, 4, 2]) ] do
     let source := s!"{rowWords}: f (forall ρ; {effect}) {body} ;"
-    let given := if effect == s!"{two} ρ r:Int s:Int t:Int" then [int 100, int 4, int 2] else [int 100, int 2]
+    let given :=
+      if effect.startsWith two then [int 4, int 2] else if effect.startsWith three then [int 4, int 5, int 2]
+      else if effect.startsWith test then [int 4, .literal (.bool false), int 2] else [int 2]
+    let given := int 100 :: given
     expectEq (← runWord source given).1 (int 100 :: expected.map (int ·)) s!"result of {body}"
   -- The word cannot know how many values its own `f` leaves. Its locals are
   -- moved out of the way, and what `f` leaves is found from the top: here it
@@ -498,14 +587,53 @@ private def runRowTests : IO Unit := do
       "locals { i f } { i 1 prim + locals { k } { f ap locals { x } { x k prim - i prim + } } } ;"
   expectEq (← runWord source [int 100, int 2, .quotation (.cons (.lit (.int 7)) .empty) .many]).1
     [int 100, int 6] "locals after a quotation that leaves a stack of any depth"
+  -- A quotation the word was given, run on the values that the body has above
+  -- the caller's stack: `[ 8 [ ] ap ]` leaves 8, which `f` makes 9.
+  expectEq (← runWord (rowWords ++
+      ": f (forall ρ; ρ f:[ ρ x:Int -- ρ y:Int ] i:Int -- ρ r:Int s:Int) locals { f i } { [ 8 [ ] ap ] f chain i } ;")
+      [int 100, increment, int 2]).1 [int 100, int 9, int 2] "a parameter given for the second of two rows"
+  -- A word runs its own inputs, which lead to rows it knows only by name. What
+  -- their types say that they take and leave counts, and that is all it can use.
+  for (effect, body, call, expected) in
+      [ -- 9 - 4, above a row that the word cannot look into.
+        ("(forall ρ ρ2; ρ i:Int q:[ ρ -- ρ2 y:Int z:Int ] -- ρ2 r:Int)",
+          "locals { i q } { q ap prim - }", "1 [ 9 4 ] w", [5]),
+        ("(forall ρ ρ2; ρ i:Int q:[ ρ -- ρ2 y:Int z:Int ] -- ρ2 r:Int s:Int)",
+          "locals { i q } { q ap locals { y z } { z y i prim - } }", "1 [ 7 9 4 ] w", [7, 4, 8]),
+        -- 4 + 5, of which the first was named before the second was left.
+        ("(forall ρ ρ2 ρ3; ρ f:[ ρ -- ρ2 x:Int ] g:[ ρ2 -- ρ3 y:Int ] -- ρ3 x:Int)",
+          "locals { f g } { f ap locals { x } { g ap x prim + } }", "[ 4 ] [ 5 ] w", [9]),
+        -- `f` leaves an 8 and what drops it again, twice.
+        ("(forall ρ ρ3; ρ f:[ ρ -- ρ3 h:[ ρ3 -- ρ ] ] -- ρ3)",
+          "locals { f } { f ap locals { a } { a ap f ap locals { b } { } } }", "[ 8 [ drop ] ] w", [8]),
+        -- `h` runs twice on the row that `g` led to, with a value it took.
+        ("(forall ρ ρ1; ρ n:Int g:[ ρ x:Int -- ρ1 ] h:[ ρ1 -- ρ1 ] -- ρ1)",
+          "locals { n g h } { n g ap h call h call }", "5 1 [ prim + ] [ 1 prim + ] w", [8]),
+        -- Away from the caller's row and back to it, with values taken on the
+        -- way, and one left there: then `g` has to run on that row again.
+        ("(forall ρ ρ1; ρ f:[ ρ -- ρ1 h:[ ρ1 x:Int -- ρ ] ] g:[ ρ x:Int y:Int -- ρ z:Int ] -- ρ r:Int)",
+          "locals { f g } { f ap locals { h } { 3 h ap 4 6 g ap } }",
+          "[ 7 [ drop drop ] ] [ prim - ] w", [-2]),
+        ("(forall ρ ρ1; ρ f:[ ρ -- ρ1 ] h:[ ρ1 -- ρ y:Int ] g:[ ρ x:Int y:Int -- ρ z:Int ] -- ρ r:Int s:Int)",
+          "locals { f h g } { f ap h ap 5 6 g call }", "[ 7 ] [ drop 1 ] [ prim + ] w", [1, 11]),
+        -- The same for one of two such inputs, chosen by an `if`.
+        ("(forall ρ ρ1; ρ c:Bool p:[ ρ -- ρ1 h:[ ρ1 -- ρ y:Int ] ] q:[ ρ -- ρ1 h:[ ρ1 -- ρ y:Int ] ] -- ρ r:Int)",
+          "locals { c p q } { c [ p ] [ q ] if ap locals { h } { h ap 1 prim - } }",
+          "2 1 prim < [ 7 [ 1 prim + ] ] [ 7 [ 2 prim * ] ] w", [13])] do
+    let source := s!"{rowWords}: w {effect} {body} ;\n: f (forall ρ; ρ -- ρ " ++
+      " ".intercalate (expected.zipIdx.map fun (_, index) => s!"r{index}:Int") ++ s!") {call} ;"
+    expectEq (← runWord source [int 100]).1 (int 100 :: expected.map (int ·)) s!"result of {body}"
+  -- With the 1 and the 2 named, `h` swaps the two values below them.
+  expectEq (← runWord (rowWords ++ ": f (forall ρ; ρ i:Int j:Int -- ρ r:Int s:Int) " ++
+      "[ 1 2 ] [ swap ] with locals { a b h } { h call a b drop drop } ;") [int 100, int 20, int 30]).1
+      [int 100, int 30, int 20] "a quotation returned at a row between, run after the values above it are named"
   -- With nothing for the quotation to reach but a local, or the caller's
-  -- stack, which it may not change, the source has no meaning. These gave
-  -- the local's value for one on the stack.
+  -- stack, which it may not change, these have no meaning, and the compiler
+  -- gave the local's value for one on the stack.
   for body in
       [ "locals { i j } { [ 5 ] [ drop swap ] there-back i j }",
         "locals { i j } { 7 [ swap ] same call i j drop }",
-        "locals { i j } { 5 0 [ drop [ swap ] ] run-made i j drop }",
-        "[ 1 2 ] [ swap ] with locals { a b h } { h call a b drop drop }" ] do
+        "locals { i j } { 5 0 [ drop [ swap ] ] run-made i j drop }" ] do
     match elaborateWith agentConfig (s!"{rowWords}: f (forall ρ; ρ i:Int j:Int -- ρ r:Int s:Int) {body} ;") with
     | .failure (.stackEffect _ :: _) => pure ()
     | .failure diagnostics => fail s!"{body} was refused otherwise: {repr diagnostics}"
@@ -544,6 +672,23 @@ private def runLeftTests : IO Unit := do
         -- As a local, with another used after it: 5 * 2 + 5.
         (choice, "locals { x c f g } { c [ f ] [ g ] if locals { h } { x h call x prim + } }",
           [int 9, int 5, .literal (.bool true), double, increment], [int 9, int 15]),
+        -- One takes fewer values than the other: 7 - (5 + 1) and 7 - 5, then
+        -- with `x` used after it: 5 * 2 + 5, 5 + 5, 1 + 2 + 5 and 1 + 1 + 5.
+        (choice, "locals { x c f g } { 7 x c [ g ] [ [ ] ] if call prim - }",
+          [int 9, int 5, .literal (.bool true), double, increment], [int 9, int 1]),
+        (choice, "locals { x c f g } { 7 x c [ g ] [ [ ] ] if call prim - }",
+          [int 9, int 5, .literal (.bool false), double, increment], [int 9, int 2]),
+        (choice, "locals { x c f g } { x c [ [ 2 prim * ] ] [ [ ] ] if call x prim + }",
+          [int 9, int 5, .literal (.bool true), double, increment], [int 9, int 15]),
+        (choice, "locals { x c f g } { x c [ [ 2 prim * ] ] [ [ ] ] if call x prim + }",
+          [int 9, int 5, .literal (.bool false), double, increment], [int 9, int 10]),
+        (choice, "locals { x c f g } { 1 c [ [ 2 ] ] [ [ dup ] ] if call prim + x prim + }",
+          [int 9, int 5, .literal (.bool true), double, increment], [int 9, int 8]),
+        (choice, "locals { x c f g } { 1 c [ [ 2 ] ] [ [ dup ] ] if call prim + x prim + }",
+          [int 9, int 5, .literal (.bool false), double, increment], [int 9, int 7]),
+        -- 5 6 7 above the 5, or 5 5 6 for it: the lowest is left.
+        (choice, "locals { x c f g } { x c [ [ 5 6 7 ] ] [ [ dup 5 6 ] ] if call drop drop drop }",
+          [int 9, int 5, .literal (.bool false), double, increment], [int 9, int 5]),
         -- One branch leaves a quotation written there: 7 - (5 - 1).
         (choice, "locals { x c f g } { 7 x c [ f ] [ [ 1 prim - ] ] if call prim - }",
           [int 9, int 5, .literal (.bool false), double, increment], [int 9, int 3]),

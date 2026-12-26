@@ -127,9 +127,6 @@ private def signatureOfEffect (effect : StackEffect) : Signature :=
     outputVariables := variables effect.output
     rowPreserving := signatureRows effect.input == signatureRows effect.output
     rows := (rowOfItems effect.input, rowOfItems effect.output)
-    returns := (rowOfItems effect.input :: effect.input.flatMap fun
-      | .value _ type _ => type.tree.rows
-      | .row .. => []).contains (rowOfItems effect.output)
     closed := (signatureRows effect.input).isEmpty }
 
 private def lookupSignature (name : String) : List (String × Signature) → Option Signature
@@ -542,15 +539,21 @@ nearest before the report come first (`heldBefore`), so the order in which a
 block names its locals decides nothing. A report at the same place gets
 further when it is no longer one that two stacks can cause (`aboutStacks`).
 No other choice helps against a report about values (`aboutValues`), and of a
-kind of choice only the nearest eight are tried. Where there are more than four, and neither the nearest one
-nor parking all helps, nor a quotation of its own at every use, no more are
-tried. Not every choice is tried, so a word that only another one makes
-acceptable is refused. The search stops before a check that would take it past
-`limit`, and the word is then refused with its first report. -/
+kind of choice only the nearest eight are tried. Where there are more than
+four, and neither the nearest one nor parking all helps, nor a quotation of
+its own at every use, no more are tried. A word is searched once more with
+each call that returns a quotation at a row of its caller's stack made on that
+stack (`Signature.atHome`), where that gets it accepted, and else once more
+with each quotation that leaves one tied to its stack run where it stands
+(`EffectEnv.tiedInPlace`), and so each word that keeps its row and returns one
+at it (`Signature.inPlace`). Not every choice is tried, so a word that only
+another one makes acceptable is refused. The search stops before a check that
+would take it past `limit`, and the word is then refused with its first
+report. -/
 private def settle (limit : Nat) (env : EffectEnv) (typing : Env) (word : WordDefinition)
     (check : Env → ErasureResult → Except StackEffect.Diagnostic α) :
     Except ErasureError (Settled α) := do
-  let attempt (parked : List LocatedName) :
+  let attempt (env : EffectEnv) (parked : List LocatedName) :
       SearchM (Option (EffectEnv × ErasureResult × Except StackEffect.Diagnostic α)) := do
     if (← get).isNone then pure none else
     let env := { env with parked }
@@ -594,7 +597,7 @@ private def settle (limit : Nat) (env : EffectEnv) (typing : Env) (word : WordDe
               pure (getsPast word diagnostic found ||
                 (found matches .error { code := "firth.type.undetermined-type-argument", .. }))
         let further (tries : List (List LocatedName)) := tries.findSomeM? fun parked => do
-          pure <| (← attempt parked).bind fun found =>
+          pure <| (← attempt current.1 parked).bind fun found =>
             let clearer := match found.2.2 with
               | .ok _ => true
               | .error other => aboutStacks diagnostic && !aboutStacks other &&
@@ -612,13 +615,40 @@ private def settle (limit : Nat) (env : EffectEnv) (typing : Env) (word : WordDe
   let env := { env with parked := [] }
   let erased ← erase env word.effect word.body
   let first := (env, erased, check typing erased)
-  let search : SearchM (EffectEnv × ErasureResult × Except StackEffect.Diagnostic α) := do
+  let searchFrom (first : EffectEnv × ErasureResult × Except StackEffect.Diagnostic α) := do
     let start ← match first.2.2 with
       | .ok _ => pure first
       | .error diagnostic =>
-          if aboutValues diagnostic || erased.split.length ≤ 8 then pure first else
-          pure (((← attempt erased.split).filter fun found => getsPast word diagnostic found.2.2).getD first)
-    go (4 * (erased.held.length + 1)) start
+          if aboutValues diagnostic || first.2.1.split.length ≤ 8 then pure first else
+          pure (((← attempt first.1 first.2.1.split).filter fun found =>
+            getsPast word diagnostic found.2.2).getD first)
+    go (4 * (first.2.1.held.length + 1)) start
+  let search : SearchM (EffectEnv × ErasureResult × Except StackEffect.Diagnostic α) := do
+    let found ← searchFrom first
+    -- Whether a word called returns a quotation at a row of its caller's
+    -- stack, for those that are called on that stack first or are not.
+    let returning (home : Bool) := (calledWords [] word.body).any fun (name, _) =>
+      (env.word name).any fun signature => anchoredOutput { signature with atHome := true } &&
+        (signature.rowPreserving && anchoredOutput signature) == home
+    let accepted (env : EffectEnv) := do
+      let some other ← attempt env [] | pure none
+      let other ← searchFrom other
+      pure (if other.2.2.toOption.isSome then some other else none)
+    if found.2.2.toOption.isSome then pure found else
+    let moved ← if returning false then
+        accepted { env with word := fun name => (env.word name).map ({ · with atHome := true }) }
+      else pure none
+    if let some moved := moved then pure moved else
+    -- Only a parked local ties a quotation to the stack of a body.
+    if first.2.1.held.isEmpty && !returning true then pure found else
+    -- It gets half of what is left, so that work remains for the report.
+    let some left ← get | pure found
+    set (some (left / 2))
+    let inPlace ← accepted { env with
+      tiedInPlace := true, word := fun name => (env.word name).map ({ · with inPlace := true }) }
+    let unused := (← get).getD 0
+    set (some (left - left / 2 + unused))
+    pure (inPlace.getD found)
   let (found, left) := search.run (some limit)
   let (env, erased, result) := if left.isNone then first else found
   pure { env, erased, result, left, first := match first.2.2 with | .ok _ => none | .error found => some found }

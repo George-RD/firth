@@ -442,7 +442,7 @@ private def runQuotationMessageTests : IO Unit := do
     -- Its input and output rows differ, so it does more than read a value.
     (": a (forall ρ ρ1 ρ2; ρ x:Int g:[ ρ1 b:Bool x:Int -- ρ2 b:Bool y:Int ] -- ρ y:Int) apply ;",
       "firth.type.callback-changes-stack", "", "leaves the stack below those values to its caller"),
-    (": a (forall ρ; ρ x:Int b:Bool -- ρ r:Int) locals { x b } { 1 b [ [ 2 ] ] [ [ dup ] ] if call prim + x prim + } ;",
+    (": a (forall ρ; ρ x:Int g:[ x:Int -- y:Int ] c:Bool -- ρ r:Int) locals { x g c } { [ 5 ] c [ 1 g call drop ] [ drop [ drop ] ] if call x prim + } ;",
       "firth.elaboration.untracked-local", "", "declare its type in the stack effect")]
   for (source, code, message, hint) in cases do
     match elaboratePipeline pipelineContext (prelude ++ source) agentConfig with

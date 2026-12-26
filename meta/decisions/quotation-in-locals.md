@@ -11,7 +11,10 @@ Approved by the coordinating session
 (https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K) under
 `dec.real-software-direction`, after independent review. Point 5 of the decision,
 the limit, was added on 2026-12-25 at that session's request, and is approved the
-same way when the pull request that adds it is merged.
+same way when the pull request that adds it is merged. Point 5 was amended on
+2026-12-26: the values that a word leaves by a quotation of known effect now
+count, where its effect changes the row. The amendment is approved when the pull
+request that makes it is merged.
 
 ## Context
 

@@ -347,9 +347,10 @@ after the `]`:
   declared type gives it if it runs a quotation that the word was given. Name
   the ones it does not need and put them back first:
   `[ drop [ locals { x } { x b f call drop } ] ]`.
-- Two quotations that an `if` chooses between have to take the same number of
-  values: `x c [ f ] [ [ locals { y } { y } ] ] if call`, not
-  `x c [ f ] [ [ ] ] if call`. To run a quotation inside another one, name it:
+- Where an `if` chooses between two quotations and one runs a quotation the
+  word was given, the other cannot take more values than it:
+  `a b c [ [ locals { x y } { x y f call } ] ] [ [ swap ] ] if call`, not
+  `a b c [ [ f call ] ] [ [ swap ] ] if call`. To run a quotation inside another one, name it:
   `[ x f call ] call`, not `x f [ call ] call`.
 - A quotation held in a local, whether written there or returned by a word, can
   be run or given to words more than once: with `q` from
