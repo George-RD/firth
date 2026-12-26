@@ -629,11 +629,14 @@ private def runCopyTests : IO Unit := do
     expectEq (← runWord source (int 100 :: stack)).1 (int 100 :: expected) s!"result of {body}"
   -- A quotation whose results alone differ in type. The first use decides the type of
   -- the one in the local.
-  let empties := ": ints (forall ρ; ρ xs:Seq Int -- ρ) drop ;\n: texts (forall ρ; ρ xs:Seq Text -- ρ) drop ;\n" ++
-    ": f (forall ρ; ρ -- ρ) [ prim seq.empty ] locals { q } { q call ints q call texts } ;"
-  match elaborateWith agentConfig empties with
-  | .success .. => pure ()
-  | result => fail s!"{empties} was refused: {repr result}"
+  let words := ": ints (forall ρ; ρ xs:Seq Int -- ρ) drop ;\n: texts (forall ρ; ρ xs:Seq Text -- ρ) drop ;\n" ++
+    ": f (forall ρ; ρ -- ρ) [ prim seq.empty ] locals { q } "
+  -- The third use of the second word shares it. A copy there would have a type that
+  -- nothing decides.
+  for uses in ["{ q call ints q call texts } ;", "{ q call ints q call texts q call drop } ;"] do
+    match elaborateWith agentConfig (words ++ uses) with
+    | .success .. => pure ()
+    | result => fail s!"{uses} was refused: {(repr result).pretty.take 400}"
   -- The first use is now the last one of `q`, and moves it. The quotation (1), `x` and
   -- `q` up (2), the call and its body (3), and the copy (1). With `q` moved out of the
   -- way as well this would be more.

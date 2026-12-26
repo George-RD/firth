@@ -656,8 +656,12 @@ private def copying (env : EffectEnv) (typing : Env) (word : WordDefinition)
               | .error left => (getsPast word diagnostic found.result || allTyped left) &&
                   !found.copies.any (·.place.contains left.primary)
         -- A mistake in a value is seldom that of a quotation's one type, so this is asked
-        -- first.
-        if aboutValues diagnostic && (← further copyLimit (butFirst every) parked).isNone then pure current else
+        -- first. A type left undecided in one of so many copies is no reason to stop.
+        let helps : SearchM Bool := do
+          let found ← attempt copyLimit ((butFirst every).map (·.2) ++ current.copies) parked
+          pure (found.any fun (found, _) => getsPast word diagnostic found.result ||
+            match found.result with | .ok _ => true | .error left => allTyped left)
+        if aboutValues diagnostic && !(← helps) then pure current else
         let step ← more.eraseDups.findSomeM? fun added => do
           pure <| (← further copyLimit added parked).bind fun (found, _) =>
             added.head?.map fun (local_, copy) => (found, some (local_, copy, diagnostic))
