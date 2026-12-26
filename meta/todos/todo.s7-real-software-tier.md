@@ -36,7 +36,9 @@ records, I/O or a library, and their task sets were shaped by a
   stays as a secondary check of how learnable the language is for a small
   model. A run on Haiku 5.5 does not meet that (recorded in
   `todo.s7-harder-task-tier`); if Haiku 4.5 cannot be run, the report says
-  so and this stays open. A cheap non-Anthropic subject (DeepSeek Flash) is
+  so and this stays open. It is left out of the scored run for its cost
+  (`dec.r8-trial-readings`, 26 December 2026, point F), so this stays open.
+  A cheap non-Anthropic subject (DeepSeek Flash) is
   added only if it can be reached without new credentials. If it cannot,
   say so here and leave it out. It is left out: the environment "firth" has
   no network secret for it and does not allow its host (`ollama.com`,
