@@ -312,7 +312,8 @@ M. **Three points that were left open, and the count of K.**
       *Side:* against R8, and so against Firth. It is the stricter reading of a word that the registration left open.
       *Rejected:* to ask of R8 only `DONE` and the passes. A run too thin for S7 would then carry R8.
    2. *A void or crash found after `DONE`.* It is replaced, as registered, after a ruling committed on `main` that names the sample and the cause and was written without a look at how the sample did.
-      The coordinating session starts the replacement in a session of its own, with the same kit, freeze and driver. If the kit cannot be made byte for byte, the sample is lost and its cell closed. The
+      The coordinating session starts the replacement in a session of its own, with the same kit, freeze and driver. If the kit cannot be made byte for byte, or the model or its effort
+      is no longer offered, the sample is lost and its cell closed. If the tools of the scoring are not the same byte for byte, every kept answer is scored again and that pass counts; nobody chooses. The
       reviewer of the results looks for such voids once, before publication, with the pinned scripts.
       *Side:* not known.
       *Rejected:* to leave the sample out without a replacement. That would thin a cell after its result is known.

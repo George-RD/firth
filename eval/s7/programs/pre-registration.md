@@ -989,8 +989,9 @@ and the text of one answer.
   a ruling, committed on `main`, that names the sample and the cause and was written without a look at how the sample did. The coordinating session then starts the replacement in a session of its
   own, with the same kit, freeze and driver. `outcome.py` writes the ruling into the sample's files, which makes it a void for the pinned scripts, and the pinned driver gives the replacement the next
   unused number. What was scored stays, and the replacement alone is scored. That needs the same tools byte for byte, and two builds in different directories were the same. If they are not, every
-  kept answer is scored again, which is a third cause for a second pass, and the second pass counts. If the kit can no longer be made byte for byte, the sample is lost without a replacement and its
-  cell is closed. Anybody may find such a void. The reviewer of the results looks for one once, before they are published, with the pinned scripts and without reading an answer. *Side:* not known;
+  kept answer is scored again, which is a third cause for a second pass, and the second pass counts. The report gives both and every difference. If the kit can no longer be made byte for byte, or the
+  model or its effort is no longer offered, the sample is lost without a replacement and its cell is closed. The ruling says who wrote it and which results they knew. An unknown item in the
+  replacement's log is ruled on by a fresh agent that is told no result. The scripts find only what they were written to find, and a void that they miss has to be noticed by somebody. Anybody may find such a void. The reviewer of the results looks for one once, before they are published, with the pinned scripts and without reading an answer. *Side:* not known;
   the rule is the same for both languages. *Rejected:* to leave the sample out without a replacement. It is easier, but it would thin a cell after its result is known.
 - *A container that is lost with an item not ruled on.* The sample is void, in both languages. This is the rule for a log that is gone before the test has read it, applied to an item whose text is
   gone. *Side:* not known. *Rejected:* to rule from the name of the item alone.
