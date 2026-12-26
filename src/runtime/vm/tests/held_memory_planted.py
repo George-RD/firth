@@ -13,6 +13,8 @@ from pathlib import Path
 VM = Path(__file__).resolve().parent.parent
 ENDLESS = "an_endless_program_is_stopped_near_its_limit"
 COUNT = "what_is_allocated_is_counted_and_given_back"
+CHURN = "values_made_and_dropped_in_each_round_do_not_add_up"
+LET_GO = "memory_that_was_let_go_is_there_when_it_is_needed"
 UNWRITTEN = "memory_that_is_allocated_and_not_written_is_held"
 # On macOS no program shows a defect of the count each time: that takes memory which is
 # used again without a new charge, and whether the system charges it again is not certain.
@@ -29,13 +31,18 @@ DEFECTS = {
         "    firth_vm::held_memory()?;\n",
         ENDLESS, "frames: firth: step-limit"),
     "a check does not look at real memory": (
-        "src/memory.rs", "if !held_memory_fits(MEMORY_LEFT) {", "if false {",
+        "src/memory.rs", "    held_memory_fits(bytes) && (", "    (",
         ENDLESS, "nested: firth: step-limit", "texts held 1."),
     "a file is read whole before it is counted": (
         "src/host_real.rs", "    let size = file.metadata()",
         "    std::io::Read::read_to_end(&mut file, out)?;\n    let size = file.metadata()",
         "a_file_larger_than_the_limit_is_not_read_whole", "of its limit"),
 }
+DEFECTS.update({
+    "what is freed does not follow the blocks that are made": (
+        "src/memory.rs", "    pay(bytes / 16);\n    #[cfg(feature", "    #[cfg(feature",
+        CHURN, "integers: "),
+})
 if sys.platform == "darwin":
     # Room is counted there when it is made, so the three for Linux hardly matter.
     DEFECTS["only the footprint counts"] = (
@@ -47,17 +54,24 @@ if sys.platform == "darwin":
 else:
     DEFECTS.update({
         "a large growth is not checked first": (
-            "src/memory.rs", "if room >= LARGE && !held_memory_fits(", "if false && !held_memory_fits(",
+            "src/memory.rs", "    large_fits(room)?;\n", "",
             ENDLESS, "of its limit"),
         "a write into room that was there is not counted": (
             "src/memory.rs", "if written > SMALL_PER_STEP {", "if false {",
             "a_write_into_room_that_was_there_counts", "room: 1."),
         "a large write into room that was there need not fit": (
-            "src/memory.rs", "if written >= LARGE && !held", "if false && !held",
+            "src/memory.rs", "            large_fits(written)?;\n", "",
             "a_large_write_into_room_that_was_there_must_fit", "large write held 1."),
         "a reading that fails is taken for one that fits": (
             "src/memory.rs", "held_memory().is_some_and(", "held_memory().is_none_or(",
             "a_reading_that_fails_ends_the_run", "left: [\"refused\", \"finished\"]"),
+        "a check fails though there is memory that was let go": (
+            "src/garbage.rs", "    while !fits() {\n",
+            "    if !fits() {\n        return Err(VmError::AllocationFailure);\n    }\n    while !fits() {\n",
+            LET_GO, "in 93 MiB: firth: memory-limit"),
+        "a text that only garbage holds too is copied": (
+            "src/production_run.rs", "settle(|| Rc::strong_count(bytes) > 1,", "settle(|| false,",
+            LET_GO, "a text that garbage holds in 135 MiB: firth: memory-limit"),
     })
 
 failed = False

@@ -10,6 +10,7 @@
 use std::process::{Command, Stdio};
 
 mod endless;
+use endless::programs as bench;
 use endless::{Scratch, decoded, programs};
 
 const LIMIT_MIB: u64 = 128;
@@ -393,6 +394,123 @@ fn memory_that_was_given_back_can_be_taken_again() {
     ]);
     let run = measured(&["exec", &image, "--memory", &LIMIT_MIB.to_string()]);
     assert_eq!(run.status, Some(0), "{}", run.said);
+}
+
+/// The bytes held at most by a program of `programs.rs`, run on `n`.
+fn most_held(name: &str, words: &[(&str, &str)], n: u32) -> u64 {
+    let scratch = Scratch::new(name);
+    let main = format!("pushi:{n} word:program drop");
+    let mut words = words.to_vec();
+    words[0].0 = "program";
+    words.push(("main", &main));
+    let run = measured(&["exec", &scratch.image(&words)]);
+    assert_eq!(run.status, Some(0), "{name}: {}", run.said);
+    println!("{name}, {n}: {} KiB", run.most >> 10);
+    run.most
+}
+
+/// A program that lets go of a long value in each round holds no more after many rounds
+/// than after one, though what it lets go of is freed by and by. A round of 60,000
+/// integers makes 0.9 MiB, one of 30,000 texts 0.9 and one text of 450,000 bytes 0.9, so
+/// that 100 rounds of which nothing is freed hold 80 MiB more.
+#[test]
+fn values_made_and_dropped_in_each_round_do_not_add_up() {
+    for (name, words) in [
+        ("integers", bench::CHURN_INTS),
+        ("texts", bench::CHURN_TEXTS),
+        ("text", bench::CHURN_TEXT),
+    ] {
+        let [once, often] = [1, 100].map(|rounds| most_held(name, words, rounds));
+        let more = often.saturating_sub(once);
+        assert!(
+            more <= 8 << 20,
+            "{name}: {more} bytes more after 100 rounds"
+        );
+    }
+}
+
+/// What a program let go of and is not freed yet does not end a run that has room
+/// without it. Each limit is the least at which the program completed when all was freed
+/// at once, and a sequence was one block (commit 3735328, built as this is), and
+/// 8 MiB. What a process of another allocator needs is not known.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn memory_that_was_let_go_is_there_when_it_is_needed() {
+    let long = "61".repeat(32);
+    let kept_text = format!(
+        "prim:seq.empty[Text] pushv:text:{long} pushi:100000 word:texts drop pushv:text:61 \
+         pushv:text:61 pushi:1024 word:grow pushi:63488 word:joined drop prim:seq.push[Text] \
+         pushv:text:{long} pushi:100000 word:texts drop dup pushi:100000 prim:seq.at[Text] \
+         swap drop pushv:text:62 prim:text.concat drop"
+    );
+    let joined = (
+        "joined",
+        "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+         pushq:[ pushi:1 prim:int.sub roll:2 pick:2 prim:text.concat roll:2 roll:2 word:joined ] if",
+    );
+    let (fill, rows, grow, texts, spin) = (
+        bench::FILL,
+        bench::ROWS,
+        bench::GROW,
+        bench::TEXTS,
+        bench::SPIN,
+    );
+    // Its name, the limit in MiB, the code of `main` and the other words.
+    type Program<'a> = (&'a str, u32, &'a str, &'a [(&'a str, &'a str)]);
+    let programs: &[Program] = &[
+        (
+            "rows, then integers",
+            56,
+            "prim:seq.empty[Seq(Int)] pushi:200000 word:rows drop \
+             prim:seq.empty[Int] pushi:1100000 word:fill drop",
+            &[rows, fill],
+        ),
+        (
+            "rows, then a text",
+            93,
+            "prim:seq.empty[Seq(Int)] pushi:200000 word:rows drop \
+             pushv:text:61 pushi:33554432 word:grow drop",
+            &[rows, grow],
+        ),
+        (
+            "rows, four times",
+            56,
+            "prim:seq.empty[Seq(Int)] pushi:200000 word:rows drop \
+             prim:seq.empty[Seq(Int)] pushi:200000 word:rows drop \
+             prim:seq.empty[Seq(Int)] pushi:200000 word:rows drop \
+             prim:seq.empty[Seq(Int)] pushi:200000 word:rows drop",
+            &[rows],
+        ),
+        (
+            "a row that is kept",
+            57,
+            "prim:seq.empty[Seq(Int)] pushi:100000 word:rows prim:seq.empty[Int] \
+             pushi:100000 word:fill prim:seq.push[Seq(Int)] pushi:100000 word:rows \
+             pushi:100000 prim:seq.at[Seq(Int)] pushi:7 pushi:7 prim:seq.set[Int] drop",
+            &[rows, fill],
+        ),
+        (
+            "a slice of rows",
+            56,
+            "prim:seq.empty[Seq(Int)] pushi:200000 word:rows pushi:66000 pushi:100000 \
+             prim:seq.slice[Seq(Int)] drop pushi:20000 word:spin",
+            &[rows, spin],
+        ),
+        // Dropped values hold the text too when it is written to. A copy of its 62 MiB,
+        // with room to grow, is far more than the 8 MiB.
+        (
+            "a text that garbage holds",
+            135,
+            &kept_text,
+            &[texts, grow, joined],
+        ),
+    ];
+    let scratch = Scratch::new("let-go");
+    for (name, mib, main, words) in programs {
+        let words = [&[("main", *main)], *words].concat();
+        let run = measured(&["exec", &scratch.image(&words), "--memory", &mib.to_string()]);
+        assert_eq!(run.status, Some(0), "{name} in {mib} MiB: {}", run.said);
+    }
 }
 
 /// `vm-run` has the same limit, for the production executor. Without it this run

@@ -43,7 +43,7 @@ jobs:
   macos:
     name: macOS (reports only)
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -74,6 +74,13 @@ jobs:
         if: success() || failure()
         working-directory: src/runtime/vm
         run: python3 tests/held_memory_planted.py
+      # For the summary of the run: whether steps stay short with the allocator of macOS.
+      - name: Time the steps on long sequences
+        if: success() || failure()
+        working-directory: src/runtime/vm
+        run: |
+          cargo run --release --locked --features steptime --example step_times -- --large \
+            | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Check, build and run a program
         if: success() || failure()
         run: |
