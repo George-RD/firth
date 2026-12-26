@@ -20,7 +20,7 @@ author's own prompt in its notice that a file was cut. An answer whose text is w
 
 The section "Added on 25 December 2026" changes point 6 and clarifies points 3 and 7. It was written after the result of pool 1 in Python was known, and has an approval of its own.
 The section "Added on 26 December 2026" changes point 8: it raises the limit and leaves out the Haiku row. It clarifies point 6. It has an approval of its own too.
-The section about the scored run, dated later in December 2026, settles what point A of 25 December left open and changes who starts after a loss (point 6). It has an approval of its own too.
+The section about the scored run, dated later in December 2026, settles what point A of 25 December left open. It changes who starts after a loss (point 6) and the number of sessions (point 8), and says where point 7 is not kept by the coordinating session. It has an approval of its own too.
 
 ## Context
 
@@ -269,15 +269,20 @@ author had started. The addition of the same day to the pre-registration has the
 
 H. **A repaired runner that moves a pool across its line** (left open by A of 25 December). A pool that stays cleared changes nothing. If one becomes a miss or not decided before the first scored
    author, the run does not start until a new record settles how the rule for a miss is carried out. After the first scored author the run goes on unchanged. The report says that the set was not shown
-   to have headroom, and "Firth materially higher" is answered as if a language were at the ceiling. The other answers stay. A second scoring never clears a pool that was missed.
+   to have headroom, and "Firth materially higher" is answered as if a language were at the ceiling. Every other answer of the table stays, "Incomplete, or the floor" included. This is stricter than
+   the rule for a second miss, which keeps "Yes" if the scored Python rate leaves room. A second scoring never clears a pool that was missed.
    *Side:* Python.
    *Rejected:* to let the first count stand whatever the repaired runner says. It is easier and would keep an answer "Yes" that rests on headroom that was not there. *Also rejected:* a second pool
    after the run has begun. Results would be known by then.
-I. **Three parts, and a stop at the first usage limit.** The parts are `r8-001` to `r8-040`, `r8-041` to `r8-080`, and the rest with the replacements, each with 20 samples of each language and a
-   session of its own. The order is one for all 120, made once before the first session. The next part always starts, which binds the coordinating session. Only the maintainer can stop the trial, at
-   any time and for its cost. The report then says so, gives what was run and makes no claim for S7 or R8. Nobody looks at results before the last author is over, the coordinating session included. A
-   session starts nobody else after the first crash by an error of the API, which a usage limit is, in place of three losses in a row. Authors at work finish. Such a crash stays a crash (point 6), is
-   replaced, and counts towards the closing of a cell.
+I. **Three parts, and a stop at the first usage limit.** The parts are `r8-001` to `r8-040`, `r8-041` to `r8-080`, and the rest with the replacements. The planned samples of each part are 20 of each
+   language. A session after a cut, and the replacements at the end, need not be equal. Each part has a session of its own. This changes "About ten separate sessions" in point 8, and the
+   pre-registration's sentence on equal numbers under "The freeze". The order is one for all 120, made once before the first session. The next part always starts, which binds the coordinating session.
+   The maintainer can stop the trial for its cost, but only before the driver's `DONE`. After that every result is reported. A run that does not reach its end, whatever the cause, is incomplete: no
+   answer for S7 and no proposal for R8. Its kept answers are scored once and published as an incomplete run, and it is not taken up again after a hidden case has been run. Nobody looks at results
+   before the last author is over, the coordinating session included. One thing cannot be hidden: the names of the archives show which samples got a second round, so whoever has the plan can count
+   failed first answers by language. The cause "feedback not delivered" at the end of a session shows one too. Nothing may be decided on that, and the next part starts whatever they show. A session
+   starts nobody else after the first crash by an error of the API, which a usage limit is. The stop after three losses in a row stays for every other cause. Authors at work finish. Such a crash stays
+   a crash (point 6), is replaced, and counts towards the closing of a cell.
    *Side:* Firth, for both. Its authors are at work about fifteen times as long (29 minutes for 2), so a limit or a failing service cuts them off more often, and most losses that this prevents are
    Firth's. The rules are the same for both languages.
    *Rejected:* one session with a pause. The message that ends the pause leaves a note in the context of every later author. *Also rejected:* not to count these crashes towards the closing of a cell.
@@ -285,8 +290,12 @@ I. **Three parts, and a stop at the first usage limit.** The parts are `r8-001` 
 J. **The names that are not looked for** (D of 25 December). Six more names count as ordinary words, by the marks of a fresh agent who did not know which words were names. A word that the agent was
    unsure about is still looked for.
    *Side:* not known, as in D.
-K. **The known fault of the frozen compiler** (a local read from the wrong place after a word that changes the row). The freeze does not move. An answer that fails because of it has failed, as point 6
-   says of any defect of Firth. Such answers are found after the scores are kept, by running every kept Firth answer again with the freeze and the repair alone, and are only counted.
+K. **The known fault of the frozen compiler.** After a word that changes the row, a local can be looked for in the wrong place. The program gives a wrong answer without a message, or a right program
+   is refused with an error that is not the author's. A second form was found in a review of the repair (#381), so the fault may not be fully known. The freeze does not move. An answer that fails
+   because of it has failed, as point 6 says of any defect of Firth. Such answers are looked for after the scores are kept, by running every kept Firth answer again with the freeze and the repair
+   alone, and are only counted: those accepted and now refused, refused and now accepted, or with another output, status or files. What an author would have written without a false refusal cannot be
+   known. "The repair" is the commit of #381 that is merged. The coordinating session has ruled on points of scored tasks and also approves that repair, which point 7 forbids to others. The repair
+   does not reach this run. The fault was found by a reviewer of another pull request (#378) with random programs and an evaluator of its own, and not through a scored task.
    *Side:* Python.
    *Rejected:* to repair the tools before the run. It is easier to defend to a user of Firth, but the freeze was fixed so that nothing in the language moves once the tasks are known, and the pool ran
    on the tools with the fault.
