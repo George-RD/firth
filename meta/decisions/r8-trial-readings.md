@@ -20,6 +20,7 @@ author's own prompt in its notice that a file was cut. An answer whose text is w
 
 The section "Added on 25 December 2026" changes point 6 and clarifies points 3 and 7. It was written after the result of pool 1 in Python was known, and has an approval of its own.
 The section "Added on 26 December 2026" changes point 8: it raises the limit and leaves out the Haiku row. It clarifies point 6. It has an approval of its own too.
+The section about the scored run, dated later in December 2026, settles what point A of 25 December left open and changes who starts after a loss (point 6). It has an approval of its own too.
 
 ## Context
 
@@ -260,6 +261,35 @@ Rejected for F:
 - *Fewer samples, a lower effort or a smaller limit for each author.* Each is easier on tokens. The first lowers the power that the gap of 1/6 in point 3 needs. The others change the subject between the pool and the run,
   and would reach Firth's authors first.
 - *Decide on Haiku after Sonnet's run.* By then Sonnet's results are known.
+
+## Added on DATE December 2026
+
+Accepted on DATE by APPROVAL. It was written after both arms of pool 1 had been scored (13 of 24 in Python, 15 of 24 in Firth) and the hidden cases of the scored set were final, and before any scored
+author had started. The addition of the same day to the pre-registration has the figures.
+
+H. **A repaired runner that moves a pool across its line** (left open by A of 25 December). A pool that stays cleared changes nothing. If one becomes a miss or not decided before the first scored
+   author, the run does not start until a new record settles how the rule for a miss is carried out. After the first scored author the run goes on unchanged. The report says that the set was not shown
+   to have headroom, and "Firth materially higher" is answered as if a language were at the ceiling. The other answers stay. A second scoring never clears a pool that was missed.
+   *Side:* Python.
+   *Rejected:* to let the first count stand whatever the repaired runner says. It is easier and would keep an answer "Yes" that rests on headroom that was not there. *Also rejected:* a second pool
+   after the run has begun. Results would be known by then.
+I. **Three parts, and a stop at the first usage limit.** The parts are `r8-001` to `r8-040`, `r8-041` to `r8-080`, and the rest with the replacements, each with 20 samples of each language and a
+   session of its own. The order is one for all 120, made once before the first session. The next part always starts, which binds the coordinating session. Only the maintainer can stop the trial, at
+   any time and for its cost. The report then says so, gives what was run and makes no claim for S7 or R8. Nobody looks at results before the last author is over, the coordinating session included. A
+   session starts nobody else after the first crash by an error of the API, which a usage limit is, in place of three losses in a row. Authors at work finish. Such a crash stays a crash (point 6), is
+   replaced, and counts towards the closing of a cell.
+   *Side:* Firth, for both. Its authors are at work about fifteen times as long (29 minutes for 2), so a limit or a failing service cuts them off more often, and most losses that this prevents are
+   Firth's. The rules are the same for both languages.
+   *Rejected:* one session with a pause. The message that ends the pause leaves a note in the context of every later author. *Also rejected:* not to count these crashes towards the closing of a cell.
+   That would change what a loss is, mostly for Firth, after the pool was known.
+J. **The names that are not looked for** (D of 25 December). Six more names count as ordinary words, by the marks of a fresh agent who did not know which words were names. A word that the agent was
+   unsure about is still looked for.
+   *Side:* not known, as in D.
+K. **The known fault of the frozen compiler** (a local read from the wrong place after a word that changes the row). The freeze does not move. An answer that fails because of it has failed, as point 6
+   says of any defect of Firth. Such answers are found after the scores are kept, by running every kept Firth answer again with the freeze and the repair alone, and are only counted.
+   *Side:* Python.
+   *Rejected:* to repair the tools before the run. It is easier to defend to a user of Firth, but the freeze was fixed so that nothing in the language moves once the tasks are known, and the pool ran
+   on the tools with the fault.
 
 ## Consequences
 

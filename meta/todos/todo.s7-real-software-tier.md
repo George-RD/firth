@@ -97,7 +97,8 @@ records, I/O or a library, and their task sets were shaped by a
 - The documents the authors saw are named by commit.
 - Before the first scored sample a dated addition says what follows if a runner that
   proves wrong is fixed, and the second scoring moves a pool across the line at which it
-  clears (`dec.r8-trial-readings`, 25 December 2026, point A).
+  clears (`dec.r8-trial-readings`, 25 December 2026, point A). Point H of that record
+  and the addition for the scored run settle it.
 - S7 and the MVP authoring row change status only in their own PRs (rule 1).
 
 ## Traceability
