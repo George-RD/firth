@@ -412,6 +412,61 @@ fn a_slice_keeps_no_room_to_spare() {
     with_defect(Defect::KeepsRoom, || assert_eq!(ints(1_016, 0), 1_024 * 8));
 }
 
+/// Without memory for the list of what waits, texts and numbers go at once. The bytes that
+/// stay are those of a value in a slot that has parts, which may be nested.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn what_cannot_be_listed_is_freed_at_once() {
+    let stays = |make: &dyn Fn() -> Vec<ProdSlot>, full: bool| {
+        let before = firth_vm_glibc_memory::held();
+        let slots = make();
+        LIST_IS_FULL.set(full);
+        let mut waiting = Waiting::new();
+        waiting.push(Garbage::Slots(slots));
+        while waiting.free(1_000) {}
+        drop(waiting);
+        LIST_IS_FULL.set(false);
+        firth_vm_glibc_memory::held().wrapping_sub(before)
+    };
+    let text = || ProdSlot::Text(Rc::new(TextBytes(vec![b'a'; 1 << 20])));
+    let ints = || ProdSlot::Seq(Rc::new(ProdSeq::Ints(Chunks::from_vec(vec![7; 1 << 18]))));
+    for full in [false, true] {
+        assert_eq!(stays(&|| vec![ProdSlot::Int(1), text(), text()], full), 0);
+    }
+    assert_eq!(stays(&|| vec![ints(), text()], false), 0);
+    let left = stays(&|| vec![ints(), text()], true);
+    assert!((1 << 21..(1 << 21) + (1 << 17)).contains(&left), "{left}");
+    // The lists that a value in a register is taken apart into.
+    for slot in [&text as &dyn Fn() -> ProdSlot, &ints] {
+        let before = firth_vm_glibc_memory::held();
+        let slot = slot();
+        LIST_IS_FULL.set(true);
+        let mut waiting = Waiting::new();
+        waiting.let_go_of(slot);
+        assert!(waiting.is_empty());
+        LIST_IS_FULL.set(false);
+        assert_eq!(firth_vm_glibc_memory::held().wrapping_sub(before), 0);
+    }
+}
+
+/// A slice that copies references out of a leaf that something else holds raises as many
+/// counts: all 100 where too much would be hidden before them, or else the 132 = 900 - 3 * 256
+/// in the leaf that it ends in.
+#[test]
+fn a_slice_counts_the_references_that_it_copies() {
+    let raised = |start: usize, end: usize| {
+        let one = ProdSlot::Text(Rc::new(TextBytes(vec![b'a'])));
+        let mut items = Chunks::from_vec(vec![one; 1_124]);
+        let _other = items.clone();
+        STEP_WORK.set(Work::NONE);
+        items.cut_room(start, end).expect("memory");
+        items.cut(start, end);
+        STEP_WORK.get().raised
+    };
+    assert_eq!(raised(200, 300), 100);
+    assert_eq!(raised(0, 900), 132);
+}
+
 /// Which of the first `count` texts a slice of them still holds.
 fn slice_holds_only_its_items(count: usize, start: usize, end: usize, shared: bool) {
     let rows: Vec<Rc<TextBytes>> = (0..count)

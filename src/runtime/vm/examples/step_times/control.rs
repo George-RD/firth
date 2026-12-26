@@ -82,6 +82,13 @@ pub fn run(n: usize, faults: Faults) -> Vec<(&'static str, u64, [u64; 2])> {
         let branch = branches.last_mut().and_then(Rc::get_mut).expect("a branch");
         branch[at % 128] = wide(Some(leaf));
     }
+    // The root of a short row has its leaves, and that of a longer one its branches.
+    let short = branches.len() == 1;
+    let few: Vec<Wide<Rc<Leaf>>> = if short {
+        branches[0].iter().take(leaves).cloned().collect()
+    } else {
+        Vec::new()
+    };
     let last = vec![7_i64; 1 << 10];
     rows(n, &mut blocks);
 
@@ -103,9 +110,7 @@ pub fn run(n: usize, faults: Faults) -> Vec<(&'static str, u64, [u64; 2])> {
         );
         free(256, &mut blocks);
     });
-    // The root of a short row has its leaves, and that of a longer one its branches.
-    let short = branches.len() == 1;
-    let mut root: Vec<Wide<Rc<Branch>>> = Vec::new();
+    let (mut root, mut few_copied) = (Vec::new(), Vec::new());
     let mut branch = None;
     let mut copies = None;
     time("set: rows freed", &mut || {
@@ -118,13 +123,15 @@ pub fn run(n: usize, faults: Faults) -> Vec<(&'static str, u64, [u64; 2])> {
         black_box(&mut copy);
     });
     time("set: references copied", &mut || {
-        if !short {
+        if short {
+            few_copied = few.clone();
+        } else {
             root = branches
                 .iter()
                 .map(|to| wide(Some(Rc::clone(to))))
                 .collect();
+            branch = Some(Rc::new((*branches[0]).clone()));
         }
-        branch = Some(Rc::new((*branches[0]).clone()));
     });
     time("set: blocks copied", &mut || {
         let mut leaf = branches[0][0].to.clone().expect("a leaf");
@@ -132,7 +139,7 @@ pub fn run(n: usize, faults: Faults) -> Vec<(&'static str, u64, [u64; 2])> {
         copy.extend_from_slice(&last);
         copies = Some(leaf);
     });
-    black_box((&root, &branch, &copies, &copy));
+    black_box((&root, &few_copied, &branch, &copies, &copy));
     let set = times[1..].iter().fold((0, [0; 2]), |sum, part| {
         (sum.0 + part.1, [0, 1].map(|at| sum.1[at] + part.2[at]))
     });

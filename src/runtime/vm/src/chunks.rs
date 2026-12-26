@@ -230,6 +230,12 @@ fn moved(_bytes: usize) {
 #[inline(always)]
 fn copied<C>(_count: usize) {
     moved(_count * size_of::<C>());
+    raised::<C>(_count);
+}
+
+/// The counts that copies raise, where the bytes are noted elsewhere.
+#[inline(always)]
+fn raised<C>(_count: usize) {
     #[cfg(test)]
     if core::mem::needs_drop::<C>() {
         work(|work| work.raised += _count);
@@ -1035,6 +1041,7 @@ impl<T: Cell> Far<T> {
                     .extend(items.map(|item| core::mem::replace(item, T::BLANK)));
             } else {
                 let leaf = self.leaf_at(place).unwrap_or(&[]);
+                raised::<T>(of_leaf.len());
                 own.tail.extend_from_slice(&leaf[of_leaf]);
             }
             place += own.tail.len() - length;
@@ -1074,6 +1081,7 @@ impl<T: Cell> Far<T> {
                 } else {
                     self.leaf_at(place).unwrap_or(&[])
                 };
+                raised::<T>(end - place);
                 tail.extend_from_slice(&leaf[..end - place]);
                 copied += end - place;
             }
@@ -1480,7 +1488,7 @@ impl Drop for TextBytes {
     #[inline]
     fn drop(&mut self) {
         if self.0.capacity() > PIECE {
-            defer([Garbage::Bytes(core::mem::take(&mut self.0))]);
+            defer([Garbage::Bytes(Block::of(core::mem::take(&mut self.0)))]);
         }
     }
 }

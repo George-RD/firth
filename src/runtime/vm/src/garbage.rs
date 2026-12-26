@@ -36,8 +36,8 @@
 // 4. A run ends for want of memory only when nothing waits.
 // 5. The entries of the list are in blocks of `LISTED`, which are never moved, and are not
 //    counted (`memory.rs`), but point 3 has them. All the lists of this file are asked for
-//    by calls that can fail. Where the system has no memory for one, what it was to hold
-//    is never freed.
+//    by calls that can fail. Where the system has no memory for one, what it was to hold is
+//    freed at once if that needs no list (`Garbage::free_unlisted`), and else never.
 // 6. The list is one for each thread and is used only during a run (`Deferring`).
 //    Outside one, and without `std`, a drop frees everything before it returns, in a
 //    loop. Nothing is left when a run ends, by a panic too, or when a thread does.
@@ -83,13 +83,49 @@ type Children<T> = Vec<Option<Tree<T>>>;
 enum Garbage {
     Slots(Vec<ProdSlot>),
     /// A long text.
-    Bytes(Vec<u8>),
+    Bytes(Block),
     Ints(Children<i64>),
     Bools(Children<bool>),
     Items(Children<ProdSlot>),
 }
 
 const _: () = assert!(size_of::<Garbage>() <= 32);
+
+/// The block of a long text, which goes from its end on without any of it being copied.
+#[cfg(all(feature = "std", target_os = "macos"))]
+use firth_vm_macos_memory::Block;
+#[cfg(not(all(feature = "std", target_os = "macos")))]
+struct Block(Vec<u8>);
+
+#[cfg(not(all(feature = "std", target_os = "macos")))]
+impl Block {
+    fn of(text: Vec<u8>) -> Self {
+        Self(text)
+    }
+
+    /// The bytes that are not given back.
+    fn left(&self) -> usize {
+        self.0.capacity()
+    }
+
+    /// Gives the last `size` bytes back, or says that all has to go at once. The `realloc`
+    /// of glibc makes a block shorter where it is. Another allocator may copy what is left,
+    /// so it is not asked, and if one stands in for that of glibc and copies, that is once.
+    fn give_back(&mut self, size: usize) -> bool {
+        if !cfg!(all(
+            feature = "std",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return false;
+        }
+        let place = self.0.as_ptr();
+        let left = self.left() - size;
+        self.0.truncate(left);
+        self.0.shrink_to(left);
+        self.0.as_ptr() == place
+    }
+}
 
 /// A stack, since a value is taken apart before what came before it.
 struct Waiting {
@@ -197,6 +233,25 @@ fn join_freed() {
     note_unjoined(1);
 }
 
+impl Garbage {
+    /// Frees at once what there is no memory to list, which takes time with its size. The
+    /// leaves and branches of numbers hold no values, so calls inside each other are as many
+    /// as a tree has levels. A value in a slot that has parts of its own, but for a text, may
+    /// be nested to any depth: it is never freed, and neither are trees of slots.
+    #[cold]
+    fn free_unlisted(self) {
+        match self {
+            Self::Bytes(_) | Self::Ints(_) | Self::Bools(_) => {}
+            Self::Slots(slots) => slots.into_iter().for_each(|slot| match slot {
+                ProdSlot::Text(bytes) => drop(Rc::into_inner(bytes).map(TextBytes::into_vec)),
+                slot if has_parts(&slot) => core::mem::forget(slot),
+                _ => {}
+            }),
+            Self::Items(_) => core::mem::forget(self),
+        }
+    }
+}
+
 impl Waiting {
     const fn new() -> Self {
         Self {
@@ -212,8 +267,11 @@ impl Waiting {
     fn push(&mut self, garbage: Garbage) {
         if self.top.len() == self.top.capacity() {
             let (mut listed, mut below) = (Vec::new(), Vec::new());
-            if listed.try_reserve_exact(LISTED).is_err() || below.try_reserve_exact(1).is_err() {
-                core::mem::forget(garbage);
+            if planted_full()
+                || listed.try_reserve_exact(LISTED).is_err()
+                || below.try_reserve_exact(1).is_err()
+            {
+                garbage.free_unlisted();
                 return;
             }
             asked_outside(LISTED * size_of::<Garbage>() + size_of::<Below>());
@@ -262,7 +320,7 @@ impl Waiting {
             }
             ProdSlot::Text(bytes) => {
                 if let Some(bytes) = Rc::into_inner(bytes) {
-                    self.push(Garbage::Bytes(bytes.into_vec()));
+                    self.push(Garbage::Bytes(Block::of(bytes.into_vec())));
                 }
             }
             ProdSlot::Seq(items) => match Rc::into_inner(items) {
@@ -305,18 +363,14 @@ impl Waiting {
         !self.is_empty()
     }
 
-    fn free_bytes(&mut self, mut bytes: Vec<u8>, left: &mut Units) {
-        left.take(128.min(1 + bytes.capacity() / 2048));
-        if bytes.capacity() > PIECE {
-            let kept = bytes.capacity() - PIECE;
-            let block = bytes.as_ptr();
-            bytes.truncate(kept);
-            bytes.shrink_to(kept);
-            // An allocator that copies a block to shrink it would copy the rest again for
-            // each piece, so there it goes in one.
-            if bytes.as_ptr() == block {
-                self.push(Garbage::Bytes(bytes));
-            }
+    /// Frees the end of a long text, or the whole of one that has to go at once.
+    fn free_bytes(&mut self, mut bytes: Block, left: &mut Units) {
+        let size = bytes.left();
+        if size > PIECE && bytes.give_back(PIECE) {
+            left.take(128);
+            self.push(Garbage::Bytes(bytes));
+        } else {
+            left.take(1 + size / 2048);
         }
     }
 
@@ -376,8 +430,10 @@ impl Waiting {
         for child in children.iter_mut().filter(|child| child.is_some()) {
             if listed {
                 list.push(child.take());
-            } else {
+            } else if core::mem::needs_drop::<T>() {
                 core::mem::forget(child.take());
+            } else {
+                *child = None;
             }
         }
         if !list.is_empty() {
@@ -405,6 +461,15 @@ fn give_back_end<T>(list: &mut Vec<T>) {
     #[cfg(feature = "std")]
     list.shrink_to_fit();
     let _ = list;
+}
+
+/// Whether a test has the list of what waits find no memory.
+#[inline(always)]
+fn planted_full() -> bool {
+    #[cfg(test)]
+    return LIST_IS_FULL.get();
+    #[cfg(not(test))]
+    false
 }
 
 /// The units that are left.
@@ -586,6 +651,8 @@ fn settle(others: impl Fn() -> bool, copied: usize) {
 
 #[cfg(test)]
 std::thread_local! {
+    /// `planted_full`, in this thread.
+    static LIST_IS_FULL: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
     /// `asked_outside`, in this thread.
     static OUTSIDE_BYTES: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
     /// What the running step has done.

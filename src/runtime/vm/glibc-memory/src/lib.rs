@@ -127,13 +127,16 @@ unsafe impl std::alloc::GlobalAlloc for Counting {
     }
 
     unsafe fn realloc(&self, block: *mut u8, layout: std::alloc::Layout, size: usize) -> *mut u8 {
-        // One that becomes shorter stays where it is.
-        if size > layout.size() {
-            ASKED.set(ASKED.get().wrapping_add(size));
-        }
-        HELD.set(HELD.get().wrapping_sub(layout.size()).wrapping_add(size));
         // SAFETY: as for `dealloc`, and the caller keeps the rules for `size`.
-        unsafe { std::alloc::System.realloc(block, layout, size) }
+        let moved = unsafe { std::alloc::System.realloc(block, layout, size) };
+        if !moved.is_null() {
+            // One that becomes shorter stays where it is.
+            if size > layout.size() {
+                ASKED.set(ASKED.get().wrapping_add(size));
+            }
+            HELD.set(HELD.get().wrapping_sub(layout.size()).wrapping_add(size));
+        }
+        moved
     }
 }
 
