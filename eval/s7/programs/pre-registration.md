@@ -783,14 +783,15 @@ This is the addition that "Later parts" asks for, and it settles the point that 
 | The freeze: the language, its tools, its library and the documents of the Firth prompt | commit `9c65acb1bd9c080405fff2c20180a71e2af96195` |
 | Runner, audit, context scan and analysis | commit `fc06cc91559a89bc9de7a1f8ae9844e4d709eda0` |
 | The driver's script and its steps, which are not in this repository | sha256 `144d134402f904d9f1f64994b94eefe1131d9f634c774ed8a5a0cb371481ec69` and `51b8da7301c6cc22961149003ed2a1ad01fd06cb016c2eb837ff1a2d1390c79c` |
-| The script for the two endings of rule 9, which is not in this repository either | sha256 `55a69b84c244cfd6ff0d4d840ba7401cdcd15e5dc268d0af01ceb1cb313a3a0a` |
+| The script for rules 9 and 10, which is not in this repository either | sha256 `8b1e855d5f40ca307c3d5e4af560ddfda0376d9264bce7a359b54a59e8513509` |
+| The script for the count of rule 7, which is not in this repository either and not in the kit | sha256 `b78a962723553698666f304d59fd8ceb2ff1c18062656d71287b348be23f0915` |
 | The commit in which the authors start, the same as in both pools | commit `c67f2b90203aab60a90f8705543c7cac77d13c6d` |
 
-**Six pins come after this text is merged,** since the order and the kit are made only then: the plan, the prompts, the SHA-256 of the steps for the scoring session (`scoring-prompt.template.md`,
+**Seven pins come after this text is merged,** since the order and the kit are made only then: the plan, the prompts, the SHA-256 of the steps for the scoring session (`scoring-prompt.template.md`,
 which is not in this repository either), the first commit of `claude/r8-run-scored-sonnet`, the commit of `claude/r8-set-scored-sonnet`, which is the archive for the scoring session and is pushed
-after the driver's last `DONE`, and the count of each language in each part. A second addition of this date or later gives them, and changes nothing else. It is merged before the first scored author
-starts, and its reviewer draws the plan again from the seed and compares it. If the kit has to be made again because of an error, it gets the same seed and so the same order, and an addition says that
-and why.
+after the driver's last `DONE`, the count of each language in each part, and the commit of the repair (rule 7) or the word that it is not merged. A second addition of this date or later gives them,
+and changes nothing else. It is merged before the first scored author starts, and its reviewer draws the plan again from the seed and compares it. If the kit has to be made again because of an error,
+it gets the same seed and so the same order, and an addition says that and why.
 
 **The run.** Twenty tasks, two languages, three samples each: 120 samples of Sonnet 5.5 at effort `medium`, four at a time after the first author of each session. The order is made of three rounds.
 Each round has every task once in each language and is shuffled for itself. The seed is 4228304017, the decimal value of the first eight hexadecimal digits of the commit of the scripts (`fc06cc91`).
@@ -947,7 +948,8 @@ than the word declares. So the fault may not be fully known. In this section "th
   repair and nothing else. Its commit is named in the report. The report lists each answer that was accepted and is now refused, was refused and is now accepted, or leaves another output, status or
   files on some case. It says how many of them would pass and how many would no longer pass, and does the same for the Firth arm of pool 1. What an author would have written without a false refusal
   cannot be known. A case that differs only because one of the two runs met a limit of time or memory is run again and listed apart. No status, pass or fail changes, and the main result stays the only
-  one.
+  one. A script does this, `recount.py`, written and tested before the first scored author. If #381 is not merged when the second addition is, or does not apply to the freeze, the count is left out and
+  the report says so. No decision hangs on it.
 - *Who knew of it.* The coordinating session has ruled on points of scored tasks and also approves the repair of the compiler, which point 7 of `dec.r8-trial-readings` forbids to others. The repair
   does not reach this run. The fault was found by a reviewer of another pull request (the second review of #378), with random programs and an evaluator of its own, and not through a scored task.
 - *Side:* Python. The fault can only be met in Firth, and the count beside the result takes nothing back.
@@ -973,9 +975,28 @@ and the text of one answer.
 - *For a pool that became a miss* it needs the record of both scorings of both pools, from the archives. It counts them itself and refuses if both pools stay cleared, if one had been a miss before, if
   the answers or cases differ, or if the runner is not the repaired one. "Firth materially higher" then gets the answer "Higher on this set. S7 stays open until a further set." Every other answer
   stays word for word.
-- *In every other case* it is not used, and the pinned scripts alone give the result. If a line of a script and this text differ, the text decides.
+- *In every other case* the pinned scripts alone give the result for S7, but for a cell that rule 10 closes. If a line of a script and this text differ, the text decides.
 
 *Side:* none. In both cases it can only withhold an answer.
+
+**10. Three points that were left open.**
+
+- *"Complete" has one meaning.* A run that reached `DONE` with more than two tasks left out is incomplete for S7 and for R8 alike: no proposal for R8. For "one pass in each of the five shapes" only
+  the samples count that the analysis counts, so none of a task that a closed cell has taken out. An answer that is withheld counts as failed. `outcome.py r8` prints the conditions at every scoring:
+  complete, a Firth pass within two rounds in each of the five shapes, and one of these on a task whose Firth reference has over 500 lines. "Met" is the ground for a proposal in a pull request for
+  the row, and no more. *Side:* against R8, and so against Firth. *Rejected:* to ask of R8 only `DONE` and the passes. A run too thin for S7 would then carry R8.
+- *A void or crash that is found after `DONE`.* The rule stands: its files decide, its hidden results are moved aside and reported, and its replacement is run and scored whatever they show. It takes
+  a ruling, committed on `main`, that names the sample and the cause and was written without a look at how the sample did. The coordinating session then starts the replacement in a session of its
+  own, with the same kit, freeze and driver. `outcome.py` writes the ruling into the sample's files, which makes it a void for the pinned scripts, and the pinned driver gives the replacement the next
+  unused number. What was scored stays, and the replacement alone is scored. That needs the same tools byte for byte, and two builds in different directories were the same. If they are not, every
+  kept answer is scored again, which is a third cause for a second pass, and the second pass counts. If the kit can no longer be made byte for byte, the sample is lost without a replacement and its
+  cell is closed. Anybody may find such a void. The reviewer of the results looks for one once, before they are published, with the pinned scripts and without reading an answer. *Side:* not known;
+  the rule is the same for both languages. *Rejected:* to leave the sample out without a replacement. It is easier, but it would thin a cell after its result is known.
+- *A container that is lost with an item not ruled on.* The sample is void, in both languages. This is the rule for a log that is gone before the test has read it, applied to an item whose text is
+  gone. *Side:* not known. *Rejected:* to rule from the name of the item alone.
+
+A second scoring, the marks of samples that are void because the harness's field proves to have been seen, and the figures of the report are done by hand. They follow the written rule, and the reviewer
+of the results repeats them from the archives.
 
 #### What changes, and the side it could favour
 
@@ -988,6 +1009,9 @@ and the text of one answer.
 | Three sessions or a few more in place of about ten, and a session after a cut or the replacements at the end need not hold both languages in equal number | not known |
 | The known fault of the frozen compiler stays in, and its failures count | Python |
 | A script beside the pinned ones carries out rules 1 and 2 in two cases | none: it can only withhold an answer |
+| "Complete" means the same for R8 as for S7, and R8 counts only what the analysis counts | against R8, and so against Firth |
+| A void found after `DONE` is replaced through a committed ruling, and closes its cell if the kit cannot be made again | not known |
+| A sample is void if its container is lost with an item not ruled on | not known |
 | Six names of tasks are not looked for any more, four of them of scored tasks | not known |
 | Hidden cases were added at the request of arbiters who had seen both references | Firth, if either: the holes were looked for mostly with slips of the Python program, so the added cases may catch a Python author's mistakes more often. The rules they test are the page's and hold for both languages |
 

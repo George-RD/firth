@@ -306,6 +306,23 @@ L. **Two endings that the pinned scripts do not have.** The scripts stay at `fc0
    *Side:* none. It can only withhold an answer.
    *Rejected:* to change the pinned scripts. That is one script fewer, but the seed comes from their commit and the driver was rehearsed with them. *Also rejected:* to do it by hand when it is needed.
    Results would be known by then.
+M. **Three points that were left open, and the count of K.**
+   1. *"Complete" has one meaning.* More than two tasks left out is incomplete for S7 and for R8 alike, and gives no proposal for R8. R8 counts only the samples that the analysis counts, and a withheld
+      answer as failed. `outcome.py` prints the conditions of R8, and "met" is only the ground for a proposal.
+      *Side:* against R8, and so against Firth. It is the stricter reading of a word that the registration left open.
+      *Rejected:* to ask of R8 only `DONE` and the passes. A run too thin for S7 would then carry R8.
+   2. *A void or crash found after `DONE`.* It is replaced, as registered, after a ruling committed on `main` that names the sample and the cause and was written without a look at how the sample did.
+      The coordinating session starts the replacement in a session of its own, with the same kit, freeze and driver. If the kit cannot be made byte for byte, the sample is lost and its cell closed. The
+      reviewer of the results looks for such voids once, before publication, with the pinned scripts.
+      *Side:* not known.
+      *Rejected:* to leave the sample out without a replacement. That would thin a cell after its result is known.
+   3. *A container lost with an item not ruled on.* The sample is void, in both languages, as when a log is gone before the test has read it.
+      *Side:* not known.
+      *Rejected:* to rule from the name of the item alone.
+   4. *The count of K* is done by a script that was written and tested before the run, with the merged commit of #381 as a pin of the second addition. If #381 is not
+      merged by then, or does not apply to the freeze, the count is left out and the report says so. No decision hangs on it.
+      *Side:* none.
+      *Rejected:* to pin the head of #381 as it is. It is not reviewed to its end.
 
 ## Consequences
 
