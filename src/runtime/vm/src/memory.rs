@@ -9,7 +9,9 @@
 //    fail, and it is counted.
 // 2. The other blocks of a sequence (`chunks.rs`) are made by calls that cannot fail.
 //    None is larger than a leaf. An operation that makes any counts them all first
-//    (`memory_for`), and if a check is then due it asks for them as well.
+//    (`memory_for`), and if a check is then due it asks for them as well. The count is
+//    right for glibc. That of musl takes a seventh more for a leaf, which is more than
+//    `MEMORY_LEFT` from 128 MiB on (`todo.leaf-room-other-allocators`).
 // 3. The rest is at most `SMALL_PER_STEP` bytes in one step: a boxed value,
 //    or a quotation built by `QUOTE` with its two short lists. A linear literal
 //    can hold many quotations, one in the other, and each that a push copies
