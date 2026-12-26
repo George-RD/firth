@@ -718,7 +718,8 @@ fn a_sequence_without_address_space_ends_the_run() {
 /// A sequence that was cut from inside a block of a longer one needs no more memory than one
 /// made of its items alone, but for 8 MiB: neither when many are kept, nor when versions
 /// of one are, each of which copies the block that the write is in. Each is held by nothing
-/// else when it is cut.
+/// else when it is cut. What the allocator of macOS leaves free between the kept ones is
+/// allowed for beside that.
 #[test]
 fn a_slice_needs_no_more_than_its_items() {
     // The same `count` items after `hidden` others, and after none.
@@ -782,7 +783,17 @@ fn a_slice_needs_no_more_than_its_items() {
             most_held(&format!("{name} {element}"), &words, turn_count)
         };
         let (inside, alone) = (held(hidden), held(0));
-        if inside > alone + (8 << 20) {
+        // The allocator of macOS gives blocks above a kilobyte in units of 512 bytes. By its own
+        // count both programs have the same blocks, 254.4 MB, and the first leaves 10,048 KiB
+        // more free between them, one unit for each slice: a turn frees a leaf, of 4,608 bytes
+        // there, and the last block of the slice, of 4,096, seems to go into its place
+        // (`dec.sequence-blocks`).
+        let between = if cfg!(target_os = "macos") && name == "slices" {
+            512 * turn_count as u64
+        } else {
+            0
+        };
+        if inside > alone + (8 << 20) + between {
             last.push(format!(
                 "{name} {element}: {} KiB more",
                 (inside - alone) >> 10

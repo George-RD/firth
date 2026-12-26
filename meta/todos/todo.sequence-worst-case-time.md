@@ -49,16 +49,22 @@ beside that, with five defects, and runs in CI on Linux.
 
 Left:
 
-- **macOS.** The job of `.github/workflows/macos.yml` prints the same times in its summary,
-  and the decision has those of three runs. Two of them are open. The first write to a row
-  that dropped rows hold too took 67, 85 and 231 microseconds at 2^14, 2^20 and 2^22, and 339
-  at 2^23, where it does not level off. By count that step does a fixed amount of work up to
-  2^24 (`the_first_write_to_a_row_that_garbage_holds_does_a_fixed_amount_of_work`), but for
-  the references that it copies, at most 128 for each level of the tree. The job now runs
-  `step_times --control`, plain Rust that does the same to memory, with the page faults of
-  each part. If that grows alike, the time is that of the machine's memory. If not, the row
-  is not met and the step must be mended. And a step that freed part of a long text took 0.75
-  to 0.95 ms in all runs, at both sizes. It is bounded, and its cause is not known.
+- **glibc.** The time that it takes to sort a freed block grows with the number of different
+  sizes that the large free blocks have, and no request can prevent that. A program with 30,000
+  texts of 11,000 to 40,000 bytes, all of different sizes, and a small row after each took 4.1
+  ms for one append, and one with 14,000 texts of up to 200,000 bytes 10 ms for one pause. So
+  the row is not met on Linux. `dec.sequence-blocks`, "What glibc does", has the reasoning and
+  the alternative that was tried, an allocator whose time has a bound (TLSF), with its cost.
+  The coordinating session chooses.
+- **macOS.** The first write to a row that dropped rows hold too took 68, 86, 169 and 671
+  microseconds at 2^14, 2^20, 2^22 and 2^23 first in its process, and 67, 91, 491 and 621 after
+  plain Rust that does the same to memory. That took 46, 67, 75 and 256 after the VM, and 50, 64,
+  82 and 96 first. By count the step touches a fixed amount of memory, on Linux: about 3,100
+  lines of 128 bytes from 2^20 on, in 114 to 233 pages of 16 KiB up to 2^24, by the counts of at
+  most 128 references for each level of the tree. It touched up to 414 before the last version, which
+  has not run on macOS. Why the time grows and depends on the order is not explained. And a
+  step that freed part of a long text took 0.75 to 0.95 ms in the first three runs, at both sizes. It is
+  bounded, and its cause is not known.
 - **The row.** A PR of its own moves R4, with this evidence, if it meets the row.
 
 ## Acceptance criteria

@@ -41,7 +41,7 @@ other choice that the todo names. It would have changed the row, and not the VM.
    parts of at least 16 bytes, one that allocates little frees 24, and the run frees 256
    more after every 1,024 steps. Whether a part is the program's own is looked at when each
    reference to it is let go of. So what a program holds and what waits are together no
-   more than what the program held at one time and 7 KiB, however its values share their
+   more than what the program held at one time and 3 KiB, however its values share their
    parts. The argument is point 3 at the head of the file.
 3. **Where memory seems to be out** all that waits is freed, and free memory is given back
    to the system, before the run ends with its limit. That step takes time with the size of
@@ -51,10 +51,12 @@ other choice that the todo names. It would have changed the row, and not the VM.
    to the system in whichever `free` finds enough of it at the end of the heap, which takes
    time with its size, and that step would then not be constant. "Measured" has a program
    for each of the two settings. The VM also has glibc join small freed blocks a few at a
-   time, by asking it for 4 KiB: it would otherwise join all of them in one step, some time
-   later. `rustix` has no such calls, and the main crate forbids `unsafe` code, so a crate
+   time, by a request that is larger than any block can be: it would otherwise join all of
+   them in one step, some time later. "What glibc does" says why that request, and where
+   this is not enough. `rustix` has no such calls, and the main crate forbids `unsafe` code, so a crate
    of its own keeps that ban, as `macos-memory` does. It has no dependency. A second
-   allocator in it, only with a feature that the tests ask for, counts what they allocate.
+   allocator in it, only with a feature that the tests ask for, counts what they allocate,
+   and there glibc is asked which blocks it has not joined.
 5. **Freed memory stays with the process** of `firth-vm` while a program runs, until the
    run ends or memory is short. Blocks of 32 MiB or more (512 KiB where a pointer has 32
    bits) that glibc maps by themselves go back when they are freed. That is how glibc
@@ -76,6 +78,58 @@ only then ends the run. The other points stay: what limits a run, its statuses a
 messages. A process may now hold pages that its program has let go of, up to the most that
 it held, until a check needs them.
 
+## What glibc does, and where that leaves a long step
+
+What is marked S is read in `malloc/malloc.c` of glibc 2.39, the version of the container and
+of Ubuntu 24.04. M is measured, and I is inferred.
+
+- S: a freed block below about a kilobyte goes to a list of its size, unmerged, once the
+  thread keeps 7 of that size. A larger one is merged with free neighbours and goes to one
+  unsorted list.
+- S: a request of a kilobyte or more first merges all the small ones and puts them in the
+  unsorted list. It then takes blocks from that list one by one, puts each in the list of
+  its size, and **stops at the first of exactly the size that it wants**, or after 10,000.
+- S: a list of large blocks is kept in order of size, and to put a block in walks over the
+  *different sizes* in it: at most 4 for blocks up to 3 KiB, 32 up to 10, 256 up to 40, 2,048
+  up to 160 and 16,384 up to 768, and above that without a bound.
+- S: `free` gives memory back to the system when enough is free at the end of the heap, and
+  a block above a threshold is mapped by itself. Point 5 sets both.
+
+So four things make a step long:
+
+1. **Many blocks that are not joined.** The VM has glibc join them after every 512 slots that
+   it lets go of, a leaf or a branch counting for 16, and at each pause.
+2. **A request that is met on the way**, which leaves the rest unjoined. Until this version the
+   VM asked for 4 KiB, and rows of 257 to 512 integers have blocks of that size. A pause then
+   took 2.1 ms after 100,000 of them (M). A size that no single freed block has is not enough
+   either, since merged ones can have any multiple of 16 (I). So the VM asks for 2^63 - 65,537
+   bytes, which no block can have. glibc joins and sorts all, and then the system refuses.
+   That takes about 0.3 microseconds (M) and holds nothing. The same pause now takes 0.13 ms.
+3. **Giving memory back.** Point 5: only for blocks of 32 MiB or more.
+4. **Many different sizes of large free blocks.** This is left, and **no request can mend it**. A
+   small block that is freed between two large free ones becomes one block with them, which is
+   sorted in again. A program that keeps a small row after each of 30,000 texts of 11,000 to
+   40,000 bytes, all of different sizes, drops the texts and then the rows in another order:
+   its longest append took 4.1 ms, and a pause 1.2 (M, the fastest of three). With 14,000
+   texts of 41,000 to 200,000 bytes a pause took 10 ms and an append 7.5. Up to 768 KiB for a
+   block the number of sizes has a bound, so the time has one (I), but far above 1 ms.
+
+So with glibc a step is short for programs whose large values have few different sizes, and
+**this design does not make it short for every program**. Row R4 is not met by it on Linux.
+In a host with several threads a refused request also has glibc try another of its arenas
+(S), which may set aside address space for one once. `firth-vm` has one thread.
+
+**The alternative is an allocator whose time has a bound**: TLSF merges at once and finds a
+block by two bit maps. It was tried in a scratch copy, with the crate `rlsf` 0.2.3 as the
+global allocator and no joining. The two programs above then took at most 0.30 and 0.17 ms,
+the 100,000 rows 0.11, and `production_bench` as long as with glibc or less, within the noise.
+What it costs: a dependency of 3,100 lines with `unsafe` code in the place where all memory
+comes from; it gives nothing back, so a process stays at its largest size to its end; and two
+tests of the memory limit fail (`memory_that_was_let_go_is_there_when_it_is_needed` and
+`address_space_between_kept_values_is_needed_once_more`), since free memory cannot be given back to make room for a
+large block. An allocator of our own could do that, and is a change of its own. It is not
+part of this decision: the coordinating session chooses.
+
 ## Measured
 
 On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
@@ -91,8 +145,11 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   when it decided whether to have glibc join freed blocks, and the other joined none at a
   pause. On that machine the second took 0.42 ms, under the bound, and passed.
   `few_freed_blocks_wait_to_be_joined` counts the blocks that are freed and not joined:
-  at most 800 small ones and 33 large ones, for 2^12 and 2^14 rows and for 2^17 and 2^20
-  integers. The defects leave 33,140 small ones and 302 large ones.
+  glibc itself says how many they are (`malloc_info`), before the VM has them joined and
+  after. Before, there are at most 1,025 small ones, and 32 others for leaves of integers and
+  562 for rows of 512 integers. After, there are none. The defects leave 22,232 small ones,
+  8,237 others, and 126 where leaves are not counted. A VM that asks for 4 KiB leaves 1,584
+  after it asked. No time is looked at.
 - A step is counted at the fastest of its times in five processes. That assumes that a run
   does the same work at the same step each time. It does: nothing in it depends on a
   clock, an address or a random number.
@@ -110,41 +167,72 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
 
 - `an_operation_on_a_sequence_counts_what_it_asks_for` compares what the allocator was
   asked for with what the VM counted, in 12,000 rounds of random appends, writes, slices, copies and
-  concatenations for each kind of item, on sequences with a level of branches. It rejects
-  a VM that does not count the branches that a cut copies, or the list of the root.
+  concatenations for each kind of item, on sequences with a level of branches, of one block,
+  and that nothing else holds. It rejects five VMs that leave one count out: the branches that a
+  cut copies, the list of the root, what a cut lets go of in one block or in the first leaf, and
+  the smaller block that it moves the last items to.
 - Three queues of 10^6 items that lose one from the front at each turn took 0.98 to 1.08
   times as long as at 410116a, which moved nothing for that, and three that stay at 1,000
   to 3,000 items 0.95 to 1.17 times. The longest step of the latter took 17 microseconds.
 - On macOS three jobs ran it up to 2^22 items: 160464288946 on the first version of this
-  change, 160580168365 on 410116a and 160656256362 on fc84295, the version before this one.
+  change, 160580168365 on 410116a and 160656256362 on fc84295.
   In the last the longest append took 84 microseconds, read 39, drop 252 (the sequences
-  that hold 2,048 others, as on Linux) and pause 41. The present version has not run there.
+  that hold 2,048 others, as on Linux) and pause 41. A fourth run, on b94c587, gave 63, 25,
+  270 and 116. The versions after that have not run there.
 - **The first write to a row of n integers that n dropped rows held takes longer with n on
-  macOS**: 67, 85 and 231 microseconds at 2^14, 2^20 and 2^22, and 339 at 2^23. It did not
-  level off there, as an earlier version of this text expected. On Linux it took 73, 80 and
-  96, and 150 at 2^23 on a busy machine and 96 on a less busy one. What is shown:
-  - By count the step does a fixed amount of work.
-    `the_first_write_to_a_row_that_garbage_holds_does_a_fixed_amount_of_work` counts it at
-    2^14, 2^20, 2^22, 2^23 and 2^24 integers: 16,624, 18,560, 18,944, 19,456 and 20,480
-    bytes copied; 15, 136, 160, 192 and 256 references copied, each of which raises a count
-    in another block; at most 10 blocks allocated; and 1,542 units freed at 2^14 and 1,799
-    at each other size, which are about 1,540 and 1,800 rows. The test holds the bytes to
-    20,480 and the units to 2,584 at every size.
-  - The references are those of the root and of one branch. So their number does grow, up to
-    128 for each level of the tree: 2^24 integers have the most with one level of branches,
-    and each level more is for 128 times as many items. They lie as far apart as the leaves
-    and branches do, 1 MiB for the branches, so each can be in a page that was not used for
-    long.
-  - `step_times --control` does the same to memory in plain Rust, without the VM, in the same
-    process: as many blocks of the same sizes made in the same order, and then as many of
-    them freed, copied and referred to. On Linux it took 38, 59, 53 and 61 microseconds
-    at 2^14, 2^20, 2^22 and 2^23 where the VM took 53, 68, 78 and 96, and neither had a page fault but one in the control at 2^14. The part that copies references went from 0.7 to 6.6, and the part that frees rows
-    from 17 to 31.
+  macOS, and the cause is not shown.** Microseconds at 2^14, 2^20, 2^22 and 2^23, the fastest
+  of 3 processes, with at most 3 page faults:
 
-  What is not shown: why it takes 339 microseconds on macOS. The control has not run there.
-  The macOS job now runs it, with the page faults of each part. If the control grows alike,
-  the time is that of the machine's memory. If it does not, something in the step grows that
-  is not counted here, and the row is not met.
+  | b94c587, macOS | 2^14 | 2^20 | 2^22 | 2^23 |
+  |---|---:|---:|---:|---:|
+  | the VM, first in its process | 68 | 86 | 169 | 671 |
+  | plain Rust after it | 46 | 67 | 75 | 256 |
+  | plain Rust, first in its process | 50 | 64 | 82 | 96 |
+  | the VM after it | 67 | 91 | 491 | 621 |
+
+  The plain Rust is `step_times --control`: as many blocks of the same sizes, made in the
+  same order, and then as many of them freed, copied and referred to. Two runs on fc84295
+  gave the VM 67, 85 and 231 at the first three sizes, and 71 and 339 at 2^14 and 2^23. So
+  the VM grew 9 to 10 times and the control 2 to 5 times, mostly by its copied references (0.4
+  to 191 and 0.5 to 24). It depends on the order. On Linux the VM took 53, 68, 78 and 96 and
+  the control 38, 59, 53 and 61.
+  - **By count** the step touches a fixed amount of memory. Every load and store of it was
+    recorded on Linux, by running it one instruction at a time with a scratch program that
+    is not in the repository, in units of the line and page sizes of Apple's processors:
+
+    | in the VM's step | 2^14 | 2^20 | 2^22 | 2^23 | 2^24 |
+    |---|---:|---:|---:|---:|---:|
+    | instructions, b94c587's freeing | 921,343 | 1,044,926 | 1,010,771 | 1,011,300 | |
+    | lines of 128 bytes | 2,714 | 3,161 | 3,077 | 3,151 | |
+    | pages of 16 KiB | 165 | 233 | 381 | 414 | |
+    | instructions, now | 919,697 | 1,043,278 | 1,048,799 | 1,049,504 | 1,051,104 |
+    | lines of 128 bytes | 2,596 | 3,043 | 3,088 | 3,165 | 3,224 |
+    | pages of 16 KiB | 46 | 114 | 137 | 171 | 233 |
+    | areas of 2 MiB | 6 | 11 | 25 | 41 | 72 |
+
+    The lines do not grow from 2^20 on by more than the references that are copied. Those
+    raise at most 128 counts for each level of the tree, each in a block of its own, and 2^24
+    integers have the most with one level of branches.
+  - **What the VM did and the control did not**: it read the counts of all 128 children of a
+    freed branch when it listed them, one in each page, for one branch or two. It looks at
+    each in its turn now, which are 119 to 244 pages less. The pages of the parts of the
+    control's step add up to 219 at 2^23, so the two now touch about as many.
+  - **Inferred, not shown**: if the growth were in the pages that the step touches beyond those
+    at 2^14, it would be (621 - 67) / (414 - 165) = 2.2 microseconds for each, and 1.6 in the
+    slow run of the control. A plain access to memory takes about 0.1. On a virtual
+    machine one that misses every cache of addresses can take 15 to 24 accesses one after the
+    other, so 2.2 is possible, but only if nearly all of them miss. It does not explain why
+    the control took 0.2 for each when it ran first.
+  - `the_first_write_to_a_row_that_garbage_holds_does_a_fixed_amount_of_work` holds the step to
+    20,480 bytes copied and 2,584 units freed, at 2^14 to 2^24.
+  - Fewer counts could be written with 32 children to a branch: at most 64 at 2^20 integers
+    and 96 up to 2^25, in place of 136 to 256. Each read would go through one or two more
+    blocks, on every read of a long sequence. It was not built.
+- Two other lines of that run grow. "A text of 16 n bytes dropped" has a primitive of 28, 1,547
+  and 5,569 microseconds at 2^14, 2^20 and 2^22: that is `text.concat`, which builds the text
+  and copies it, and not a step on an element ("Not covered"). "128 n bytes of integers freed
+  below a small block" has one of 162 and a pause of 116 at 2^22, from 63 and 20 at 2^20.
+  Each frees at most 32 leaves of 8 KiB. Why that takes longer at 2^22 is not known.
 - On macOS a step that freed part of a long text took 0.75 to 0.95 ms, for a text of 16
   MiB and one of 64. The cause is not known. 410116a freed the last 8 MiB in one piece
   there, and the step took 0.78 ms at both sizes. That special case had no effect that
@@ -159,7 +247,7 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   results were the same, but for 15 that ran out of 3 GB at 3735328 and completed here.
   The most bytes held were at most 3,952 more than with drops that free at once, and the
   longest step on an element, drop or pause was under 0.5 ms at the fastest of five times.
-  No program of the script is in the repository. 290 new ones on the present version: 273
+  No program of the script is in the repository. 290 new ones on fc84295: 273
   gave the results of 3735328, 15 ran out of 3 GB there and completed here, and two took
   more than the 60 seconds of the script here, on a busy machine: one of them gave the
   same when it had more time (40 seconds against 25, with the clock of `step_times` in the
@@ -186,16 +274,24 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   it could hide up to a block, whatever its length: 100,000 kept versions of 8 integers
   that were cut from inside a block held 832,776 KiB, and hold 22,000 now, as many as
   versions of 8 integers that were never part of another sequence.
-  `a_slice_needs_no_more_than_its_items` holds such programs to 8 MiB more than ones made of the items alone. On macOS it failed at
-  fc84295, by about 516 bytes for each of 20,000 kept slices of 740 texts. A part of that is room to
-  spare, 448 bytes that were asked for: a slice whose items were moved kept the whole block that its leaves had been
-  filled in, 256 places for the last 228 items. The last block now has no room to spare,
-  and `a_slice_keeps_no_room_to_spare` compares the bytes that a slice asks for and keeps
-  with those of its items alone: they are the same, to the byte. On Linux the two programs
-  then hold 245,316 and 244,860 KiB, and held 251,636 and 246,588. Whether that is all on macOS is not known until the test has run there: its allocator may
-  round 228 items and 256 up to the same size, and the 516 bytes then have another cause. What is left above that rule: kept slices of about one to sixteen
-  blocks can each take 1/16 more than their items, so a program that keeps more than about
-  128 MiB of them can need more than 8 MiB more.
+  `a_slice_needs_no_more_than_its_items` holds such programs to 8 MiB more than ones made
+  of the items alone. A slice that nothing else holds keeps room in its last block for at
+  most four times its items. If it would keep more, it gets room for twice as many. Until this version it kept all: 10,000 slices of the last 8 of 1,024 integers held
+  82.8 MB, as at 3735328. `a_slice_keeps_no_room_to_spare` compares the bytes that a slice asks
+  for and keeps with those of its items alone: where its last block is new they are the same.
+- **On macOS kept slices can need more**: 277,153 KiB against 267,105 for 20,000 of 740 texts,
+  on b94c587, and 277,201 against 267,121 on fc84295. The room to spare that b94c587 took away,
+  448 bytes for each, was not the cause: 3,648 bytes and 4,096 are both given as 4,096 there.
+  `vmmap` and `heap` say that both programs have the same blocks (40,080 of 4.5 KB and 20,003 of 4
+  KB, 254.4 MB in all), and that 11.0 MB lie free between those of the first and 1.1 MB between
+  those of the second. The difference of 10,048 KiB is 514 bytes for each slice, and the
+  allocator gives out units of 512. That a slice's last block goes where a turn freed a leaf,
+  which is one unit longer, is inferred. The test allows for one such unit for each slice on
+  macOS, beside the 8 MiB: 9.8 MiB. Slices that kept the 200 places before them would hold 61
+  MiB more, by calculation.
+- What is left above the rule of one in 16: kept slices of about one to sixteen blocks can each
+  take 1/16 more than their items, so a program that keeps more than about 128 MiB of them can
+  need more than 8 MiB more.
 - A long sequence takes 0.6 % more memory for integers and 1.2 % for other items, for the
   counts, the branches and the allocator. So above about 0.7 GB of them a program can need
   more than 8 MiB more. An append no longer needs the old and the new block together,
@@ -216,8 +312,9 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   180 to 190. `address_space_between_kept_values_is_needed_once_more` holds such a program
   to that sum. With `--memory`, which counts pages, it needs less than before (42 MiB in
   place of 50 or more at 2^21).
-- Freeing costs the steps that come after: up to about 0.13 ms in one of them while much
-  waits.
+- Freeing costs the steps that come after, by what they allocate: up to about 0.5 ms for an
+  append to a sequence that is held once or shared, and 1.4 to 2.0 ms for a slice, which copies up to
+  128 KiB, while much waits. The blocks lie apart in memory then.
 - Without `std` there is no list, and everything is freed at once as before.
 - Not covered: a step at which a check finds too little memory (point 3). Nor is what is
   still one block, which doubles: a text, the value stack and the frames. And the end of a

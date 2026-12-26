@@ -1043,8 +1043,10 @@ allocates frees at least as many bytes as it takes, before it takes them, and wh
 anything waits the run also frees some after every 1,024 steps (`garbage.rs`). So a step
 on one element takes no time that grows with a sequence, but for one at which a check of
 the memory is due and finds too little: that one frees all that waits, if it must, and has
-the allocator give back what is free, which takes time with the size of both. What a
-program holds and what waits are together no more than what it held at one time and 7 KiB.
+the allocator give back what is free, which takes time with the size of both. With glibc the
+time of a step that frees also grows with the number of different sizes that the free blocks
+of the process have (`dec.sequence-blocks`, "What glibc does"). What a
+program holds and what waits are together no more than what it held at one time and 3 KiB.
 All is freed before a run ends for want of memory. A copied text, `text.concat`, a bulk
 `seq.concat`, `eq` and the other primitives that go through a value still take time with
 its size, and so do the growth of the value stack and of the frames, which double, and the

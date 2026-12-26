@@ -64,12 +64,13 @@ const FEW: usize = 64;
 /// The slots after which the allocator of glibc is made to join the small blocks that
 /// it was given back. It puts that off until the next request of a kilobyte or more,
 /// which would then take time that grows with their number. A pause does it too, for the
-/// few blocks that each step frees by itself.
+/// few blocks that each step frees by itself. The time still grows with the number of
+/// different sizes that the free blocks have (`dec.sequence-blocks`, "What glibc does").
 #[cfg(all(feature = "std", target_env = "gnu"))]
 const JOINED_AFTER: usize = 512;
 
-/// Half of what a pointer can name, less a page or a few: nothing that one process has is so
-/// large.
+/// Half of what a pointer can name, less some pages: no block of a process is so large. With
+/// more glibc refuses the request before it joins anything.
 #[cfg(feature = "std")]
 const NO_BLOCK: usize = isize::MAX as usize - (1 << 16);
 
