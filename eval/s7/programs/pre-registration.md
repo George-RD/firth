@@ -700,27 +700,35 @@ row, on token figures alone and before that run". The measured output tokens of 
 So 6.62 of the 8 million are used. The scored specifications are about as long as the pool's (a median of 9,200 bytes for 9,000), and the length of a page does not tell the tokens, so the
 estimate takes the pool's authors as they are, voids included:
 
-| 60 authors in each language | Firth | Python | Together | Together in 90 of 100 draws |
+| 60 samples in each language, with replacements | Firth | Python | Together | Together in 90 of 100 draws |
 | --- | --- | --- | --- | --- |
-| Sonnet 5.5 | 15.5 million | 1.05 million | 16.5 million | 12.8 to 19.3 million |
+| Sonnet 5.5 | 15.5 million | 1.05 million | 16.5 million | 13.3 to 20.1 million |
 
-The last column draws twenty tasks from the pool's eight, and three authors for each, 20,000 times (seed 0). Eight tasks are few, so the true range is wider. If every scored task were as heavy as the heaviest of
-the pool, the run would take about 35 million. Haiku 4.5 was not measured. If it wrote as much as Sonnet, its row would take 16.5 million more.
+All figures of the table count 62.5 authors for the 60 samples of a language. In each arm of the pool one author of 25 was void and was replaced, so 24 samples took 25 authors, a factor of 25/24.
+The last column draws twenty tasks from the pool's eight, and three authors for each, 20,000 times (seed 0), times the same factor. Eight tasks are few, so the true range is wider. If every scored task were as heavy as the heaviest of
+the pool, the run would take about 36 million. The tokens of Haiku 4.5 in this trial were not measured. If it wrote as much as Sonnet, its row would take 16.5 million more.
 
-**The limit is 26 million output tokens in place of 8, and the whole Haiku row is left out.** The 26 million are the 6.6 used and the 19.3 of the upper end above. At the list prices that the harness showed for
-the driver's session of the Firth arm (66 dollars for 4.82 million output tokens of the authors, what they read included), 16.5 million are about 225 dollars. The first estimate for the primary run, 3.8 million, was too low by a factor of about four. Most of
-an author's output is thinking: 4.17 of those 4.82 million. The run needs more than the old limit without Haiku too, and `dec.r8-trial-readings`, point 8, says that it goes ahead "whatever it costs".
+**The limit is 27 million output tokens in place of 8, and the whole Haiku row is left out.** It is a figure to decide by before the run, and it stops nothing during it. The 27 million are the 6.6 used and the 20.1 of the upper end above.
+At the list prices that the harness showed for the driver's session of the Firth arm (66 dollars for 4.82 million output tokens of the authors, what they read included), 16.5 million are about 225 dollars. Those 4.82 million are the first
+19 authors, up to the stop at `r8-019`. The first estimate for the primary run, 3.8 million, was too low by a factor of about four. Most of an author's output is thinking: 4.17 of those 4.82 million.
 
-- *Why Haiku is left out.* Row R8 asks for "a fresh-context model", which Sonnet 5.5 is. Haiku 4.5 is the roadmap's secondary check of how learnable the language is for a small model. At 16.5 million, which nobody has measured, it
-  would double the cost for a figure that no goal needs.
-- *What that costs.* The line on Haiku in `todo.s7-real-software-tier` stays open, and the report says so with this reason. The result says nothing about a smaller model. The tables above that list Haiku 4.5 with
-  60 samples in each language show the plan as it was.
+**This changes point 8 of `dec.r8-trial-readings`,** and "Cost" above, by a decision of the coordinating session under the delegation in `dec.real-software-direction`. They allow one of two things, to raise the limit or to leave out the Haiku row, on token figures alone. Here
+both are done, and what the row would cost and whether a goal needs it are grounds beside the tokens. Leaving Haiku out alone would not have been enough: with the 6.6 million used, Sonnet's run passes the 8 million by itself. Point 8 also says that this run goes ahead
+"whatever it costs".
+
+- *Why Haiku is left out.* Row R8 asks for "a fresh-context model", which Sonnet 5.5 is. Haiku 4.5 is the roadmap's secondary check of how learnable the language is for a small model. If it wrote as much as Sonnet, it
+  would double the cost of the run for a figure that no goal needs.
+- *Side:* **Firth, in what is reported.** In the earlier runs Haiku 4.5 mostly failed in Firth and not in Python (`docs/status.md`: 0 to 17 of 20 tasks for each sample in Firth after feedback, in runs 4 to 11, and 20 of 20 in Python in run 4), and in October Haiku in Firth was the only cell
+  that reached the cap on lost samples (`dec.r8-trial-readings`, point 6). Leaving the row out spares Firth a probable bad figure. Sonnet's comparison is untouched. The coordinating session knew the results of both arms of
+  the pool when it chose this, and an earlier draft of this addition still kept Haiku and raised the limit further.
+- *What that costs.* The line on Haiku in `todo.s7-real-software-tier` stays open, and the result says nothing about a smaller model. **The report of the scored run states beside its result that the smaller model was left out, that this was for its cost, and what the
+  earlier runs of Haiku 4.5 showed in both languages.** The tables above that list Haiku 4.5 with 60 samples in each language show the plan as it was.
 - *It cannot come back into this run* once a scored author has started, whatever Sonnet's result is and however few tokens it used. A later trial with Haiku needs a pre-registration of its own.
 - *What is not changed to save tokens:* the number of samples, the effort and the limit of a response. Fewer samples would lower the power of the comparison. The others would make another subject of Sonnet than the
   pool's, and would reach Firth's authors, who write about fifteen times as much, before Python's.
 
 As before, passing the limit during a run does not stop it. No author is stopped for it, no sample is left out and no cell is closed, in either language. The report gives the tokens by language beside this estimate.
-*Side:* neither. No sample of Sonnet's depends on it.
+*Side of the raised limit:* neither. No sample of Sonnet's depends on it.
 
 **A turn that runs out of output.** In the Firth arm two first turns (`r8-004` and `r8-011`) ended without an answer. The harness's notice called it an "API error" that "exceeded the 128000 output
 token maximum". Each author had filled four responses of 128,000 tokens, one after the other, and the harness then gave up. The error's own field in the log is `max_output_tokens`.
@@ -758,3 +766,6 @@ and the documents of the prompt stay at the freeze, `9c65acb`. Only the scripts 
 this file. The runner, the audit, the context scan and the analysis are the same bytes, so an answer is judged as before. The statuses of both arms, derived again from the archived files with the new scripts, are the
 same for all 50 samples: 24 kept and one void by the audit in each. The change to `extract.py` itself cannot be shown on the pools' logs, since raw logs are not kept. It is shown on planted
 ones in `test_programs.py`. Neither arm is judged again. The coordinating session approved the limit, the reading and the change to the scripts, and `todo.r8-own-answer-read` has the criteria of the last.
+
+**Still open.** What follows if a runner that proves wrong is repaired and the second scoring moves a pool across its line is not settled here. That comes in a dated addition of its own, before the first scored
+sample (`dec.r8-trial-readings`, 25 December, A, and `todo.s7-real-software-tier`).

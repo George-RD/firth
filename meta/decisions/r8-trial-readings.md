@@ -19,7 +19,7 @@ a language one that is always ruled on, and excepts two texts: "Run any Python t
 author's own prompt in its notice that a file was cut. An answer whose text is withheld is not scored, and the verdict can then be "not decided".
 
 The section "Added on 25 December 2026" changes point 6 and clarifies points 3 and 7. It was written after the result of pool 1 in Python was known, and has an approval of its own.
-The section "Added on 26 December 2026" raises the limit of point 8 and leaves out the Haiku row, and clarifies point 6. It has an approval of its own too.
+The section "Added on 26 December 2026" changes point 8: it raises the limit and leaves out the Haiku row. It clarifies point 6. It has an approval of its own too.
 
 ## Context
 
@@ -237,22 +237,26 @@ E. **Three clarifications.** They change no rule and favour neither side.
 
 Accepted on 26 December 2026 by the coordinating session (`https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K`), under the delegation in
 `dec.real-software-direction`, on condition that the independent review of the commit that is merged passes. It was written after both arms of pool 1 had run, with their results known (13 of 24 passed in Python,
-15 of 24 in Firth), and before any scored author had started. No result is a ground for either point.
+15 of 24 in Firth), and before any scored author had started. No result is a ground for either point, and F says which side it favours.
 
-F. **The limit of point 8, and the Haiku row.** The limit is 26 million output tokens in place of 8, for the pools and the scored run together, and the whole Haiku row is left out. Point 8 lets the coordinating session do
-   either, on token figures alone and before the run. The figures are in the pre-registration, 26 December: 6.62 million used, and 16.5 million estimated for Sonnet's scored run, up to 19.3 in 90 of 100 draws. That
-   is about 225 dollars at list prices. Passing the limit still stops nothing.
-   - Row R8 asks for "a fresh-context model", which Sonnet 5.5 is. Haiku 4.5 is the roadmap's secondary check. It was never measured, and if it wrote as much as Sonnet it would double the cost for a figure that no goal needs.
-   - The line on Haiku in `todo.s7-real-software-tier` stays open, as point 8 says, and the result says nothing about a smaller model.
+F. **The limit of point 8, and the Haiku row.** The limit is 27 million output tokens in place of 8, for the pools and the scored run together, and the whole Haiku row is left out. It is a figure to decide by before the run, and passing it
+   still stops nothing. The token figures are in the pre-registration, 26 December: 6.62 million used, and 16.5 million estimated for Sonnet's scored run with replacements, up to 20.1 in 90 of 100 draws. That is about 225
+   dollars at list prices.
+   - **This changes point 8**, by a decision of the coordinating session under the delegation. Point 8 allows one of two things, to raise the limit or to leave out the Haiku row, on token figures alone. Here both are done, and the
+     cost of the row and whether a goal needs it are grounds beside the tokens. Leaving Haiku out alone would not have been enough, since Sonnet's run passes the 8 million by itself.
+   - Row R8 asks for "a fresh-context model", which Sonnet 5.5 is. Haiku 4.5 is the roadmap's secondary check. Its tokens in this trial were not measured. If it wrote as much as Sonnet it would double the cost of the run for a figure that no goal needs.
+   - The line on Haiku in `todo.s7-real-software-tier` stays open, as point 8 says, and the result says nothing about a smaller model. The report of the scored run states beside its result that the smaller model was left out, that this
+     was for its cost, and what the earlier runs of Haiku 4.5 showed in both languages.
    - The row cannot be brought back into this run once a scored author has started. A later trial with Haiku needs a pre-registration of its own.
 
-   *Side:* neither. No sample of Sonnet's depends on it.
+   *Side:* **Firth, in what is reported.** In the earlier runs Haiku 4.5 mostly failed in Firth and not in Python (`docs/status.md`), and Haiku in Firth was the cell that reached the cap (point 6). Leaving the row out spares Firth a probable bad
+   figure. Sonnet's comparison is untouched. The coordinating session knew the results of both arms of the pool when it chose this, and an earlier draft still kept Haiku. The raised limit favours neither.
 G. **A turn that ends at the limit of a response** is an author that runs out of output (point 6), whatever words the harness puts on it. It is a failed sample or a missing first answer, and never a crash. This changes nothing: both arms of
    pool 1 were judged so.
    *Side:* Python, as the table of point 6 says.
 
 Rejected for F:
-- *Raise the limit to 46 million and keep Haiku.* It would close the todo's line, at twice the cost.
+- *Raise the limit to 46 million and keep Haiku.* It would close the todo's line and show the figure that probably speaks against Firth, at twice the cost of the run.
 - *Fewer samples, a lower effort or a smaller limit for each author.* Each is easier on tokens. The first lowers the power that the gap of 1/6 in point 3 needs. The others change the subject between the pool and the run,
   and would reach Firth's authors first.
 - *Decide on Haiku after Sonnet's run.* By then Sonnet's results are known.

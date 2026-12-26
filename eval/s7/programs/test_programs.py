@@ -1461,6 +1461,8 @@ def extracted(tmp: Path) -> None:
                       ("with a reminder", [answered, back, result(f"2\t{secret}\n<system-reminder>{secret}</system-reminder>")]),
                       ("in a list of parts", [answered, back, result([{"type": "text", "text": f"2\t{secret}"}])]),
                       ("with a field beside them", [answered, back, said("user", [{"type": "tool_result", "tool_use_id": "z", "content": "3\ty", "note": secret}])]),
+                      ("with a number of 5,000 digits", [answered, back, result(f"{'2' * 5000}\t{secret}")]),
+                      ("through a path that is a list", [answered, use("Read", "z", file_path=[path]), result(f"2\t{secret}")]),
                       ("before it wrote them", [back, result(f"2\t{secret}"), answered]), ("from another file", [answered, use("Read", "z", file_path=f"{own}/../r8-002/answer-1.md"), result(f"2\t{secret}")]),
                       ("of an answer that it wrote again since", [answered, use("Write", "v2", file_path=path, content="x\nz"), back, result(f"2\t{secret}")])):
         code, said_ = make([*base, *evs])
