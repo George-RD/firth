@@ -897,8 +897,7 @@ Where the error is of the kinds above for which no stack is to blame, a copy at
 every use but the first of each local is tried first, and nothing more if it gets
 no further. A step whose error lies in text that is copied is not taken. If what
 is found nests quotations deeper, or has a longer body, than a compiled word may,
-a copy at every use but the first of each local, with no local parked, is tried in
-its place.
+a copy at every use, with no local parked, is tried in its place.
 
 The copies may add 1,000 operations to a word, counted as they are written: each
 number, word, primitive, use of a local and quotation, with what is in it. A word

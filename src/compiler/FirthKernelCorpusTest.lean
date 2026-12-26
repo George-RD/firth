@@ -267,6 +267,11 @@ private def checkReports : IO Unit := do
   let some (_, faulty, wrong, detail) := faults.head? | fail "no planted fault"
   -- With no quotation it would need no search.
   let right := ": w (forall ρ; ρ a:Int b:Int -- ρ c:Int) [ prim + ] call ;"
+  let names := (List.range 24).map (s!"q{·}")
+  let join := " ".intercalate
+  let manyCopies := ": w (forall ρ; ρ x:Int -- ρ y:Int h:[ a:Int -- b:Int ]) " ++
+    s!"{join (names.map fun _ => "[ 1 prim + ]")} locals \{ x {join names} } \{ " ++
+    s!"{join ((names ++ names).map (s!"x {·} call"))} {join (List.replicate 47 "prim +")} q0 } ;"
   let refusal := "planted.firth: error: the compiler refused `w`: this is a defect of the Firth toolchain and not an error in the program, " ++
     s!"so please report it with the source: the checker accepts the word, but {detail}\n  word: w\n  code: firth.compile.kernel-check-refused\n\nplanted.firth: refused (1 error)"
   let gaveUp := "planted.firth: error: the compiler refused `w`: the kernel check gave up before it could tell whether the word is well typed: " ++
@@ -277,7 +282,11 @@ private def checkReports : IO Unit := do
     ("a wrong word", faulty, wrong, limited Search.workLimit, some refusal),
     ("a wrong word past the limit", faulty, wrong, limited 5, some gaveUp),
     ("a right word past the limit", honest, right, limited 5, some gaveUp),
-    ("a right word", honest, right, limited Search.workLimit, none)]
+    ("a right word", honest, right, limited Search.workLimit, none),
+    -- One that needs copies, and is too deep to compile with any of its locals parked.
+    -- Were one use of each local left as it is, their types would nest until the check
+    -- gives up (`dec.quotation-copies`).
+    ("a word with many copies", honest, manyCopies, limited Search.workLimit, none)]
   for (which, elaborator, text, compileWords, expected) in cases do
     let (elaboration, compiled) ← IO.ofExcept (compiledWith elaborator text compileWords)
     let status := (compiled.getObjVal? "status").toOption

@@ -597,8 +597,7 @@ error lies in text that is copied: it may be one that only the copy has, and the
 would not say so.
 
 Running a quotation below the values in its way nests it, so what is found can be too
-large to compile. Then a copy at every use but the first of each local is tried, with
-nothing parked. Where that is no better, or where only copies that add more than
+large to compile. Then a copy at every use is tried, with nothing parked. Where that is no better, or where only copies that add more than
 `copyLimit` operations would get further, the word is refused with
 `firth.type.quotation-copies`. `plain` is the word as it was erased first. -/
 private def copying (env : EffectEnv) (typing : Env) (word : WordDefinition)
@@ -631,8 +630,9 @@ private def copying (env : EffectEnv) (typing : Env) (word : WordDefinition)
         -- A word too large as it is written is the compiler's to refuse.
         if (compiledBound plain.program).isSome then pure current else
         let some bound := compiledBound current.erased.program | pure current
-        let others := (butFirst (copiesFor word plain.held)).map (·.2)
-        let found ← attempt copyLimit others []
+        -- A first use left as it is would nest the type of each local in the next one's.
+        let every := (copiesFor word plain.held).map (·.2)
+        let found ← attempt copyLimit every []
         pure <| (found.map (·.1)).filter (fun found => found.result matches .ok _ &&
             (compiledBound found.erased.program).isNone)
           |>.getD { current with result := .error (fault diagnostic local_ copy bound) }

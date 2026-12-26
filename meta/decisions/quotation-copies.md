@@ -47,7 +47,8 @@ twice, one whose own results are run on two stacks, one used at `Int` and at `Te
    as there: the checker's first, which says that the word may be right.
 6. Parking nests a call once more for each value in the way, and a compiled word may nest
    32 deep. Where the word found is too deep or has a body too long to compile, a copy
-   at every use but the first of each local is tried with nothing parked. If that is no
+   at every use is tried with nothing parked. With the first use of each local left as it
+   is, the types of 24 held quotations nest until the check of the kernel's rules gives up. If that is no
    better the word is refused by the check, with `firth.type.quotation-copies` at a use,
    and not by the compiler, whose report names no place. A word that is too large with
    no copy keeps the compiler's report.
