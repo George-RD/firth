@@ -57,3 +57,45 @@ pub fn give_back() -> bool {
     // thread, and leaves every block that is in use as it is.
     unsafe { malloc_trim(0) == 1 }
 }
+
+/// The allocator of the system with a count of the bytes that each thread has asked it
+/// for, those that were given back included. For the tests of the VM, which compare that
+/// with what the VM counts itself.
+#[cfg(feature = "counting")]
+pub struct Counting;
+
+#[cfg(feature = "counting")]
+std::thread_local! {
+    static ASKED: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
+/// What this thread has asked for, if `Counting` is the allocator of the program.
+#[cfg(feature = "counting")]
+pub fn asked() -> usize {
+    ASKED.get()
+}
+
+// SAFETY: every call is passed to the system's allocator as it came, and what that gives is
+// returned as it is. The count is a number that needs no memory and no destructor.
+#[cfg(feature = "counting")]
+unsafe impl std::alloc::GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        ASKED.set(ASKED.get().wrapping_add(layout.size()));
+        // SAFETY: the caller keeps the rules of `alloc`, which are the same there.
+        unsafe { std::alloc::System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, block: *mut u8, layout: std::alloc::Layout) {
+        // SAFETY: the caller's block came from here, and so from the system's allocator.
+        unsafe { std::alloc::System.dealloc(block, layout) }
+    }
+
+    unsafe fn realloc(&self, block: *mut u8, layout: std::alloc::Layout, size: usize) -> *mut u8 {
+        // One that becomes shorter stays where it is.
+        if size > layout.size() {
+            ASKED.set(ASKED.get().wrapping_add(size));
+        }
+        // SAFETY: as for `dealloc`, and the caller keeps the rules for `size`.
+        unsafe { std::alloc::System.realloc(block, layout, size) }
+    }
+}

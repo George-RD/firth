@@ -81,6 +81,14 @@ jobs:
         run: |
           cargo run --release --locked --features steptime --example step_times -- --large \
             | tee -a "$GITHUB_STEP_SUMMARY"
+      # Whether the first write to a shared row still takes longer at twice the largest size
+      # (meta/todos/todo.sequence-worst-case-time.md). It needs 2.4 GB.
+      - name: Time the first write to a shared row of 2^23 items
+        if: success() || failure()
+        working-directory: src/runtime/vm
+        run: |
+          cargo run --release --locked --features steptime --example step_times -- --at 4 23 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Check, build and run a program
         if: success() || failure()
         run: |

@@ -31,9 +31,23 @@ const BRANCH: usize = 1 << BRANCH_BITS;
 /// this many bytes. A longer one shares its leaves and copies the paths to its ends; it
 /// then keeps up to a leaf and some branches that it does not need.
 const COPIED_WHOLE: usize = 1 << 17;
+/// The places that a sequence hides in its first leaf are at most one for this many items.
+/// A cut that would leave more copies the items instead, less than 16 leaves. That hides
+/// nothing, so before the next such copy more than one place is cut off for each 16 items
+/// that it copies.
+const HIDDEN: usize = 16;
+/// `copy_range` relies on it: a slice longer than what it copies whole hides less.
+const _: () = {
+    assert!((HIDDEN << 10) * size_of::<i64>() <= COPIED_WHOLE);
+    assert!((HIDDEN << 13) * size_of::<bool>() <= COPIED_WHOLE);
+    assert!((HIDDEN << 8) * size_of::<ProdSlot>() <= COPIED_WHOLE);
+};
+/// What a freed leaf or branch counts for in `let_go`. The allocator looks at one longer
+/// than at a small block, and sorts it among others.
+const BLOCK_UNJOINED: usize = 16;
 
 /// What a sequence is made of: integers, booleans or slots.
-trait Cell: Clone {
+trait Cell: Clone + 'static {
     /// What a place holds that no item is in.
     const BLANK: Self;
     /// The bits of an index that a leaf takes.
@@ -90,6 +104,7 @@ macro_rules! packed_cell {
             }
             fn free_leaf(_: Rc<Self::Leaf>, _: &mut Waiting, left: &mut Units) {
                 left.take(7);
+                let_go(BLOCK_UNJOINED);
             }
             #[inline]
             fn let_go(_: Vec<Self>) -> Option<Garbage> {
@@ -114,6 +129,8 @@ impl Cell for ProdSlot {
             return Self::whole_leaf(tail.drain(..).collect());
         }
         // A list and a copy of it are faster than an iterator over all three.
+        // `room_for_leaves` counts one of them for all the leaves of an operation.
+        asked_outside(size_of::<Self::Leaf>());
         let mut items = Vec::with_capacity(1 << Self::LEAF_BITS);
         items.append(tail);
         items.extend_from_slice(one);
@@ -264,22 +281,37 @@ fn grow_block<T: Cell>(items: &mut Vec<T>, additional: usize) -> Result<(), VmEr
 }
 
 /// Memory for what `extend` makes when it adds `additional` items to a tail of `length`,
-/// which are more than fit there, under a tree with `levels` of branches.
+/// which are more than fit there, after `in_tree` places under `root`, each child of which
+/// has `1 << shift` of them.
 fn room_for_leaves<T: Cell>(
     length: usize,
     additional: usize,
-    levels: usize,
+    (in_tree, root, shift): (usize, &Children<T>, u32),
 ) -> Result<(), VmError> {
     let items = length
         .checked_add(additional)
         .ok_or(VmError::AllocationFailure)?;
     let leaves = (items - 1) >> T::LEAF_BITS;
-    // A branch for each 128 leaves, those of one path, which may be shared, and a new
-    // root. What a list of up to 128 children takes is less than one more.
-    let branches = leaves / BRANCH + levels + if leaves > 1 || levels > 0 { 2 } else { 0 };
+    let levels = ((shift - T::LEAF_BITS) / BRANCH_BITS) as usize;
+    let places = in_tree.saturating_add(leaves << T::LEAF_BITS);
+    let children = places.div_ceil(1 << shift);
+    // A branch for each 128 leaves, those of one path, which may be shared, one that is
+    // not filled, and a new root.
+    let branches = if levels > 0 || children > BRANCH {
+        leaves / BRANCH + levels + 2
+    } else {
+        0
+    };
+    // The list of the children of the root becomes twice as long each time that it is
+    // full: in all that is less than four times what it is for in the end.
+    let list = if children > root.capacity() {
+        4 * children.clamp(4, BRANCH) * size_of::<Option<Tree<T>>>()
+    } else {
+        0
+    };
     let tail = if additional > 1 {
-        // And the list that `Cell::leaf` makes.
-        2 * size_of::<T::Leaf>()
+        // And the list that `Cell::leaf` makes for slots, one at a time.
+        size_of::<T::Leaf>() << u32::from(core::mem::needs_drop::<T>())
     } else {
         // The full one, which is empty then.
         0
@@ -288,7 +320,7 @@ fn room_for_leaves<T: Cell>(
         leaves
             .saturating_mul(leaf_block::<T>())
             .saturating_add(branches.saturating_mul(BRANCH_BLOCK))
-            .saturating_add(tail + size_of::<Far<T>>()),
+            .saturating_add(list + tail + size_of::<Far<T>>()),
     )
 }
 
@@ -414,7 +446,7 @@ impl<T: Cell> Chunks<T> {
                 grow_block(items, additional)
             }
             Self::Near(items) => {
-                room_for_leaves::<T>(items.len(), additional, 0)?;
+                room_for_leaves::<T>(items.len(), additional, Far::NO_TREE)?;
                 let mut far = Far::new(core::mem::take(items));
                 if additional == 1 {
                     far.plant();
@@ -569,7 +601,7 @@ impl<T: Cell> Chunks<T> {
             block.extend(items);
             return Ok(Self::Near(block));
         }
-        room_for_leaves::<T>(0, length, 0)?;
+        room_for_leaves::<T>(0, length, Far::NO_TREE)?;
         Ok(Self::Far(Box::new(Far::of_items(items))))
     }
 
@@ -594,6 +626,9 @@ impl<T: Cell> Chunks<T> {
 
 impl<T: Cell> Far<T> {
     const LEAF: usize = 1 << T::LEAF_BITS;
+
+    /// For `room_for_leaves`.
+    const NO_TREE: (usize, &'static Children<T>, u32) = (0, &Vec::new(), T::LEAF_BITS);
 
     const fn new(tail: Vec<T>) -> Self {
         Self {
@@ -747,7 +782,7 @@ impl<T: Cell> Far<T> {
         if length.saturating_add(additional) <= Self::LEAF {
             return grow_block(&mut self.tail, additional);
         }
-        room_for_leaves::<T>(length, additional, self.levels())?;
+        room_for_leaves::<T>(length, additional, (self.in_tree, &self.root, self.shift))?;
         if additional == 1 {
             self.plant();
         }
@@ -857,7 +892,8 @@ impl<T: Cell> Far<T> {
         };
         // The tail ends where the items do, if they reach it.
         let copied = in_tail + copy.cut(start, end);
-        if in_tail + additional > length {
+        // A cut that ends in the tree has made another tail.
+        if copy.tail.capacity() < copy.tail.len() + additional {
             copy.grow(additional)?;
         }
         Ok((copy, copied))
@@ -871,9 +907,17 @@ impl<T: Cell> Far<T> {
         } else {
             0
         };
-        // For each level a branch, or a list of the children that go.
-        let path = (self.levels() + 1) * BRANCH_BLOCK + 1024;
+        // For each level a branch, or a list of the children that go, and two lists where
+        // the level is not needed any more.
+        let path = (3 * self.levels() + 1) * BRANCH_BLOCK + 1024;
         let (start, end) = (self.start + start, self.start + end);
+        if self.hides_much(start, end) {
+            let items = end - start;
+            // The leaves, the last block, and the list of up to 16 leaves, which doubles.
+            return items / Self::LEAF * leaf_block::<T>()
+                + items.min(Self::LEAF) * size_of::<T>()
+                + 32 * size_of::<Option<Tree<T>>>();
+        }
         let leaf_of = |place: usize| place >> T::LEAF_BITS;
         let mut bytes = 0;
         let mut in_tree = self.in_tree;
@@ -901,10 +945,62 @@ impl<T: Cell> Far<T> {
         bytes
     }
 
+    /// Whether a cut to these places would hide more than a part in `HIDDEN` of what it
+    /// keeps, before it in its first leaf. Each version of it would then copy that too.
+    fn hides_much(&self, start: usize, end: usize) -> bool {
+        let in_tree = if end < self.in_tree {
+            end & !(Self::LEAF - 1)
+        } else {
+            self.in_tree
+        };
+        start < in_tree
+            && (start & (Self::LEAF - 1)) * HIDDEN > end - start
+            && !has(Defect::HidesMuch)
+    }
+
+    /// Moves the items at these places to blocks of their own, which hide nothing. They
+    /// are fewer than `HIDDEN` leaves. Gives how many they are.
+    fn cut_out(&mut self, start: usize, end: usize) -> usize {
+        let mut own = Self::new(Vec::with_capacity((end - start).min(Self::LEAF)));
+        let mut place = start;
+        while place < end {
+            if own.tail.len() == Self::LEAF {
+                own.plant();
+            }
+            let most = (Self::LEAF - own.tail.len()).min(end - place);
+            let in_leaf = place & (Self::LEAF - 1);
+            let of_leaf = in_leaf..Self::LEAF.min(in_leaf + most);
+            let length = own.tail.len();
+            if place >= self.in_tree {
+                let from = place - self.in_tree;
+                let items = self.tail[from..from + most].iter_mut();
+                own.tail
+                    .extend(items.map(|item| core::mem::replace(item, T::BLANK)));
+            } else if core::mem::needs_drop::<T>()
+                && let Some(leaf) = self.own_leaf(place)
+            {
+                let items = leaf[of_leaf].iter_mut();
+                own.tail
+                    .extend(items.map(|item| core::mem::replace(item, T::BLANK)));
+            } else {
+                let leaf = self.leaf_at(place).unwrap_or(&[]);
+                own.tail.extend_from_slice(&leaf[of_leaf]);
+            }
+            place += own.tail.len() - length;
+        }
+        moved((end - start) * size_of::<T>());
+        *self = own;
+        end - start
+    }
+
     /// Keeps the items from `start` to `end`: what is on the two paths changes, and the
     /// rest of the tree is let go in one piece for each level. Gives the items copied.
     fn cut(&mut self, start: usize, end: usize) -> usize {
         let (start, end) = (self.start + start, self.start + end);
+        if self.hides_much(start, end) {
+            return self.cut_out(start, end);
+        }
+        let mut start = start;
         let mut gone: Vec<Garbage> = Vec::new();
         let mut copied = 0;
         if end >= self.in_tree {
@@ -922,12 +1018,20 @@ impl<T: Cell> Far<T> {
                 let items = leaf[..end - place].iter_mut();
                 tail.extend(items.map(|item| core::mem::replace(item, T::BLANK)));
             } else {
-                tail.extend_from_slice(&self.leaf_at(place).unwrap_or(&[])[..end - place]);
+                let leaf = if has(Defect::MissesStart) {
+                    self.run(place.saturating_sub(self.start))
+                } else {
+                    self.leaf_at(place).unwrap_or(&[])
+                };
+                tail.extend_from_slice(&leaf[..end - place]);
                 copied += end - place;
             }
             gone.extend(T::let_go(core::mem::replace(&mut self.tail, tail)));
             self.in_tree = place;
             self.prune_after(&mut gone);
+            if start < place {
+                start -= self.lower(&mut gone);
+            }
         }
         if start >= self.in_tree {
             let front = start - self.in_tree;
@@ -943,8 +1047,12 @@ impl<T: Cell> Far<T> {
         } else if start > self.start {
             let from = self.start.max(start & !(Self::LEAF - 1));
             let count = start - from;
+            let leaf_goes = start >> T::LEAF_BITS > self.start >> T::LEAF_BITS;
             self.start = start;
-            self.prune_before(&mut gone);
+            // Without that nothing goes, and no branch need be copied.
+            if leaf_goes {
+                self.prune_before(&mut gone);
+            }
             if core::mem::needs_drop::<T>() && count > 0 {
                 copied += self.blank_before(count, &mut gone);
             }
@@ -1008,10 +1116,12 @@ impl<T: Cell> Far<T> {
         }
     }
 
-    /// Lets go of every leaf before that of `start`, and of the levels that are not
-    /// needed any more. The places are then counted from the first child that is left.
-    fn prune_before(&mut self, gone: &mut Vec<Garbage>) {
-        loop {
+    /// Lets go of the children of the root before that of `start`, and of the levels that
+    /// are not needed any more. The places are then counted from the first child that is
+    /// left. Gives how many come before it.
+    fn lower(&mut self, gone: &mut Vec<Garbage>) -> usize {
+        let start = self.start;
+        while !self.root.is_empty() {
             let before = self.start >> self.shift;
             if before > 0 {
                 let root = self.root.drain(..before).collect();
@@ -1032,6 +1142,12 @@ impl<T: Cell> Far<T> {
                 Err(branch) => branch[..used].to_vec(),
             };
         }
+        start - self.start
+    }
+
+    /// Lets go of every leaf before that of `start`.
+    fn prune_before(&mut self, gone: &mut Vec<Garbage>) {
+        self.lower(gone);
         let mut shift = self.shift;
         let mut child = self.root.first_mut();
         while let Some(Some(Tree::Branch(branch))) = child {
@@ -1327,12 +1443,18 @@ enum Defect {
     KeepsHidden,
     /// It loses its first item with them.
     LosesFirst,
+    /// It is not moved out of a leaf of which it needs little.
+    HidesMuch,
+    /// One that is cut inside its first leaf reads that from its own start on.
+    MissesStart,
     /// A drop frees all that was in its value.
     #[cfg(feature = "std")]
     FreesAtOnce,
     /// The allocator is left to join the small blocks that were freed.
     #[cfg(feature = "std")]
     NeverJoins,
+    /// It is, but for those that `let_go` counts.
+    PauseNeverJoins,
 }
 
 #[cfg(any(test, feature = "steptime"))]

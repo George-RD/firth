@@ -2,11 +2,11 @@
 //! `steptime`: reading the clock twice takes longer than most steps.
 
 use alloc::vec::Vec;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 
 use crate::{DEFECT, Defect};
 
-/// A step that took `LEAST` nanoseconds or more.
+/// A step that took long.
 #[derive(Debug, Clone, Copy)]
 pub struct Slow {
     pub step: u64,
@@ -15,7 +15,6 @@ pub struct Slow {
     pub nanoseconds: u64,
 }
 
-pub const LEAST: u64 = 2_000;
 /// The room for them, which is made before the run, so that the log is no part of it.
 const MOST: usize = 1 << 18;
 
@@ -28,18 +27,24 @@ pub enum Planted {
     FreedAtOnce,
     /// The allocator joins the small blocks that were freed when it sees fit.
     Unjoined,
+    /// The same for those that single steps free.
+    UnjoinedAtPause,
 }
 
 std::thread_local! {
     static LOG: RefCell<Vec<Slow>> = const { RefCell::new(Vec::new()) };
+    static LEAST: Cell<u64> = const { Cell::new(0) };
 }
 
-/// Starts the log of this thread, for runs with the defect in them, if there is one.
-pub fn start(planted: Option<Planted>) {
+/// Starts the log of this thread of the steps that take `least` nanoseconds or more, for
+/// runs with the defect in them, if there is one.
+pub fn start(planted: Option<Planted>, least: u64) {
+    LEAST.set(least);
     DEFECT.set(planted.map(|planted| match planted {
         Planted::Doubling => Defect::Doubles,
         Planted::FreedAtOnce => Defect::FreesAtOnce,
         Planted::Unjoined => Defect::NeverJoins,
+        Planted::UnjoinedAtPause => Defect::PauseNeverJoins,
     }));
     LOG.with(|log| {
         let mut log = log.borrow_mut();
@@ -61,7 +66,7 @@ pub fn take() -> Vec<Slow> {
 
 pub(crate) fn note(step: u64, kind: &'static str, clock: std::time::Instant) {
     let nanoseconds = clock.elapsed().as_nanos() as u64;
-    if nanoseconds >= LEAST {
+    if nanoseconds >= LEAST.get() {
         LOG.with(|log| {
             let mut log = log.borrow_mut();
             if log.len() < log.capacity() {

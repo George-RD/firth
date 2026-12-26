@@ -19,8 +19,9 @@
 //    - A list of slots (fields, captures, the last block of a sequence) takes 16 bytes for
 //      each. It is freed from its end, up to `WINDOW` slots at a time, and is then made
 //      shorter before anything else is freed.
-//    - A slot with parts gives back a box as well: 72 bytes or more, for the 32 of an
-//      entry in the list, or for the 64 of two where the sequence had a `Far` too.
+//    - A slot with parts gives back a box as well: 40 bytes or more for a long text and 72
+//      for any other, for the 34 that an entry of the list takes, or for the 68 of two
+//      where the sequence had a `Far` too.
 //    - A leaf of slots goes in one piece: 4,112 bytes for 256 units. One of numbers gives
 //      back 8 KiB for 8.
 //    - The children of a branch are 16 bytes each. Those that something else holds are let
@@ -36,22 +37,15 @@
 //    values share their parts.
 // 4. A run ends for want of memory only when nothing waits.
 // 5. The entries of the list are in blocks of `LISTED`, which are never moved, and are not
-//    counted (`memory.rs`), but point 3 has them. Where the system has no memory for one,
-//    what it was to hold is never freed.
+//    counted (`memory.rs`), but point 3 has them. All the lists of this file are asked for
+//    by calls that can fail. Where the system has no memory for one, what it was to hold
+//    is never freed.
 // 6. The list is one for each thread and is used only during a run (`Deferring`).
 //    Outside one, and without `std`, a drop frees everything before it returns, in a
 //    loop. Nothing is left when a run ends, by a panic too, or when a thread does.
 
 /// The most of a long text that is given back at once.
 const PIECE: usize = 1 << 18;
-/// The largest text that waits and is then given back in one piece. The allocator of macOS
-/// seems to copy a block that shrinks to 8 MiB or less from the place for large ones to
-/// another: in its first run there a step took 0.9 ms, for a text of 16 MiB and one of 64.
-const TEXT_IN_ONE: usize = if cfg!(target_os = "macos") {
-    8 << 20
-} else {
-    PIECE
-};
 /// The largest text that a slot is let go of with. A larger one is listed.
 const TEXT_AT_ONCE: usize = 1 << 14;
 #[cfg(feature = "std")]
@@ -96,12 +90,14 @@ const _: () = assert!(size_of::<Garbage>() <= 32);
 /// A stack, since a value is taken apart before what came before it.
 struct Waiting {
     top: Vec<Garbage>,
-    below: Option<Box<Below>>,
+    /// None or one.
+    below: Vec<Below>,
 }
 
 struct Below {
     listed: Vec<Garbage>,
-    below: Option<Box<Below>>,
+    /// None or one.
+    below: Vec<Below>,
 }
 
 /// Whether the slot is the last to hold something that has values or many blocks inside
@@ -146,8 +142,17 @@ fn drop_slots(slots: &mut Vec<ProdSlot>) {
     }
 }
 
+/// Notes bytes that are asked for and need no count: those of the lists of this file
+/// (point 5), and what is given back at once.
+#[inline(always)]
+fn asked_outside(_bytes: usize) {
+    #[cfg(test)]
+    OUTSIDE_BYTES.set(OUTSIDE_BYTES.get() + _bytes);
+}
+
 /// Counts slots that were let go of, each of which may have freed a few small blocks, and
-/// has the allocator join those when they are many.
+/// has the allocator join those when they are many. A leaf or a branch counts for
+/// `BLOCK_UNJOINED`.
 #[inline]
 fn let_go(slots: usize) {
     #[cfg(all(feature = "std", target_env = "gnu"))]
@@ -177,28 +182,29 @@ impl Waiting {
     const fn new() -> Self {
         Self {
             top: Vec::new(),
-            below: None,
+            below: Vec::new(),
         }
     }
 
     fn is_empty(&self) -> bool {
-        self.top.is_empty() && self.below.is_none()
+        self.top.is_empty() && self.below.is_empty()
     }
 
     fn push(&mut self, garbage: Garbage) {
         if self.top.len() == self.top.capacity() {
-            let mut listed = Vec::new();
-            if listed.try_reserve_exact(LISTED).is_err() {
+            let (mut listed, mut below) = (Vec::new(), Vec::new());
+            if listed.try_reserve_exact(LISTED).is_err() || below.try_reserve_exact(1).is_err() {
                 core::mem::forget(garbage);
                 return;
             }
+            asked_outside(LISTED * size_of::<Garbage>() + size_of::<Below>());
             let full = core::mem::replace(&mut self.top, listed);
             if !full.is_empty() {
-                let below = self.below.take();
-                self.below = Some(Box::new(Below {
+                below.push(Below {
                     listed: full,
-                    below,
-                }));
+                    below: core::mem::take(&mut self.below),
+                });
+                self.below = below;
             }
         }
         self.top.push(garbage);
@@ -206,9 +212,9 @@ impl Waiting {
 
     fn pop(&mut self) -> Option<Garbage> {
         if self.top.is_empty() {
-            let mut below = self.below.take()?;
-            self.top = core::mem::take(&mut below.listed);
-            self.below = below.below.take();
+            let below = self.below.pop()?;
+            self.top = below.listed;
+            self.below = below.below;
         }
         self.top.pop()
     }
@@ -282,7 +288,7 @@ impl Waiting {
 
     fn free_bytes(&mut self, mut bytes: Vec<u8>, left: &mut Units) {
         left.take(128.min(1 + bytes.capacity() / 2048));
-        if bytes.capacity() > TEXT_IN_ONE {
+        if bytes.capacity() > PIECE {
             let kept = bytes.capacity() - PIECE;
             let block = bytes.as_ptr();
             bytes.truncate(kept);
@@ -346,8 +352,10 @@ impl Waiting {
         let own = |child: &Option<Tree<T>>| child.as_ref().is_some_and(|child| !child.is_shared());
         let count = children.iter().filter(|child| own(child)).count();
         left.take(BRANCH - count);
+        let_go(BLOCK_UNJOINED);
         let mut list = Vec::new();
         let listed = list.try_reserve_exact(count).is_ok();
+        asked_outside(count * size_of::<Option<Tree<T>>>());
         for child in children {
             // Looked at again, since one that the branch has twice is its own by now.
             if !own(child) {
@@ -355,7 +363,13 @@ impl Waiting {
             } else if listed && list.len() < count {
                 list.push(child.take());
             } else {
-                self.push(T::garbage(vec![child.take()]));
+                let mut one = Vec::new();
+                if one.try_reserve_exact(1).is_ok() {
+                    one.push(child.take());
+                    self.push(T::garbage(one));
+                } else {
+                    core::mem::forget(child.take());
+                }
             }
         }
         if !list.is_empty() {
@@ -567,6 +581,8 @@ fn settle(others: impl Fn() -> bool, copied: usize) {
 
 #[cfg(test)]
 std::thread_local! {
+    /// `asked_outside`, in this thread.
+    static OUTSIDE_BYTES: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
     /// The bytes that the running step has moved or copied, and the units it has paid.
     static STEP_WORK: core::cell::Cell<(usize, usize)> = const { core::cell::Cell::new((0, 0)) };
     /// The most of each in one step or pause.

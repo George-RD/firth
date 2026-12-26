@@ -57,11 +57,21 @@ impl Random {
             1 => (0, n - near),
             2 => (near, n),
             // Both in the first leaf, where an earlier cut may have left a start.
-            3 => (near, edge().min(leaf - 1).min(n)),
+            3 => (self.below(leaf).min(n), self.below(leaf).min(n)),
             _ => (edge().min(n), edge().min(n)),
         };
         (one.min(other), one.max(other))
     }
+}
+
+/// Whether a sequence hides at most one place for 16 items, and its tree has no level
+/// that it does not need.
+fn is_trim<T: Cell>(items: &Chunks<T>) -> bool {
+    let Chunks::Far(far) = items else {
+        return true;
+    };
+    (far.start & (Far::<T>::LEAF - 1)) * 16 <= far.len()
+        && (far.root.len() > 1 || far.shift == T::LEAF_BITS)
 }
 
 /// Random operations on a few sequences that share blocks, each with a vector of
@@ -155,6 +165,7 @@ fn agrees_with_vectors<T: Cell>(
             _ => {}
         }
         pay(random.below(500));
+        assert!(all.iter().all(|(items, _)| is_trim(items)));
         if round % 8 == 0 {
             for (items, model) in &all {
                 assert_eq!(items.len(), model.len());
@@ -169,7 +180,7 @@ fn agrees_with_vectors<T: Cell>(
     }
 }
 
-/// A slice that loses its first item is found.
+/// A slice that loses its first item is found, and one that is cut in the wrong place.
 #[test]
 fn sequences_that_share_blocks_agree_with_vectors() {
     let texts = |seed| agrees_with_vectors::<ProdSlot>(seed, 1 << 20, numbered, number_of);
@@ -179,8 +190,123 @@ fn sequences_that_share_blocks_agree_with_vectors() {
     }
     agrees_with_vectors::<bool>(5, 2, |n| n == 1, |item| usize::from(*item));
     assert!(nothing_waits());
+    let numbers = || {
+        for seed in 1..=6 {
+            agrees_with_vectors::<i64>(seed * 1_009, 1 << 20, |n| n as i64, |item| *item as usize);
+        }
+    };
     assert!(fails(|| with_defect(Defect::LosesFirst, || texts(77_777))));
+    assert!(fails(|| with_defect(Defect::MissesStart, numbers)));
+    assert!(fails(|| with_defect(Defect::HidesMuch, numbers)));
     DEFECT.set(None);
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[global_allocator]
+static ALLOCATOR: firth_vm_glibc_memory::Counting = firth_vm_glibc_memory::Counting;
+
+/// No operation on a sequence asks the allocator for more than it counts and the
+/// `SMALL_PER_STEP` that a step may take without. There are more leaves than the root has
+/// children, so that there are branches, and other sequences hold most of them. The
+/// allocator itself says what it was asked for.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn counts_what_it_asks_for<T: Cell>(seed: u64, item: T) {
+    let leaf = Chunks::<T>::LEAF;
+    let mut random = Random(seed);
+    let _deferring = Deferring::start();
+    // One that is short of the full root, one with a full root, and two with branches.
+    let make = |leaves: usize| {
+        let mut items = Chunks::new();
+        for _ in 0..leaves {
+            items.grow(leaf).expect("memory");
+            items.extend(&vec![item.clone(); leaf], &[], 0);
+        }
+        items
+    };
+    let first = [4, 129, 131, 300].map(make);
+    let mut kept = first.to_vec();
+    let mut over = Vec::new();
+    for round in 0..4_000 {
+        let at = random.below(kept.len());
+        let mut items = if random.below(3) == 0 {
+            core::mem::replace(&mut kept[at], Chunks::new())
+        } else {
+            kept[at].clone()
+        };
+        let length = items.len();
+        let before = || {
+            let asked = firth_vm_glibc_memory::asked();
+            (asked - OUTSIDE_BYTES.get(), COUNTED_HERE.get())
+        };
+        let kind = random.below(6);
+        let mut told = String::new();
+        let (start, end) = random.range(length, leaf);
+        let more = [1, 3, leaf, 3 * leaf + 7][random.below(4)];
+        let new = vec![item.clone(); more];
+        let other = kept[random.below(kept.len())].clone();
+        let (asked, counted) = before();
+        match kind {
+            0 => {
+                items.grow(1).expect("memory");
+                items.push(item.clone());
+            }
+            1 => {
+                items.grow(more).expect("memory");
+                items.extend(&new, &[], 0);
+            }
+            2 if length > 0 => {
+                let place = start.min(length - 1);
+                items.write_room(place).expect("memory");
+                *items.get_mut(place).expect("inside").0 = item.clone();
+            }
+            3 => {
+                items.cut_room(start, end).expect("memory");
+                items.cut(start, end);
+            }
+            4 => {
+                let more = more.min(leaf);
+                let (mut copy, _) = items.copy_range(start, end, more).expect("memory");
+                copy.extend(&new[..more], &[], 0);
+                items = copy;
+            }
+            5 if length + other.len() < 700 * leaf => {
+                items.grow(other.len()).expect("memory");
+                items.append(&other);
+            }
+            _ => {}
+        }
+        let (asked_then, counted_then) = before();
+        let (asked, counted) = (asked_then - asked, counted_then - counted);
+        if asked > counted + SMALL_PER_STEP {
+            told += &format!(
+                "round {round}, kind {kind}: {asked} for {counted}, {start}..{end} of {length}, {more} more"
+            );
+            over.push(told);
+        }
+        assert!(is_trim(&items));
+        kept[at] = if items.len() < 2 * leaf || random.below(20) == 0 {
+            first[random.below(first.len())].clone()
+        } else {
+            items
+        };
+        pay(1 << 12);
+    }
+    assert!(
+        over.is_empty(),
+        "{} times: {:#?}",
+        over.len(),
+        &over[..over.len().min(9)]
+    );
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn an_operation_on_a_sequence_counts_what_it_asks_for() {
+    for seed in 1..=3 {
+        counts_what_it_asks_for::<i64>(seed * 1_009, 7);
+        counts_what_it_asks_for::<bool>(seed * 77_777, true);
+        counts_what_it_asks_for::<ProdSlot>(seed * 909, ProdSlot::Int(7));
+    }
 }
 
 /// A cut inside the first leaf of a slice that starts there and shares it, and an index
@@ -635,6 +761,60 @@ fn a_value_that_was_written_out_is_not_held_any_more() {
     assert!(report.stack == [both, Value::Int(1)]);
 }
 
+/// It panics when it is asked for the arguments, with something waiting.
+struct Panics;
+impl Host for Panics {
+    fn read_line(&mut self, _: &mut Vec<u8>) -> Result<bool, HostError> {
+        Ok(false)
+    }
+    fn read_all(&mut self, _: &mut Vec<u8>) -> Result<(), HostError> {
+        Ok(())
+    }
+    fn write(&mut self, _: Stream, _: &[u8]) -> Result<(), HostError> {
+        Ok(())
+    }
+    fn arg_count(&self) -> u64 {
+        assert!(!waits(), "something waits");
+        0
+    }
+    fn arg(&self, _: u64) -> Option<&[u8]> {
+        None
+    }
+    fn read_file(&mut self, _: &[u8], _: &mut Vec<u8>) -> Result<bool, HostError> {
+        Ok(false)
+    }
+    fn write_file(&mut self, _: &[u8], _: &[u8]) -> Result<bool, HostError> {
+        Ok(false)
+    }
+    fn finish(&mut self) -> Result<(), HostError> {
+        Ok(())
+    }
+}
+
+/// A program that lets go of 5,000 rows, 10,000 units of work, and then goes on without
+/// making anything still has them freed: 256 units at each of 60 pauses or more. The host
+/// panics if any waits when it is asked for the arguments.
+#[test]
+fn a_program_that_makes_nothing_more_has_what_waits_freed() {
+    let ends = |turns: usize| {
+        let main = format!(
+            "prim:seq.empty[Seq(Int)] pushi:5000 word:rows drop pushi:{turns} word:count \
+             prim:io.arg-count drop"
+        );
+        let count = "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+                     pushq:[ pushi:1 prim:int.sub word:count ] if";
+        let words = [("main", main.as_str()), ("count", count), bench::ROWS];
+        let program = ProductionProgram::load(&production_image(&words), &default_registry());
+        let program = program.expect("loads");
+        let report = program.run_world("main", ProductionLimits::default(), &mut Panics);
+        assert_eq!(report.status, ProductionStatus::Complete);
+    };
+    // Six steps or more each.
+    ends(10 << 10);
+    assert!(fails(|| ends(1)));
+    assert!(nothing_waits());
+}
+
 /// Outside a run nothing waits: not after a value that no run dropped, nor after a run,
 /// whether it ended well, at a fault, at a limit, or by a panic of its host.
 #[test]
@@ -656,35 +836,6 @@ fn nothing_waits_outside_a_run() {
         assert!(nothing_waits(), "{code}");
     }
 
-    /// It panics when it is asked for the arguments, with something waiting.
-    struct Panics;
-    impl Host for Panics {
-        fn read_line(&mut self, _: &mut Vec<u8>) -> Result<bool, HostError> {
-            Ok(false)
-        }
-        fn read_all(&mut self, _: &mut Vec<u8>) -> Result<(), HostError> {
-            Ok(())
-        }
-        fn write(&mut self, _: Stream, _: &[u8]) -> Result<(), HostError> {
-            Ok(())
-        }
-        fn arg_count(&self) -> u64 {
-            assert!(!waits(), "something waits");
-            0
-        }
-        fn arg(&self, _: u64) -> Option<&[u8]> {
-            None
-        }
-        fn read_file(&mut self, _: &[u8], _: &mut Vec<u8>) -> Result<bool, HostError> {
-            Ok(false)
-        }
-        fn write_file(&mut self, _: &[u8], _: &[u8]) -> Result<bool, HostError> {
-            Ok(false)
-        }
-        fn finish(&mut self) -> Result<(), HostError> {
-            Ok(())
-        }
-    }
     let words = [
         (
             "main",

@@ -663,6 +663,135 @@ fn memory_that_was_let_go_is_there_when_it_is_needed() {
     }
 }
 
+/// The status of a program and what it wrote, in a process that may have so many KiB of
+/// address space.
+#[cfg(target_os = "linux")]
+fn within(kib: usize, image: &str) -> (Option<i32>, Vec<u8>) {
+    let output = Command::new("/bin/sh")
+        .args(["-c", "ulimit -v \"$1\" && exec \"$2\" exec \"$3\"", "sh"])
+        .arg(kib.to_string())
+        .args([env!("CARGO_BIN_EXE_firth-vm"), image])
+        .output()
+        .expect("sh starts");
+    (output.status.code(), output.stdout)
+}
+
+/// A program that has no more address space for the blocks of a sequence ends with the
+/// status of its limit (70), and what it wrote is there. Were a block made without a look
+/// at whether there is room for it, the allocator would end the process. That shows at some
+/// limits only, which for the slices of before came again after 18 MiB: so much they took
+/// between two checks, and 16 are asked for.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_sequence_without_address_space_ends_the_run() {
+    let hello = "pushv:text:68656c6c6f0a prim:io.write-out";
+    // 139,265 integers are 137 leaves, so there is a branch that holds the first. Each slice
+    // starts inside that leaf, and takes four steps to make.
+    let slice = |at| format!("pick:{at} pushi:1 pushi:139264 prim:seq.slice[Int] ");
+    let slices = (0..500).map(slice).collect::<String>() + "pick:500 word:slices";
+    let main = format!("{hello} prim:seq.empty[Int] pushi:139265 word:fill word:slices");
+    let sliced = [("main", main.as_str()), ("slices", &slices), bench::FILL];
+    let main = format!("{hello} prim:seq.empty[Int] pushi:1024 word:fill word:doubled");
+    let doubled = [
+        ("main", main.as_str()),
+        ("doubled", "dup prim:seq.concat[Int] word:doubled"),
+        bench::FILL,
+    ];
+    let mut wrong = Vec::new();
+    for (name, words, limits) in [
+        ("slices", &sliced[..], 120..156),
+        ("doubled", &doubled, 120..156),
+        ("doubled", &doubled, 580..592),
+    ] {
+        let scratch = Scratch::new("no-space");
+        let image = scratch.image(words);
+        for half_mib in limits {
+            let ended = within(half_mib << 9, &image);
+            if ended != (Some(70), b"hello\n".to_vec()) {
+                wrong.push(format!("{name} in {half_mib} / 2 MiB: {:?}", ended.0));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// A sequence that was cut from inside a block of a longer one needs no more memory than one
+/// made of its items alone, but for 8 MiB: neither when many are kept, nor when versions
+/// of one are, each of which copies the block that the write is in. Each is held by nothing
+/// else when it is cut.
+#[test]
+fn a_slice_needs_no_more_than_its_items() {
+    // The same `count` items after `hidden` others, and after none.
+    let fill = |element: &str, item: &str| {
+        format!(
+            "dup pushi:0 prim:eq[Int] pushq:[ drop ] pushq:[ pushi:1 prim:int.sub swap {item} \
+             prim:seq.push[{element}] swap word:filled ] if"
+        )
+    };
+    let turns = |turn: &str| {
+        format!(
+            "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+             pushq:[ pushi:1 prim:int.sub {turn} word:turns ] if"
+        )
+    };
+    let mut last = Vec::new();
+    for (name, element, item, hidden, count, turn_count) in [
+        ("versions", "Int", "pushi:7", 1_020, 8, 100_000),
+        ("versions", "Bool", "pushb:true", 8_190, 6, 100_000),
+        ("versions", "Text", "pushv:text:61", 252, 8, 100_000),
+        ("slices", "Text", "pushv:text:61", 200, 740, 20_000),
+    ] {
+        let filled = fill(element, item);
+        let held = |hidden: usize| {
+            // On the stack are the list that keeps all, one or two sequences, and the turns
+            // that are left.
+            let cut = format!(
+                "pushi:{hidden} pushi:{} prim:seq.slice[{element}]",
+                hidden + count
+            );
+            let empty = format!("prim:seq.empty[{element}]");
+            let keep = format!("prim:seq.push[Seq({element})]");
+            let (first, turn, last) = if name == "versions" {
+                (
+                    format!("{empty} pushi:{} word:filled {cut}", hidden + count),
+                    format!(
+                        "roll:2 pick:2 pushi:0 {item} prim:seq.set[{element}] {keep} roll:2 roll:2"
+                    ),
+                    "drop",
+                )
+            } else {
+                (
+                    format!("{empty} pushi:{hidden} word:filled {empty} pushi:{count} word:filled"),
+                    format!(
+                        "roll:3 {empty} pick:4 prim:seq.concat[{element}] \
+                         pick:3 prim:seq.concat[{element}] {cut} {keep} roll:3 roll:3 roll:3"
+                    ),
+                    "drop drop",
+                )
+            };
+            let depth = if name == "versions" { 2 } else { 3 };
+            let program =
+                format!("prim:seq.empty[Seq({element})] {first} roll:{depth} word:turns {last}");
+            let turn = turns(&turn);
+            let words = [
+                ("program", program.as_str()),
+                ("turns", &turn),
+                ("filled", &filled),
+            ];
+            // The number of turns is below the list.
+            most_held(&format!("{name} {element}"), &words, turn_count)
+        };
+        let (inside, alone) = (held(hidden), held(0));
+        if inside > alone + (8 << 20) {
+            last.push(format!(
+                "{name} {element}: {} KiB more",
+                (inside - alone) >> 10
+            ));
+        }
+    }
+    assert!(last.is_empty(), "{last:?}");
+}
+
 /// A limit on address space (`ulimit -v`) counts free memory between values that are still
 /// held, which cannot serve one large block. The program fills 2^21 integers, keeps a small
 /// row for every 1,024th, so for every leaf, lets the integers go and builds a text of
@@ -691,16 +820,7 @@ fn address_space_between_kept_values_is_needed_once_more() {
     ];
     let scratch = Scratch::new("address-space");
     let image = scratch.image(&words);
-    let status = |mib: usize| {
-        let output = Command::new("/bin/sh")
-            .args(["-c", "ulimit -v \"$1\" && exec \"$2\" exec \"$3\"", "sh"])
-            .arg((mib << 10).to_string())
-            .args([env!("CARGO_BIN_EXE_firth-vm"), &image])
-            .output()
-            .expect("sh starts");
-        output.status.code()
-    };
-    assert_eq!(status(17 + 1 + 12 + 16 + 8), Some(0));
+    assert_eq!(within((17 + 1 + 12 + 16 + 8) << 10, &image).0, Some(0));
     let run = measured(&["exec", &image, "--memory", "46"]);
     assert_eq!(run.status, Some(0), "{}", run.said);
 }

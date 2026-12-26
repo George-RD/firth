@@ -14,6 +14,9 @@
 //! address or a random number. A long step whose place depended on one of these would not be
 //! seen here.
 //!
+//! `--at <program> <size>` runs one program, counted from 0, at the smallest size and at
+//! 2^size. Above 2^22 only steps of 20 microseconds or more are noted.
+//!
 //! `--planted <defect>` runs the program that shows it on a VM with that defect, at the
 //! smallest size and at the one where it shows, which must fail. There the step takes at
 //! least 2.5 times `BOUND` on the machine that this was written on, since others are faster.
@@ -36,6 +39,10 @@ use programs::{FILL, GROW, LEAVES, ROWS, SPIN};
 const PROCESSES: usize = 5;
 const SIZES: [u32; 3] = [14, 20, 22];
 const ALWAYS: usize = 2;
+/// The nanoseconds from which on a step is noted. In a program that is larger than the last
+/// of `SIZES` too many steps take that long, since their parts are not in the cache.
+const LEAST: u64 = 2_000;
+const LEAST_BEYOND: u64 = 20_000;
 const BOUND: Duration = Duration::from_millis(1);
 const TIMES: u32 = 10;
 /// The kinds of step with that bound: all but the other primitives, which may take time
@@ -117,7 +124,7 @@ const PROGRAMS: &[Program] = &[
         |_| 1,
     ),
     (
-        "8 n bytes of integers freed below a small block, and then that block",
+        "128 n bytes of integers freed below a small block, and then that block",
         &[
             (
                 "main",
@@ -173,6 +180,71 @@ const PROGRAMS: &[Program] = &[
         |_| 300,
     ),
     (
+        "n / 2048 sequences of 33,792 integers dropped, each filled by turns with one that stays",
+        &[
+            (
+                "main",
+                "prim:seq.empty[Int] pushi:1024 word:fill prim:seq.empty[Seq(Int)] roll:2 \
+                 pushi:2048 prim:int.div word:pairs dup prim:seq.len[Seq(Int)] pushi:8 \
+                 prim:int.div word:dropped prim:seq.empty[Int] pushi:3000 word:fill \
+                 prim:seq.len[Int] swap drop swap drop",
+            ),
+            // The first of each pair stays on the stack, below the block that all are made
+            // of and the list of the others.
+            (
+                "pairs",
+                "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+                 pushq:[ pushi:1 prim:int.sub roll:2 prim:seq.empty[Int] prim:seq.empty[Int] \
+                 pushi:33 word:turns roll:4 swap prim:seq.push[Seq(Int)] roll:2 swap roll:3 \
+                 word:pairs ] if",
+            ),
+            (
+                "turns",
+                "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+                 pushq:[ pushi:1 prim:int.sub roll:2 pick:3 prim:seq.concat[Int] \
+                 roll:2 pick:3 prim:seq.concat[Int] roll:2 word:turns ] if",
+            ),
+            // Each drop frees a sequence, and few steps lie between two of them.
+            (
+                "dropped",
+                "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+                 pushq:[ pushi:1 prim:int.sub roll:3 drop roll:3 drop roll:3 drop roll:3 drop \
+                 roll:3 drop roll:3 drop roll:3 drop roll:3 drop word:dropped ] if",
+            ),
+            FILL,
+        ],
+        |_| 3000,
+    ),
+    (
+        "n / 64 rows on the stack, each dropped by its own step, then 300 appends",
+        &[
+            (
+                "main",
+                "pushi:64 prim:int.div dup prim:seq.empty[Seq(Int)] swap word:rows swap dup \
+                 word:stacked swap drop pushi:3000 word:spin pushi:16 prim:int.div \
+                 word:dropped prim:seq.empty[Int] pushi:300 word:fill prim:seq.len[Int]",
+            ),
+            // Not in the order in which they lie in memory. Their number stays on top.
+            (
+                "stacked",
+                "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+                 pushq:[ pushi:1 prim:int.sub pick:2 pick:1 pushi:7919 prim:int.mul pick:3 \
+                 prim:int.mod prim:seq.at[Seq(Int)] roll:3 roll:3 roll:3 word:stacked ] if",
+            ),
+            (
+                "dropped",
+                "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+                 pushq:[ pushi:1 prim:int.sub swap drop swap drop swap drop swap drop swap drop \
+                 swap drop swap drop swap drop swap drop swap drop swap drop swap drop swap drop \
+                 swap drop swap drop swap drop word:dropped ] if",
+            ),
+            FILL,
+            ROWS,
+            SPIN,
+        ],
+        |_| 300,
+    ),
+    (
         "n quotations, one in the other, dropped",
         &[
             (
@@ -199,7 +271,12 @@ fn one(program: usize, size: u32, shown: Option<&Shown>) {
     if shown.is_none_or(|shown| shown.planted.is_some()) {
         firth_vm::keep_freed_memory();
     }
-    step_times::start(shown.and_then(|shown| shown.planted));
+    let least = if size > SIZES[SIZES.len() - 1] {
+        LEAST_BEYOND
+    } else {
+        LEAST
+    };
+    step_times::start(shown.and_then(|shown| shown.planted), least);
     let n = 1_i64 << size;
     let report = execute_production(
         &image,
@@ -251,7 +328,7 @@ struct Shown {
     size: u32,
 }
 
-const PLANTED: [Shown; 5] = [
+const PLANTED: [Shown; 7] = [
     Shown {
         name: "doubling",
         planted: Some(Planted::Doubling),
@@ -270,7 +347,7 @@ const PLANTED: [Shown; 5] = [
         program: 7,
         size: 20,
     },
-    // The last two show with the allocator of glibc.
+    // These show with the allocator of glibc.
     Shown {
         name: "given-back",
         planted: None,
@@ -283,6 +360,18 @@ const PLANTED: [Shown; 5] = [
         program: 8,
         size: 20,
     },
+    Shown {
+        name: "unjoined-leaves",
+        planted: Some(Planted::Unjoined),
+        program: 9,
+        size: 22,
+    },
+    Shown {
+        name: "unjoined-at-pause",
+        planted: Some(Planted::UnjoinedAtPause),
+        program: 10,
+        size: 22,
+    },
 ];
 
 fn planted(name: &str) -> Option<&'static Shown> {
@@ -292,6 +381,7 @@ fn planted(name: &str) -> Option<&'static Shown> {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut only = None;
     let defect = match args[..] {
         ["one", program, size, ref rest @ ..] => {
             let number = |text: &str| text.parse::<u32>().expect("a number");
@@ -303,11 +393,18 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         [] | ["--large"] => None,
+        ["--at", program, size] => {
+            only = Some((
+                program.parse::<usize>().expect("the place of a program"),
+                size.parse::<u32>().expect("a power of two"),
+            ));
+            None
+        }
         ["--planted", name] if planted(name).is_some() => Some(name),
         _ => {
             let names: Vec<&str> = PLANTED.iter().map(|shown| shown.name).collect();
             eprintln!(
-                "usage: step_times [--large | --planted {}]",
+                "usage: step_times [--large | --at <program> <size> | --planted {}]",
                 names.join("|")
             );
             return ExitCode::from(64);
@@ -315,13 +412,15 @@ fn main() -> ExitCode {
     };
     println!(
         "The longest step in microseconds, each the fastest of {PROCESSES} processes{}. \
-         `-` is less than {}.\n",
+         `-` is less than {}, and {} above 2^22.\n",
         defect.map_or(String::new(), |name| format!(", planted: {name}")),
-        step_times::LEAST / 1000
+        LEAST / 1000,
+        LEAST_BEYOND / 1000
     );
     let shows = defect.and_then(planted);
-    let sizes = match (shows, &args[..]) {
-        (Some(shown), _) => &[SIZES[0], shown.size][..],
+    let shown = only.or(shows.map(|shown| (shown.program, shown.size)));
+    let sizes = match (shown, &args[..]) {
+        (Some((_, size)), _) => &[SIZES[0], size][..],
         (None, ["--large"]) => &SIZES[..],
         _ => &SIZES[..ALWAYS],
     };
@@ -330,7 +429,7 @@ fn main() -> ExitCode {
     println!("|---|---|{}", "---:|".repeat(sizes.len()));
     let mut failed = false;
     for (program, (name, ..)) in PROGRAMS.iter().enumerate() {
-        if shows.is_some_and(|shown| shown.program != program) {
+        if shown.is_some_and(|(only, _)| only != program) {
             continue;
         }
         let mut longest: BTreeMap<String, [u64; SIZES.len()]> = BTreeMap::new();
@@ -351,7 +450,7 @@ fn main() -> ExitCode {
             }
         }
         for (kind, times) in longest {
-            let least = times[0].max(step_times::LEAST);
+            let least = times[0].max(LEAST);
             let slow = BOUNDED.contains(&kind.as_str())
                 && times.iter().any(|time| {
                     Duration::from_nanos(*time) > BOUND && *time > u64::from(TIMES) * least

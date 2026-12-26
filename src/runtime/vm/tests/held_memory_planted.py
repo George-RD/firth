@@ -17,12 +17,18 @@ CHURN = "values_made_and_dropped_in_each_round_do_not_add_up"
 VERSIONS = "versions_of_a_kept_sequence_do_not_add_up"
 TWICE = "a_deep_value_that_is_held_twice_at_each_level_is_dropped"
 LET_GO = "memory_that_was_let_go_is_there_when_it_is_needed"
+NO_SPACE = "a_sequence_without_address_space_ends_the_run"
+ASKS = "an_operation_on_a_sequence_counts_what_it_asks_for"
+SLICES = "a_slice_needs_no_more_than_its_items"
+IDLE = "a_program_that_makes_nothing_more_has_what_waits_freed"
 UNWRITTEN = "memory_that_is_allocated_and_not_written_is_held"
 # On macOS no program shows a defect of the count each time: that takes memory which is
 # used again without a new charge, and whether the system charges it again is not certain.
 TARGETS = {
     COUNT: ["-p", "firth-vm-macos-memory", "--lib"],
     UNWRITTEN: ["--bin", "firth-vm"],
+    ASKS: ["--lib"],
+    IDLE: ["--lib"],
 }
 # The file, what is replaced in it and by what, the test, and what it then says: with
 # another allocator another program can be the first to go past.
@@ -52,6 +58,11 @@ DEFECTS.update({
         "src/garbage.rs", "        while slots.pop_if(|slot| !has_parts(slot)).is_some() {}\n",
         "        if !slots.iter().any(has_parts) {\n            slots.clear();\n        }\n",
         TWICE, "quotations: "),
+    "a pause frees nothing": (
+        "src/production_run.rs", "            pay(UNITS_AT_PAUSE);\n", "", IDLE, "something waits"),
+    "a slice keeps what it hides": (
+        "src/chunks.rs", "            && !has(Defect::HidesMuch)", "            && false",
+        SLICES, "versions Int: "),
 })
 if sys.platform == "darwin":
     # Room is counted there when it is made, so the three for Linux hardly matter.
@@ -72,6 +83,18 @@ else:
         "a large growth is not checked first": (
             "src/memory.rs", "    large_fits(room)?;\n", "",
             ENDLESS, "of its limit"),
+        "counted memory is not looked at": (
+            "src/memory.rs", "            waiting_or(|| can_be_held(left))?;\n            COUNTED", "            let _ = left;\n            COUNTED",
+            NO_SPACE, "doubled in "),
+        "a check does not ask for what it is made for": (
+            "src/memory.rs", "let left = bytes.saturating_add(MEMORY_LEFT);", "let left = MEMORY_LEFT;",
+            NO_SPACE, "doubled in "),
+        "the branches that a cut copies are not counted": (
+            "src/chunks.rs", "(3 * self.levels() + 1) * BRANCH_BLOCK + 1024", "1024",
+            ASKS, " kind 3: ", " kind 4: "),
+        "the list of the root is not counted": (
+            "src/chunks.rs", "if children > root.capacity() {", "if false {",
+            ASKS, " kind 0: ", " kind 1: "),
         "a write into room that was there is not counted": (
             "src/memory.rs", "if written > SMALL_PER_STEP {", "if false {",
             "a_write_into_room_that_was_there_counts", "room: 1."),

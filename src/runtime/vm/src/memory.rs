@@ -83,6 +83,12 @@ const _: () = {
 #[cfg(feature = "std")]
 static COUNTED: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
+#[cfg(test)]
+std::thread_local! {
+    /// All the bytes that were counted in this thread.
+    static COUNTED_HERE: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
 /// The most real memory this process may hold, or `usize::MAX` for no such limit.
 #[cfg(feature = "std")]
 static MOST_HELD: core::sync::atomic::AtomicUsize =
@@ -148,6 +154,8 @@ fn allocated(bytes: usize) -> Result<(), VmError> {
     if planted_failure() {
         return Err(VmError::AllocationFailure);
     }
+    #[cfg(test)]
+    COUNTED_HERE.set(COUNTED_HERE.get() + bytes);
     #[cfg(feature = "std")]
     {
         use core::sync::atomic::Ordering::Relaxed;
@@ -168,6 +176,8 @@ fn memory_for(bytes: usize) -> Result<(), VmError> {
         return Err(VmError::AllocationFailure);
     }
     pay_for(bytes);
+    #[cfg(test)]
+    COUNTED_HERE.set(COUNTED_HERE.get() + bytes);
     #[cfg(feature = "std")]
     {
         use core::sync::atomic::Ordering::Relaxed;
@@ -204,6 +214,7 @@ fn can_be_held(bytes: usize) -> bool {
 fn can_have(bytes: usize) -> bool {
     let mut asked = Vec::<u8>::new();
     let had = asked.try_reserve_exact(bytes).is_ok();
+    asked_outside(if had { bytes } else { 0 });
     // Without this the compiler may leave the allocation out.
     core::hint::black_box(&mut asked);
     had

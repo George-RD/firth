@@ -7,6 +7,10 @@ license = "MIT OR Apache-2.0"
 description = "Two calls to the allocator of glibc that the Firth VM needs on Linux"
 publish = false
 
+[features]
+# An allocator that counts, for the tests of the VM.
+counting = []
+
 # With `macos-memory` the only crates of the VM's own with `unsafe` code. It is empty
 # where the C library is another (meta/decisions/sequence-blocks.md).
 

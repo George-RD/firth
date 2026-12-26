@@ -50,7 +50,9 @@ impl ProdMachine<'_, '_> {
                 check = self.cost.steps.saturating_add(STEPS_BETWEEN);
             }
             pay(UNITS_AT_PAUSE);
-            join_freed();
+            if !has(Defect::PauseNeverJoins) {
+                join_freed();
+            }
             let next = self.cost.steps.saturating_add(STEPS_BETWEEN_PAUSES);
             self.pause = next.min(self.max_steps);
             #[cfg(feature = "steptime")]
