@@ -1034,12 +1034,12 @@ This is the second addition that the one above asks for. It gives the seven pins
 
 | What | Pin |
 | --- | --- |
-| The order, languages and numbers of the 120 samples, from the seed 4228304017 | sha256 of the plan: `[GAP 1: PLAN]` |
-| The prompts | sha256 of their list, as `sha256sum *` prints it in the kit's `prompts/`: `[GAP 2: PROMPTS]` |
+| The order, languages and numbers of the 120 samples, from the seed 4228304017 | sha256 of the plan: `8e3c0b097da137f3c7912a344e0dc61f1b5b3d295fadce6ee3794f49c99c4c5d` |
+| The prompts | sha256 of their list, as `sha256sum *` prints it in the kit's `prompts/`: `73f634c7ef10adffd1c60e0378c62162a311ec64b908266960a784bb6c45a539` |
 | The steps for the scoring session, `scoring-prompt.template.md`, which are not in this repository | sha256 `f0d72188d9c754f8cdbbe855c0b6b3e3c03f847cbf748bf917fea29ad12182cd` |
-| The branch of the run and its first commit, with the driver's script, the plan, the prompts and the known items | `claude/r8-run-scored-sonnet`, commit `[GAP 3: RUN COMMIT]` |
-| The encrypted archive for the scoring session, pushed after the driver's last `DONE` to `claude/r8-set-scored-sonnet` | commit `[GAP 4: SET COMMIT]` |
-| Samples of each language in each part | `[GAP 5: COUNTS OF THE THREE PARTS]` |
-| The repair of the compiler, #381 (rule 7) | `[GAP 6: MERGED COMMIT, OR THE WORD THAT IT IS NOT MERGED AND THE COUNT IS LEFT OUT]` |
+| The branch of the run and its first commit, with the driver's script, the plan, the prompts and the known items | `claude/r8-run-scored-sonnet`, commit `904f00882a2c2c9a85015833657dc2715d10fdfa` |
+| The encrypted archive for the scoring session, pushed after the driver's last `DONE` to `claude/r8-set-scored-sonnet` | commit `9b16a9626569020198fc9701d4c704f128739f2f` |
+| Samples of each language in each part | `r8-001` to `r8-040`, `r8-041` to `r8-080` and `r8-081` to `r8-120`: 20 in Firth and 20 in Python each |
+| The repair of the compiler, #381 (rule 7) | `[GAP: MERGED COMMIT, OR THE WORD THAT IT IS NOT MERGED AND THE COUNT IS LEFT OUT]` |
 
-Approved by `[GAP 7: APPROVAL AND DATE]`.
+Approved by `[GAP: APPROVAL AND DATE]`.
