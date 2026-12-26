@@ -1,0 +1,46 @@
+\ Quotations written once and used where one value could not do for each use: a
+\ value has one type, with one stack below what a quotation takes. The checker
+\ takes such a use for the text of the quotation, written again there.
+
+\ Run above the word's own stack, and then returned, to run on any.
+: used-then-returned (forall ρ; ρ x:Int -- ρ y:Int f:[ a:Int -- b:Int ])
+  [ 1 prim + ] locals { x q } { x q call q };
+\ 5 + 1, and 7 + 1.
+: run-both (forall ρ; ρ x:Int -- ρ y:Int z:Int)
+  used-then-returned locals { y f } { y 7 f call };
+
+\ Returned twice. Each output runs on a stack of its own: 5 + 1 and 7 + 1.
+: returned-twice (forall ρ; ρ -- ρ f:[ a:Int -- b:Int ] g:[ a:Int -- b:Int ])
+  [ 1 prim + ] locals { q } { q q };
+: run-twice (forall ρ; ρ -- ρ a:Int b:Int)
+  returned-twice locals { f g } { 5 f call 7 g call };
+
+\ `q` leaves a quotation, and the two that it leaves run on two stacks: the
+\ second above the result of the first. 1 + 5 and 2 + 6.
+: adder (forall ρ; ρ n:Int -- ρ f:[ x:Int -- y:Int ])
+  locals { n } { [ n prim + ] };
+: left-twice (forall ρ; ρ -- ρ a:Int b:Int)
+  [ adder ] locals { q } { 1 5 q call call 2 6 q call call };
+
+\ Used at two types.
+: some-seq (forall ρ T; ρ x:T -- ρ xs:Seq T)
+  prim seq.empty swap prim seq.push;
+: two-types (forall ρ; ρ -- ρ a:Seq Int b:Seq Text)
+  [ some-seq ] locals { q } { 1 q call "a" q call };
+
+\ What it leaves is the only thing with two types.
+variant Option T { some:T none }
+: or-zero (forall ρ; ρ o:Option Int -- ρ n:Int) Option match { some [ ] none [ 0 ] };
+: or-text (forall ρ; ρ o:Option Text -- ρ t:Text) Option match { some [ ] none [ "none" ] };
+: two-empty (forall ρ; ρ -- ρ n:Int t:Text)
+  [ Option.none ] locals { q } { q call or-zero q call or-text };
+
+\ In the arms of a match and after it. `n` is the outer one in both uses, though a
+\ block between them names another: 4 + n and 7 + n, then 0 + n.
+: in-arms (forall ρ; ρ o:Option Int n:Int -- ρ r:Int f:[ a:Int -- b:Int ])
+  locals { o n } { [ n prim + ] locals { q }
+    { o Option match { some { v } [ v q call ] none [ 0 q call ] }
+      40 locals { n } { n drop q } } };
+: run-arms (forall ρ; ρ n:Int -- ρ a:Int b:Int c:Int)
+  locals { n }
+  { 4 Option.some n in-arms 7 swap call Option.none n in-arms drop };

@@ -1,0 +1,5 @@
+\ The quotation uses `n`, which is out of scope where `q` is used, so its text
+\ cannot be written again there. Putting the block of `q` inside that of `n` is
+\ accepted: `5 locals { n } { [ n prim + ] locals { x q } { x q call q } }`.
+: used-then-returned (forall ρ; ρ x:Int -- ρ y:Int f:[ a:Int -- b:Int ])
+  5 locals { n } { [ n prim + ] } locals { x q } { x q call q };

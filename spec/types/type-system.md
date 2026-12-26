@@ -210,6 +210,11 @@ prenex. Local quotations are never generalised. Instantiating a dictionary word
 creates fresh variables for every quantified row variable, then checks the
 instantiated body at that one use site.
 
+The elaborator may write a quotation again at a use of the local that holds it
+(`dec.quotation-copies`, `spec/surface/syntax.md` section 5). Each copy is a
+quotation of its own with one type, inferred where it stands. So a local still has
+one type, and the rules below see only the word with its copies written out.
+
 Recursive and mutually recursive words are checked against their declared
 schemes. The body must check against the declared erased effect before any
 optional refinement obligations are considered. Non-termination is allowed by
@@ -503,6 +508,7 @@ signature-provenance diagnostics are delegated to their own contracts.
 | `firth.type.stack-mismatch` | stack entries or base types cannot unify |
 | `firth.type.occurs-check` | a row or value variable would contain itself |
 | `firth.type.quotation-two-stacks` | two uses of a local, which the report names, need the quotation it holds to run on two stacks (`dec.quotation-in-locals`) |
+| `firth.type.quotation-copies` | a local, which the report names, holds a quotation that would have to be written again at a use, and the word would then be too large (`dec.quotation-copies`) |
 | `firth.linearity.usage-mismatch` | an operation needs `many` but receives `linear` |
 | `firth.linearity.literal-not-many` | a literal declares a linear sort |
 | `firth.linearity.invalid-quotation-usage` | stored quotation ownership is inconsistent |

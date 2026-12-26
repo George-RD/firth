@@ -1,5 +1,6 @@
 import elaborator.Firth.Pipeline
 import agent.Firth.Agent.ElaborateAdapter
+import compiler.Firth.Target
 
 /-! Quotation types in stack effects: how they are read, which programs that
 use them are refused and with what report, and what a word does and costs when
@@ -92,9 +93,14 @@ private def prelude : String :=
   ": apply (forall ρ; ρ x:Int f:[ x:Int -- y:Int ] -- ρ y:Int) call ;\n" ++
   ": once (forall ρ; ρ x:Int f:[ x:Int -- y:Int ]^linear -- ρ y:Int) call ;\n"
 
+/-- A word that leaves a quotation. It is not written where it is used, so it is not
+written again there (`dec.quotation-copies`). -/
+private def makers : String :=
+  ": adder (forall ρ; ρ n:Int -- ρ f:[ x:Int -- y:Int ]) locals { n } { [ n prim + ] } ;\n"
+
 /-- The first report's code, and the parameter and reason it names. -/
 private def refusal (source : String) : IO (String × Option String × List String) :=
-  match elaborateWith agentConfig (prelude ++ source) with
+  match elaborateWith agentConfig (prelude ++ makers ++ source) with
   | .failure (.stackEffect diagnostic :: _) =>
       pure (diagnostic.code, (diagnostic.callback.bind (·.parameter)).or (diagnostic.twoStacks.map (·.held)),
         diagnostic.linearQuotations)
@@ -162,46 +168,53 @@ private def runRefusalTests : IO Unit := do
         (": a (forall ρ; ρ x:Int c:Bool f:[ x:Int -- y:Int ] -- ρ r:Int) locals { x c f } { 7 x c [ [ f ] ] [ [ [ drop ] ] ] if call call prim - x prim + } ;",
           ("erasure untracked", some "x", [])),
         -- One local, run on the word's own stack and then returned, to run on
-        -- any: directly, from inside a quotation, and left by one branch.
-        (": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) [ 1 prim + ] locals { x q } { x q call q } ;",
+        -- any. A word made it, so it has no text to write again: directly, from inside a quotation, and left by one branch.
+        (": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) 1 adder locals { x q } { x q call q } ;",
           ("firth.type.quotation-two-stacks", some "q", [])),
-        (": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) [ 1 prim + ] locals { x q } { x [ q call ] call q } ;",
+        (": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) 1 adder locals { x q } { x [ q call ] call q } ;",
           ("firth.type.quotation-two-stacks", some "q", [])),
-        (": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) [ 1 prim + ] locals { x q } { x q call true [ q ] [ q ] if } ;",
+        (": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) 1 adder locals { x q } { x q call true [ q ] [ q ] if } ;",
           ("firth.type.quotation-two-stacks", some "q", [])),
         -- With another local that a quotation of its own at one use would make
         -- lie above another stack.
-        (": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) [ 1 prim + ] [ 2 prim + ] locals { x q p } { x q call p call p call q } ;",
+        (": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) 1 adder 2 adder locals { x q p } { x q call p call p call q } ;",
           ("firth.type.quotation-two-stacks", some "q", [])),
         -- Three uses, two of which agree: the local is still the reason.
-        (": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) [ 1 prim + ] locals { x q } { x q call q call q } ;",
+        (": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) 1 adder locals { x q } { x q call q call q } ;",
           ("firth.type.quotation-two-stacks", some "q", [])),
         -- A fault that is not the stack's keeps its own report: the first use
         -- gives an `Int`, the second a `Text`.
-        (": a (forall ρ; ρ x:Int t:Text -- ρ) [ dup drop drop ] locals { x t q } { x q call t q call } ;",
+        (": a (forall ρ; ρ x:Int t:Text -- ρ) true [ [ drop ] ] [ [ drop ] ] if locals { x t q } { x q call t q call } ;",
           ("firth.type.quotation-input-mismatch", none, [])),
         -- Beside an output of a type that nothing in the body decides, which is
         -- no wrong value.
-        ("variant Option T { some:T none }\n: a (forall ρ; ρ x:Int -- ρ y:Int o:Option Int h:[ a:Int -- b:Int ]) [ 1 prim + ] locals { x q } { x q call Option.none q } ;",
+        ("variant Option T { some:T none }\n: a (forall ρ; ρ x:Int -- ρ y:Int o:Option Int h:[ a:Int -- b:Int ]) 1 adder locals { x q } { x q call Option.none q } ;",
           ("firth.type.quotation-two-stacks", some "q", [])),
         -- A type that nothing decides is reported once every stack fits, so no
         -- two uses are to blame: without `Option.none drop` this is accepted.
         ("variant Option T { some:T none }\n: a (forall ρ; ρ -- ρ) [ ] locals { q } { 8 q call Option.none drop [ q call ] locals { r } { r call r call } drop } ;",
           ("firth.type.undetermined-type-argument", none, [])),
+        -- Nor where a copy makes every stack fit: that type is the mistake left, though it
+        -- lies before the two uses. In the text of the quotation it is not reported, as
+        -- the one use may decide it and the other not.
+        ("variant Option T { some:T none }\n: a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) Option.none drop [ 1 prim + ] locals { x q } { x q call q } ;",
+          ("firth.type.undetermined-type-argument", none, [])),
+        ("variant Option T { some:T none }\n: int (forall ρ; ρ o:Option Int -- ρ) drop ;\n" ++
+          ": a (forall ρ; ρ -- ρ) [ drop Option.none ] locals { q } { 1 q call int \"a\" q call drop } ;",
+          ("firth.type.quotation-input-mismatch", none, [])),
         -- Two of three uses returned, all returned and none run, two locals,
         -- and two uses in one arm of an `if`.
-        (": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ] g:[ x:Int -- y:Int ]) [ 1 prim + ] locals { x q } { x q call q q } ;",
+        (": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ] g:[ x:Int -- y:Int ]) 1 adder locals { x q } { x q call q q } ;",
           ("firth.type.quotation-two-stacks", some "q", [])),
-        (": a (forall ρ; ρ -- ρ h:[ x:Int -- y:Int ] g:[ x:Int -- y:Int ]) [ 1 prim + ] locals { q } { q q } ;",
+        (": a (forall ρ; ρ -- ρ h:[ x:Int -- y:Int ] g:[ x:Int -- y:Int ]) 1 adder locals { q } { q q } ;",
           ("firth.type.quotation-two-stacks", some "q", [])),
-        (": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ] g:[ x:Int -- y:Int ]) [ 1 prim + ] [ 2 prim * ] locals { x q p } { x q call p call q p } ;",
+        (": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ] g:[ x:Int -- y:Int ]) 1 adder 2 adder locals { x q p } { x q call p call q p } ;",
           ("firth.type.quotation-two-stacks", some "p", [])),
-        (": a (forall ρ; ρ b:Bool -- ρ r:Int h:[ x:Int -- y:Int ]) [ 1 prim + ] locals { b q } { b [ 4 q ] [ 0 q call q ] if } ;",
+        (": a (forall ρ; ρ b:Bool -- ρ r:Int h:[ x:Int -- y:Int ]) 1 adder locals { b q } { b [ 4 q ] [ 0 q call q ] if } ;",
           ("firth.type.quotation-two-stacks", some "q", [])),
         -- One that leaves a quotation which is run each time: what it leaves
         -- would need two stacks, and no local holds that.
-        (": adder (forall ρ; ρ n:Int -- ρ f:[ x:Int -- y:Int ]) locals { n } { [ n prim + ] } ;\n" ++
-          ": a (forall ρ; ρ -- ρ r:Int s:Int) [ adder ] locals { q } { 1 5 q call call 2 6 q call call } ;",
+        (": a (forall ρ; ρ -- ρ r:Int s:Int) true [ [ adder ] ] [ [ adder ] ] if locals { q } { 1 5 q call call 2 6 q call call } ;",
           ("firth.type.occurs-check", none, [])),
         -- A wrong value at the first of two uses, and too few values, are
         -- reported as with one use.
@@ -215,7 +228,24 @@ private def runRefusalTests : IO Unit := do
         -- One that captured a linear quotation is not copied, however its
         -- uses would be run.
         (": a (forall ρ; ρ x:Int g:[ x:Int -- y:Int ]^linear -- ρ r:Int) locals { x g } { [ g call ] locals { q } { x q call q call } } ;",
-          ("firth.linearity.usage-mismatch", none, ["g"])) ] do
+          ("firth.linearity.usage-mismatch", none, ["g"])),
+        -- Nor is its text written again: at the second use, where a quotation in it
+        -- captured the linear one, and with a linear value that is not one.
+        (": a (forall ρ; ρ x:Int g:[ x:Int -- y:Int ]^linear -- ρ r:Int h:[ x:Int -- y:Int ]) locals { x g } { [ g call ] locals { q } { x q call q } } ;",
+          ("firth.linearity.usage-mismatch", none, ["g"])),
+        (": a (forall ρ; ρ x:Int g:[ x:Int -- y:Int ]^linear -- ρ r:Int h:[ x:Int -- y:Int ]) locals { x g } { [ [ g call ] call ] locals { q } { x q call q } } ;",
+          ("firth.linearity.usage-mismatch", none, ["g"])),
+        (": a (forall ρ; ρ w:World^linear -- ρ w:World^linear h:[ -- w:World^linear ]) locals { w } { [ w ] locals { q } { q call q } } ;",
+          ("firth.linearity.usage-mismatch", none, [])),
+        -- With another that is written again before it.
+        (": a (forall ρ; ρ g:[ x:Int -- y:Int ]^linear -- ρ r:Int) locals { g } { [ drop ] [ g call ] locals { q r } { 1 q call \"a\" q call 1 r call 2 r call prim + } } ;",
+          ("firth.linearity.usage-mismatch", none, ["g"])),
+        -- Text that uses a local out of scope at the use can't be written there, nor
+        -- is there one text where an `if` chose.
+        (": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) 5 locals { n } { [ n prim + ] } locals { x q } { x q call q } ;",
+          ("firth.type.quotation-two-stacks", some "q", [])),
+        (": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) true [ [ 1 prim + ] ] [ [ 2 prim * ] ] if locals { x q } { x q call q } ;",
+          ("firth.type.quotation-two-stacks", some "q", [])) ] do
     expectEq (← refusal source) expected s!"refusal of {source}"
   -- The same `if`, with the linear quotation used once in each branch.
   match elaborateWith agentConfig ": a (forall ρ; ρ g:[ x:Int -- y:Int ]^linear b:Bool -- ρ y:Int) [ 1 swap call ] [ 2 swap call ] if ;" with
@@ -551,6 +581,186 @@ private def runReuseTests : IO Unit := do
     let source := s!"{prelude}: f (forall ρ; {effect}) {body} ;"
     expectEq (← runWord source stack).1 expected s!"result of {body}"
 
+/-- Quotations that are written again at a use, each with a result worked out by hand.
+All were refused before (`dec.quotation-copies`). `f` runs what `g` returns.
+`examples/programs/copied-quotation.firth` has more, on sequences and data. -/
+private def runCopyTests : IO Unit := do
+  let defs := prelude ++ makers
+  let h := "h:[ x:Int -- y:Int ]"
+  let i := "i:[ x:Int -- y:Int ]"
+  let used := "locals { r h } { r 7 h call }"
+  let both := "locals { h i } { 5 h call 7 i call }"
+  for (effect, body, output, main, stack, expected) in
+      -- Run and then returned: 5 + 1, and 7 + 1. So from inside a quotation, before an
+      -- `if`, and in one of its branches.
+      [ (s!"ρ x:Int -- ρ r:Int {h}", "[ 1 prim + ] locals { x q } { x q call q }", "a:Int b:Int", used, [int 5], [int 6, int 8]),
+        (s!"ρ x:Int -- ρ r:Int {h}", "[ 1 prim + ] locals { x q } { x [ q call ] call q }", "a:Int b:Int", used, [int 5], [int 6, int 8]),
+        (s!"ρ x:Int -- ρ r:Int {h}", "[ 1 prim + ] locals { x q } { x q call true [ q ] [ q ] if }", "a:Int b:Int", used, [int 5], [int 6, int 8]),
+        (s!"ρ b:Bool -- ρ r:Int {h}", "[ 1 prim + ] locals { b q } { b [ 4 q ] [ 0 q call q ] if }", "a:Int b:Int", used,
+          [.literal (.bool false)], [int 1, int 8]),
+        -- Beside others: ((5 + 1) * 2) * 2 + 1.
+        (s!"ρ x:Int -- ρ r:Int {h}", "[ 1 prim + ] [ 2 prim * ] locals { x q p } { x q call p call p call q call q }",
+          "a:Int b:Int", used, [int 5], [int 25, int 8]),
+        -- Returned twice, and three times: 5 + 1 and 7 + 1, and 9 + 1.
+        (s!"ρ -- ρ {h} {i}", "[ 1 prim + ] locals { q } { q q }", "a:Int b:Int", both, [], [int 6, int 8]),
+        (s!"ρ -- ρ {h} {i} j:[ x:Int -- y:Int ]", "[ 1 prim + ] locals { q } { q q q }", "a:Int b:Int c:Int",
+          "locals { h i j } { 5 h call 7 i call 9 j call }", [], [int 6, int 8, int 10]),
+        -- One that uses a local: 5 + 3 and 7 + 3. A block between that names another
+        -- value `n` does not change which one it is: 40 is dropped.
+        (s!"ρ n:Int -- ρ r:Int {h}", "locals { n } { [ n prim + ] locals { q } { 5 q call q } }", "a:Int b:Int", used, [int 3], [int 8, int 10]),
+        (s!"ρ n:Int -- ρ r:Int {h}", "locals { n } { [ n prim + ] locals { q } { 5 q call 40 locals { n } { n drop q } } }",
+          "a:Int b:Int", used, [int 3], [int 8, int 10]),
+        -- One in the text of another: 5 + 1 + 1 and 7 + 1 + 1.
+        (s!"ρ -- ρ {h} {i}", "[ 1 prim + ] locals { q } { [ q call q call ] locals { r } { r r } }", "a:Int b:Int", both, [], [int 7, int 9]),
+        -- One written, and one that a word returned, which is run on one stack: 5 + 2 + 1,
+        -- 7 + 1, and 1 + 2 in between.
+        (s!"ρ x:Int -- ρ r:Int {h}", "2 adder [ 1 prim + ] locals { x p q } { x p call q call 1 p call drop q }",
+          "a:Int b:Int", used, [int 5], [int 8, int 8]),
+        -- One that needs it only after a copy: (1 + 2) + (3 + 2).
+        ("ρ -- ρ r:Int", "[ drop ] 2 adder locals { q p } { 1 q call \"a\" q call 1 p call 3 p call prim + }", "a:Int", "", [], [int 8]),
+        -- What it leaves is run on two stacks: 1 + 5 and 2 + 6.
+        ("ρ -- ρ r:Int s:Int", "[ adder ] locals { q } { 1 5 q call call 2 6 q call call }", "a:Int b:Int", "", [], [int 6, int 8]),
+        -- Two types of value: 5 + 5 and `true and true`. Then two of what it leaves.
+        ("ρ -- ρ r:Int s:Bool", "[ dup ] locals { q } { 5 q call prim + true q call prim and }", "a:Int b:Bool", "", [],
+          [int 10, .literal (.bool true)]),
+        ("ρ x:Int t:Text -- ρ", "[ dup drop drop ] locals { x t q } { x q call t q call }", "a:Int", "3", [int 5, .literal (.text [97])], [int 3]) ] do
+    let input := (effect.splitOn " -- ").headD ""
+    let source := s!"{defs}: g (forall ρ; {effect}) {body} ;\n: f (forall ρ; {input} -- ρ {output}) g {main} ;"
+    expectEq (← runWord source (int 100 :: stack)).1 (int 100 :: expected) s!"result of {body}"
+  -- A quotation whose results alone differ in type. The first use decides the type of
+  -- the one in the local.
+  let words := ": ints (forall ρ; ρ xs:Seq Int -- ρ) drop ;\n: texts (forall ρ; ρ xs:Seq Text -- ρ) drop ;\n" ++
+    ": f (forall ρ; ρ -- ρ) [ prim seq.empty ] locals { q } "
+  -- The third use of the second word shares it. A copy there would have a type that
+  -- nothing decides.
+  for uses in ["{ q call ints q call texts } ;", "{ q call ints q call texts q call drop } ;"] do
+    match elaborateWith agentConfig (words ++ uses) with
+    | .success .. => pure ()
+    | result => fail s!"{uses} was refused: {(repr result).pretty.take 400}"
+  -- The first use is now the last one of `q`, and moves it. The quotation (1), `x` and
+  -- `q` up (2), the call and its body (3), and the copy (1). With `q` moved out of the
+  -- way as well this would be more.
+  expectEq (← runWord s!": f (forall ρ; ρ x:Int -- ρ r:Int {h}) [ 1 prim + ] locals \{ x q } \{ x q call q } ;"
+      [int 9, int 5]) ([int 9, int 6, increment], 7, 7) "a quotation run and returned"
+  -- A mistake after the copy is reported where it is written, by its written name, and
+  -- the text of a copy is warned of once.
+  let wrong := s!": f (forall ρ; ρ x:Int -- ρ r:Int {h}) [ 1 prim + ] locals \{ x q } \{ x q call q x call } ;"
+  match elaborateWith agentConfig wrong with
+  | .failure [.stackEffect found] =>
+      expectEq (found.code, found.primary.start.offset) ("firth.type.expected-quotation", wrong.utf8ByteSize - "call } ;".utf8ByteSize)
+        "a mistake after a copy"
+  | result => fail s!"unexpected result for {wrong}: {repr result}"
+  let warned := s!": f (forall ρ; ρ -- ρ {h} {i}) [ 1 2 3 4 5 locals \{ a b c d e } \{ a b prim + c prim + d prim + e prim + prim + } ] locals \{ q } \{ q q } ;"
+  match elaborateWith agentConfig warned with
+  | .success program =>
+      expectEq (program.words.flatMap (·.warnings.map (·.code))) ["LOCAL_DEPTH"] "warnings of a word with a copy"
+  | result => fail s!"{warned} was refused: {repr result}"
+
+/-- Where a word would be too large with its copies, and that the way out which the
+report gives is one. -/
+private def runCopySizeTests : IO Unit := do
+  let fault (source : String) : IO (String × Option CopyFault) :=
+    match elaborateWith agentConfig source with
+    | .failure [.stackEffect found] => pure (found.code, found.copyFault)
+    | result => fail s!"unexpected result: {(repr result).pretty.take 400}"
+  let times (count : Nat) (text : String) := " ".intercalate (List.replicate count text)
+  -- `x` is one operation, `1 prim +` two, and the quotation itself one more. The block
+  -- is none.
+  let body (count : Nat) := s!"locals \{ x } \{ x {times count "1 prim +"} }"
+  let word (text : String) := s!": f (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) [ {text} ] locals \{ x q } \{ x q call q } ;"
+  match elaborateWith agentConfig (word (body 499)) with
+  | .success .. => pure ()
+  | result => fail s!"1000 operations are refused: {(repr result).pretty.take 400}"
+  expectEq (← fault (word (s!"locals \{ y } \{ y } {body 499}")))
+    ("firth.type.quotation-copies", some { held := "q", bound := .operations 1001 1000 }) "1001 operations"
+  -- A quotation that uses a local. The hint: its text in a word of its own, that takes
+  -- the local, and `[ n name ]` in its place. 5 + 500 + 2, and 7 + 502.
+  let uses (text before main : String) := before ++
+    s!": g (forall ρ; ρ n:Int -- ρ r:Int h:[ x:Int -- y:Int ]) locals \{ n } \{ [ {text} ] locals \{ q } \{ 5 q call q } } ;\n" ++ main
+  let main := ": f (forall ρ; ρ n:Int -- ρ a:Int b:Int) g locals { r h } { r 7 h call } ;"
+  let text := s!"{times 500 "1 prim +"} n prim +"
+  expectEq (← fault (uses text "" ""))
+    ("firth.type.quotation-copies", some { held := "q", bound := .operations 1003 1000, captures := ["n"] }) "a large quotation that uses a local"
+  expectEq (← runWord (uses "n name" s!": name (forall ρ; ρ x:Int n:Int -- ρ y:Int) locals \{ n } \{ {text} } ;\n" main) [int 9, int 2]).1
+    [int 9, int 507, int 509] "the way out"
+  -- Each level holds two copies of the one before, so the text doubles.
+  let doubling (levels : Nat) :=
+    let inner := (List.range levels).map fun level => s!"[ q{level} call q{level} call ] locals \{ q{level + 1} } \{ "
+    s!": f (forall ρ; ρ -- ρ h:[ x:Int -- y:Int ] i:[ x:Int -- y:Int ]) [ 1 prim + ] locals \{ q0 } \{ " ++
+      "".intercalate inner ++ s!"q{levels} q{levels} " ++ times (levels + 1) "}" ++ " ;"
+  match elaborateWith agentConfig (doubling 5) with
+  | .success .. => pure ()
+  | result => fail s!"five levels are refused: {(repr result).pretty.take 400}"
+  match ← fault (doubling 8) with
+  | ("firth.type.quotation-copies", some { bound := .operations _ 1000, .. }) => pure ()
+  | found => fail s!"eight levels: {repr found}"
+  -- `p` has no text to copy, so the 40 values below its second use are moved away, each
+  -- one quotation deeper. The compiler takes 32, so this is refused here, by the local.
+  let below (count : Nat) (make : String) := makers ++
+    ": f (forall ρ; ρ x:Int -- ρ h:[ x:Int -- y:Int ] i:[ x:Int -- y:Int ]) " ++
+    s!"{make} [ 1 prim + ] locals \{ x p q } \{ x p call drop {times count "1"} x p call drop {times count "drop"} q q } ;"
+  match ← fault (below 40 "1 adder") with
+  | ("firth.type.quotation-copies", some { held := "q", bound := .nesting depth 32, .. }) =>
+      if depth ≤ 32 then fail s!"nested only {depth} deep"
+  | found => fail s!"40 values in the way: {repr found}"
+  -- With `p` written here too, nothing need be moved.
+  for source in [below 40 "[ 2 prim + ]", below 20 "1 adder"] do
+    match elaborateWith agentConfig source with
+    | .success .. => pure ()
+    | result => fail s!"a word that is not too deep is refused: {(repr result).pretty.take 400}"
+  expectEq maxBodyOperations Firth.Compiler.Target.maxInstructions "the longest body"
+
+/-- Random words that use the quotations they hold in every way, each accepted, with the
+results worked out beside the source as it is made. Most need a copy. -/
+private def runRandomCopyTests : IO Unit := do
+  let next (seed bound : Nat) : Nat × Nat :=
+    let seed := (seed * 1103515245 + 12345) % 2147483648
+    (seed / 65536 % bound, seed)
+  let mut seed := 7
+  for _ in List.range 120 do
+    let mut texts : List (String × (Int → Int)) := []
+    let (count, after) := next seed 4
+    seed := after
+    for _ in List.range (count + 1) do
+      let (kind, after) := next seed 3
+      let (digit, after) := next after 9
+      seed := after
+      let number := Int.ofNat digit + 1
+      texts := texts ++ [match kind with
+        | 0 => (s!"[ {number} prim + ]", (· + number))
+        | 1 => (s!"[ {number} prim * ]", (· * number))
+        | _ => (s!"[ n prim + ]", (· + 100))]
+    let mut uses : List String := []
+    let mut outputs : List String := []
+    let mut ends : List String := []
+    let mut results : List Value := []
+    let (length, after) := next seed 6
+    seed := after
+    for index in List.range (length + 2) do
+      let (which, after) := next seed texts.length
+      let (way, after) := next after 8
+      let (digit, after) := next after 10
+      seed := after
+      let run := (texts[which]!).2
+      let input := Int.ofNat digit
+      let (use, returned) := match way with
+        | 0 | 1 => (s!"{digit} q{which} call", false)
+        | 2 => (s!"{digit} q{which} apply", false)
+        | 3 => (s!"[ {digit} q{which} call ] call", false)
+        | 4 => (s!"true [ {digit} q{which} call ] [ 0 ] if", false)
+        | 5 => (s!"[ q{which} call ]", true)
+        | _ => (s!"q{which}", true)
+      uses := uses ++ [use]
+      outputs := outputs ++ [s!"o{index}:" ++ if returned then "[ x:Int -- y:Int ]" else "Int"]
+      ends := ends ++ [if returned then s!"10 o{index} call" else s!"o{index}"]
+      results := results ++ [int (run (if returned then 10 else input))]
+    let join := " ".intercalate
+    let names := (List.range (length + 2)).map (s!"o{·}")
+    let source := prelude ++ s!": g (forall ρ; ρ n:Int -- ρ {join outputs}) locals \{ n } \{ {join (texts.map (·.1))} " ++
+      s!"locals \{ {join ((List.range texts.length).map (s!"q{·}"))} } \{ {join uses} } } ;\n" ++
+      s!": f (forall ρ; ρ n:Int -- ρ {join (names.map (s!"{·}:Int"))}) g locals \{ {join names} } \{ {join ends} } ;"
+    expectEq (← runWord source [int 9, int 100]).1 (int 9 :: results) s!"result of {source}"
+
 /-- Words that only one choice, or few, of the locals to run on one stack makes
 acceptable. The order in which the block names them decides nothing. -/
 private def runParkingChoiceTests : IO Unit := do
@@ -617,7 +827,8 @@ private def runSearchLimitTests : IO Unit := do
     | .failure (.matched _ fault :: _) =>
         expectEq (fault.type, fault.arm, fault.reason, fault.code) ("Shape", none, reason, "firth.type.match-arm-mismatch") label
     | result => fail s!"{label}: unexpected result: {(repr result).pretty.take 400}"
-  let captured (count : Nat) := holding count "h:[ x:Int -- y:Int ]" (s!"x [ {·} call ] call drop") "q0"
+  let captured (count : Nat) := makers ++
+    (holding count "h:[ x:Int -- y:Int ]" (s!"x [ {·} call ] call drop") "q0").replace "[ 1 prim + ]" "1 adder"
   expectEq (← report (captured 6)) ("firth.type.quotation-two-stacks", false, some "q0")
     "six held quotations, one returned"
   expectEq (← report (captured 64)) ("firth.type.occurs-check", true, none)
@@ -639,6 +850,11 @@ private def runSearchLimitTests : IO Unit := do
   accepted (apply ++ ": a (forall ρ; ρ -- ρ o:Int p:Int q:Int r:Int) [ 1 prim + ] [ 1 prim + ] locals { q0 q1 } " ++
     "{ true [ true [ 2 q0 call 8 q1 call ] [ 7 q1 apRow 0 q0 call ] if ] [ 4 8 q0 apI ] if " ++
     s!"{deep 1200} {deep 1200} } ;") "a word that fits the limit"
+  -- The checks for copies take from the limit too. `p` has no text, so none helps.
+  let mixed (count : Nat) := makers ++ ": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) " ++
+    "1 adder [ 1 prim + ] locals { x p q } { 0 x q call q call drop drop x p call p " ++ s!"{deep count} {deep count} drop drop } ;"
+  expectEq (← report (mixed 5)) ("firth.type.quotation-two-stacks", false, some "p") "copies that do not help"
+  expectEq (← report (mixed 600)).2.1 true "copies past the limit"
   -- The same values count alike at the end of a `locals` block.
   let big := s!": big (forall ρ; ρ -- ρ {" ".intercalate ((List.range 1000).map (s!"o{·}:Int"))}) {times 1000 "1"} ;\n"
   let held := (List.range 8).map (s!"q{·}")
@@ -728,6 +944,9 @@ def main : IO Unit := do
   runReachTests
   runLeftTests
   runReuseTests
+  runCopyTests
+  runCopySizeTests
+  runRandomCopyTests
   runParkingChoiceTests
   runSearchLimitTests
   runShortQuotationHintTests

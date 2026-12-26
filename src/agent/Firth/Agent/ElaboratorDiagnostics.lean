@@ -1523,6 +1523,23 @@ private def unwrittenRow (implicitRows : List String) : AType → AType → Opti
       | _, _ => none
   | _, _ => none
 
+/-- The report of a quotation that would have to be written again at a use of the local
+that holds it, in a word that is too large for that (`dec.quotation-copies`). -/
+private def copyFaultText (fault : Firth.Elaborator.StackEffect.CopyFault) (word : String) : String × String :=
+  let needed := s!"The quotation in the local `{fault.held}` in `{word}` can't have one type here and at its other uses, so it would be written again here."
+  let split := s!"Split `{word}` into shorter words, so that each quotation in a local runs above fewer values and inside fewer quotations."
+  match fault.bound with
+  | .operations added most =>
+      let names := " ".intercalate fault.captures
+      let (body, call) := if fault.captures.isEmpty then ("the body", "name") else
+        (s!"locals \{ {names} } \{ the body }", s!"{names} name")
+      (s!"{needed} The copies would add {added} operations to `{word}`, and may add at most {most}.",
+        s!"Give what is between the brackets a word of its own, `: name ( effect ) {body} ;`, and write `[ {call} ]` in its place. A copy of that is short.")
+  | .nesting depth most =>
+      (s!"{needed} Compiled, `{word}` would then have quotations nested {depth} deep, and the most is {most}. Running a quotation below values that are in its way nests it once more for each.", split)
+  | .length count most =>
+      (s!"{needed} Compiled, `{word}` would then have a body of {count} operations, and the most is {most}. Moving values out of a quotation's way and back takes operations too.", split)
+
 open Firth.Elaborator.StackEffect in
 /-- A plain-language sentence and a repair hint for a checker diagnostic,
 written for an author who sees only this message and the source. -/
@@ -1718,6 +1735,7 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
         (s!"The quotation in the local `{fault.held}`{inWord} would need two stacks: " ++
           s!"its use here needs another than its use at {other}. A quotation has one stack below what it takes, the same wherever it is used.",
           s!"Make a quotation for each of the two uses: write the `[ ... ]` again in place of one `{fault.held}`, or run again there the word or the `if` that left it.") else
+      if let some fault := diagnostic.copyFault then copyFaultText fault (diagnostic.word.getD "this word") else
       let detail := match diagnostic.expected, diagnostic.actual with
         | some wanted, some found => s!" Expected {renderStack wanted}, found {renderStack found}."
         | _, _ => ""

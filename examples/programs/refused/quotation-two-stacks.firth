@@ -1,5 +1,0 @@
-\ `q` runs above the word's own stack and is then returned, to run on any stack.
-\ Its type has one stack below what it takes, so it cannot do both. Writing
-\ `[ 1 prim + ]` again in place of the second `q` is accepted.
-: used-then-returned (forall ρ; ρ x:Int -- ρ y:Int f:[ a:Int -- b:Int ])
-  [ 1 prim + ] locals { x q } { x q call q };
