@@ -880,24 +880,25 @@ it. A quotation that uses a parked local of the body around it runs on that
 same stack; one whose own body holds the block does not.
 
 A word can need two types for one local even so, such as one that runs a quotation
-and then returns it to run on any stack. Where the search has ended with a refusal,
-and not at the limit, uses of a local that holds a quotation written in the same
-word are replaced by a *copy* (`dec.quotation-copies`): the text of the quotation,
-erased and checked at the use as if it were written there. So
+and then returns it to run on any stack. Where the search has ended with a
+refusal, and not at the limit, uses of a local that holds a quotation written in
+the same word are replaced by a *copy* (`dec.quotation-copies`): the text of the
+quotation, erased and checked at the use as if it were written there. So
 `[ 1 prim + ] locals { x q } { x q call q }` is erased as
 `[ 1 prim + ] locals { x q } { x q call [ 1 prim + ] }`. The locals in a copy are
-those that the quotation names where it is written, whatever a block between binds.
-There is no copy where one of them is out of scope at the use, nor of a quotation
-that an `if`, a word or `compose` left. Each step takes the first of these that gets
-the check further: a copy at one of the eight uses nearest before the error, the
-nearest first; at each use but the first of the nearest one's local; at each of its
-uses; at each use but the first of every such local; at each use of every one; one
-more local parked, of the eight nearest; all of them parked. Where the
-error is of the kinds above for which no stack is to blame, a copy at every use
-but the first of each local is tried first, and nothing more if it gets no further. A step whose error lies
-in text that is copied is not taken. If what is found nests quotations deeper, or has
-a longer body, than a compiled word may, a copy at every use but the first of each local, with
-no local parked, is tried in its place.
+those that the quotation names where it is written, whatever a block between
+binds. There is no copy where one of them is out of scope at the use, nor of a
+quotation that an `if`, a word or `compose` left. Each step takes the first of
+these that gets the check further: a copy at one of the eight uses nearest before
+the error, the nearest first; at each use but the first of the nearest one's
+local; at each of its uses; at each use but the first of every such local; at each
+use of every one; one more local parked, of the eight nearest; all of them parked.
+Where the error is of the kinds above for which no stack is to blame, a copy at
+every use but the first of each local is tried first, and nothing more if it gets
+no further. A step whose error lies in text that is copied is not taken. If what
+is found nests quotations deeper, or has a longer body, than a compiled word may,
+a copy at every use but the first of each local, with no local parked, is tried in
+its place.
 
 The copies may add 1,000 operations to a word, counted as they are written: each
 number, word, primitive, use of a local and quotation, with what is in it. A word
