@@ -93,11 +93,11 @@ twice, one whose own results are run on two stacks, one used at `Int` and at `Te
   that report with one that an `if` chose.
 - A refusal takes longer, as the choices of copies are checked too. Processor time
   of `firth check` before and after, on a shared machine, for words that hold 48 and 56
-  quotations, each used twice, and return one: 1.0 to 2.4 s and 1.7 to 3.8 s, 5.8 to 9.4
-  and 7.4 to 16.5 s, 2.7 to 6.5 and 4.2 to 6.7 s, 4.4 to 9.9 and 8.2 to 14.9 s. They were
-  refused, and are now accepted and compiled. The slowest measured holds
-  28 quotations used inside some 30 nested ones: 27.7 s, and now accepted in 48.4 s
+  quotations, each used twice, and return one, in four shapes: 0.9 to 1.8 s and 1.2 to
+  2.6 s, 4.2 to 8.5 and 7.2 to 14.7 s, 1.8 to 4.3 and 2.8 to 6.7 s, 4.2 to 8.5 and 7.0 to
+  14.4 s. They were refused, and are now accepted and compiled. The slowest measured holds
+  28 quotations used inside some 30 nested ones: 23.4 s, and now accepted in 39.5 s
   (`todo.nested-quotation-checking-time`). Words that reached the limit before still do,
-  in 5 to 12 s where it was 4 to 13 s.
+  in the same time.
 - A word whose search ended below the limit can reach it with copies. Its report
   was then of two uses, and now says that the word may be right.
