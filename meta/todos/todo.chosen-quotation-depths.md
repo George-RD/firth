@@ -48,11 +48,36 @@ With a value in the way, `[ call ]` is refused:
 The way out is to name the quotation: `7 [ x f call ] call prim -` and
 `7 b [ x f call ] [ x ] if prim -`.
 
+### A word whose effect names two rows
+
+Erasure works out how many values a word leaves from the effects of the
+quotations it is given (`depthChange`, `Erasure.lean`). Two kinds stay refused
+with `firth.elaboration.untracked-local`. In the first the effect of `h` is
+that of its two inputs together, but `declaredValues` gives no effect to a
+returned quotation whose two sides name different rows:
+
+```
+: co (forall ρ ρ3 ρ4 ρ5; ρ f:[ ρ3 -- ρ4 ] g:[ ρ4 -- ρ5 ] -- ρ h:[ ρ3 -- ρ5 ]) compose ;
+: b (forall ρ; ρ i:Int j:Int -- ρ r:Int s:Int t:Int u:Int)
+  locals { i j } { 7 [ 8 ] [ ] co call i j };
+```
+
+In the second, a quotation runs one of the word's own inputs, of which no
+effect is known, where `ap` is `( ρ f:[ ρ -- ρ2 ] -- ρ2 )` with body `call`:
+
+```
+: c (forall ρ ρ2; ρ i:Int g:[ ρ -- ρ2 ] -- ρ2 r:Int)
+  locals { i g } { [ g ap ] call i };
+```
+
+The way out is to write `[ 8 ] [ ] compose call` and `g ap i`.
+
 ## Acceptance criteria
 
 - Each body above is accepted. For `x` = 5, `f` = `[ 1 prim + ]` and a true
   condition, `7 x c [ f ] [ [ ] ] if call prim -` leaves `1`, and with a false
   one `2`; `7 x f [ call ] call prim -` leaves `1`.
+- `2 3 b` leaves `7 8 2 3`, and `2 [ 8 ] c` leaves `8 2`.
 - A program that is still refused for a quotation of unknown effect says so,
   names the `if` or the body it comes from, and gives the way out.
 - `check_locals_erasure.py --callbacks` generates both kinds.

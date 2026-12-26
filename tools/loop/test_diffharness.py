@@ -617,6 +617,48 @@ class LocalsUnitTests(unittest.TestCase):
         self.assertTrue(inputs and literals and comparisons, (inputs, literals, comparisons))
 
 
+class RowWordTests(unittest.TestCase):
+    """What `check_locals_erasure.py --rows` takes the words that run a
+    quotation on their caller's stack to leave."""
+
+    def left(self, items: list) -> list:
+        stack = [4, 9]
+        erasure.run(items, stack, {"i": 2})
+        return stack
+
+    def test_each_word_leaves_what_its_body_says(self):
+        eight, swap = ("quot", [("lit", 8)]), ("quot", [("atom", "swap")])
+        for word, given, expected in [
+                ("ap", [eight], [4, 9, 8]),
+                ("ap-more", [("lit", 1), ("quot", [("atom", "drop"), ("lit", 8), ("lit", 7)])], [4, 9, 8, 7, 6]),
+                ("ap-less", [("quot", [("lit", 8), ("lit", 7)])], [4, 9, 8]),
+                ("ap-times", [("lit", 1), ("quot", [("prim", "+")])], [13]),
+                ("ap-keep", [("ref", "i"), eight], [4, 9, 8, 2]),
+                # 8 - (2 + 1) + 2.
+                ("ap-sum", [("ref", "i"), eight], [4, 9, 7]),
+                ("chain", [eight, ("quot", [("prim", "-"), ("lit", 5)])], [4, 1, 5]),
+                ("there-and-back", [eight, ("quot", [("atom", "drop"), ("atom", "swap")])], [9, 4]),
+                ("ap-made", [("lit", 8), ("lit", 0), ("quot", [("atom", "drop"), swap])], [4, 8, 9])]:
+            with self.subTest(word=word):
+                self.assertEqual(self.left([*given, ("word", word)]), expected)
+        self.assertEqual(self.left([swap, ("word", "same"), ("atom", "call")]), [9, 4])
+        self.assertEqual(self.left([swap, ("word", "same-int"), ("atom", "call")]), [9, 4])
+        with self.assertRaises(erasure.Stuck):
+            self.left([("word", "stop")])
+
+    def test_the_ci_seeds_call_every_word(self):
+        called = set()
+        for seed in range(3):
+            rng, made = random.Random(seed), 0
+            while made < 100:
+                generated = erasure.rows_program(rng, made)
+                if generated is None:
+                    continue
+                made += 1
+                called |= set(generated[0].split("\n: ap ")[0].split())
+        self.assertEqual(set(erasure.ROW_WORDS) - called, set())
+
+
 class ExecutionTests(unittest.TestCase):
     def fixture(self, directory, *, target_mode="success", compiler_mode="success", elaborate_mode="success",
                 stack=None):

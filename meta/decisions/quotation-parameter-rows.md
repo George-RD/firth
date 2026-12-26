@@ -68,6 +68,12 @@ and locals on the stack at that point.
 8. A quotation given to a word may take values below the ones the word
    declares. The call then reaches those values too, so an unused local lying
    among them is moved out of the way first.
+   A quotation that the given one leaves can reach them too, and so can one
+   that runs on a row between, and a word whose output row is not its own
+   leaves more or fewer of them. Until 2026-12-26 erasure did not count any of
+   the three, and gave a later local the value of its neighbour. It works them
+   out from the effects of the quotations given (`spec/surface/syntax.md`,
+   section 5).
 9. Erasure keeps what it knows of each quotation that a quotation leaves, from
    the declared type or from the body, so one returned by a parameter, by a
    literal quotation or by an `if` is run like any other. Valid

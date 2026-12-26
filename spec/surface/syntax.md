@@ -819,6 +819,27 @@ branches leave quotations of different effects) leaves `S` inexact from there on
 later select or cleanup of a local fails with
 `firth.elaboration.untracked-local` rather than guess where the local is.
 
+A called word moves `S` by its declared inputs and outputs, and by what the
+quotations it is given do to the stack below its inputs. It cannot look into a
+row, so it has only the row it is called on and the rows that these
+quotations, and the ones that they leave, make of that row. Where
+`[ ρ a -- ρ2 b ]` is declared and the quotation given takes `t` values and
+leaves `l`, `ρ2` is `ρ` with `|a| - t + l - |b|` values more. This gives how
+many values more or fewer than before lie below the word's outputs, and how
+many of those below its inputs the quotations reach. A quotation with a call in
+it that never returns is asked what a row is only where no other leads there. After
+`: ap (forall ρ ρ2; ρ f:[ ρ -- ρ2 ] -- ρ2) call ;`, `[ 8 ] ap` leaves one
+value more. A block has taken its values off the stack, so neither the word
+nor a quotation it runs sees an unused local: one that lies among the values
+reached is first brought above them, and the word is run beneath it by `dip`.
+Where the effect of a quotation given is not known, all unused locals are
+brought above; in a quotation's body `S` is then inexact, and in a word's it
+is not, as every later position is counted from the top. A quotation that a
+word returns at a row that one of its inputs names reaches as far as the
+quotations given for that row. A word whose output row is in none of its
+inputs, as in `ρ -- ρ2`, never returns, and is taken to leave the stack below
+its inputs as it was.
+
 A quotation inside a block may use the block's locals, and those of enclosing
 blocks. Its body is erased on its own, so the quotation is closed over the
 locals it uses where it is built: `[ s ]` using `x` and `y` becomes
@@ -852,8 +873,9 @@ The search has a limit, which is counted in work and not in time, so that a word
 is accepted or refused alike on every machine. Checking an erased word is as much
 work as the sum, over its kernel program and each quotation in it, of the
 operations of that body times one more than the most values that erasure saw on
-its stack, those that its last operation leaves included. Erasure does not see the
-values that a word leaves whose effect changes the row, so they do not count. The
+its stack, those that its last operation leaves included. Erasure does not see how
+many values a quotation of unknown effect leaves when it runs, so any it adds do not
+count. The
 search, with the checks that look for two uses to report, may do 20,000,000 in
 all, not counting the first check. It stops before a check that would pass that.
 The word is then refused with the checker's first report, which says that the

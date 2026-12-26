@@ -126,6 +126,10 @@ private def signatureOfEffect (effect : StackEffect) : Signature :=
     inputVariables := variables effect.input
     outputVariables := variables effect.output
     rowPreserving := signatureRows effect.input == signatureRows effect.output
+    rows := (rowOfItems effect.input, rowOfItems effect.output)
+    returns := (rowOfItems effect.input :: effect.input.flatMap fun
+      | .value _ type _ => type.tree.rows
+      | .row .. => []).contains (rowOfItems effect.output)
     closed := (signatureRows effect.input).isEmpty }
 
 private def lookupSignature (name : String) : List (String × Signature) → Option Signature

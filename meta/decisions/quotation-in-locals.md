@@ -63,8 +63,9 @@ needed: it moves the values in its way off the stack around the call and back
    and that of each quotation in it: the operations there, times one more than the most
    values erasure saw on the stack of that body, those that its last operation leaves
    included. A value that erasure sees counts alike whether a literal, a use of a local,
-   a call or a branch put it there. It does not see the values that a word leaves whose
-   effect changes the row, so they do not count (see the known cases below). It is a
+   a call or a branch put it there. It does not see how many values a quotation of
+   unknown effect leaves when it runs, so any it adds do not count (see the known cases
+   below). It is a
    measure that a machine cannot change, not one of time: a unit took from about 0.04 to
    0.8 microseconds in the words first measured, and more in those cases. Erasing the
    word again, which comes before each check, is not counted. The search may do
@@ -219,10 +220,12 @@ needed: it moves the values in its way off the stack around the call and back
     8 held after five times `[ [ big ] call [ eat ] call ] drop`, where `eat` takes
     1,000 values, is refused after 39 to 43 s with 0.9 of the 20 million used.
   - Values that erasure does not see do not count (`todo.uncounted-checking-work`).
-    A word such as `ap (forall ρ ρ2; ρ g:[ ρ -- ρ2 ] -- ρ2) call` leaves a stack that
-    its effect does not say. 28 held as in row 9 after `[ [ big ] ap ... ] drop`, with
-    `1 drop` 24,000 times in it, is refused after 99 to 105 s with 6.6 of the 20
-    million used. With `call` in place of `ap` it stops at the limit after about 4 s.
+    `[ call ]` runs a quotation that it finds on the stack, so its effect is not known.
+    28 held as in row 9 after `[ [ big ] [ call ] call ... ] drop`, with `1 drop`
+    24,000 times in it, is refused after 91 s. With `call` in place of `[ call ] call`
+    it stops at the limit after about 4 s. So it does since 2026-12-26 with
+    `ap (forall ρ ρ2; ρ g:[ ρ -- ρ2 ] -- ρ2) call`, which took 99 to 105 s before,
+    with 6.6 of the 20 million used.
   - The first check of each arm of a `match` and of each comparison of arms is not
     counted (the same todo). So arms that are all unlike take time that grows about
     with the square of their number: 60 arms after `1 drop` 2,000 times took 58 to

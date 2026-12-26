@@ -103,6 +103,16 @@ def rowOf : List TypeItem → Option (String × Bool)
   | .row row _ written :: _ => some (row, written)
   | _ => none
 
+/-- The rows of the two sides of each quotation type in a type: `none` for a
+side with no row. -/
+partial def rows : TypeTree → List (Option String)
+  | .name .. => []
+  | .app _ _ args _ => args.flatMap rows
+  | .quotation input output _ =>
+      (rowOf input).map (·.1) :: (rowOf output).map (·.1) :: (input ++ output).flatMap fun
+        | .value _ type _ _ => rows type
+        | .row .. => []
+
 /-- The type with a row in every quotation type that names none: `row` in
 one that is not inside another, and in one that is, the row of the side of
 the quotation type around it (`dec.quotation-parameter-rows`). With `row :=

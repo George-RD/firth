@@ -232,6 +232,8 @@ python3 src/diffharness/check_locals_erasure.py --branches --seed 0 --seed 1 --s
 python3 src/diffharness/check_locals_erasure.py --branches --planted-bug swapped-join --seed 0 --cases 30
 python3 src/diffharness/check_locals_erasure.py --reused --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-reused
 python3 src/diffharness/check_locals_erasure.py --reused --planted-bug misplaced-result --seed 0 --cases 30
+python3 src/diffharness/check_locals_erasure.py --rows --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-rows
+python3 src/diffharness/check_locals_erasure.py --rows --planted-bug lost-depth --seed 0 --cases 30
 python3 src/diffharness/check_locals_erasure.py --planted-bug unequal-units --seed 0 --cases 100
 ```
 
@@ -243,7 +245,7 @@ branches of an `if` may reach to different depths. `--planted-bug` compiles
 one helper (`once` or `later`) with the operands of a subtraction swapped, which still
 type-checks, and passes only when the comparison reports a mismatch. The planted
 bug `unequal-units`, for the campaign with none of `--callbacks`,
-`--branches` and `--reused`, has the Python interpreter take two units to differ.
+`--branches`, `--reused` and `--rows`, has the Python interpreter take two units to differ.
 
 With `--branches` the words are mostly literal `if`s (`dec.if-in-place`):
 nested, under other values, with branches that use, drop and keep different
@@ -260,3 +262,12 @@ it, returned by a word or a quotation, or chosen by an `if`, and it is run,
 captured, composed and given to helper words. The planted bug
 `misplaced-result` leaves the result of a use in the place of the integer
 below it.
+
+With `--rows` the words call other words that run what they are given on the
+caller's stack, where it may leave more or fewer values or reach the ones
+below: `ap (forall ρ ρ2; ρ f:[ ρ -- ρ2 ] -- ρ2)`, and others that are
+recursive, take two quotations with a row between them, run one that a
+quotation leaves, or return the one they were given. Locals are used after
+each call. The planted bug `lost-depth` binds the names of a block that follows
+such a call one place off, so that each has another one's value, where all
+have one type.
