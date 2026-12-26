@@ -155,7 +155,9 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   clock, an address or a random number.
 - `src/runtime/vm/src/tests_chunks.rs` counts the bytes moved and the parts freed in each
   step: at most one bound at every length from 255 to 2^20 items.
-- No append, replacement, read, drop or pause took more than 288 microseconds up to 2^22
+- On the present code the longest step on an element, drop or pause took 220 microseconds up to
+  2^22 items, the longest append 70 and replacement 78. On fc84295:
+  no append, replacement, read, drop or pause took more than 288 microseconds up to 2^22
   items in twelve programs, on one element or not. At 3735328 it was 443 milliseconds in
   the eight that it was measured with. What took longest is a drop of a sequence that
   holds 2,048 others, whose parts lie far apart in memory: 9 microseconds for 8 of them,
@@ -195,7 +197,9 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   gave the VM 67, 85 and 231 at the first three sizes, and 71 and 339 at 2^14 and 2^23. So
   the VM grew 9 to 10 times and the control 2 to 5 times, mostly by its copied references (0.4
   to 191 and 0.5 to 24). It depends on the order. On Linux the VM took 53, 68, 78 and 96 and
-  the control 38, 59, 53 and 61.
+  the control 38, 59, 53 and 61. On Linux again, on the present code and a busy machine: the VM
+  69, 71, 87 and 151 first and 68, 112, 121 and 106 after the control, which took 42 to 114 and
+  55 to 82.
   - **By count** the step touches a fixed amount of memory. Every load and store of it was
     recorded on Linux, by running it one instruction at a time with a scratch program that
     is not in the repository, in units of the line and page sizes of Apple's processors:
@@ -252,7 +256,11 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   more than the 60 seconds of the script here, on a busy machine: one of them gave the
   same when it had more time (40 seconds against 25, with the clock of `step_times` in the
   one alone), and the other with fewer turns. At most 4,096 bytes more than with drops
-  that free at once, and at most 0.6 MiB more than at 3735328.
+  that free at once, and at most 0.6 MiB more than at 3735328. 240 more on the present code: 237 gave
+  the results of 3735328 and three ran out of 3 GB there and completed here. None held more
+  than with drops that free at once, and none more than 9 KiB above 3735328.
+- On the present code the programs of `examples/production_bench` took 0.77 to 1.07 times as
+  long as at 3735328 (the fastest of 3 runs, by turns, on a busy machine).
 - On 410116a the programs of `examples/production_bench` other than the scalar loop took
   0.7 to 1.0 times as long as at 3735328, and 0.7 to 1.1 now (the fastest of 3 runs, or of
   7 where those were further apart, on a busy machine). The scalar loop, run 24 times by
