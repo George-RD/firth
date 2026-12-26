@@ -27,8 +27,6 @@ pub enum Planted {
     FreedAtOnce,
     /// The allocator joins the small blocks that were freed when it sees fit.
     Unjoined,
-    /// The same for those that single steps free.
-    UnjoinedAtPause,
 }
 
 std::thread_local! {
@@ -44,7 +42,6 @@ pub fn start(planted: Option<Planted>, least: u64) {
         Planted::Doubling => Defect::Doubles,
         Planted::FreedAtOnce => Defect::FreesAtOnce,
         Planted::Unjoined => Defect::NeverJoins,
-        Planted::UnjoinedAtPause => Defect::PauseNeverJoins,
     }));
     LOG.with(|log| {
         let mut log = log.borrow_mut();

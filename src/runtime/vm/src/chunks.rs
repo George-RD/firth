@@ -106,7 +106,7 @@ macro_rules! packed_cell {
             }
             fn free_leaf(_: Rc<Self::Leaf>, _: &mut Waiting, left: &mut Units) {
                 left.take(7);
-                let_go(BLOCK_UNJOINED);
+                let_go_of_block();
             }
             #[inline]
             fn let_go(_: Vec<Self>) -> Option<Garbage> {
@@ -215,10 +215,18 @@ const BRANCH_BLOCK: usize = size_of::<Branch<ProdSlot>>() + 32;
 #[inline(always)]
 fn moved(_bytes: usize) {
     #[cfg(test)]
-    STEP_WORK.with(|work| {
-        let (moved, freed) = work.get();
-        work.set((moved + _bytes, freed));
-    });
+    work(|work| work.moved += _bytes);
+}
+
+/// The same where they are copies: each reference among them raises a count, which lies in
+/// the block that it refers to.
+#[inline(always)]
+fn copied<C>(_count: usize) {
+    moved(_count * size_of::<C>());
+    #[cfg(test)]
+    if core::mem::needs_drop::<C>() {
+        work(|work| work.raised += _count);
+    }
 }
 
 impl<T: Cell> Drop for Chunks<T> {
@@ -480,7 +488,7 @@ impl<T: Cell> Chunks<T> {
             }
             Self::Far(far) => far.extend(items, next, more),
         };
-        moved((items.len() + taken) * size_of::<T>());
+        copied::<T>(items.len() + taken);
         taken
     }
 
@@ -699,7 +707,7 @@ impl<T: Cell> Far<T> {
             match node {
                 Tree::Leaf(leaf) => {
                     let copied = if Rc::strong_count(leaf) > 1 {
-                        moved(size_of::<T::Leaf>());
+                        copied::<T>(Self::LEAF);
                         Self::LEAF
                     } else {
                         0
@@ -709,7 +717,7 @@ impl<T: Cell> Far<T> {
                 Tree::Branch(branch) => {
                     shift -= BRANCH_BITS;
                     if Rc::strong_count(branch) > 1 {
-                        moved(size_of::<Branch<T>>());
+                        copied::<Option<Tree<T>>>(BRANCH);
                     }
                     node = Rc::make_mut(branch)[(place >> shift) & (BRANCH - 1)].as_mut()?;
                 }
@@ -821,7 +829,7 @@ impl<T: Cell> Far<T> {
                 unreachable!("a leaf above the last level");
             };
             if Rc::strong_count(branch) > 1 {
-                moved(size_of::<Branch<T>>());
+                copied::<Option<Tree<T>>>(BRANCH);
             }
             child = &mut Rc::make_mut(branch)[(place >> shift) & (BRANCH - 1)];
         }
@@ -886,7 +894,8 @@ impl<T: Cell> Far<T> {
         )?;
         let mut tail = Vec::with_capacity(length);
         tail.extend_from_slice(&self.tail[..in_tail]);
-        moved(in_tail * size_of::<T>());
+        copied::<T>(in_tail);
+        copied::<Option<Tree<T>>>(self.root.len());
         let mut copy = Self {
             tail,
             root: self.root.clone(),
@@ -915,9 +924,10 @@ impl<T: Cell> Far<T> {
         let (start, end) = (self.start + start, self.start + end);
         if self.hides_much(start, end) {
             let items = end - start;
-            // The leaves, the last block, and the list of up to 16 leaves, which doubles.
+            // The leaves, the block that they are filled in, the last block, and the list
+            // of up to 16 leaves, which doubles.
             return items / Self::LEAF * leaf_block::<T>()
-                + items.min(Self::LEAF) * size_of::<T>()
+                + (items.min(Self::LEAF) + items % Self::LEAF) * size_of::<T>()
                 + 32 * size_of::<Option<Tree<T>>>();
         }
         let leaf_of = |place: usize| place >> T::LEAF_BITS;
@@ -968,6 +978,11 @@ impl<T: Cell> Far<T> {
         while place < end {
             if own.tail.len() == Self::LEAF {
                 own.plant();
+                if end - place < Self::LEAF {
+                    // It has no room to spare, since it may be kept, and others like it.
+                    own.tail = Vec::new();
+                    own.tail = Vec::with_capacity(end - place);
+                }
             }
             let most = (Self::LEAF - own.tail.len()).min(end - place);
             let in_leaf = place & (Self::LEAF - 1);
@@ -1083,11 +1098,15 @@ impl<T: Cell> Far<T> {
                 .map(|(at, item)| if at < end { T::BLANK } else { item.clone() })
                 .collect()
         };
-        moved(size_of::<T::Leaf>());
+        moved(end * size_of::<T>());
+        copied::<T>(Self::LEAF - end);
         let mut shift = self.shift;
         let mut child = &mut self.root[place >> shift];
         while let Some(Tree::Branch(branch)) = child {
             shift -= BRANCH_BITS;
+            if Rc::strong_count(branch) > 1 {
+                copied::<Option<Tree<T>>>(BRANCH);
+            }
             child = &mut Rc::make_mut(branch)[(place >> shift) & (BRANCH - 1)];
         }
         *child = Some(Tree::Leaf(T::whole_leaf(leaf)));
@@ -1141,7 +1160,10 @@ impl<T: Cell> Far<T> {
             let used = self.in_tree.div_ceil(1 << self.shift);
             self.root = match Rc::try_unwrap(branch) {
                 Ok(children) => children.into_iter().take(used).collect(),
-                Err(branch) => branch[..used].to_vec(),
+                Err(branch) => {
+                    copied::<Option<Tree<T>>>(used);
+                    branch[..used].to_vec()
+                }
             };
         }
         start - self.start
@@ -1181,6 +1203,7 @@ fn keep<T: Cell>(
         }
         return;
     }
+    copied::<Option<Tree<T>>>(kept.len());
     let kept: Branch<T> = core::array::from_fn(|at| {
         if kept.contains(&at) {
             branch[at].clone()
@@ -1455,8 +1478,10 @@ enum Defect {
     /// The allocator is left to join the small blocks that were freed.
     #[cfg(feature = "std")]
     NeverJoins,
-    /// It is, but for those that `let_go` counts.
+    /// It joins those that `let_go` counts, and not those that single steps free.
     PauseNeverJoins,
+    /// Leaves and branches are not counted.
+    BlocksUncounted,
 }
 
 #[cfg(any(test, feature = "steptime"))]

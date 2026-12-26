@@ -62,15 +62,18 @@ pub fn give_back() -> bool {
     unsafe { malloc_trim(0) == 1 }
 }
 
-/// The allocator of the system with a count of the bytes that each thread has asked it
-/// for, those that were given back included. For the tests of the VM, which compare that
-/// with what the VM counts itself.
+/// The allocator of the system with counts for each thread: of the bytes and the blocks
+/// that it has asked for, those that were given back included, and of the blocks that it has
+/// given back. For the tests of the VM, which compare them with what the VM counts itself.
 #[cfg(feature = "counting")]
 pub struct Counting;
 
 #[cfg(feature = "counting")]
 std::thread_local! {
     static ASKED: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+    static ALLOCATED: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+    static FREED: core::cell::Cell<[usize; 2]> = const { core::cell::Cell::new([0; 2]) };
+    static HELD: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
 }
 
 /// What this thread has asked for, if `Counting` is the allocator of the program.
@@ -79,17 +82,44 @@ pub fn asked() -> usize {
     ASKED.get()
 }
 
+/// The blocks that this thread has asked for. One that was made longer is not counted
+/// again, though the allocator may have moved it.
+#[cfg(feature = "counting")]
+pub fn allocated() -> usize {
+    ALLOCATED.get()
+}
+
+/// The blocks that this thread has given back: those of less than a kilobyte, and others.
+#[cfg(feature = "counting")]
+pub fn freed() -> [usize; 2] {
+    FREED.get()
+}
+
+/// The bytes that this thread has asked for and not given back. It wraps in a thread that
+/// gives back what another has asked for.
+#[cfg(feature = "counting")]
+pub fn held() -> usize {
+    HELD.get()
+}
+
 // SAFETY: every call is passed to the system's allocator as it came, and what that gives is
-// returned as it is. The count is a number that needs no memory and no destructor.
+// returned as it is. The counts are numbers that need no memory and no destructor.
 #[cfg(feature = "counting")]
 unsafe impl std::alloc::GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
         ASKED.set(ASKED.get().wrapping_add(layout.size()));
+        ALLOCATED.set(ALLOCATED.get().wrapping_add(1));
+        HELD.set(HELD.get().wrapping_add(layout.size()));
         // SAFETY: the caller keeps the rules of `alloc`, which are the same there.
         unsafe { std::alloc::System.alloc(layout) }
     }
 
     unsafe fn dealloc(&self, block: *mut u8, layout: std::alloc::Layout) {
+        let mut freed = FREED.get();
+        let count = &mut freed[usize::from(layout.size() >= 1 << 10)];
+        *count = count.wrapping_add(1);
+        FREED.set(freed);
+        HELD.set(HELD.get().wrapping_sub(layout.size()));
         // SAFETY: the caller's block came from here, and so from the system's allocator.
         unsafe { std::alloc::System.dealloc(block, layout) }
     }
@@ -99,6 +129,7 @@ unsafe impl std::alloc::GlobalAlloc for Counting {
         if size > layout.size() {
             ASKED.set(ASKED.get().wrapping_add(size));
         }
+        HELD.set(HELD.get().wrapping_sub(layout.size()).wrapping_add(size));
         // SAFETY: as for `dealloc`, and the caller keeps the rules for `size`.
         unsafe { std::alloc::System.realloc(block, layout, size) }
     }

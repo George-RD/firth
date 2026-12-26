@@ -166,11 +166,23 @@ fn let_go(slots: usize) {
     let _ = slots;
 }
 
+/// The same for a leaf without slots, or a branch.
+#[inline]
+fn let_go_of_block() {
+    if !has(Defect::BlocksUncounted) {
+        let_go(BLOCK_UNJOINED);
+    }
+}
+
 /// Has the allocator of glibc join the small blocks that it was given back.
 #[inline(never)]
 fn join_freed() {
     #[cfg(all(feature = "std", target_env = "gnu"))]
     UNJOINED.set(0);
+    #[cfg(test)]
+    if !has(Defect::NeverJoins) {
+        AT_JOIN.set(allocator().1);
+    }
     #[cfg(feature = "std")]
     if cfg!(target_env = "gnu") && !has(Defect::NeverJoins) {
         // Longer than the blocks that it keeps apart.
@@ -352,7 +364,7 @@ impl Waiting {
         let own = |child: &Option<Tree<T>>| child.as_ref().is_some_and(|child| !child.is_shared());
         let count = children.iter().filter(|child| own(child)).count();
         left.take(BRANCH - count);
-        let_go(BLOCK_UNJOINED);
+        let_go_of_block();
         let mut list = Vec::new();
         let listed = list.try_reserve_exact(count).is_ok();
         asked_outside(count * size_of::<Option<Tree<T>>>());
@@ -406,10 +418,7 @@ impl Units {
     #[inline]
     fn take(&mut self, units: usize) {
         #[cfg(test)]
-        STEP_WORK.with(|work| {
-            let (moved, freed) = work.get();
-            work.set((moved, freed + units));
-        });
+        work(|work| work.freed += units);
         self.0 = self.0.saturating_sub(units);
     }
 }
@@ -583,21 +592,91 @@ fn settle(others: impl Fn() -> bool, copied: usize) {
 std::thread_local! {
     /// `asked_outside`, in this thread.
     static OUTSIDE_BYTES: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
-    /// The bytes that the running step has moved or copied, and the units it has paid.
-    static STEP_WORK: core::cell::Cell<(usize, usize)> = const { core::cell::Cell::new((0, 0)) };
+    /// What the running step has done.
+    static STEP_WORK: core::cell::Cell<Work> = const { core::cell::Cell::new(Work::NONE) };
     /// The most of each in one step or pause.
-    static MOST_WORK: core::cell::Cell<(usize, usize)> = const { core::cell::Cell::new((0, 0)) };
-    /// The step from which on that is kept.
-    static WORK_FROM: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
+    static MOST_WORK: core::cell::Cell<Work> = const { core::cell::Cell::new(Work::NONE) };
+    /// The steps for which that is kept.
+    static WORK_IN: core::cell::Cell<(u64, u64)> = const { core::cell::Cell::new((0, u64::MAX)) };
+    /// `allocator()` when the last step ended.
+    static AT_STEP: core::cell::Cell<(usize, [usize; 2])> =
+        const { core::cell::Cell::new((0, [0; 2])) };
+    /// The blocks that were freed when they were last joined.
+    static AT_JOIN: core::cell::Cell<[usize; 2]> = const { core::cell::Cell::new([0; 2]) };
+}
+
+/// What a step does, or a pause.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Work {
+    /// Bytes that it moves or copies.
+    moved: usize,
+    /// References that it copies, each of which raises a count somewhere else.
+    raised: usize,
+    /// Units that it pays for what it frees.
+    freed: usize,
+    /// Blocks that it asks the allocator for, and gives back to it. These and the next are
+    /// 0 where the allocator does not count.
+    allocated: usize,
+    given_back: usize,
+    /// The blocks that were given back and not joined since, when it ends: those of less
+    /// than a kilobyte, and the others.
+    unjoined: [usize; 2],
+}
+
+#[cfg(test)]
+impl Work {
+    const NONE: Self = Self {
+        moved: 0,
+        raised: 0,
+        freed: 0,
+        allocated: 0,
+        given_back: 0,
+        unjoined: [0; 2],
+    };
+}
+
+#[cfg(test)]
+fn work(change: impl FnOnce(&mut Work)) {
+    let mut work = STEP_WORK.get();
+    change(&mut work);
+    STEP_WORK.set(work);
+}
+
+/// The blocks that this thread has asked for, and those that it has given back, small and
+/// large.
+#[cfg(test)]
+fn allocator() -> (usize, [usize; 2]) {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    return (
+        firth_vm_glibc_memory::allocated(),
+        firth_vm_glibc_memory::freed(),
+    );
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    (0, [0; 2])
 }
 
 /// Ends the count of one step, or of a pause before it.
 #[cfg(test)]
 fn step_worked(step: u64) {
-    let (moved, freed) = STEP_WORK.take();
-    if step < WORK_FROM.get() {
+    let mut done = STEP_WORK.replace(Work::NONE);
+    let (allocated, freed) = allocator();
+    let (allocated_then, freed_then) = AT_STEP.replace((allocated, freed));
+    let joined = AT_JOIN.get();
+    done.allocated = allocated - allocated_then;
+    done.given_back = freed[0] + freed[1] - freed_then[0] - freed_then[1];
+    done.unjoined = [freed[0] - joined[0], freed[1] - joined[1]];
+    let (from, to) = WORK_IN.get();
+    if !(from..to).contains(&step) {
         return;
     }
     let most = MOST_WORK.get();
-    MOST_WORK.set((most.0.max(moved), most.1.max(freed)));
+    MOST_WORK.set(Work {
+        moved: most.moved.max(done.moved),
+        raised: most.raised.max(done.raised),
+        freed: most.freed.max(done.freed),
+        allocated: most.allocated.max(done.allocated),
+        given_back: most.given_back.max(done.given_back),
+        unjoined: [0, 1].map(|at| most.unjoined[at].max(done.unjoined[at])),
+    });
 }

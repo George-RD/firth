@@ -343,6 +343,56 @@ fn a_packed_sequence_is_one_vector_again() {
     }
 }
 
+/// The bytes that a slice asks the allocator for and keeps: its leaves with their two counts
+/// of 8 bytes, a last block with no room to spare, the list of the root, which has room for
+/// 4 leaves and then twice as many, and what `Far` is. That is what a sequence of its items
+/// alone takes, whatever was cut off, and whether something else held the longer one. Only
+/// a slice that ends in the last block of a sequence held once keeps the room there, as one
+/// does that appends have filled.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn a_slice_keeps_no_room_to_spare() {
+    fn kept<T: Cell>(item: T, hidden: usize, count: usize, after: usize, shared: bool) -> usize {
+        let make = |length: usize| {
+            let mut items = Chunks::new();
+            for _ in 0..length {
+                items.grow(1).expect("memory");
+                items.push(item.clone());
+            }
+            items
+        };
+        let before = firth_vm_glibc_memory::held();
+        let mut items = make(hidden + count + after);
+        let (start, end) = (hidden, hidden + count);
+        if shared {
+            items = items.copy_range(start, end, 0).expect("memory").0;
+        } else {
+            items.cut_room(start, end).expect("memory");
+            items.cut(start, end);
+        }
+        assert_eq!(items.len(), count);
+        firth_vm_glibc_memory::held().wrapping_sub(before)
+    }
+    fn expected<T: Cell>(leaf: usize, leaves: usize, last: usize) -> usize {
+        let list = leaves.next_power_of_two().max(4) * 16;
+        leaves * (leaf * size_of::<T>() + 16) + last * size_of::<T>() + list + size_of::<Far<T>>()
+    }
+    for shared in [false, true] {
+        for (hidden, after) in [(0, 300), (200, 0), (200, 300), (1_000, 9_000)] {
+            // 740 = 2 * 256 + 228, 3,000 = 2 * 1,024 + 952 and 20,000 = 2 * 8,192 + 3,616.
+            // Six leaves have a list of 8.
+            let slots = |count| kept(ProdSlot::Int(7), hidden, count, after, shared);
+            assert_eq!(slots(740), expected::<ProdSlot>(256, 2, 228));
+            assert_eq!(slots(1_600), expected::<ProdSlot>(256, 6, 64));
+            let ints = kept(7_i64, hidden, 3_000, after, shared);
+            assert_eq!(ints, expected::<i64>(1_024, 2, 952));
+            let (hidden, after) = (hidden * 8, after * 32);
+            let bools = kept(true, hidden, 20_000, after, shared);
+            assert_eq!(bools, expected::<bool>(8_192, 2, 3_616));
+        }
+    }
+}
+
 /// Which of the first `count` texts a slice of them still holds.
 fn slice_holds_only_its_items(count: usize, start: usize, end: usize, shared: bool) {
     let rows: Vec<Rc<TextBytes>> = (0..count)
@@ -424,34 +474,51 @@ fn a_slice_of_a_slice_is_read_from_its_start() {
 }
 
 /// The most bytes that a step may move: an append to a sequence that something else
-/// holds copies its tail, moves that to a leaf, 8 KiB each, and copies a branch of 128
-/// references of 16 bytes for each of the levels below the root, of which there is one
-/// at 2^20 items.
-const MOVED_IN_A_STEP: usize = 2 * 8_192 + 2_048;
+/// holds copies its tail, moves that to a leaf, 8 KiB each, and copies the root, which has at
+/// most 128 references of 16 bytes, and a branch of 128 for each of the levels below it, of
+/// which there is one up to 2^24 integers and 2^22 other items.
+const MOVED_IN_A_STEP: usize = 2 * 8_192 + 2 * 2_048;
+/// The references among them, each of which raises a count somewhere else: those of the root
+/// and of the branch, and the items of two leaves.
+const RAISED_IN_A_STEP: usize = 2 * 128 + 2 * 256;
 /// The most parts that a step may free. That append allocates 8 KiB for the tail, 8 for
 /// the leaf and three branches, less than 24 KiB with their lists, and frees a part for
 /// each 16 bytes, 1,536. Any allocating step frees 24, and a drop 256. The last thing
 /// that each of these takes can count for 256 more: a leaf of texts, freed whole.
 const FREED_IN_A_STEP: usize = 1_536 + 24 + 256 + 3 * WINDOW;
 
-/// The most work of one step of `work`, which leaves nothing, when `make` has made its
-/// operands, in steps that may take any time.
-fn most_work(words: &[(&str, &str)], make: &str, work: &str, stack: &[Value]) -> (usize, usize) {
-    let run = |main: String, from| {
+/// The most work of one of the first `steps` steps of `work`, which leaves nothing, when
+/// `make` has made its operands, in steps that may take any time.
+fn most_work_of(
+    steps: u64,
+    words: &[(&str, &str)],
+    make: &str,
+    work: &str,
+    stack: &[Value],
+) -> Work {
+    let run = |main: String, steps: core::ops::Range<u64>| {
         let words = [&[("main", main.as_str())], words].concat();
         let program = ProductionProgram::load(&node_image(&words), &default_registry());
-        MOST_WORK.take();
-        WORK_FROM.set(from);
         let program = program.expect("loads");
+        MOST_WORK.set(Work::NONE);
+        WORK_IN.set((steps.start, steps.end));
+        AT_STEP.set(allocator());
+        AT_JOIN.set(allocator().1);
         let report = program.run("main", stack.to_vec(), ProductionLimits::default());
         assert_eq!(report.status, ProductionStatus::Complete);
-        assert_eq!(report.stack.is_empty(), from > 0);
-        report.cost.steps
+        report
     };
-    let made = run(String::from(make), 0);
-    run(format!("{make} {work}"), made);
-    WORK_FROM.set(0);
-    MOST_WORK.take()
+    let made = run(String::from(make), 0..0);
+    assert!(!made.stack.is_empty());
+    let from = made.cost.steps;
+    let steps = from..from.saturating_add(steps);
+    assert!(run(format!("{make} {work}"), steps).stack.is_empty());
+    MOST_WORK.get()
+}
+
+/// The same for all of them.
+fn most_work(words: &[(&str, &str)], make: &str, work: &str, stack: &[Value]) -> Work {
+    most_work_of(u64::MAX, words, make, work, stack)
 }
 
 /// A word of `programs.rs` in the notation of `node_image`.
@@ -533,10 +600,20 @@ fn a_step_does_a_fixed_amount_of_work() {
             let double = format!("dup prim:seq.concat[{element}] ").repeat(doublings);
             let make = format!("roll:2 {double} roll:2 {double} roll:2");
             let stack = [items(first), items(first), item.clone()];
-            let (moved, freed) = most_work(&[], &make, &work_on(element, length), &stack);
+            let work = most_work(&[], &make, &work_on(element, length), &stack);
+            let Work {
+                moved,
+                raised,
+                freed,
+                ..
+            } = work;
             assert!(
                 moved <= MOVED_IN_A_STEP,
                 "{moved} bytes: {element} {length}"
+            );
+            assert!(
+                raised <= RAISED_IN_A_STEP,
+                "{raised} references: {element} {length}"
             );
             assert!(
                 freed <= FREED_IN_A_STEP,
@@ -552,6 +629,69 @@ fn a_step_does_a_fixed_amount_of_work() {
     }
 }
 
+/// The first write to a row of n integers that a list of 2 n rows held too, when that list
+/// was let go of and waits: what the program of `step_times` does whose time grows on macOS.
+/// By count the step does not grow, but for the references that it copies: those of the root,
+/// of which there are at most 128, and then those of one branch, if the root has any. Each
+/// raises the count of a leaf or a branch that may not have been used for long.
+#[test]
+fn the_first_write_to_a_row_that_garbage_holds_does_a_fixed_amount_of_work() {
+    let spin = braced(bench::SPIN.1);
+    let row = DataType::Seq(Arc::new(DataType::Int));
+    // The last rows, which are freed first, are values of their own: more than are freed
+    // before the write and by it.
+    let own = (0..4_096).map(|n| seq_int(&[n])).collect();
+    let few = (0..512).map(|n| seq_int(&[n])).collect();
+    let stack = [
+        seq_of(row.clone(), own),
+        seq_of(row, few),
+        seq_int(&(0..1_024).collect::<Vec<_>>()),
+    ];
+    // The references in the root, and the branches and leaves below it that are copied. The
+    // last 1,024 integers are not in the tree: at 2^14 it has 15 leaves, at 2^20 1,023, which
+    // are 8 branches of 128, and at 2^24 16,383, which are 128.
+    for (power, root, branches) in [
+        (14, 15, 0),
+        (20, 8, 1),
+        (22, 32, 1),
+        (23, 64, 1),
+        (24, 128, 1),
+    ] {
+        let integers = "dup prim:seq.concat[Int] ".repeat(power - 10);
+        let rows = "dup prim:seq.concat[Seq(Int)] ".repeat(power - 9);
+        let make = format!(
+            "{integers} roll:1 {rows} dup roll:2 prim:seq.push[Seq(Int)] roll:1 \
+             prim:seq.concat[Seq(Int)] roll:1 prim:seq.concat[Seq(Int)] \
+             pushi:3000 word:spin pushi:{} prim:seq.at[Seq(Int)] pushi:7 pushi:9",
+            1_u64 << power
+        );
+        let step = || {
+            let spin = [("spin", spin.as_str())];
+            let work = "prim:seq.set[Int] drop pushi:3000 word:spin";
+            let work = most_work_of(1, &spin, &make, work, &stack);
+            println!("2^{power}: {work:?}");
+            work
+        };
+        let work = step();
+        // The last block and a leaf, 8 KiB each, and 16 bytes for each reference.
+        assert_eq!(work.raised, root + 128 * branches);
+        assert_eq!(work.moved, 2 * 8_192 + 16 * work.raised);
+        assert!(work.raised <= RAISED_IN_A_STEP && work.moved <= MOVED_IN_A_STEP);
+        // What is copied is in 6 blocks: the last one, a leaf, the root, a branch and two for
+        // the sequence. The list of what waits takes some more.
+        assert!(work.allocated <= 12);
+        // A row has two blocks. At least as many rows go as 16 KiB pay for.
+        assert!(work.freed <= FREED_IN_A_STEP && work.freed >= 1_024);
+        assert!(work.given_back <= 2 * work.freed);
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        assert!(work.given_back >= 2 * 1_024);
+        if power == 14 {
+            let whole = with_defect(Defect::CopiesWhole, step);
+            assert!(whole.moved >= 8 << power && whole.moved > MOVED_IN_A_STEP);
+        }
+    }
+}
+
 /// From empty to 2^k items a sequence only ever moves its last leaf; one that doubles
 /// moves all.
 #[test]
@@ -559,7 +699,7 @@ fn filling_a_sequence_moves_a_leaf_at_a_time() {
     let fill = braced(bench::FILL.1);
     let filled = |length: i64| {
         let code = "prim:seq.empty[Int] swap word:fill drop";
-        most_work(&[("fill", &fill)], "dup drop", code, &[Value::Int(length)]).0
+        most_work(&[("fill", &fill)], "dup drop", code, &[Value::Int(length)]).moved
     };
     for power in [11, 14, 17] {
         assert_eq!(filled(1 << power), 8_192);
@@ -588,7 +728,7 @@ fn a_drop_frees_a_fixed_number_of_parts() {
         MAKE,
         MORE,
     ];
-    let work = |make: &str| most_work(&words, make, "drop pushi:3000 word:spin", &[]).1;
+    let work = |make: &str| most_work(&words, make, "drop pushi:3000 word:spin", &[]).freed;
     for make in [
         "pushi:16384 word:make",
         "pushi:131072 word:make",
@@ -611,6 +751,67 @@ fn a_drop_frees_a_fixed_number_of_parts() {
     assert!(at_once >= 16_384);
 }
 
+/// The most blocks that may be freed and not joined below, small and large. A step frees at
+/// most two small ones there, a row and its list, and there are 1,024 steps from one pause
+/// to the next. A leaf counts for 16 of the 512 slots after which the allocator joins what
+/// was freed, which makes 32, and the last block of a sequence is not counted.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const UNJOINED_BLOCKS: [usize; 2] = [2 * 1_024, 33];
+
+/// The blocks that are freed and not joined stay under one bound, whatever the number of
+/// rows on the stack that single steps drop, two blocks each, or the length of a sequence of
+/// integers, a leaf for each 1,024. The next large request joins them all in one step. A
+/// count shows that on any machine, and the time of that step does on a slow one only.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn few_freed_blocks_wait_to_be_joined() {
+    let dropped = format!(
+        "dup pushi:0 prim:eq[Int] {{ drop }} \
+         {{ pushi:1 prim:int.sub {}word:dropped }} if",
+        "swap drop ".repeat(16)
+    );
+    let spin = braced(bench::SPIN.1);
+    // From a list of rows, each onto the stack.
+    let stacked = "dup pushi:0 prim:eq[Int] { drop drop } \
+                   { pushi:1 prim:int.sub swap dup pick:2 prim:seq.at[Seq(Int)] \
+                   roll:2 roll:2 swap word:stacked } if";
+    let words = [
+        ("dropped", dropped.as_str()),
+        ("stacked", stacked),
+        ("spin", &spin),
+    ];
+    let rows = |n: usize| {
+        let rows = (0..n as i64).map(|n| seq_int(&[n])).collect();
+        let list = seq_of(DataType::Seq(Arc::new(DataType::Int)), rows);
+        let make = format!("pushi:{n} word:stacked pushi:3000 word:spin");
+        let work = format!("pushi:{} word:dropped", n / 16);
+        most_work(&words, &make, &work, &[list]).unjoined
+    };
+    let integers = |n: usize| {
+        let stack = [seq_int(&[7; 1_024])];
+        let make = "dup prim:seq.concat[Int] ".repeat((n / 1_024).ilog2() as usize);
+        most_work(&words, &make, "drop pushi:3000 word:spin", &stack).unjoined
+    };
+    let few = |unjoined: [usize; 2]| {
+        println!("{unjoined:?} blocks");
+        unjoined[0] <= UNJOINED_BLOCKS[0] && unjoined[1] <= UNJOINED_BLOCKS[1]
+    };
+    for power in [12, 14] {
+        assert!(few(rows(1 << power)), "2^{power} rows");
+    }
+    for power in [17, 20] {
+        assert!(few(integers(1 << power)), "2^{power} integers");
+    }
+    // Each defect in the program that shows it: 2^14 rows are 2^15 blocks, and 2^20 integers
+    // 1,024.
+    let unjoined = with_defect(Defect::PauseNeverJoins, || rows(1 << 14));
+    assert!(!few(unjoined) && unjoined[0] >= 1 << 15);
+    let unjoined = with_defect(Defect::NeverJoins, || integers(1 << 20));
+    assert!(!few(unjoined) && unjoined[1] >= 1_024);
+    let unjoined = with_defect(Defect::BlocksUncounted, || integers(1 << 20));
+    assert!(!few(unjoined) && unjoined[1] > 5 * UNJOINED_BLOCKS[1]);
+}
+
 /// A sequence of n rows is held by all 300 items of another, 256 of them in one leaf. That
 /// one is replaced in a third, by a step that frees no more than any other.
 #[test]
@@ -627,7 +828,7 @@ fn a_write_that_lets_go_of_many_references_to_one_value_frees_a_fixed_number_of_
         );
         let write = "pushi:0 prim:seq.empty[Seq(Seq(Int))] prim:seq.set[Seq(Seq(Seq(Int)))] \
                      pushi:3000 word:spin drop";
-        most_work(&words, &make, write, &[]).1
+        most_work(&words, &make, write, &[]).freed
     };
     for n in [1 << 14, 1 << 17] {
         let freed = work(n);
