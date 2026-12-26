@@ -783,6 +783,7 @@ This is the addition that "Later parts" asks for, and it settles the point that 
 | The freeze: the language, its tools, its library and the documents of the Firth prompt | commit `9c65acb1bd9c080405fff2c20180a71e2af96195` |
 | Runner, audit, context scan and analysis | commit `fc06cc91559a89bc9de7a1f8ae9844e4d709eda0` |
 | The driver's script and its steps, which are not in this repository | sha256 `144d134402f904d9f1f64994b94eefe1131d9f634c774ed8a5a0cb371481ec69` and `51b8da7301c6cc22961149003ed2a1ad01fd06cb016c2eb837ff1a2d1390c79c` |
+| The script for the two endings of rule 9, which is not in this repository either | sha256 `55a69b84c244cfd6ff0d4d840ba7401cdcd15e5dc268d0af01ceb1cb313a3a0a` |
 | The commit in which the authors start, the same as in both pools | commit `c67f2b90203aab60a90f8705543c7cac77d13c6d` |
 
 **Six pins come after this text is merged,** since the order and the kit are made only then: the plan, the prompts, the SHA-256 of the steps for the scoring session (`scoring-prompt.template.md`,
@@ -955,6 +956,27 @@ than the word declares. So the fault may not be fully known. In this section "th
 was dropped before the run: the inputs were found with slips of the Python programs alone, they cover two shapes of five, and for other tasks their results are missing. Whoever runs such inputs later
 has to call it exploratory. The report gives the number of known limits for each task.
 
+**9. Two endings that the pinned scripts do not have.** The scripts stay at `fc06cc9`, since the driver was rehearsed with them and the seed comes from that commit. In two cases they do not do what
+rules 1 and 2 say:
+
+- *An incomplete run.* `programs.py score` refuses a run in which an open cell lacks samples, so the kept answers could not be scored. And of a plan that is cut down to one finished part, `analyse.py
+  --samples 1` would print an answer for S7.
+- *A pool that became a miss after the first scored author.* `analyse.py --headroom-missed` adds a sentence, and below the ceiling still prints "Yes, for programs of this kind".
+
+One script does both, `outcome.py`. It was written and tested before the first scored author, so that nobody has to do this by hand when results are known. It lies beside the driver's script, and its
+SHA-256 is in the first table. It runs the pinned scorer and the pinned analysis, whose files stay as they are, and replaces two things while they run: the check that every open cell has its samples,
+and the text of one answer.
+
+- *For an incomplete run* it scores every kept answer once, counts by language and task, and prints "incomplete run: no answer for S7, no proposal for R8". It refuses a run that reached `DONE` or
+  whose samples are all over, a run that was scored before, and a run in which somebody was started and has no status. Whoever was at work when the run ended is counted as lost first, as after a lost
+  container.
+- *For a pool that became a miss* it needs the record of both scorings of both pools, from the archives. It counts them itself and refuses if both pools stay cleared, if one had been a miss before, if
+  the answers or cases differ, or if the runner is not the repaired one. "Firth materially higher" then gets the answer "Higher on this set. S7 stays open until a further set." Every other answer
+  stays word for word.
+- *In every other case* it is not used, and the pinned scripts alone give the result. If a line of a script and this text differ, the text decides.
+
+*Side:* none. In both cases it can only withhold an answer.
+
 #### What changes, and the side it could favour
 
 | Change | Side it could favour |
@@ -965,6 +987,7 @@ has to call it exploratory. The report gives the number of known limits for each
 | An author is compared with the first of its part | not known: it can save a ruling, and it can also save a void. Each part has both languages |
 | Three sessions or a few more in place of about ten, and a session after a cut or the replacements at the end need not hold both languages in equal number | not known |
 | The known fault of the frozen compiler stays in, and its failures count | Python |
+| A script beside the pinned ones carries out rules 1 and 2 in two cases | none: it can only withhold an answer |
 | Six names of tasks are not looked for any more, four of them of scored tasks | not known |
 | Hidden cases were added at the request of arbiters who had seen both references | Firth, if either: the holes were looked for mostly with slips of the Python program, so the added cases may catch a Python author's mistakes more often. The rules they test are the page's and hold for both languages |
 

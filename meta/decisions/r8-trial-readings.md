@@ -300,6 +300,12 @@ K. **The known fault of the frozen compiler.** After a word that changes the row
    *Side:* Python.
    *Rejected:* to repair the tools before the run. It is easier to defend to a user of Firth, but the freeze was fixed so that nothing in the language moves once the tasks are known, and the pool ran
    on the tools with the fault.
+L. **Two endings that the pinned scripts do not have.** The scripts stay at `fc06cc9`. They cannot score an incomplete run (I), and with a pool that became a miss after the first scored author (H)
+   they would still print "Yes" below the ceiling. A script beside the driver's, `outcome.py`, written, tested and pinned before the first scored author, does what H and I say in these two cases and
+   refuses in every other. The text decides if a line of a script differs from it.
+   *Side:* none. It can only withhold an answer.
+   *Rejected:* to change the pinned scripts. That is one script fewer, but the seed comes from their commit and the driver was rehearsed with them. *Also rejected:* to do it by hand when it is needed.
+   Results would be known by then.
 
 ## Consequences
 
