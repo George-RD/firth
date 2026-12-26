@@ -74,6 +74,11 @@ jobs:
         if: success() || failure()
         working-directory: src/runtime/vm
         run: python3 tests/held_memory_planted.py
+      # NOT TO BE MERGED.
+      - name: Say what the slices take
+        if: success() || failure()
+        working-directory: src/runtime/vm
+        run: cargo test --locked --test held_memory diagnosis -- --nocapture
       # For the summary of the run: whether steps stay short with the allocator of macOS.
       - name: Time the steps on long sequences
         if: success() || failure()

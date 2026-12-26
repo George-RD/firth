@@ -1016,3 +1016,71 @@ fn a_limit_of_address_space_stays_as_it_was() {
     // Without the option it is as it was: a share of what is free.
     assert!(limits(&[]).parse::<u64>().is_ok());
 }
+
+/// NOT TO BE MERGED: what the slices of `a_slice_needs_no_more_than_its_items` take on
+/// macOS, by the tools of the system, while the program waits for a line.
+#[cfg(target_os = "macos")]
+#[test]
+fn diagnosis_of_the_slices() {
+    let turns = |turn: &str| {
+        format!(
+            "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+             pushq:[ pushi:1 prim:int.sub {turn} word:turns ] if"
+        )
+    };
+    let filled = "dup pushi:0 prim:eq[Int] pushq:[ drop ] pushq:[ pushi:1 prim:int.sub swap \
+                  pushv:text:61 prim:seq.push[Text] swap word:filled ] if";
+    // Below the turns are the list, the items before and those of the slice.
+    let slice = |before: &str, hidden: usize| {
+        format!(
+            "prim:seq.empty[Text] {before} prim:seq.concat[Text] pick:3 prim:seq.concat[Text] \
+             pushi:{hidden} pushi:{} prim:seq.slice[Text]",
+            hidden + 740
+        )
+    };
+    let keep = "prim:seq.push[Seq(Text)] roll:3 roll:3 roll:3";
+    let inside = slice("pick:4", 200);
+    let alone = slice("prim:seq.empty[Text]", 0);
+    for (name, turn) in [
+        ("inside a block", format!("roll:3 {inside} {keep}")),
+        ("alone", format!("roll:3 {alone} {keep}")),
+        (
+            "alone, after the others",
+            format!("roll:3 {inside} drop {alone} {keep}"),
+        ),
+    ] {
+        let scratch = Scratch::new("slices");
+        let turn = turns(&turn);
+        let image = scratch.image(&[
+            (
+                "main",
+                "prim:seq.empty[Seq(Text)] prim:seq.empty[Text] pushi:200 word:filled \
+                 prim:seq.empty[Text] pushi:740 word:filled pushi:20000 word:turns \
+                 pushi:3000 word:spin roll:3 prim:io.read-line drop drop",
+            ),
+            ("turns", &turn),
+            ("filled", filled),
+            bench::SPIN,
+        ]);
+        let mut vm = Command::new(env!("CARGO_BIN_EXE_firth-vm"))
+            .args(["exec", &image])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .expect("it starts");
+        std::thread::sleep(std::time::Duration::from_secs(20));
+        assert!(vm.try_wait().expect("a status").is_none(), "it has ended");
+        println!("==== {name}");
+        let id = vm.id().to_string();
+        for tool in [&["vmmap", "--summary"][..], &["heap", "-s"], &["footprint"]] {
+            let said = Command::new("sudo").arg("-n").args(tool).arg(&id).output();
+            let said = said.expect("sudo starts");
+            println!("{tool:?}: {}", String::from_utf8_lossy(&said.stderr));
+            for line in String::from_utf8_lossy(&said.stdout).lines().take(120) {
+                println!("{line}");
+            }
+        }
+        vm.kill().expect("it is stopped");
+        vm.wait().expect("it ends");
+    }
+}
