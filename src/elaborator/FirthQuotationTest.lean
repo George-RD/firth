@@ -237,6 +237,9 @@ private def runRefusalTests : IO Unit := do
           ("firth.linearity.usage-mismatch", none, ["g"])),
         (": a (forall ρ; ρ w:World^linear -- ρ w:World^linear h:[ -- w:World^linear ]) locals { w } { [ w ] locals { q } { q call q } } ;",
           ("firth.linearity.usage-mismatch", none, [])),
+        -- With another that is written again before it.
+        (": a (forall ρ; ρ g:[ x:Int -- y:Int ]^linear -- ρ r:Int) locals { g } { [ drop ] [ g call ] locals { q r } { 1 q call \"a\" q call 1 r call 2 r call prim + } } ;",
+          ("firth.linearity.usage-mismatch", none, ["g"])),
         -- Text that uses a local out of scope at the use can't be written there, nor
         -- is there one text where an `if` chose.
         (": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) 5 locals { n } { [ n prim + ] } locals { x q } { x q call q } ;",
@@ -613,6 +616,8 @@ private def runCopyTests : IO Unit := do
         -- 7 + 1, and 1 + 2 in between.
         (s!"ρ x:Int -- ρ r:Int {h}", "2 adder [ 1 prim + ] locals { x p q } { x p call q call 1 p call drop q }",
           "a:Int b:Int", used, [int 5], [int 8, int 8]),
+        -- One that needs it only after a copy: (1 + 2) + (3 + 2).
+        ("ρ -- ρ r:Int", "[ drop ] 2 adder locals { q p } { 1 q call \"a\" q call 1 p call 3 p call prim + }", "a:Int", "", [], [int 8]),
         -- What it leaves is run on two stacks: 1 + 5 and 2 + 6.
         ("ρ -- ρ r:Int s:Int", "[ adder ] locals { q } { 1 5 q call call 2 6 q call call }", "a:Int b:Int", "", [], [int 6, int 8]),
         -- Two types of value: 5 + 5 and `true and true`. Then two of what it leaves.
@@ -622,6 +627,13 @@ private def runCopyTests : IO Unit := do
     let input := (effect.splitOn " -- ").headD ""
     let source := s!"{defs}: g (forall ρ; {effect}) {body} ;\n: f (forall ρ; {input} -- ρ {output}) g {main} ;"
     expectEq (← runWord source (int 100 :: stack)).1 (int 100 :: expected) s!"result of {body}"
+  -- A quotation whose results alone differ in type. The first use decides the type of
+  -- the one in the local.
+  let empties := ": ints (forall ρ; ρ xs:Seq Int -- ρ) drop ;\n: texts (forall ρ; ρ xs:Seq Text -- ρ) drop ;\n" ++
+    ": f (forall ρ; ρ -- ρ) [ prim seq.empty ] locals { q } { q call ints q call texts } ;"
+  match elaborateWith agentConfig empties with
+  | .success .. => pure ()
+  | result => fail s!"{empties} was refused: {repr result}"
   -- The first use is now the last one of `q`, and moves it. The quotation (1), `x` and
   -- `q` up (2), the call and its body (3), and the copy (1). With `q` moved out of the
   -- way as well this would be more.
@@ -835,6 +847,11 @@ private def runSearchLimitTests : IO Unit := do
   accepted (apply ++ ": a (forall ρ; ρ -- ρ o:Int p:Int q:Int r:Int) [ 1 prim + ] [ 1 prim + ] locals { q0 q1 } " ++
     "{ true [ true [ 2 q0 call 8 q1 call ] [ 7 q1 apRow 0 q0 call ] if ] [ 4 8 q0 apI ] if " ++
     s!"{deep 1200} {deep 1200} } ;") "a word that fits the limit"
+  -- The checks for copies take from the limit too. `p` has no text, so none helps.
+  let mixed (count : Nat) := makers ++ ": a (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) " ++
+    "1 adder [ 1 prim + ] locals { x p q } { 0 x q call q call drop drop x p call p " ++ s!"{deep count} {deep count} drop drop } ;"
+  expectEq (← report (mixed 5)) ("firth.type.quotation-two-stacks", false, some "p") "copies that do not help"
+  expectEq (← report (mixed 600)).2.1 true "copies past the limit"
   -- The same values count alike at the end of a `locals` block.
   let big := s!": big (forall ρ; ρ -- ρ {" ".intercalate ((List.range 1000).map (s!"o{·}:Int"))}) {times 1000 "1"} ;\n"
   let held := (List.range 8).map (s!"q{·}")

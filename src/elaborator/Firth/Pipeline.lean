@@ -565,6 +565,11 @@ private def copiesFor (word : WordDefinition) (held : List HeldLocal) : List (Lo
     | none => []
   (all.eraseDups.mergeSort fun one other => one.2.use.start.offset ≤ other.2.use.start.offset)
 
+/-- `uses` without the first of each local. That one keeps the quotation of the local,
+whose type may be decided by nothing else. -/
+private def butFirst (uses : List (LocatedName × Copy)) : List (LocatedName × Copy) :=
+  uses.filter fun (local_, copy) => (uses.find? (·.1 == local_)).any (·.2 != copy)
+
 /-- Whether a report is of a type that nothing decides. It comes once all is typed, so
 every quotation runs on a stack that fits, and it is past any other wherever it lies. -/
 private def allTyped (diagnostic : StackEffect.Diagnostic) : Bool :=
@@ -592,10 +597,10 @@ error lies in text that is copied: it may be one that only the copy has, and the
 would not say so.
 
 Running a quotation below the values in its way nests it, so what is found can be too
-large to compile. Then a copy at every use is tried, with nothing parked. Where that is
-no better, or where only copies that add more than `copyLimit` operations would get
-further, the word is refused with `firth.type.quotation-copies`. `plain` is the word as
-it was erased first. -/
+large to compile. Then a copy at every use but the first of each local is tried, with
+nothing parked. Where that is no better, or where only copies that add more than
+`copyLimit` operations would get further, the word is refused with
+`firth.type.quotation-copies`. `plain` is the word as it was erased first. -/
 private def copying (env : EffectEnv) (typing : Env) (word : WordDefinition)
     (check : Env → ErasureResult → Except StackEffect.Diagnostic α) (plain : ErasureResult) (start : Tried α) :
     SearchM (Tried α) := do
@@ -626,8 +631,8 @@ private def copying (env : EffectEnv) (typing : Env) (word : WordDefinition)
         -- A word too large as it is written is the compiler's to refuse.
         if (compiledBound plain.program).isSome then pure current else
         let some bound := compiledBound current.erased.program | pure current
-        let every := (copiesFor word plain.held).map (·.2)
-        let found ← attempt copyLimit every []
+        let others := (butFirst (copiesFor word plain.held)).map (·.2)
+        let found ← attempt copyLimit others []
         pure <| (found.map (·.1)).filter (fun found => found.result matches .ok _ &&
             (compiledBound found.erased.program).isNone)
           |>.getD { current with result := .error (fault diagnostic local_ copy bound) }
@@ -639,8 +644,6 @@ private def copying (env : EffectEnv) (typing : Env) (word : WordDefinition)
         let some (nearest, _) := (every.filter (·.2.use.start.offset < reached)).getLast? | pure current
         let near := (every.filter (·.2.use.start.offset < reached)).reverse
         let own := every.filter (·.1 == nearest)
-        let butFirst (uses : List (LocatedName × Copy)) := uses.filter fun (local_, copy) =>
-          (uses.find? (·.1 == local_)).any (·.2 != copy)
         let more := ((near.take 8).map ([·]) ++ [butFirst own, own, butFirst every, every]).filter (!·.isEmpty)
         let parked := current.env.parked.map fun binding => binding.asWritten.distinct
         let free := ((heldBefore named reached current.erased.held).map (·.1.binding.asWritten.distinct)).filter
@@ -654,7 +657,7 @@ private def copying (env : EffectEnv) (typing : Env) (word : WordDefinition)
                   !found.copies.any (·.place.contains left.primary)
         -- A mistake in a value is seldom that of a quotation's one type, so this is asked
         -- first.
-        if aboutValues diagnostic && (← further copyLimit every parked).isNone then pure current else
+        if aboutValues diagnostic && (← further copyLimit (butFirst every) parked).isNone then pure current else
         let step ← more.eraseDups.findSomeM? fun added => do
           pure <| (← further copyLimit added parked).bind fun (found, _) =>
             added.head?.map fun (local_, copy) => (found, some (local_, copy, diagnostic))
@@ -675,13 +678,8 @@ private def copying (env : EffectEnv) (typing : Env) (word : WordDefinition)
                 added.head?.map fun (local_, copy) => fault diagnostic local_ copy (.operations count copyLimit)
             pure (found.elim current fun found => { current with result := .error found })
   let found ← go (4 * (source.locals.length + (copiesFor word start.erased.held).length + 1)) start none
-  let result := match found.result with
-    | .ok checked => .ok checked
-    | .error diagnostic => .error { diagnostic with
-        subject := diagnostic.subject.map source.asWritten
-        linearQuotations := diagnostic.linearQuotations.map source.asWritten }
   -- What a copy would be warned of again is warned of where it is written.
-  pure { found with result, erased := { found.erased with warnings := start.erased.warnings } }
+  pure { found with erased := { found.erased with warnings := start.erased.warnings } }
 
 /-- A word erased and checked. A value on the stack has one type, so a
 quotation in a local has one row, while two uses of the local can lie on two

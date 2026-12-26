@@ -40,18 +40,17 @@ twice, one whose own results are run on two stacks, one used at `Int` and at `Te
    takes about 6 bytes in an image, so this is about 6 KB, of the 1 MiB that an image
    may have. The number is there because copies of copies can double at every level: the
    text of eight nested blocks adds 6,078 operations. It is a quarter of what one body
-   may hold (4,096). Where a word needs
-   more than 20,000 it is not checked that they help, and it has the report of
-   `dec.quotation-in-locals`.
+   may hold (4,096). Where a word needs more than 20,000 it is not checked that they
+   help, and it has the report of `dec.quotation-in-locals`.
 5. The checks for copies take from the limit of the search (`dec.quotation-in-locals`
    point 5), as they are, with what the copies add. Where it is reached the report is
    as there: the checker's first, which says that the word may be right.
 6. Parking nests a call once more for each value in the way, and a compiled word may nest
    32 deep. Where the word found is too deep or has a body too long to compile, a copy
-   at every use is tried with nothing parked. If that is no better the word is refused
-   by the check, with `firth.type.quotation-copies` at a use, and not by the compiler,
-   whose report names no place. A word that is too large with no copy keeps the
-   compiler's report.
+   at every use but the first of each local is tried with nothing parked. If that is no
+   better the word is refused by the check, with `firth.type.quotation-copies` at a use,
+   and not by the compiler, whose report names no place. A word that is too large with
+   no copy keeps the compiler's report.
 7. A mistake that is left once copies are made is reported, as with parking. No choice is
    taken whose error lies in text that is copied: it could be one that only the copy has,
    and the report would point at the quotation, and not at the use. Then the report is
@@ -59,8 +58,8 @@ twice, one whose own results are run on two stacks, one used at `Int` and at `Te
    source, and the warnings are those of the word without copies, so none is given twice.
 8. A report of a value of the wrong type ends the search for locals to park, but not
    this one: `[ Option.none ]` can leave an `Option Int` at one use and an `Option Text`
-   at the other. As such a report is mostly of another mistake, a copy at every use is
-   tried first, and nothing else if that gets no further.
+   at the other. As such a report is mostly of another mistake, a copy at every use but the
+   first of each local is tried first, and nothing else if that gets no further.
 9. Local quotations are still not generalised (`spec/types/type-system.md` section 2.2).
    Each copy is a quotation of its own with one type, and the checker sees only the
    word with the copies written out. The kernel, `Γ` and the typing rules do not change.
@@ -70,10 +69,9 @@ twice, one whose own results are run on two stacks, one used at `Int` and at `Te
 
 ## Alternatives rejected
 
-- **Copy instead of parking**, or before it, the easier one: no search, one pass. A copy that captures
-  locals can cost more steps than parking (80 against 70 for one that captures four), so
-  words accepted today would get dearer; and with 48 held the types of the copies nest
-  until the check of the kernel's rules gives up.
+- **Copy instead of parking**, or before it, the easier one: no
+  search for what to park. A copy that captures locals can cost more steps than parking
+  (80 against 70 for one that captures four), so words accepted today would get dearer.
 - **Generalise local quotations.** The kernel's rules give a value one type.
 - **Only a report with the edit.** It leaves the criteria open.
 - **Leave a word that is too large to the compiler.** Its report names the word and the
@@ -92,4 +90,13 @@ twice, one whose own results are run on two stacks, one used at `Int` and at `Te
 - A quotation that never returns, such as `[ drop loop ]`, is accepted at two uses when
   it is written in the word. `ElaboratorDiagnosticsTest` expected a refusal, and keeps
   that report with one that an `if` chose.
-- A refusal takes longer, as the choices of copies are checked too. TIMES
+- A refusal takes longer, as the choices of copies are checked too. Processor time
+  of `firth check` before and after, on a shared machine, for words that hold 48 and 56
+  quotations, each used twice, and return one: 1.0 to 2.4 s and 1.7 to 3.8 s, 5.8 to 9.4
+  and 7.4 to 16.5 s, 2.7 to 6.5 and 4.2 to 6.7 s, 4.4 to 9.9 and 8.2 to 14.9 s. They were
+  refused, and are now accepted and compiled. The slowest measured holds
+  28 quotations used inside some 30 nested ones: 27.7 s, and now accepted in 48.4 s
+  (`todo.nested-quotation-checking-time`). Words that reached the limit before still do,
+  in 5 to 12 s where it was 4 to 13 s.
+- A word whose search ended below the limit can reach it with copies. Its report
+  was then of two uses, and now says that the word may be right.
