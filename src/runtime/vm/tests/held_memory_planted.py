@@ -48,7 +48,7 @@ DEFECTS = {
 }
 DEFECTS.update({
     "what is freed does not follow the blocks that are made": (
-        "src/memory.rs", "    pay_for(bytes);\n    #[cfg(feature", "    #[cfg(feature",
+        "src/memory.rs", "    pay_for(bytes);\n    #[cfg(test)]", "    #[cfg(test)]",
         CHURN, "integers: "),
     "a block that stays is paid for as if it were freed": (
         "src/garbage.rs", "            left.take(1);\n            if shared {",

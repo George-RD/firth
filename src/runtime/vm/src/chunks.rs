@@ -15,7 +15,8 @@
 // 3. A slice leaves a tree as it is, but for the paths to its two ends. The leaves before
 //    `start` and after the end are gone, and so are the items before `start` in its
 //    leaf: `BLANK` is there instead. Nothing outside a sequence is kept by it, but for
-//    numbers, of which at most one leaf is.
+//    numbers. The places before `start` in its leaf are at most one for each `HIDDEN`
+//    items. The items of a slice that would have more are moved to blocks of their own.
 // 4. A leaf or a branch is written to only while nothing else holds it, nor any branch
 //    above it. One that something holds is copied first, so a write copies at most
 //    one path, also where only what waits to be freed (`garbage.rs`) holds the rest.

@@ -81,117 +81,122 @@ it held, until a check needs them.
 On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
 
 - The longest step is given by `examples/step_times`, which CI runs. It must stay under 1
-  ms, or under ten times the time at 2^14 items, at 2^20. CI also runs it on seven VMs with a
-  defect, which must fail: sequences that double (an append of 5.6 ms at 2^22), drops that
-  free at once (a read of 39 to 51 ms), the same for a value that one leaf holds many times
-  (a replacement of 40 ms), one that keeps the settings of the allocator (a drop of 3.3 ms),
-  and three where glibc joins freed blocks when it sees fit: small ones (an append of 19 to
-  28 ms), leaves (a drop of 6.4 ms), and those that steps free one at a time (a pause of 2.5
-  ms).
+  ms, or under ten times the time at 2^14 items, at 2^20. CI also runs it on seven VMs
+  with a defect, which must fail: sequences that double (an append of 5.6 ms at 2^22),
+  drops that free at once (a read of 39 to 51 ms), the same for a value that one leaf
+  holds many times (a replacement of 40 ms), one that keeps the settings of the allocator
+  (a drop of 3.3 ms), and three where glibc joins freed blocks when it sees fit: small
+  ones (an append of 19 to 28 ms), leaves (a drop of 6.4 ms), and those that steps free
+  one at a time (a pause of 2.5 ms).
 - A step is counted at the fastest of its times in five processes. That assumes that a run
-  does the same work at the same step each time. It does: nothing in it depends on a clock,
-  an address or a random number.
+  does the same work at the same step each time. It does: nothing in it depends on a
+  clock, an address or a random number.
 - `src/runtime/vm/src/tests_chunks.rs` counts the bytes moved and the parts freed in each
   step: at most one bound at every length from 255 to 2^20 items.
 - No append, replacement, read, drop or pause took more than 288 microseconds up to 2^22
-  items in twelve programs, on one element or not. At 3735328 it was 443 milliseconds in the
-  eight that it was measured with. What took longest is a drop of a sequence that holds
-  2,048 others, whose parts lie far apart in memory: 9 microseconds for 8 of them, 202 for
-  512 and 288 for 2,048, for at most 256 parts each time. No append took more than 74, no
-  replacement more than 96. Of the steps that touch no sequence one took 176: the call that
-  doubles the list of the frames.
+  items in twelve programs, on one element or not. At 3735328 it was 443 milliseconds in
+  the eight that it was measured with. What took longest is a drop of a sequence that
+  holds 2,048 others, whose parts lie far apart in memory: 9 microseconds for 8 of them,
+  202 for 512 and 288 for 2,048, for at most 256 parts each time. No append took more than
+  74, no replacement more than 96. Of the steps that touch no sequence one took 176: the
+  call that doubles the list of the frames.
 - Two more programs than in the version before show a delay that it had: leaves of numbers
   did not count when the VM decided whether to have glibc join freed blocks. A pause then
   took 1.2 ms at 2^20 and 1.5 at 2^22, and takes 10 to 12 microseconds now.
-- `an_operation_on_a_sequence_counts_what_it_asks_for` compares what the allocator was asked
-  for with what the VM counted, in 12,000 random appends, writes, slices, copies and
-  concatenations for each kind of item, on sequences with a level of branches. It rejects a
-  VM that does not count the branches that a cut copies, or the list of the root.
-- Three queues of 10^6 items that lose one from the front at each turn took 0.98 to 1.08 times
-  as long as at 410116a, which moved nothing for that, and three that stay at 1,000 to 3,000
-  items 0.95 to 1.17 times. The longest step of the latter took 17 microseconds.
+- `an_operation_on_a_sequence_counts_what_it_asks_for` compares what the allocator was
+  asked for with what the VM counted, in 12,000 random appends, writes, slices, copies and
+  concatenations for each kind of item, on sequences with a level of branches. It rejects
+  a VM that does not count the branches that a cut copies, or the list of the root.
+- Three queues of 10^6 items that lose one from the front at each turn took 0.98 to 1.08
+  times as long as at 410116a, which moved nothing for that, and three that stay at 1,000
+  to 3,000 items 0.95 to 1.17 times. The longest step of the latter took 17 microseconds.
 - On macOS two jobs ran it up to 2^22 items: 160464288946 on the first version of this
-  change, and 160580168365 on 410116a, the version before this one. The longest append took
-  54 and 78 microseconds, read 16 and 23, drop 18 and 25, pause 15 and 42. The present
-  version has not run there.
-- The first write to a row of n integers that n dropped rows held took 63, 72 and 122 there
-  at 2^14, 2^20 and 2^22, and then 61, 69 and 187. The last is the largest both times, so it
-  is not noise alone. On Linux it took 73, 80 and 96 here and 150 at 2^23 with other
-  programs running, and in the review of 410116a 75, 92, 106 and 107 at 2^14, 2^20, 2^22 and
-  2^23. By count that step does the same work at each size, but for the one more level of
-  the tree: 16 KiB copied and 1,800 parts freed at 2^14 and at 2^17, 18 KiB and 2,057 at
-  2^20. So the likely cause is that the parts are not in the cache when there are more of
-  them. A miss for each of 2,000 parts at about 90 nanoseconds would be 0.2 ms, and the time
-  would then stay. This was not shown: no cache miss was counted. The macOS job now runs
-  2^23 too. If the time there keeps growing, the row is not met.
-- On macOS a step that freed part of a long text took 0.75 to 0.91 ms, for a text of 16 MiB
-  and one of 64. The cause is not known. 410116a freed the last 8 MiB in one piece there, and
-  the step took 0.78 ms at both sizes. That special case had no effect that shows, so it is
-  gone.
-- The settings of glibc: the drop of a small block above 143 MiB of free memory took 3.3 to
-  4.7 ms without the trim threshold, and 7 to 8 microseconds with it (one call of `brk`,
-  seen with `strace`). A program that makes and drops a text of 900 KB 3,000 times took 0.48
-  s without the mapping threshold and 0.09 s with it, as at 3735328.
-- 567 random programs that share values (`dup`, `pick`, slices of slices, an item many
-  times, captures, nesting to 10^6 levels, versions in a ring) were run by the VM of
-  3735328, by this one, and by this one with drops that free at once. The results were the
-  same, but for 15 that ran out of 3 GB at 3735328 and completed here. The most bytes held
-  were at most 3,952 more than with drops that free at once, and the longest step on an
-  element, drop or pause was under 0.5 ms at the fastest of five times. No program of the
-  script is in the repository.
-- The programs of `examples/production_bench` other than the scalar loop took 0.7 to 1.0
-  times as long as at 3735328. The scalar loop, run 24 times by turns with each, had medians
-  of 83.2 million steps a second then and 80.4 now, in runs that spread from 70 to 100. A
-  loop that reads one item of a kept sequence took 123 to 134 nanoseconds a turn, then 117
-  to 118.
-- Nine programs were run by `firth-vm exec` with less and less memory, on sequences of up to
-  2^24 items. The least `ulimit -v` with which they completed was at most 0.7 MiB more than
-  at 3735328, and the least `--memory` never more, and up to 91 MiB less.
+  change, and 160580168365 on 410116a, the version before this one. The longest append
+  took 54 and 78 microseconds, read 16 and 23, drop 18 and 25, pause 15 and 42. The
+  present version has not run there.
+- The first write to a row of n integers that n dropped rows held took 63, 72 and 122
+  there at 2^14, 2^20 and 2^22, and then 61, 69 and 187. The last is the largest both
+  times, so it is not noise alone. On Linux it took 73, 80 and 96 here and 150 at 2^23
+  with other programs running, and in the review of 410116a 75, 92, 106 and 107 at 2^14,
+  2^20, 2^22 and 2^23. By count that step does the same work at each size, but for the one
+  more level of the tree: 16 KiB copied and 1,800 parts freed at 2^14 and at 2^17, 18 KiB
+  and 2,057 at 2^20. So the likely cause is that the parts are not in the cache when there
+  are more of them. A miss for each of 2,000 parts at about 90 nanoseconds would be 0.2
+  ms, and the time would then stay. This was not shown: no cache miss was counted. The
+  macOS job now runs 2^23 too. If the time there keeps growing, the row is not met.
+- On macOS a step that freed part of a long text took 0.75 to 0.91 ms, for a text of 16
+  MiB and one of 64. The cause is not known. 410116a freed the last 8 MiB in one piece
+  there, and the step took 0.78 ms at both sizes. That special case had no effect that
+  shows, so it is gone.
+- The settings of glibc: the drop of a small block above 143 MiB of free memory took 3.3
+  to 4.7 ms without the trim threshold, and 7 to 8 microseconds with it (one call of
+  `brk`, seen with `strace`). A program that makes and drops a text of 900 KB 3,000 times
+  took 0.48 s without the mapping threshold and 0.09 s with it, as at 3735328.
+- 567 random programs, run on 410116a, that share values (`dup`, `pick`, slices of slices,
+  an item many times, captures, nesting to 10^6 levels, versions in a ring) were run by
+  the VM of 3735328, by this one, and by this one with drops that free at once. The
+  results were the same, but for 15 that ran out of 3 GB at 3735328 and completed here.
+  The most bytes held were at most 3,952 more than with drops that free at once, and the
+  longest step on an element, drop or pause was under 0.5 ms at the fastest of five times.
+  No program of the script is in the repository. 290 new ones on the present version: 273
+  gave the results of 3735328, 15 ran out of 3 GB there and completed here, and two took
+  more than the 60 seconds of the script here, on a busy machine: one of them gave the
+  same when it had more time (40 seconds against 25, with the clock of `step_times` in the
+  one alone), and the other with fewer turns. At most 4,096 bytes more than with drops
+  that free at once, and at most 0.6 MiB more than at 3735328.
+- On 410116a the programs of `examples/production_bench` other than the scalar loop took
+  0.7 to 1.0 times as long as at 3735328, and 0.7 to 1.1 now (the fastest of 3 runs, or of
+  7 where those were further apart, on a busy machine). The scalar loop, run 24 times by
+  turns with each, had medians of 83.2 million steps a second then and 80.4 now, in runs
+  that spread from 70 to 100. A loop that reads one item of a kept sequence took 123 to
+  134 nanoseconds a turn, then 117 to 118.
+- Nine programs were run by `firth-vm exec` with less and less memory, on sequences of up
+  to 2^24 items. The least `ulimit -v` with which they completed was at most 0.7 MiB more
+  than at 3735328, and the least `--memory` never more, and up to 91 MiB less.
   `memory_that_was_let_go_is_there_when_it_is_needed` holds six programs to 8 MiB more.
 
 ## Consequences
 
-- Copying and dropping whole sequences of shared items is slower. It begins at some tens of
-  items: 30 took 1.14 to 1.23 times as long as at 3735328 in the review, and a program that
-  does little else with a few hundred 1.8 times. Dropping 500,000 quotations, one in the
-  other, took about 1.2 times as long.
+- Copying and dropping whole sequences of shared items is slower. It begins at some tens
+  of items: 30 took 1.14 to 1.23 times as long as at 3735328 in the review, and a program
+  that does little else with a few hundred 1.8 times. Dropping 500,000 quotations, one in
+  the other, took about 1.2 times as long.
 - **A slice can hide one place for each 16 of its items.** Until the version after 410116a
-  it could hide up to a block, whatever its length: 100,000 kept versions of 8 integers that
-  were cut from inside a block held 832,776 KiB, and hold 22,000 now, as many as versions of
-  8 integers that were never part of another sequence.
-  `a_slice_needs_no_more_than_its_items` holds such programs to 8 MiB more than ones made of
-  the items alone. What is left above
-  that rule: kept slices of about one to sixteen blocks can each take 1/16 more than their
-  items, so a program that keeps more than about 128 MiB of them can need more than 8 MiB
-  more.
+  it could hide up to a block, whatever its length: 100,000 kept versions of 8 integers
+  that were cut from inside a block held 832,776 KiB, and hold 22,000 now, as many as
+  versions of 8 integers that were never part of another sequence.
+  `a_slice_needs_no_more_than_its_items` holds such programs to 8 MiB more than ones made
+  of the items alone. What is left above that rule: kept slices of about one to sixteen
+  blocks can each take 1/16 more than their items, so a program that keeps more than about
+  128 MiB of them can need more than 8 MiB more.
 - A long sequence takes 0.6 % more memory for integers and 1.2 % for other items, for the
   counts, the branches and the allocator. So above about 0.7 GB of them a program can need
-  more than 8 MiB more. An append no longer needs the old and the new block together, which
-  took far more.
+  more than 8 MiB more. An append no longer needs the old and the new block together,
+  which took far more.
 - When a run ends, a sequence of integers or booleans is written into one block for the
-  report, and its leaves go as they are copied. For that time the process can hold it twice.
-  `vm-run` needs more than that anyway to write the answer: with 2^20 to 2^22 integers its
-  least limits were at most 1.6 MiB higher than before. A caller of the library that takes
-  such a stack out as a `Value` can need the second copy: 113 MiB more under `ulimit -v` for
-  2^24 integers. `firth-vm exec` writes no stack out.
+  report, and its leaves go as they are copied. For that time the process can hold it
+  twice. `vm-run` needs more than that anyway to write the answer: with 2^20 to 2^22
+  integers its least limits were at most 1.6 MiB higher than before. A caller of the
+  library that takes such a stack out as a `Value` can need the second copy: 113 MiB more
+  under `ulimit -v` for 2^24 integers. `firth-vm exec` writes no stack out.
 - **Address space can be needed twice.** The leaves of a long sequence lie among other
   blocks. Where small values that are still held lie between them, their address space
   cannot serve one large block after they are freed, as the one block of before could. A
   limit on address space (`ulimit -v`, which `firth run` sets to 7/8 of the free memory on
-  Linux) counts that. So a program can need as much address space as its values took and the
-  largest blocks that it asks for later, together. One that fills 2^24 integers, keeps a
-  small row for every 1,024th, and then builds a text needs 244 to 260 MiB, and needed 180
-  to 190. `address_space_between_kept_values_is_needed_once_more` holds such a program to
-  that sum. With `--memory`, which counts pages, it needs less than before (42 MiB in place
-  of 50 or more at 2^21).
+  Linux) counts that. So a program can need as much address space as its values took and
+  the largest blocks that it asks for later, together. One that fills 2^24 integers, keeps
+  a small row for every 1,024th, and then builds a text needs 244 to 260 MiB, and needed
+  180 to 190. `address_space_between_kept_values_is_needed_once_more` holds such a program
+  to that sum. With `--memory`, which counts pages, it needs less than before (42 MiB in
+  place of 50 or more at 2^21).
 - Freeing costs the steps that come after: up to about 0.13 ms in one of them while much
   waits.
 - Without `std` there is no list, and everything is freed at once as before.
 - Not covered: a step at which a check finds too little memory (point 3). Nor is what is
   still one block, which doubles: a text, the value stack and the frames. And the end of a
   run frees all (`todo.step-time-outside-sequences`).
-- Without `keep_freed_memory`, or with another allocator than those of glibc and macOS, the
-  time of a step is not measured. That is so for a library in another program.
+- Without `keep_freed_memory`, or with another allocator than those of glibc and macOS,
+  the time of a step is not measured. That is so for a library in another program.
 
 ## Alternatives rejected
 
