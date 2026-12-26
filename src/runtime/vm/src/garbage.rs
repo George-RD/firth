@@ -119,9 +119,7 @@ fn has_parts(slot: &ProdSlot) -> bool {
                     ProdSeq::Items { items, .. } => items.len() != 0 || items.is_far(),
                 }
         }
-        ProdSlot::Text(bytes) => {
-            Rc::strong_count(bytes) == 1 && bytes.capacity() > TEXT_AT_ONCE
-        }
+        ProdSlot::Text(bytes) => Rc::strong_count(bytes) == 1 && bytes.capacity() > TEXT_AT_ONCE,
         _ => false,
     }
 }

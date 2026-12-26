@@ -15,12 +15,14 @@ fn fails(test: impl FnOnce()) -> bool {
 }
 
 fn nothing_waits() -> bool {
-    !waits() && RUNS.get() == 0 && WAITING.with(|waiting| {
-        let list = waiting.replace(core::mem::ManuallyDrop::new(Waiting::new()));
-        let empty = list.is_empty();
-        waiting.set(list);
-        empty
-    })
+    !waits()
+        && RUNS.get() == 0
+        && WAITING.with(|waiting| {
+            let list = waiting.replace(core::mem::ManuallyDrop::new(Waiting::new()));
+            let empty = list.is_empty();
+            waiting.set(list);
+            empty
+        })
 }
 
 fn numbered(n: usize) -> ProdSlot {
@@ -491,11 +493,7 @@ fn a_write_that_lets_go_of_many_references_to_one_value_frees_a_fixed_number_of_
                 { pushi:1 prim:int.sub swap pick:2 prim:seq.push[Seq(Seq(Int))] swap \
                 word:same } if";
     let [rows, spin] = [bench::ROWS, bench::SPIN].map(|(name, code)| (name, braced(code)));
-    let words = [
-        (rows.0, rows.1.as_str()),
-        (spin.0, &spin.1),
-        ("same", same),
-    ];
+    let words = [(rows.0, rows.1.as_str()), (spin.0, &spin.1), ("same", same)];
     let work = |n: usize| {
         let make = format!(
             "prim:seq.empty[Seq(Seq(Seq(Int)))] prim:seq.empty[Seq(Int)] pushi:{n} word:rows \
