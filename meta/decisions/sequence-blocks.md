@@ -100,11 +100,11 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   202 for 512 and 288 for 2,048, for at most 256 parts each time. No append took more than
   74, no replacement more than 96. Of the steps that touch no sequence one took 176: the
   call that doubles the list of the frames.
-- Two more programs than in the version before show a delay that it had: leaves of numbers
-  did not count when the VM decided whether to have glibc join freed blocks. A pause then
+- One of the two programs that are new since 410116a shows a delay that it had: leaves of
+  numbers did not count when the VM decided whether to have glibc join freed blocks. A pause then
   took 1.2 ms at 2^20 and 1.5 at 2^22, and takes 10 to 12 microseconds now.
 - `an_operation_on_a_sequence_counts_what_it_asks_for` compares what the allocator was
-  asked for with what the VM counted, in 12,000 random appends, writes, slices, copies and
+  asked for with what the VM counted, in 12,000 rounds of random appends, writes, slices, copies and
   concatenations for each kind of item, on sequences with a level of branches. It rejects
   a VM that does not count the branches that a cut copies, or the list of the root.
 - Three queues of 10^6 items that lose one from the front at each turn took 0.98 to 1.08
