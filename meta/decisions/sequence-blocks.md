@@ -81,13 +81,18 @@ it held, until a check needs them.
 On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
 
 - The longest step is given by `examples/step_times`, which CI runs. It must stay under 1
-  ms, or under ten times the time at 2^14 items, at 2^20. CI also runs it on seven VMs
-  with a defect, which must fail: sequences that double (an append of 5.6 ms at 2^22),
-  drops that free at once (a read of 39 to 51 ms), the same for a value that one leaf
-  holds many times (a replacement of 40 ms), one that keeps the settings of the allocator
-  (a drop of 3.3 ms), and three where glibc joins freed blocks when it sees fit: small
-  ones (an append of 19 to 28 ms), leaves (a drop of 6.4 ms), and those that steps free
-  one at a time (a pause of 2.5 ms).
+  ms, or under ten times the time at 2^14 items, at 2^20. CI also runs it on five VMs
+  with a defect, which must fail. In job 160656256724 they took: sequences that double, an
+  append of 5.7 ms at 2^22; drops that free at once, a read of 28 ms; the same for a value
+  that one leaf holds many times, a replacement of 28 ms; one that keeps the settings of
+  the allocator, a drop of 8.7 ms; and one where glibc joins small freed blocks when it sees
+  fit, an append of 9.0 ms.
+- Two more defects were timed until that job, and are counted now. One left out the leaves
+  when it decided whether to have glibc join freed blocks, and the other joined none at a
+  pause. On that machine the second took 0.42 ms, under the bound, and passed.
+  `few_freed_blocks_wait_to_be_joined` counts the blocks that are freed and not joined:
+  at most 800 small ones and 33 large ones, for 2^12 and 2^14 rows and for 2^17 and 2^20
+  integers. The defects leave 33,140 small ones and 302 large ones.
 - A step is counted at the fastest of its times in five processes. That assumes that a run
   does the same work at the same step each time. It does: nothing in it depends on a
   clock, an address or a random number.
@@ -100,9 +105,9 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   202 for 512 and 288 for 2,048, for at most 256 parts each time. No append took more than
   74, no replacement more than 96. Of the steps that touch no sequence one took 176: the
   call that doubles the list of the frames.
-- One of the two programs that are new since 410116a shows a delay that it had: leaves of
-  numbers did not count when the VM decided whether to have glibc join freed blocks. A pause then
-  took 1.2 ms at 2^20 and 1.5 at 2^22, and takes 10 to 12 microseconds now.
+- 410116a had the first of these two defects. A pause then took 1.2 ms at 2^20 and 1.5 at
+  2^22, and takes 10 to 12 microseconds now.
+
 - `an_operation_on_a_sequence_counts_what_it_asks_for` compares what the allocator was
   asked for with what the VM counted, in 12,000 rounds of random appends, writes, slices, copies and
   concatenations for each kind of item, on sequences with a level of branches. It rejects
@@ -110,21 +115,37 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
 - Three queues of 10^6 items that lose one from the front at each turn took 0.98 to 1.08
   times as long as at 410116a, which moved nothing for that, and three that stay at 1,000
   to 3,000 items 0.95 to 1.17 times. The longest step of the latter took 17 microseconds.
-- On macOS two jobs ran it up to 2^22 items: 160464288946 on the first version of this
-  change, and 160580168365 on 410116a, the version before this one. The longest append
-  took 54 and 78 microseconds, read 16 and 23, drop 18 and 25, pause 15 and 42. The
-  present version has not run there.
-- The first write to a row of n integers that n dropped rows held took 63, 72 and 122
-  there at 2^14, 2^20 and 2^22, and then 61, 69 and 187. The last is the largest both
-  times, so it is not noise alone. On Linux it took 73, 80 and 96 here and 150 at 2^23
-  with other programs running, and in the review of 410116a 75, 92, 106 and 107 at 2^14,
-  2^20, 2^22 and 2^23. By count that step does the same work at each size, but for the one
-  more level of the tree: 16 KiB copied and 1,800 parts freed at 2^14 and at 2^17, 18 KiB
-  and 2,057 at 2^20. So the likely cause is that the parts are not in the cache when there
-  are more of them. A miss for each of 2,000 parts at about 90 nanoseconds would be 0.2
-  ms, and the time would then stay. This was not shown: no cache miss was counted. The
-  macOS job now runs 2^23 too. If the time there keeps growing, the row is not met.
-- On macOS a step that freed part of a long text took 0.75 to 0.91 ms, for a text of 16
+- On macOS three jobs ran it up to 2^22 items: 160464288946 on the first version of this
+  change, 160580168365 on 410116a and 160656256362 on fc84295, the version before this one.
+  In the last the longest append took 84 microseconds, read 39, drop 252 (the sequences
+  that hold 2,048 others, as on Linux) and pause 41. The present version has not run there.
+- **The first write to a row of n integers that n dropped rows held takes longer with n on
+  macOS**: 67, 85 and 231 microseconds at 2^14, 2^20 and 2^22, and 339 at 2^23. It did not
+  level off there, as an earlier version of this text expected. On Linux it took 73, 80 and
+  96, and 150 at 2^23 on a busy machine and 96 on a less busy one. What is shown:
+  - By count the step does a fixed amount of work.
+    `the_first_write_to_a_row_that_garbage_holds_does_a_fixed_amount_of_work` counts it at
+    2^14, 2^20, 2^22, 2^23 and 2^24 integers: 16,624, 18,560, 18,944, 19,456 and 20,480
+    bytes copied; 15, 136, 160, 192 and 256 references copied, each of which raises a count
+    in another block; at most 10 blocks allocated; and 1,542 units freed at 2^14 and 1,799
+    at each other size, which are about 1,540 and 1,800 rows. The test holds the bytes to
+    20,480 and the units to 2,584 at every size.
+  - The references are those of the root and of one branch. So their number does grow, up to
+    128 for each level of the tree: 2^24 integers have the most with one level of branches,
+    and each level more is for 128 times as many items. They lie as far apart as the leaves
+    and branches do, 1 MiB for the branches, so each can be in a page that was not used for
+    long.
+  - `step_times --control` does the same to memory in plain Rust, without the VM, in the same
+    process: as many blocks of the same sizes made in the same order, and then as many of
+    them freed, copied and referred to. On Linux it took 38, 59, 53 and 61 microseconds
+    at 2^14, 2^20, 2^22 and 2^23 where the VM took 53, 68, 78 and 96, and neither had a page fault but one in the control at 2^14. The part that copies references went from 0.7 to 6.6, and the part that frees rows
+    from 17 to 31.
+
+  What is not shown: why it takes 339 microseconds on macOS. The control has not run there.
+  The macOS job now runs it, with the page faults of each part. If the control grows alike,
+  the time is that of the machine's memory. If it does not, something in the step grows that
+  is not counted here, and the row is not met.
+- On macOS a step that freed part of a long text took 0.75 to 0.95 ms, for a text of 16
   MiB and one of 64. The cause is not known. 410116a freed the last 8 MiB in one piece
   there, and the step took 0.78 ms at both sizes. That special case had no effect that
   shows, so it is gone.
@@ -165,8 +186,14 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   it could hide up to a block, whatever its length: 100,000 kept versions of 8 integers
   that were cut from inside a block held 832,776 KiB, and hold 22,000 now, as many as
   versions of 8 integers that were never part of another sequence.
-  `a_slice_needs_no_more_than_its_items` holds such programs to 8 MiB more than ones made
-  of the items alone. What is left above that rule: kept slices of about one to sixteen
+  `a_slice_needs_no_more_than_its_items` holds such programs to 8 MiB more than ones made of the items alone. On macOS it failed at
+  fc84295, by about 516 bytes for each of 20,000 kept slices of 740 texts. A part of that is room to
+  spare, 448 bytes that were asked for: a slice whose items were moved kept the whole block that its leaves had been
+  filled in, 256 places for the last 228 items. The last block now has no room to spare,
+  and `a_slice_keeps_no_room_to_spare` compares the bytes that a slice asks for and keeps
+  with those of its items alone: they are the same, to the byte. On Linux the two programs
+  then hold 245,316 and 244,860 KiB, and held 251,636 and 246,588. Whether that is all on macOS is not known until the test has run there: its allocator may
+  round 228 items and 256 up to the same size, and the 516 bytes then have another cause. What is left above that rule: kept slices of about one to sixteen
   blocks can each take 1/16 more than their items, so a program that keeps more than about
   128 MiB of them can need more than 8 MiB more.
 - A long sequence takes 0.6 % more memory for integers and 1.2 % for other items, for the

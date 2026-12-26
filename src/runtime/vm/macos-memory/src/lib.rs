@@ -89,6 +89,19 @@ pub fn held() -> Option<u64> {
     (status == 0).then_some(usage.ri_phys_footprint)
 }
 
+/// The page faults of this process until now: those that needed nothing from a disk, and
+/// those that did.
+#[cfg(feature = "faults")]
+#[must_use]
+pub fn faults() -> [u64; 2] {
+    // SAFETY: `rusage` is integers only, for which zero is a value.
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    // SAFETY: the kernel writes one `rusage`, and `usage` is one, borrowed for the call
+    // alone. It cannot fail for this process; the counts would stay 0.
+    unsafe { libc::getrusage(libc::RUSAGE_SELF, &raw mut usage) };
+    [usage.ru_minflt, usage.ru_majflt].map(|count| u64::try_from(count).unwrap_or(0))
+}
+
 /// The memory in bytes that nobody uses, or that the kernel can take back without
 /// compressing it or writing it out: free pages, those of files and purgeable
 /// ones. The kernel may answer with numbers up to about a second old.

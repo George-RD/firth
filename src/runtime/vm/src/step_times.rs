@@ -13,7 +13,12 @@ pub struct Slow {
     /// `push`, `set`, `at`, another primitive, `drop`, `pause` or `other`.
     pub kind: &'static str,
     pub nanoseconds: u64,
+    /// The page faults in it, minor and major, if `watch` was called.
+    pub faults: [u64; 2],
 }
+
+/// Gives the page faults of the process until now, minor and major.
+pub type Faults = fn() -> [u64; 2];
 
 /// The room for them, which is made before the run, so that the log is no part of it.
 const MOST: usize = 1 << 18;
@@ -32,6 +37,19 @@ pub enum Planted {
 std::thread_local! {
     static LOG: RefCell<Vec<Slow>> = const { RefCell::new(Vec::new()) };
     static LEAST: Cell<u64> = const { Cell::new(0) };
+    static WATCH: Cell<Option<Faults>> = const { Cell::new(None) };
+}
+
+/// From now on each `at` and `set` of this thread is noted, however short, with what `faults`
+/// gives after it less what it gave before.
+pub fn watch(faults: Faults) {
+    WATCH.set(Some(faults));
+}
+
+/// The page faults until now, before a step that is watched.
+pub(crate) fn faults(kind: &str) -> Option<[u64; 2]> {
+    let read = WATCH.get()?;
+    matches!(kind, "at" | "set").then(read)
 }
 
 /// Starts the log of this thread of the steps that take `least` nanoseconds or more, for
@@ -61,9 +79,18 @@ pub fn take() -> Vec<Slow> {
     log
 }
 
-pub(crate) fn note(step: u64, kind: &'static str, clock: std::time::Instant) {
+pub(crate) fn note(
+    step: u64,
+    kind: &'static str,
+    clock: std::time::Instant,
+    before: Option<[u64; 2]>,
+) {
     let nanoseconds = clock.elapsed().as_nanos() as u64;
-    if nanoseconds >= LEAST.get() {
+    if nanoseconds >= LEAST.get() || before.is_some() {
+        let faults = before.and_then(|before| {
+            let after = faults(kind)?;
+            Some([after[0] - before[0], after[1] - before[1]])
+        });
         LOG.with(|log| {
             let mut log = log.borrow_mut();
             if log.len() < log.capacity() {
@@ -71,6 +98,7 @@ pub(crate) fn note(step: u64, kind: &'static str, clock: std::time::Instant) {
                     step,
                     kind,
                     nanoseconds,
+                    faults: faults.unwrap_or_default(),
                 });
             }
         });

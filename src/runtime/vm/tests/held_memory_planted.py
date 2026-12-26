@@ -20,6 +20,7 @@ LET_GO = "memory_that_was_let_go_is_there_when_it_is_needed"
 NO_SPACE = "a_sequence_without_address_space_ends_the_run"
 ASKS = "an_operation_on_a_sequence_counts_what_it_asks_for"
 SLICES = "a_slice_needs_no_more_than_its_items"
+SPARE = "a_slice_keeps_no_room_to_spare"
 IDLE = "a_program_that_makes_nothing_more_has_what_waits_freed"
 UNWRITTEN = "memory_that_is_allocated_and_not_written_is_held"
 # On macOS no program shows a defect of the count each time: that takes memory which is
@@ -29,6 +30,7 @@ TARGETS = {
     UNWRITTEN: ["--bin", "firth-vm"],
     ASKS: ["--lib"],
     IDLE: ["--lib"],
+    SPARE: ["--lib"],
 }
 # The file, what is replaced in it and by what, the test, and what it then says: with
 # another allocator another program can be the first to go past.
@@ -92,6 +94,9 @@ else:
         "the branches that a cut copies are not counted": (
             "src/chunks.rs", "(3 * self.levels() + 1) * BRANCH_BLOCK + 1024", "1024",
             ASKS, " kind 3: ", " kind 4: "),
+        "a slice keeps the whole block that its leaves were filled in": (
+            "src/chunks.rs", "                if end - place < Self::LEAF {\n", "                if false {\n",
+            SPARE, "left: "),
         "the list of the root is not counted": (
             "src/chunks.rs", "if children > root.capacity() {", "if false {",
             ASKS, " kind 0: ", " kind 1: "),

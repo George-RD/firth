@@ -37,6 +37,9 @@ firth-vm-glibc-memory = { path = "glibc-memory", optional = true }
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dev-dependencies]
 firth-vm-glibc-memory = { path = "glibc-memory", features = ["counting"] }
 
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+firth-vm-macos-memory = { path = "macos-memory", features = ["faults"] }
+
 [lib]
 path = "src/lib.rs"
 

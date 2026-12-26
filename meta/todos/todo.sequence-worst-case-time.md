@@ -45,19 +45,20 @@ by (`dec.sequence-blocks`). `a_step_does_a_fixed_amount_of_work` in
 `src/runtime/vm/src/tests_chunks.rs` counts the bytes moved and the parts freed in the
 worst append, replacement and read up to 2^20 items, and rejects a VM whose sequences
 double and one that frees at once. `src/runtime/vm/examples/step_times` gives the times
-beside that, with seven defects, and runs in CI on Linux.
+beside that, with five defects, and runs in CI on Linux.
 
 Left:
 
 - **macOS.** The job of `.github/workflows/macos.yml` prints the same times in its summary,
-  and the decision has those of two runs. Two of them are open. The first write to a
-  row that dropped rows hold too took 63, 72 and 122 microseconds at 2^14, 2^20 and 2^22, and
-  then 61, 69 and 187, for the same number of copied bytes and freed parts but for one level
-  of the tree. On Linux it levels off at about 107 at 2^22 and 2^23 (in one measurement, and
-  took 150 at 2^23 in another, on a busy machine). The job now runs 2^23 too, which needs 2.4
-  GB; 2^24 needs more than 4. If the time stays, it is bounded by the parts that the step
-  touches. If it grows, the row is not met. And a step that freed part of a long text took
-  0.75 to 0.91 ms in both runs, at both sizes. It is bounded, and its cause is not known.
+  and the decision has those of three runs. Two of them are open. The first write to a row
+  that dropped rows hold too took 67, 85 and 231 microseconds at 2^14, 2^20 and 2^22, and 339
+  at 2^23, where it does not level off. By count that step does a fixed amount of work up to
+  2^24 (`the_first_write_to_a_row_that_garbage_holds_does_a_fixed_amount_of_work`), but for
+  the references that it copies, at most 128 for each level of the tree. The job now runs
+  `step_times --control`, plain Rust that does the same to memory, with the page faults of
+  each part. If that grows alike, the time is that of the machine's memory. If not, the row
+  is not met and the step must be mended. And a step that freed part of a long text took 0.75
+  to 0.95 ms in all runs, at both sizes. It is bounded, and its cause is not known.
 - **The row.** A PR of its own moves R4, with this evidence, if it meets the row.
 
 ## Acceptance criteria

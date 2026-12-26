@@ -17,26 +17,33 @@
 //! `--at <program> <size>` runs one program, counted from 0, at the smallest size and at
 //! 2^size. Above 2^22 only steps of 20 microseconds or more are noted.
 //!
+//! `--control <size>` compares one of the programs with plain Rust that does the same to
+//! memory (`control.rs`), at `SIZES` and 2^size. It bounds nothing.
+//!
 //! `--planted <defect>` runs the program that shows it on a VM with that defect, at the
 //! smallest size and at the one where it shows, which must fail. There the step takes at
-//! least 2.5 times `BOUND` on the machine that this was written on, since others are faster.
+//! least four times `BOUND` on the fastest machine that ran it. A defect that shows less is
+//! counted in `src/tests_chunks.rs` instead.
 
 use std::collections::BTreeMap;
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
-use firth_vm::step_times::{self, Planted};
+use firth_vm::step_times::{self, Planted, Slow};
 use firth_vm::{
     ProductionLimits, ProductionStatus, Value, decode_fixture_line, default_registry,
     execute_production,
 };
 
+mod control;
 #[allow(dead_code)]
 #[path = "../production_bench/programs.rs"]
 mod programs;
 use programs::{FILL, GROW, LEAVES, ROWS, SPIN};
 
 const PROCESSES: usize = 5;
+/// Those of each order in `--control`, whose largest programs take half a minute.
+const CONTROLS: usize = 3;
 const SIZES: [u32; 3] = [14, 20, 22];
 const ALWAYS: usize = 2;
 /// The nanoseconds from which on a step is noted. In a program that is larger than the last
@@ -262,21 +269,18 @@ const PROGRAMS: &[Program] = &[
     ),
 ];
 
-/// Runs one program and prints its slow steps, one on a line.
-fn one(program: usize, size: u32, shown: Option<&Shown>) {
+/// Runs one program and gives its slow steps.
+fn run(program: usize, size: u32, planted: Option<Planted>) -> Vec<Slow> {
     let (name, words, expected) = PROGRAMS[program];
     let image = decode_fixture_line(&programs::fixture_row(words, &[]))
         .expect("well-formed program")
         .image;
-    if shown.is_none_or(|shown| shown.planted.is_some()) {
-        firth_vm::keep_freed_memory();
-    }
     let least = if size > SIZES[SIZES.len() - 1] {
         LEAST_BEYOND
     } else {
         LEAST
     };
-    step_times::start(shown.and_then(|shown| shown.planted), least);
+    step_times::start(planted, least);
     let n = 1_i64 << size;
     let report = execute_production(
         &image,
@@ -287,28 +291,126 @@ fn one(program: usize, size: u32, shown: Option<&Shown>) {
     );
     assert_eq!(report.status, ProductionStatus::Complete, "{name}");
     assert_eq!(report.stack, [Value::Int(expected(n))], "{name}");
-    for slow in step_times::take() {
+    step_times::take()
+}
+
+/// Prints the slow steps of one program, one on a line.
+fn one(program: usize, size: u32, shown: Option<&Shown>) {
+    if shown.is_none_or(|shown| shown.planted.is_some()) {
+        firth_vm::keep_freed_memory();
+    }
+    for slow in run(program, size, shown.and_then(|shown| shown.planted)) {
         println!("{} {} {}", slow.step, slow.kind, slow.nanoseconds);
+    }
+}
+
+/// The program that `control.rs` does without the VM.
+const CONTROLLED: usize = 4;
+
+/// The page faults of this process until now, minor and major.
+fn faults() -> [u64; 2] {
+    #[cfg(target_os = "macos")]
+    return firth_vm_macos_memory::faults();
+    #[cfg(not(target_os = "macos"))]
+    {
+        // The 10th and the 12th field. The second is a name in brackets.
+        let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+        let after = stat.rsplit(')').next().unwrap_or_default();
+        let fields: Vec<&str> = after.split_whitespace().collect();
+        [7, 9].map(|at| fields.get(at).and_then(|f| f.parse().ok()).unwrap_or(0))
+    }
+}
+
+/// Prints the steps of the VM and those of the control, in one process, in this order or in
+/// the other.
+fn both(size: u32, vm_first: bool) {
+    firth_vm::keep_freed_memory();
+    let vm = || {
+        step_times::watch(faults);
+        let slow = run(CONTROLLED, size, None);
+        for name in ["at", "set"] {
+            // The first `at` is the one that lets go of the rows.
+            let step = slow.iter().find(|slow| slow.kind == name).expect("a step");
+            println!(
+                "VM, {name}|{}|{}|{}",
+                step.nanoseconds, step.faults[0], step.faults[1]
+            );
+        }
+    };
+    if vm_first {
+        vm();
+    }
+    for (name, nanoseconds, [minor, major]) in control::run(1 << size, faults) {
+        println!("control, {name}|{nanoseconds}|{minor}|{major}");
+    }
+    if !vm_first {
+        vm();
+    }
+}
+
+/// The table of `--control`: of each step the fastest of `CONTROLS`, with its page faults.
+fn compare(size: u32) {
+    let sizes = [&SIZES[..], &[size]].concat();
+    println!(
+        "The write to a row that dropped rows held, and plain Rust that does the same to \
+         memory, in one process: microseconds (minor + major page faults), the fastest of \
+         {CONTROLS} processes.\n"
+    );
+    let heads: Vec<String> = sizes.iter().map(|size| format!("n = 2^{size}")).collect();
+    println!("| first | step | {} |", heads.join(" | "));
+    println!("|---|---|{}", "---:|".repeat(sizes.len()));
+    for first in ["VM", "control"] {
+        let mut names: Vec<String> = Vec::new();
+        let mut cells: BTreeMap<(String, u32), [u64; 3]> = BTreeMap::new();
+        for &size in &sizes {
+            for _ in 0..CONTROLS {
+                for line in output(&["both", &size.to_string(), first]).lines() {
+                    let fields: Vec<&str> = line.split('|').collect();
+                    let name = String::from(fields[0]);
+                    let time = [1, 2, 3].map(|at| fields[at].parse().expect("a number"));
+                    if !names.contains(&name) {
+                        names.push(name.clone());
+                    }
+                    let least = cells.entry((name, size)).or_insert(time);
+                    *least = (*least).min(time);
+                }
+            }
+        }
+        for name in names {
+            let row: Vec<String> = sizes
+                .iter()
+                .map(|&size| {
+                    let [time, minor, major] = cells[&(name.clone(), size)];
+                    format!("{:.1} ({minor} + {major})", time as f64 / 1e3)
+                })
+                .collect();
+            println!("| {first} | {name} | {} |", row.join(" | "));
+        }
     }
 }
 
 type Steps = BTreeMap<(u64, String), u64>;
 
-/// The steps of one process.
-fn slow_steps(program: usize, size: u32, planted: Option<&str>) -> Steps {
+/// What this program prints in a process of its own.
+fn output(args: &[&str]) -> String {
     let ran = Command::new(std::env::current_exe().expect("this program"))
-        .args(["one", &program.to_string(), &size.to_string()])
-        .args(planted)
+        .args(args)
         .output()
         .expect("a process");
     assert!(
         ran.status.success(),
-        "{}: {}",
-        PROGRAMS[program].0,
+        "{args:?}: {}",
         String::from_utf8_lossy(&ran.stderr)
     );
-    let text = String::from_utf8(ran.stdout).expect("text");
-    text.lines()
+    String::from_utf8(ran.stdout).expect("text")
+}
+
+/// The steps of one process.
+fn slow_steps(program: usize, size: u32, planted: Option<&str>) -> Steps {
+    let (program, size) = (program.to_string(), size.to_string());
+    let args = ["one", &program, &size];
+    output(&[&args[..], planted.as_slice()].concat())
+        .lines()
         .map(|line| {
             let mut fields = line.split(' ');
             let mut next = || fields.next().expect("a field");
@@ -328,7 +430,7 @@ struct Shown {
     size: u32,
 }
 
-const PLANTED: [Shown; 7] = [
+const PLANTED: [Shown; 5] = [
     Shown {
         name: "doubling",
         planted: Some(Planted::Doubling),
@@ -360,18 +462,6 @@ const PLANTED: [Shown; 7] = [
         program: 8,
         size: 20,
     },
-    Shown {
-        name: "unjoined-leaves",
-        planted: Some(Planted::Unjoined),
-        program: 9,
-        size: 22,
-    },
-    Shown {
-        name: "unjoined-at-pause",
-        planted: Some(Planted::UnjoinedAtPause),
-        program: 10,
-        size: 22,
-    },
 ];
 
 fn planted(name: &str) -> Option<&'static Shown> {
@@ -392,6 +482,14 @@ fn main() -> ExitCode {
             );
             return ExitCode::SUCCESS;
         }
+        ["both", size, first] => {
+            both(size.parse().expect("a number"), first == "VM");
+            return ExitCode::SUCCESS;
+        }
+        ["--control", size] => {
+            compare(size.parse().expect("a power of two"));
+            return ExitCode::SUCCESS;
+        }
         [] | ["--large"] => None,
         ["--at", program, size] => {
             only = Some((
@@ -404,7 +502,8 @@ fn main() -> ExitCode {
         _ => {
             let names: Vec<&str> = PLANTED.iter().map(|shown| shown.name).collect();
             eprintln!(
-                "usage: step_times [--large | --at <program> <size> | --planted {}]",
+                "usage: step_times [--large | --at <program> <size> | --control <size> | \
+                 --planted {}]",
                 names.join("|")
             );
             return ExitCode::from(64);

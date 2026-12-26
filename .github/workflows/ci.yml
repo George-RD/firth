@@ -152,9 +152,8 @@ jobs:
           step_times() { cargo run --release --locked --features steptime --example step_times -- "$@"; }
           step_times
           # Rule 9: it must fail on a VM whose sequences double, on one that frees at once, also
-          # what one leaf holds many times, and on four that leave the allocator alone.
-          for planted in doubling freed-at-once freed-with-its-leaf given-back unjoined \
-              unjoined-leaves unjoined-at-pause; do
+          # what one leaf holds many times, and on two that leave the allocator alone.
+          for planted in doubling freed-at-once freed-with-its-leaf given-back unjoined; do
             status=0
             step_times --planted "$planted" | tee "$RUNNER_TEMP/planted.txt" || status=${PIPESTATUS[0]}
             if [ "$status" -ne 1 ] || ! grep -q 'grows with n' "$RUNNER_TEMP/planted.txt"; then

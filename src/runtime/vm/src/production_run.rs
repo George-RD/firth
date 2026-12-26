@@ -56,7 +56,7 @@ impl ProdMachine<'_, '_> {
             let next = self.cost.steps.saturating_add(STEPS_BETWEEN_PAUSES);
             self.pause = next.min(self.max_steps);
             #[cfg(feature = "steptime")]
-            step_times::note(self.cost.steps, "pause", clock);
+            step_times::note(self.cost.steps, "pause", clock, None);
             #[cfg(test)]
             step_worked(self.cost.steps);
             match self.run_to_pause() {
@@ -89,10 +89,12 @@ impl ProdMachine<'_, '_> {
             }
             let before = self.cost.steps;
             #[cfg(feature = "steptime")]
+            let faults = step_times::faults(self.kind(instruction));
+            #[cfg(feature = "steptime")]
             let clock = std::time::Instant::now();
             let ended = self.step(instruction);
             #[cfg(feature = "steptime")]
-            step_times::note(before, self.kind(instruction), clock);
+            step_times::note(before, self.kind(instruction), clock, faults);
             #[cfg(test)]
             step_worked(before);
             if let Err(halt) = ended {
