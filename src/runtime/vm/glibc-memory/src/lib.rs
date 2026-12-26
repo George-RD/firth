@@ -6,6 +6,8 @@
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
 use core::ffi::c_int;
+#[cfg(feature = "counting")]
+use core::ffi::c_void;
 
 unsafe extern "C" {
     fn mallopt(param: c_int, value: c_int) -> c_int;
@@ -72,7 +74,7 @@ pub struct Counting;
 std::thread_local! {
     static ASKED: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
     static ALLOCATED: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
-    static FREED: core::cell::Cell<[usize; 2]> = const { core::cell::Cell::new([0; 2]) };
+    static FREED: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
     static HELD: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
 }
 
@@ -89,9 +91,9 @@ pub fn allocated() -> usize {
     ALLOCATED.get()
 }
 
-/// The blocks that this thread has given back: those of less than a kilobyte, and others.
+/// The blocks that this thread has given back.
 #[cfg(feature = "counting")]
-pub fn freed() -> [usize; 2] {
+pub fn freed() -> usize {
     FREED.get()
 }
 
@@ -107,18 +109,18 @@ pub fn held() -> usize {
 #[cfg(feature = "counting")]
 unsafe impl std::alloc::GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
-        ASKED.set(ASKED.get().wrapping_add(layout.size()));
-        ALLOCATED.set(ALLOCATED.get().wrapping_add(1));
-        HELD.set(HELD.get().wrapping_add(layout.size()));
         // SAFETY: the caller keeps the rules of `alloc`, which are the same there.
-        unsafe { std::alloc::System.alloc(layout) }
+        let block = unsafe { std::alloc::System.alloc(layout) };
+        if !block.is_null() {
+            ASKED.set(ASKED.get().wrapping_add(layout.size()));
+            ALLOCATED.set(ALLOCATED.get().wrapping_add(1));
+            HELD.set(HELD.get().wrapping_add(layout.size()));
+        }
+        block
     }
 
     unsafe fn dealloc(&self, block: *mut u8, layout: std::alloc::Layout) {
-        let mut freed = FREED.get();
-        let count = &mut freed[usize::from(layout.size() >= 1 << 10)];
-        *count = count.wrapping_add(1);
-        FREED.set(freed);
+        FREED.set(FREED.get().wrapping_add(1));
         HELD.set(HELD.get().wrapping_sub(layout.size()));
         // SAFETY: the caller's block came from here, and so from the system's allocator.
         unsafe { std::alloc::System.dealloc(block, layout) }
@@ -132,5 +134,81 @@ unsafe impl std::alloc::GlobalAlloc for Counting {
         HELD.set(HELD.get().wrapping_sub(layout.size()).wrapping_add(size));
         // SAFETY: as for `dealloc`, and the caller keeps the rules for `size`.
         unsafe { std::alloc::System.realloc(block, layout, size) }
+    }
+}
+
+#[cfg(feature = "counting")]
+unsafe extern "C" {
+    fn fmemopen(text: *mut u8, size: usize, mode: *const core::ffi::c_char) -> *mut c_void;
+    fn setvbuf(file: *mut c_void, buffer: *mut u8, mode: c_int, size: usize) -> c_int;
+    fn malloc_info(options: c_int, file: *mut c_void) -> c_int;
+    fn rewind(file: *mut c_void);
+    fn fclose(file: *mut c_void) -> c_int;
+}
+
+/// Asks glibc how many of the blocks that were freed it has not joined. Making one asks for
+/// memory, and `blocks` does not, since that could have glibc join them.
+#[cfg(feature = "counting")]
+pub struct Unjoined {
+    file: *mut c_void,
+    text: *mut [u8],
+}
+
+#[cfg(feature = "counting")]
+impl Unjoined {
+    /// # Panics
+    ///
+    /// Where there is no memory for it.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        const UNBUFFERED: c_int = 2;
+        let text = Box::into_raw(vec![0_u8; 1 << 18].into_boxed_slice());
+        // SAFETY: the text lives until `drop` has closed the file.
+        let file = unsafe { fmemopen(text.cast(), text.len(), c"w".as_ptr()) };
+        assert!(!file.is_null(), "no file in memory");
+        // SAFETY: the file is open, and nothing was written to it yet.
+        unsafe { setvbuf(file, core::ptr::null_mut(), UNBUFFERED, 0) };
+        Self { file, text }
+    }
+
+    /// The small ones that are to be joined with what lies beside them, and those that are
+    /// not in the list of their size yet, in all the arenas of the process.
+    ///
+    /// # Panics
+    ///
+    /// Where glibc does not say it as the versions do that this was written for.
+    pub fn blocks(&self) -> [usize; 2] {
+        // SAFETY: the file is open, and only this value uses it and the text, which are
+        // both borrowed for these calls alone. The last writes what the file has so far.
+        let text = unsafe {
+            rewind(self.file);
+            assert_eq!(malloc_info(0, self.file), 0, "malloc_info");
+            &*self.text
+        };
+        let end = text.iter().position(|byte| *byte == 0);
+        let text = core::str::from_utf8(&text[..end.expect("an end")]).expect("ASCII");
+        let end = text.find("</malloc>").expect("all of it");
+        let count = |line: &str| -> usize {
+            let (_, count) = line.split_once("count=\"").expect("a count");
+            let (count, _) = count.split_once('"').expect("its end");
+            count.parse().expect("a number")
+        };
+        let lines = || text[..end].lines().map(str::trim);
+        // Each arena has one, and the last is the sum.
+        let small = lines().rfind(|line| line.starts_with("<total type=\"fast\""));
+        let unsorted = lines().filter(|line| line.starts_with("<unsorted "));
+        [small.map(count).expect("a sum"), unsorted.map(count).sum()]
+    }
+}
+
+#[cfg(feature = "counting")]
+impl Drop for Unjoined {
+    fn drop(&mut self) {
+        // SAFETY: the file is open and is closed once, and the text, which came from a box,
+        // is used by nothing after that.
+        unsafe {
+            fclose(self.file);
+            drop(Box::from_raw(self.text));
+        }
     }
 }

@@ -94,6 +94,15 @@ else:
         "the branches that a cut copies are not counted": (
             "src/chunks.rs", "(3 * self.levels() + 1) * BRANCH_BLOCK + 1024", "1024",
             ASKS, " kind 3: ", " kind 4: "),
+        "what a cut in one block lets go of is not counted": (
+            "src/chunks.rs", "(items.len() - (end - start)).saturating_sub(1)", "0",
+            ASKS, " kind 3: "),
+        "what a cut lets go of in its first leaf is not counted": (
+            "src/chunks.rs", "(start - from).saturating_sub(1) * item + self.shared_bytes(start)",
+            "self.shared_bytes(start)", ASKS, " kind 3: "),
+        "the smaller block that a cut moves its last items to is not counted": (
+            "src/chunks.rs", "less_room(capacity, end - in_tree.max(start)).unwrap_or(0)", "0 * capacity * in_tree",
+            ASKS, " kind 3: "),
         "a slice keeps the whole block that its leaves were filled in": (
             "src/chunks.rs", "                if end - place < Self::LEAF {\n", "                if false {\n",
             SPARE, "left: "),

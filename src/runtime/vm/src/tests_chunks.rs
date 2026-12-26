@@ -207,8 +207,8 @@ static ALLOCATOR: firth_vm_glibc_memory::Counting = firth_vm_glibc_memory::Count
 
 /// No operation on a sequence asks the allocator for more than it counts and the
 /// `SMALL_PER_STEP` that a step may take without. There are more leaves than the root has
-/// children, so that there are branches, and other sequences hold most of them. The
-/// allocator itself says what it was asked for.
+/// children, so that there are branches, and other sequences hold most of them. Some have
+/// one block, and some share none. The allocator itself says what it was asked for.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn counts_what_it_asks_for<T: Cell>(seed: u64, item: T) {
     let leaf = Chunks::<T>::LEAF;
@@ -233,14 +233,26 @@ fn counts_what_it_asks_for<T: Cell>(seed: u64, item: T) {
         } else {
             kept[at].clone()
         };
+        let mut cut = None;
+        if random.below(8) == 0 {
+            // One that nothing else holds any part of, cut in its only block or in its first
+            // leaf, of which it is long enough to hide a part.
+            let leaves = [0, 17][random.below(2)];
+            items = Chunks::new();
+            for _ in 0..=leaves {
+                items.grow(leaf).expect("memory");
+                items.extend(&vec![item.clone(); leaf], &[], 0);
+            }
+            cut = Some((random.below(leaf), items.len()));
+        }
         let length = items.len();
         let before = || {
             let asked = firth_vm_glibc_memory::asked();
             (asked - OUTSIDE_BYTES.get(), COUNTED_HERE.get())
         };
-        let kind = random.below(6);
+        let kind = cut.map_or_else(|| random.below(6), |_| 3);
         let mut told = String::new();
-        let (start, end) = random.range(length, leaf);
+        let (start, end) = cut.unwrap_or_else(|| random.range(length, leaf));
         let more = [1, 3, leaf, 3 * leaf + 7][random.below(4)];
         let new = vec![item.clone(); more];
         let other = kept[random.below(kept.len())].clone();
@@ -346,9 +358,9 @@ fn a_packed_sequence_is_one_vector_again() {
 /// The bytes that a slice asks the allocator for and keeps: its leaves with their two counts
 /// of 8 bytes, a last block with no room to spare, the list of the root, which has room for
 /// 4 leaves and then twice as many, and what `Far` is. That is what a sequence of its items
-/// alone takes, whatever was cut off, and whether something else held the longer one. Only
-/// a slice that ends in the last block of a sequence held once keeps the room there, as one
-/// does that appends have filled.
+/// alone takes, whatever was cut off, and whether something else held the longer one. A
+/// slice that ends in the last block of a sequence held once may keep room there, for four
+/// times its items, as one does that appends have filled. With more it gets room for twice.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 #[test]
 fn a_slice_keeps_no_room_to_spare() {
@@ -391,6 +403,13 @@ fn a_slice_keeps_no_room_to_spare() {
             assert_eq!(bools, expected::<bool>(8_192, 2, 3_616));
         }
     }
+    // The last 8 of a block of 1,024 and the first 8, and the last 8 of a sequence of 20
+    // leaves and 1,000 more. Those are one block again.
+    let ints = |hidden, after| kept(7_i64, hidden, 8, after, false);
+    assert_eq!((ints(1_016, 0), ints(0, 1_016)), (16 * 8, 16 * 8));
+    assert_eq!(ints(20_480 + 992, 0), 16 * 8);
+    assert_eq!(kept(ProdSlot::Int(7), 200, 8, 48, false), 16 * 16);
+    with_defect(Defect::KeepsRoom, || assert_eq!(ints(1_016, 0), 1_024 * 8));
 }
 
 /// Which of the first `count` texts a slice of them still holds.
@@ -503,7 +522,6 @@ fn most_work_of(
         MOST_WORK.set(Work::NONE);
         WORK_IN.set((steps.start, steps.end));
         AT_STEP.set(allocator());
-        AT_JOIN.set(allocator().1);
         let report = program.run("main", stack.to_vec(), ProductionLimits::default());
         assert_eq!(report.status, ProductionStatus::Complete);
         report
@@ -751,20 +769,37 @@ fn a_drop_frees_a_fixed_number_of_parts() {
     assert!(at_once >= 16_384);
 }
 
-/// The most blocks that may be freed and not joined below, small and large. A step frees at
-/// most two small ones there, a row and its list, and there are 1,024 steps from one pause
-/// to the next. A leaf counts for 16 of the 512 slots after which the allocator joins what
-/// was freed, which makes 32, and the last block of a sequence is not counted.
+/// The most small blocks, and the most others, that may wait to be joined. A slot that is
+/// let go of frees at most two, a row and its list, and so does a step by itself. There are
+/// 512 slots, of which a list can have 64 more, or 1,024 steps from one time to the next.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
-const UNJOINED_BLOCKS: [usize; 2] = [2 * 1_024, 33];
+const ROWS_UNJOINED: [usize; 2] = [2 * 1_024 + 2 * 64, 16];
+/// Of the two that a copy has the block of its items is no small one, and a step frees one.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const COPIES_UNJOINED: [usize; 2] = [2 * 1_024 + 2 * 64, 1_024];
+/// A leaf counts for 16 slots, so 32 of them are joined. The others are what the steps free.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const LEAVES_UNJOINED: [usize; 2] = [2 * 1_024 + 2 * 64, 32 + 16];
 
-/// The blocks that are freed and not joined stay under one bound, whatever the number of
-/// rows on the stack that single steps drop, two blocks each, or the length of a sequence of
-/// integers, a leaf for each 1,024. The next large request joins them all in one step. A
-/// count shows that on any machine, and the time of that step does on a slow one only.
+/// The blocks that glibc has not joined or sorted are few before the VM has it do so, and
+/// none after. The next large request does that with all that wait, in one step. glibc itself
+/// says how many they are, for the whole process, so this runs in one of its own.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 #[test]
 fn few_freed_blocks_wait_to_be_joined() {
+    let alone = "FIRTH_TEST_ALONE";
+    if std::env::var_os(alone).is_none() {
+        let test = std::process::Command::new(std::env::current_exe().expect("this program"))
+            .args(["--exact", "tests::few_freed_blocks_wait_to_be_joined"])
+            .args(["--nocapture", "--test-threads=1"])
+            .env(alone, "1")
+            .output()
+            .expect("it starts");
+        let said = String::from_utf8_lossy(&test.stdout);
+        println!("{said}{}", String::from_utf8_lossy(&test.stderr));
+        assert!(test.status.success() && said.contains("1 passed"));
+        return;
+    }
     let dropped = format!(
         "dup pushi:0 prim:eq[Int] {{ drop }} \
          {{ pushi:1 prim:int.sub {}word:dropped }} if",
@@ -775,41 +810,81 @@ fn few_freed_blocks_wait_to_be_joined() {
     let stacked = "dup pushi:0 prim:eq[Int] { drop drop } \
                    { pushi:1 prim:int.sub swap dup pick:2 prim:seq.at[Seq(Int)] \
                    roll:2 roll:2 swap word:stacked } if";
+    // Copies of a row, each into one list, and a small row after it into another, so that
+    // no two of the copies lie side by side.
+    let apart = "dup pushi:0 prim:eq[Int] { drop } \
+                 { pushi:1 prim:int.sub roll:2 prim:seq.empty[Int] pick:4 \
+                 prim:seq.concat[Int] prim:seq.push[Seq(Int)] roll:2 prim:seq.empty[Int] \
+                 pushi:7 prim:seq.push[Int] prim:seq.push[Seq(Int)] roll:2 word:apart } if";
+    let grown = "dup pushi:0 prim:eq[Int] { drop } \
+                 { pushi:1 prim:int.sub roll:2 pick:3 prim:seq.concat[Int] \
+                 roll:2 prim:seq.empty[Int] pushi:7 prim:seq.push[Int] \
+                 prim:seq.push[Seq(Int)] roll:2 word:leaves } if";
     let words = [
         ("dropped", dropped.as_str()),
         ("stacked", stacked),
+        ("apart", apart),
+        ("leaves", grown),
         ("spin", &spin),
     ];
+    let unjoined = |make: &str, work: &str, stack: &[Value]| {
+        ASKS_UNJOINED.set(Some(firth_vm_glibc_memory::Unjoined::new()));
+        MOST_UNJOINED.set([[0; 2]; 2]);
+        most_work(&words, make, work, stack);
+        let [before, after] = MOST_UNJOINED.get();
+        println!("{before:?} blocks, and {after:?} then");
+        (before, after)
+    };
     let rows = |n: usize| {
         let rows = (0..n as i64).map(|n| seq_int(&[n])).collect();
         let list = seq_of(DataType::Seq(Arc::new(DataType::Int)), rows);
         let make = format!("pushi:{n} word:stacked pushi:3000 word:spin");
-        let work = format!("pushi:{} word:dropped", n / 16);
-        most_work(&words, &make, &work, &[list]).unjoined
+        unjoined(&make, &format!("pushi:{} word:dropped", n / 16), &[list])
     };
-    let integers = |n: usize| {
-        let stack = [seq_int(&[7; 1_024])];
-        let make = "dup prim:seq.concat[Int] ".repeat((n / 1_024).ilog2() as usize);
-        most_work(&words, &make, "drop pushi:3000 word:spin", &stack).unjoined
+    // The block of each has 4,096 bytes.
+    let copies = |n: usize| {
+        let make = format!(
+            "prim:seq.empty[Seq(Int)] prim:seq.empty[Seq(Int)] pushi:{n} word:apart roll:1"
+        );
+        unjoined(
+            &make,
+            "drop pushi:3000 word:spin drop drop",
+            &[seq_int(&[7; 512])],
+        )
     };
-    let few = |unjoined: [usize; 2]| {
-        println!("{unjoined:?} blocks");
-        unjoined[0] <= UNJOINED_BLOCKS[0] && unjoined[1] <= UNJOINED_BLOCKS[1]
+    // Leaves of integers, with a small row after each that stays.
+    let leaves = |n: usize| {
+        let make =
+            format!("prim:seq.empty[Int] prim:seq.empty[Seq(Int)] pushi:{n} word:leaves swap");
+        unjoined(
+            &make,
+            "drop pushi:3000 word:spin drop drop",
+            &[seq_int(&[7; 1_024])],
+        )
+    };
+    let none = [0, 0];
+    let few = |(before, after): ([usize; 2], [usize; 2]), most: [usize; 2]| {
+        before[0] <= most[0] && before[1] <= most[1] && after == none
     };
     for power in [12, 14] {
-        assert!(few(rows(1 << power)), "2^{power} rows");
+        assert!(few(rows(1 << power), ROWS_UNJOINED), "2^{power} rows");
     }
-    for power in [17, 20] {
-        assert!(few(integers(1 << power)), "2^{power} integers");
+    for power in [10, 12] {
+        assert!(few(leaves(1 << power), LEAVES_UNJOINED), "2^{power} leaves");
     }
-    // Each defect in the program that shows it: 2^14 rows are 2^15 blocks, and 2^20 integers
-    // 1,024.
-    let unjoined = with_defect(Defect::PauseNeverJoins, || rows(1 << 14));
-    assert!(!few(unjoined) && unjoined[0] >= 1 << 15);
-    let unjoined = with_defect(Defect::NeverJoins, || integers(1 << 20));
-    assert!(!few(unjoined) && unjoined[1] >= 1_024);
-    let unjoined = with_defect(Defect::BlocksUncounted, || integers(1 << 20));
-    assert!(!few(unjoined) && unjoined[1] > 5 * UNJOINED_BLOCKS[1]);
+    for power in [10, 13] {
+        assert!(few(copies(1 << power), COPIES_UNJOINED), "2^{power} copies");
+    }
+    // Each defect in the program that shows it: 2^14 rows are 2^15 blocks.
+    let (before, _) = with_defect(Defect::PauseNeverJoins, || rows(1 << 14));
+    assert!(before[0] > 5 * ROWS_UNJOINED[0], "{before:?}");
+    let (before, after) = with_defect(Defect::NeverJoins, || copies(1 << 13));
+    assert!(before[1] > 5 * COPIES_UNJOINED[1] && after == before);
+    let (before, _) = with_defect(Defect::BlocksUncounted, || leaves(1 << 12));
+    assert!(before[1] > 2 * LEAVES_UNJOINED[1], "{before:?}");
+    // The request is met from one of the copies, and hundreds after that stay as they were.
+    let (_, after) = with_defect(Defect::JoinsUpToOneThatFits, || copies(1 << 13));
+    assert!(after[1] >= 256, "{after:?}");
 }
 
 /// A sequence of n rows is held by all 300 items of another, 256 of them in one leaf. That

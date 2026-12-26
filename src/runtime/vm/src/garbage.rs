@@ -31,10 +31,9 @@
 //    - A long text gives back `PIECE` bytes or more for 128 units.
 //    So the units that were paid never are more than the memory that came back, but for
 //    what is under way in one step. What a program holds and what waits are together no
-//    more than the program held at one time and 7 KiB: 1 for a block of the list that is
-//    not full, 2 for the list of the children of the branch that is being freed, and 4
-//    that `join_freed` asks for and gives back. That is so for any program, however its
-//    values share their parts.
+//    more than the program held at one time and 3 KiB: 1 for a block of the list that is
+//    not full, and 2 for the list of the children of the branch that is being freed. That
+//    is so for any program, however its values share their parts.
 // 4. A run ends for want of memory only when nothing waits.
 // 5. The entries of the list are in blocks of `LISTED`, which are never moved, and are not
 //    counted (`memory.rs`), but point 3 has them. All the lists of this file are asked for
@@ -69,6 +68,11 @@ const FEW: usize = 64;
 /// few blocks that each step frees by itself.
 #[cfg(all(feature = "std", target_env = "gnu"))]
 const JOINED_AFTER: usize = 512;
+
+/// Half of what a pointer can name, less a page or a few: nothing that one process has is so
+/// large.
+#[cfg(feature = "std")]
+const NO_BLOCK: usize = isize::MAX as usize - (1 << 16);
 
 /// The entries in one block of the list.
 const LISTED: usize = 32;
@@ -174,20 +178,23 @@ fn let_go_of_block() {
     }
 }
 
-/// Has the allocator of glibc join the small blocks that it was given back.
+/// Has the allocator of glibc join the blocks that it was given back, and sort them by size
+/// (`dec.sequence-blocks`, "What glibc does"). It does so in a request of a kilobyte or
+/// more that is not met from a block of just that size on the way. So this asks for one
+/// that is larger than any block can be, which it refuses after that.
 #[inline(never)]
 fn join_freed() {
     #[cfg(all(feature = "std", target_env = "gnu"))]
     UNJOINED.set(0);
     #[cfg(test)]
-    if !has(Defect::NeverJoins) {
-        AT_JOIN.set(allocator().1);
-    }
+    note_unjoined(0);
     #[cfg(feature = "std")]
     if cfg!(target_env = "gnu") && !has(Defect::NeverJoins) {
-        // Longer than the blocks that it keeps apart.
-        can_have(1 << 12);
+        let smaller = has(Defect::JoinsUpToOneThatFits);
+        can_have(if smaller { 1 << 12 } else { NO_BLOCK });
     }
+    #[cfg(test)]
+    note_unjoined(1);
 }
 
 impl Waiting {
@@ -599,10 +606,7 @@ std::thread_local! {
     /// The steps for which that is kept.
     static WORK_IN: core::cell::Cell<(u64, u64)> = const { core::cell::Cell::new((0, u64::MAX)) };
     /// `allocator()` when the last step ended.
-    static AT_STEP: core::cell::Cell<(usize, [usize; 2])> =
-        const { core::cell::Cell::new((0, [0; 2])) };
-    /// The blocks that were freed when they were last joined.
-    static AT_JOIN: core::cell::Cell<[usize; 2]> = const { core::cell::Cell::new([0; 2]) };
+    static AT_STEP: core::cell::Cell<(usize, usize)> = const { core::cell::Cell::new((0, 0)) };
 }
 
 /// What a step does, or a pause.
@@ -615,13 +619,10 @@ struct Work {
     raised: usize,
     /// Units that it pays for what it frees.
     freed: usize,
-    /// Blocks that it asks the allocator for, and gives back to it. These and the next are
-    /// 0 where the allocator does not count.
+    /// Blocks that it asks the allocator for, and gives back to it. They are 0 where
+    /// the allocator does not count.
     allocated: usize,
     given_back: usize,
-    /// The blocks that were given back and not joined since, when it ends: those of less
-    /// than a kilobyte, and the others.
-    unjoined: [usize; 2],
 }
 
 #[cfg(test)]
@@ -632,7 +633,6 @@ impl Work {
         freed: 0,
         allocated: 0,
         given_back: 0,
-        unjoined: [0; 2],
     };
 }
 
@@ -643,29 +643,50 @@ fn work(change: impl FnOnce(&mut Work)) {
     STEP_WORK.set(work);
 }
 
-/// The blocks that this thread has asked for, and those that it has given back, small and
-/// large.
+/// The blocks that this thread has asked for, and those that it has given back.
 #[cfg(test)]
-fn allocator() -> (usize, [usize; 2]) {
+fn allocator() -> (usize, usize) {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     return (
         firth_vm_glibc_memory::allocated(),
         firth_vm_glibc_memory::freed(),
     );
     #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-    (0, [0; 2])
+    (0, 0)
+}
+
+#[cfg(all(test, target_os = "linux", target_env = "gnu"))]
+std::thread_local! {
+    /// Asks the allocator what it has not joined, while a test wants to know.
+    static ASKS_UNJOINED: core::cell::RefCell<Option<firth_vm_glibc_memory::Unjoined>> =
+        const { core::cell::RefCell::new(None) };
+    /// The most blocks not joined yet, at a pause or before `join_freed`, and after that.
+    static MOST_UNJOINED: core::cell::Cell<[[usize; 2]; 2]> =
+        const { core::cell::Cell::new([[0; 2]; 2]) };
+}
+
+/// Asks the allocator which blocks it has not joined, if a test wants to know, and keeps
+/// the most: those before it was made to, or `after`.
+#[cfg(test)]
+fn note_unjoined(_after: usize) {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    ASKS_UNJOINED.with_borrow(|asks| {
+        if let Some(asks) = asks {
+            let (mut most, now) = (MOST_UNJOINED.get(), asks.blocks());
+            most[_after] = [0, 1].map(|kind| most[_after][kind].max(now[kind]));
+            MOST_UNJOINED.set(most);
+        }
+    });
 }
 
 /// Ends the count of one step, or of a pause before it.
 #[cfg(test)]
 fn step_worked(step: u64) {
     let mut done = STEP_WORK.replace(Work::NONE);
-    let (allocated, freed) = allocator();
-    let (allocated_then, freed_then) = AT_STEP.replace((allocated, freed));
-    let joined = AT_JOIN.get();
-    done.allocated = allocated - allocated_then;
-    done.given_back = freed[0] + freed[1] - freed_then[0] - freed_then[1];
-    done.unjoined = [freed[0] - joined[0], freed[1] - joined[1]];
+    let now = allocator();
+    let then = AT_STEP.replace(now);
+    done.allocated = now.0 - then.0;
+    done.given_back = now.1 - then.1;
     let (from, to) = WORK_IN.get();
     if !(from..to).contains(&step) {
         return;
@@ -677,6 +698,5 @@ fn step_worked(step: u64) {
         freed: most.freed.max(done.freed),
         allocated: most.allocated.max(done.allocated),
         given_back: most.given_back.max(done.given_back),
-        unjoined: [0, 1].map(|at| most.unjoined[at].max(done.unjoined[at])),
     });
 }

@@ -50,6 +50,8 @@ impl ProdMachine<'_, '_> {
                 check = self.cost.steps.saturating_add(STEPS_BETWEEN);
             }
             pay(UNITS_AT_PAUSE);
+            #[cfg(test)]
+            note_unjoined(0);
             if !has(Defect::PauseNeverJoins) {
                 join_freed();
             }

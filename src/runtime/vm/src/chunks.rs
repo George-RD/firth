@@ -44,6 +44,13 @@ const _: () = {
     assert!((HIDDEN << 13) * size_of::<bool>() <= COPIED_WHOLE);
     assert!((HIDDEN << 8) * size_of::<ProdSlot>() <= COPIED_WHOLE);
 };
+/// The room that a last block gets when a cut leaves it `length` items and room for more than
+/// four times as many. As many again can be added before it grows, so that items cut off
+/// and added by turns do not move it each time.
+fn less_room(capacity: usize, length: usize) -> Option<usize> {
+    (capacity > 4 * length.max(4)).then_some(2 * length)
+}
+
 /// What a freed leaf or branch counts for in `let_go`. The allocator looks at one longer
 /// than at a small block, and sorts it among others.
 const BLOCK_UNJOINED: usize = 16;
@@ -422,10 +429,15 @@ impl<T: Cell> Chunks<T> {
     /// Before a cut to the items from `start` to `end`, which are inside: the same.
     fn cut_room(&self, start: usize, end: usize) -> Result<(), VmError> {
         let bytes = match self {
-            Self::Near(items) if core::mem::needs_drop::<T>() => {
-                (items.len() - (end - start)).saturating_sub(1) * size_of::<T>()
+            Self::Near(items) => {
+                let gone = if core::mem::needs_drop::<T>() {
+                    (items.len() - (end - start)).saturating_sub(1)
+                } else {
+                    0
+                };
+                let room = less_room(items.capacity(), end - start).unwrap_or(0);
+                (gone + room) * size_of::<T>()
             }
-            Self::Near(_) => 0,
             Self::Far(far) => far.cut_bytes(start, end, false),
         };
         if bytes > 0 {
@@ -535,6 +547,24 @@ impl<T: Cell> Chunks<T> {
     /// Keeps the items from `start` to `end`, which are inside. Gives how many were
     /// copied. `cut_room` has made sure of the memory.
     fn cut(&mut self, start: usize, end: usize) -> usize {
+        let copied = self.cut_to(start, end);
+        let block = match self {
+            Self::Near(items) => items,
+            Self::Far(far) => &mut far.tail,
+        };
+        if let Some(room) = less_room(block.capacity(), block.len())
+            && !has(Defect::KeepsRoom)
+        {
+            let mut less = Vec::new();
+            if less.try_reserve_exact(room).is_ok() {
+                less.append(block);
+                *block = less;
+            }
+        }
+        copied
+    }
+
+    fn cut_to(&mut self, start: usize, end: usize) -> usize {
         match self {
             Self::Near(items) => {
                 let mut gone: Vec<T> = if core::mem::needs_drop::<T>() && end - start < items.len()
@@ -931,14 +961,18 @@ impl<T: Cell> Far<T> {
                 + 32 * size_of::<Option<Tree<T>>>();
         }
         let leaf_of = |place: usize| place >> T::LEAF_BITS;
+        // The last block again, if it would have much room to spare.
+        let less = |capacity: usize, in_tree: usize| {
+            less_room(capacity, end - in_tree.max(start)).unwrap_or(0) * size_of::<T>()
+        };
         let mut bytes = 0;
         let mut in_tree = self.in_tree;
         if end < in_tree {
             in_tree = end & !(Self::LEAF - 1);
-            bytes += size_of::<T::Leaf>() + path;
+            bytes += size_of::<T::Leaf>() + path + less(end - in_tree, in_tree);
         } else if !shared {
             let gone = in_tree + self.tail.len() - end;
-            bytes += gone.saturating_sub(1) * item;
+            bytes += gone.saturating_sub(1) * item + less(self.tail.capacity(), in_tree);
         }
         if start >= in_tree {
             return bytes + (start - in_tree) * item;
@@ -1470,6 +1504,8 @@ enum Defect {
     LosesFirst,
     /// It is not moved out of a leaf of which it needs little.
     HidesMuch,
+    /// It keeps the room of its last block, however few items are left there.
+    KeepsRoom,
     /// One that is cut inside its first leaf reads that from its own start on.
     MissesStart,
     /// A drop frees all that was in its value.
@@ -1482,6 +1518,9 @@ enum Defect {
     PauseNeverJoins,
     /// Leaves and branches are not counted.
     BlocksUncounted,
+    /// The allocator is asked for a size that a freed block can have.
+    #[cfg(feature = "std")]
+    JoinsUpToOneThatFits,
 }
 
 #[cfg(any(test, feature = "steptime"))]
