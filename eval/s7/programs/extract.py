@@ -102,7 +102,7 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
     agent = log.stem.removeprefix("agent-")
     if not (named := log.parent / f"agent-{agent}.jsonl").is_file() or not named.samefile(log):
         raise SystemExit(f"{log.name} does not have the form agent-ID.jsonl")
-    lines, left, calls, inside, written = [], collections.Counter(), 0, {}, {}
+    lines, left, calls, inside, written, answers, back = [], collections.Counter(), 0, {}, {}, {}, {}
     ours, theirs, due, advice = [], [], [s.strip() for s in sent], False
     # What a Read in the author's own directory can show: the driver's files, and what the author wrote.
     own_lines = {row for f in (Path(own).iterdir() if Path(own).is_dir() else ()) if f.is_file() for row in f.read_text(errors="replace").split("\n")}
@@ -138,6 +138,8 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
                 theirs.append({k: v for k, v in b.items() if k not in ("type", "input")})
                 if not audit_subagent.allowed(name, inp, prompt, Path(own), 1, None):
                     kept.append({"call": calls, "tool": tool(name), "not allowed, input": digest(b.get("input"))})
+                    if name == "Read" and inp.get("file_path") in answers:
+                        back[b.get("id")] = answers[inp["file_path"]]
                     theirs.append(b.get("input"))
                     continue
                 theirs.append({k: v for k, v in inp.items() if k not in INPUTS[name] or k not in ("content", "message", "file_path") and word(v) != v})
@@ -146,6 +148,7 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
                 if name == "Write":
                     own_lines.update(str(inp.get("content")).split("\n"))
                     written[b.get("id")] = WROTE.format(inp["file_path"])
+                    answers[inp["file_path"]] = str(inp.get("content")).split("\n")
                 kept.append({"call": calls, "tool": name, "input": {
                     k: own_text(str(inp[k])) if k in ("content", "message") else inp[k] if k == "file_path" else word(inp[k])
                     for k in INPUTS[name] if k in inp}, "other inputs": len(set(inp) - set(INPUTS[name]))})
@@ -172,6 +175,12 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
                     theirs.append({k: v for k, v in b.items() if k not in THOUGHT})
                 elif kind == "user" and b.get("type") == "tool_result" and b.get("tool_use_id") in written and b.get("content") == written[b["tool_use_id"]]:
                     theirs.append({k: v for k, v in b.items() if k != "content"})
+                elif kind == "user" and b.get("type") == "tool_result" and b.get("tool_use_id") in back and isinstance(b.get("content"), str):
+                    # A read of its own answer is not allowed and voids the sample. Its rows are still what the author wrote, each if it is,
+                    # whole, the line of that number of its last write before the read. They stand in the extract with that write.
+                    wrote = back[b["tool_use_id"]]
+                    mine = lambda row: (m := re.fullmatch(r" *([0-9]+)\t(.*)", row)) and 0 < int(m[1]) <= len(wrote) and wrote[int(m[1]) - 1] == m[2]
+                    theirs.append({**b, "content": "\n".join(row for row in b["content"].split("\n") if not mine(row))})
                 else:
                     theirs.append(b)
         if kind == "assistant":

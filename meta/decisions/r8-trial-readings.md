@@ -19,6 +19,7 @@ a language one that is always ruled on, and excepts two texts: "Run any Python t
 author's own prompt in its notice that a file was cut. An answer whose text is withheld is not scored, and the verdict can then be "not decided".
 
 The section "Added on 25 December 2026" changes point 6 and clarifies points 3 and 7. It was written after the result of pool 1 in Python was known, and has an approval of its own.
+The section "Added on 26 December 2026" raises the limit of point 8 and leaves out the Haiku row, and clarifies point 6. It has an approval of its own too.
 
 ## Context
 
@@ -231,6 +232,30 @@ E. **Three clarifications.** They change no rule and favour neither side.
      and is pinned apart from the freeze. Its file for the author type differs from `main`'s in three added lines, `model: claude-sonnet-5-5`, `effort: medium` and
      `omitClaudeMd: true`. It is the same commit for Firth as it was for Python.
    - *`dec.r8-kept-logs`, point 7.* What its part of 25 December does to the test of 24 December is said there.
+
+## Added on 26 December 2026
+
+Accepted on 26 December 2026 by the coordinating session (`https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K`), under the delegation in
+`dec.real-software-direction`, on condition that the independent review of the commit that is merged passes. It was written after both arms of pool 1 had run, with their results known (13 of 24 passed in Python,
+15 of 24 in Firth), and before any scored author had started. No result is a ground for either point.
+
+F. **The limit of point 8, and the Haiku row.** The limit is 26 million output tokens in place of 8, for the pools and the scored run together, and the whole Haiku row is left out. Point 8 lets the coordinating session do
+   either, on token figures alone and before the run. The figures are in the pre-registration, 26 December: 6.62 million used, and 16.5 million estimated for Sonnet's scored run, up to 19.3 in 90 of 100 draws. That
+   is about 225 dollars at list prices. Passing the limit still stops nothing.
+   - Row R8 asks for "a fresh-context model", which Sonnet 5.5 is. Haiku 4.5 is the roadmap's secondary check. It was never measured, and if it wrote as much as Sonnet it would double the cost for a figure that no goal needs.
+   - The line on Haiku in `todo.s7-real-software-tier` stays open, as point 8 says, and the result says nothing about a smaller model.
+   - The row cannot be brought back into this run once a scored author has started. A later trial with Haiku needs a pre-registration of its own.
+
+   *Side:* neither. No sample of Sonnet's depends on it.
+G. **A turn that ends at the limit of a response** is an author that runs out of output (point 6), whatever words the harness puts on it. It is a failed sample or a missing first answer, and never a crash. This changes nothing: both arms of
+   pool 1 were judged so.
+   *Side:* Python, as the table of point 6 says.
+
+Rejected for F:
+- *Raise the limit to 46 million and keep Haiku.* It would close the todo's line, at twice the cost.
+- *Fewer samples, a lower effort or a smaller limit for each author.* Each is easier on tokens. The first lowers the power that the gap of 1/6 in point 3 needs. The others change the subject between the pool and the run,
+  and would reach Firth's authors first.
+- *Decide on Haiku after Sonnet's run.* By then Sonnet's results are known.
 
 ## Consequences
 

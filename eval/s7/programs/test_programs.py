@@ -1449,6 +1449,22 @@ def extracted(tmp: Path) -> None:
         check(code == 1 and "also stand" in said_ and "moving" not in said_, f"a private text that an author reads back {what} is refused", said_)
     check(make([*base, read_own, result(f"1\t{secret}")])[0] == 0, "a text that stands nowhere else passes")
     own_file.write_text(repair_)
+    # The author's own answer. The read is not allowed, and the audit voids the sample for it, but its rows are the author's words.
+    path, body = f"{own}/answer-1.md", f"x\n{secret}\ny\nthe last line of the answer stands here"
+    answered, back = use("Write", "v", file_path=path, content=body), use("Read", "z", file_path=path, offset=2, limit=1)
+    code, said_ = make([*base, answered, back, result(f"2\t{secret}\n3\ty")])
+    check(code == 0 and [k["tool"] for line in json.loads(said_)["lines"] for k in line["kept"] if "not allowed, input" in k] == ["Read"] and f"2\\t{secret}" not in said_,
+          "the rows of its own answer that an author reads back are its own words, and are not kept a second time", said_)
+    for what, evs in (("beside a note with the same words", [answered, back, result(f"2\t{secret}"), note]),
+                      ("with another number", [answered, back, result(f"3\t{secret}")]), ("without a number", [answered, back, result(secret)]),
+                      ("with more on the line", [answered, back, result(f"2\t{secret} by the sea")]), ("cut", [answered, back, result(f"2\t{secret[:-1]}")]),
+                      ("with a reminder", [answered, back, result(f"2\t{secret}\n<system-reminder>{secret}</system-reminder>")]),
+                      ("in a list of parts", [answered, back, result([{"type": "text", "text": f"2\t{secret}"}])]),
+                      ("with a field beside them", [answered, back, said("user", [{"type": "tool_result", "tool_use_id": "z", "content": "3\ty", "note": secret}])]),
+                      ("before it wrote them", [back, result(f"2\t{secret}"), answered]), ("from another file", [answered, use("Read", "z", file_path=f"{own}/../r8-002/answer-1.md"), result(f"2\t{secret}")]),
+                      ("of an answer that it wrote again since", [answered, use("Write", "v2", file_path=path, content="x\nz"), back, result(f"2\t{secret}")])):
+        code, said_ = make([*base, *evs])
+        check(code == 1 and "also stand" in said_ and "moving" not in said_, f"rows of its answer {what} are refused", said_)
     # Of a thinking block only the thinking, its signature and the data of a redacted one are the author's.
     thought = lambda **more: said("assistant", [{"type": "thinking", "thinking": secret, "signature": secret, **more}, {"type": "redacted_thinking", "data": secret}])
     check(make([*base, thought(), tell])[0] == 0, "its thinking, with its signature, and a redacted one are its own")

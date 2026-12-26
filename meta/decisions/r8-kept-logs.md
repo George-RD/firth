@@ -16,6 +16,7 @@ Point 7 was added to on the same day, after the first author of the trial had en
 The changes of 25 December 2026 were made after pool 1 in Python and before the next part of the trial. They are the exception for a crash in
 point 9 and the section "Added on 25 December 2026". The coordinating session approved them on that day under `dec.real-software-direction`, on
 condition that the independent review of the commit that is merged passes. Pool 1 in Python is not judged again.
+The section "Added on 26 December 2026" was written after both arms of pool 1, and has an approval of its own.
 **It changes how a criterion is read** (rule 2). Row R8 in `docs/roadmap.md` asks for "the pass rate
 retained", which point 2 of `dec.r8-trial-readings` reads as kept on record with the transcripts.
 `todo.s7-real-software-tier` asks for transcripts too. For this trial a transcript means the extracts and the output of the checks that
@@ -155,6 +156,16 @@ scripts as they were.
   20,000, the length and the digest. A tool says at the end why it stopped, so before this a program that wrote much to standard error and then met a
   memory limit hid which limit it was, the trial's or the machine's. No answer is judged differently, since the whole output is compared before it is
   cut, and an author is shown the first 20,000 bytes alone, as before.
+
+## Added on 26 December 2026
+
+Approved on 26 December 2026 by the coordinating session (https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K), under the
+delegation in `dec.real-software-direction`, on condition that the independent review of the commit that is merged passes. It was written after both arms of pool 1 had run and before any scored author had started. It holds from the next pin of the scripts.
+
+- **To point 3.** An author that reads its own answer file back makes a call that is not allowed, and the sample is a void, as before. The rows that this read shows are not searched as the harness's
+  words if each is, whole and with its number, a line of what the author last wrote to that file before the read. Any other row, and all else in the result, is searched. The extract does not keep the rows, since it has them in the
+  `Write`. Without this the search stops the push for the author's own words, as it did for `r8-019` of the Firth arm.
+  *Side:* neither. A find changes no status by itself.
 
 ## What a reader can check, and what must be taken on trust
 

@@ -679,3 +679,82 @@ numbers that clear a pool and the comparison of an answer with a case are as the
 text of the note alone. The forms for the other fields of its line are the scripts' choice. So is it that the first author no longer stops the session for the
 field, which the addition of 24 December had kept. The coordinating session itself, and no fresh agent, ruled on the reply to the `Write`. It also approved the changes to
 the scripts, and an independent reviewer then approved the scripts.
+
+### 26 December 2026: the limit on tokens, a turn that runs out of output, and two repairs, before the scored run
+
+This addition is about points that must be settled before the first scored sample. The addition that pins the scored run comes later. No scored author has started.
+
+**What was known by then.** Both arms of pool 1 had run and were scored. In Firth 15 of 24 samples passed within two rounds and 8 on the first answer. The line is 21, so the pool stands, the scored
+specifications stay as they are and there is no pool 2. The coordinating session and the agent that prepared this text knew that when the text was finished. The agent
+took the tokens from the archives up to `end-1`, which hold no hidden result, and had made the estimate before it was told the score. The result is no evidence for S7 or R8, and it is
+no ground for anything below. The number of tokens is not independent of it, since a failed first answer brings a second round. No rule on what passes, on the comparison or on the number of samples changes.
+
+**The limit.** "Cost" says that the estimate is made again from the pool's figures before the scored run, and that above the limit "the coordinator may raise it or leave out the whole Haiku
+row, on token figures alone and before that run". The measured output tokens of the authors, voids counted:
+
+| Pool 1 | Authors | All | Median | Mean | Least | Most | Mean of the lightest and of the heaviest task |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Firth | 25 | 6,197,392 | 233,705 | 247,896 | 59,625 | 755,778 | 74,255 and 544,261 |
+| Python | 25 | 418,990 | 14,703 | 16,760 | 4,149 | 40,254 | 4,382 and 34,652 |
+
+So 6.62 of the 8 million are used. The scored specifications are about as long as the pool's (a median of 9,200 bytes for 9,000), and the length of a page does not tell the tokens, so the
+estimate takes the pool's authors as they are, voids included:
+
+| 60 authors in each language | Firth | Python | Together | Together in 90 of 100 draws |
+| --- | --- | --- | --- | --- |
+| Sonnet 5.5 | 15.5 million | 1.05 million | 16.5 million | 12.8 to 19.3 million |
+
+The last column draws twenty tasks from the pool's eight, and three authors for each, 20,000 times (seed 0). Eight tasks are few, so the true range is wider. If every scored task were as heavy as the heaviest of
+the pool, the run would take about 35 million. Haiku 4.5 was not measured. If it wrote as much as Sonnet, its row would take 16.5 million more.
+
+**The limit is 26 million output tokens in place of 8, and the whole Haiku row is left out.** The 26 million are the 6.6 used and the 19.3 of the upper end above. At the list prices that the harness showed for
+the driver's session of the Firth arm (66 dollars for 4.82 million output tokens of the authors, what they read included), 16.5 million are about 225 dollars. The first estimate for the primary run, 3.8 million, was too low by a factor of about four. Most of
+an author's output is thinking: 4.17 of those 4.82 million. The run needs more than the old limit without Haiku too, and `dec.r8-trial-readings`, point 8, says that it goes ahead "whatever it costs".
+
+- *Why Haiku is left out.* Row R8 asks for "a fresh-context model", which Sonnet 5.5 is. Haiku 4.5 is the roadmap's secondary check of how learnable the language is for a small model. At 16.5 million, which nobody has measured, it
+  would double the cost for a figure that no goal needs.
+- *What that costs.* The line on Haiku in `todo.s7-real-software-tier` stays open, and the report says so with this reason. The result says nothing about a smaller model. The tables above that list Haiku 4.5 with
+  60 samples in each language show the plan as it was.
+- *It cannot come back into this run* once a scored author has started, whatever Sonnet's result is and however few tokens it used. A later trial with Haiku needs a pre-registration of its own.
+- *What is not changed to save tokens:* the number of samples, the effort and the limit of a response. Fewer samples would lower the power of the comparison. The others would make another subject of Sonnet than the
+  pool's, and would reach Firth's authors, who write about fifteen times as much, before Python's.
+
+As before, passing the limit during a run does not stop it. No author is stopped for it, no sample is left out and no cell is closed, in either language. The report gives the tokens by language beside this estimate.
+*Side:* neither. No sample of Sonnet's depends on it.
+
+**A turn that runs out of output.** In the Firth arm two first turns (`r8-004` and `r8-011`) ended without an answer. The harness's notice called it an "API error" that "exceeded the 128000 output
+token maximum". Each author had filled four responses of 128,000 tokens, one after the other, and the harness then gave up. The error's own field in the log is `max_output_tokens`.
+
+This was settled before pool 1: "A failed sample, which is kept: an author that stops, or runs out of output or context, without a complete program. After the first round it gets the feedback
+round." It is not "an API or infrastructure error", although the notice uses those words. `programs.py` has decided by that field since the first pin, and both samples were treated so. The rule stays, for both
+languages and both rounds:
+
+- a first turn that ends so without a complete program is a missing first answer. The author gets the feedback round;
+- a second turn that ends so without a complete program leaves the first answer standing;
+- if the answer was complete in the file before the turn ended, it counts;
+- a response that is cut and that the harness lets the author go on from is no event at all (the known item `output-limit`).
+
+*Side:* Python. In pool 1 a response met this limit in the first turn of 18 of the 25 Firth authors and in none of the 25 Python authors, and 16 of the 18 went on and handed in an answer. `dec.r8-trial-readings`,
+point 6, names this side already. The other rule, to replace such a sample, would give a new try to the authors that did worst, nearly all of them in one language. The report
+gives by language how many authors met the limit, how many turns ended at it, and their results.
+
+**Two repairs, from the next pin of the scripts on.** In the Firth arm `r8-019` read a part of its own first answer in its second round. The audit does not allow that read, so the sample is void, as `r8-016` was
+in the Python arm. The search for private words stopped the driver as well. It took the rows of that read, which the author itself had written, for words of the harness, 193 runs of six words. The coordinating
+session ruled them harmless, and they were archived with the reason. A script that the ruling named, `own.py`, checked it on the raw log, and was used once.
+
+- *`extract.py`.* A row of such a read is not searched any more if it is, whole and with its number, a line of what the author last wrote to that file. A row that differs, has another number, or
+  stands beside other text is searched as before, and so is the rest of the log. The rows are not kept in the extract, which has the `Write` already. **The read is still not allowed and
+  still voids the sample.** `dec.r8-kept-logs` has this under 26 December.
+- *The driver's script.* When a second round stopped before its results were written, and its checks already said void, the driver took the sample for one that was over. Its second round was then never
+  archived. Now such a round is still to be done, and `round` archives it after the ruling. `r8-019` was mended by `own.py`, which took away the audit's output of the stopped round so that `round`
+  made it again.
+
+*Side:* neither, as far as is known. Neither changes a status or a result. The void for reading one's own answer reaches Firth's authors sooner, because their answers are longer, and mostly
+in a second round, which only a failed first answer has. Its replacement is a new try, so in a pool or a cell it favours the language that has it more often. There was one in each arm. The rule stays as it
+was in both pools, and the report gives these voids by language.
+
+**Why the scripts may change here.** Each later part has pins of its own ("Later parts"), and `todo.r8-extract-gaps` says that a change "goes in before the next pin or after the last sample". The language, the library
+and the documents of the prompt stay at the freeze, `9c65acb`. Only the scripts get a new commit, which the addition that pins the scored run names. Against `9c65acb`, this change touches under `eval/s7` only `extract.py`, its tests and
+this file. The runner, the audit, the context scan and the analysis are the same bytes, so an answer is judged as before. The statuses of both arms, derived again from the archived files with the new scripts, are the
+same for all 50 samples: 24 kept and one void by the audit in each. The change to `extract.py` itself cannot be shown on the pools' logs, since raw logs are not kept. It is shown on planted
+ones in `test_programs.py`. Neither arm is judged again. The coordinating session approved the limit, the reading and the change to the scripts, and `todo.r8-own-answer-read` has the criteria of the last.
