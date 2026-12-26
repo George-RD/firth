@@ -651,7 +651,7 @@ fn a_fast_path_checks_the_type_of_what_it_reads() {
     fn integers_as_texts(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
         context.push_slot(ProdSlot::Seq(Rc::new(ProdSeq::Items {
             element: DataType::Text,
-            items: vec![ProdSlot::Int(1)],
+            items: Chunks::from_vec(vec![ProdSlot::Int(1)]),
         })))
     }
     let mut registry = default_registry();

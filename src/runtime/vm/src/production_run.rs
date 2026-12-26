@@ -37,16 +37,28 @@ fn compose(composed: &mut Rc<DynQuote>, right: &mut Rc<DynQuote>) -> Result<(), 
 }
 
 impl ProdMachine<'_, '_> {
-    /// Runs to the end, and every `STEPS_BETWEEN` steps makes sure that memory is
-    /// left (`memory.rs`).
+    /// Runs to the end. Every `STEPS_BETWEEN` steps it makes sure that memory is left
+    /// (`memory.rs`), and while anything waits to be freed it frees some more often
+    /// (`garbage.rs`).
     fn run(&mut self) -> Result<(), Halt> {
+        let mut check = 0;
         loop {
-            self.pause = self
-                .cost
-                .steps
-                .saturating_add(STEPS_BETWEEN)
-                .min(self.max_steps);
-            memory_left().map_err(|error| self.trap(error))?;
+            #[cfg(feature = "steptime")]
+            let clock = std::time::Instant::now();
+            if self.cost.steps >= check {
+                memory_left().map_err(|error| self.trap(error))?;
+                check = self.cost.steps.saturating_add(STEPS_BETWEEN);
+            }
+            let next = if pay(UNITS_AT_PAUSE) {
+                check.min(self.cost.steps.saturating_add(STEPS_BETWEEN_PAUSES))
+            } else {
+                check
+            };
+            self.pause = next.min(self.max_steps);
+            #[cfg(feature = "steptime")]
+            step_times::note(self.cost.steps, "pause", clock);
+            #[cfg(test)]
+            step_worked(self.cost.steps);
             match self.run_to_pause() {
                 Err(Halt::Limit(ProductionLimit::Steps)) if self.pause < self.max_steps => {}
                 ended => return ended,
@@ -76,10 +88,34 @@ impl ProdMachine<'_, '_> {
                 return Err(Halt::Limit(ProductionLimit::Steps));
             }
             let before = self.cost.steps;
-            if let Err(halt) = self.step(instruction) {
+            #[cfg(feature = "steptime")]
+            let clock = std::time::Instant::now();
+            let ended = self.step(instruction);
+            #[cfg(feature = "steptime")]
+            step_times::note(before, self.kind(instruction), clock);
+            #[cfg(test)]
+            step_worked(before);
+            if let Err(halt) = ended {
                 self.fault_kernel = self.fault_charge(instruction, before);
                 return Err(halt);
             }
+        }
+    }
+
+    /// The name of an instruction in `step_times`.
+    #[cfg(feature = "steptime")]
+    fn kind(&self, instruction: ProdInstr) -> &'static str {
+        match instruction {
+            ProdInstr::Prim(index) | ProdInstr::Fast(_, index) => {
+                match self.code.prims[index as usize].definition.key {
+                    PrimKey::Seq(SeqOp::Push, _) => "push",
+                    PrimKey::Seq(SeqOp::Set, _) => "set",
+                    PrimKey::Seq(SeqOp::At, _) => "at",
+                    _ => "primitive",
+                }
+            }
+            ProdInstr::Drop => "drop",
+            _ => "other",
         }
     }
 
@@ -203,7 +239,7 @@ impl ProdMachine<'_, '_> {
             && let Some(length) = self.stack[index].data_len()
         {
             let (copy, width) = match &self.stack[index] {
-                ProdSlot::Text(bytes) => (ProdSlot::Text(Rc::new((**bytes).clone())), 1),
+                ProdSlot::Text(bytes) => (ProdSlot::Text(Rc::new(TextBytes::clone(bytes))), 1),
                 ProdSlot::Seq(items) => {
                     let width = items.width();
                     (ProdSlot::Seq(Rc::new((**items).clone())), width)
@@ -443,6 +479,7 @@ impl ProdMachine<'_, '_> {
             ProdInstr::Quote => {
                 self.reach(0)?;
                 self.charge(1, true);
+                pay(UNITS_AT_STEP);
                 let value = self.pop();
                 let linear = self.usage(&value) == Usage::Linear;
                 self.stack.push(ProdSlot::Dyn(Rc::new(DynQuote {
@@ -745,6 +782,7 @@ impl ProdMachine<'_, '_> {
 
     #[inline(never)]
     fn step_compose(&mut self) -> Result<(), Halt> {
+        pay(UNITS_AT_STEP);
         let below = self.reach(1)?;
         self.ensure_quotation(below, VmError::TypeFault)?;
         self.ensure_quotation(below + 1, VmError::TypeFault)?;
@@ -796,6 +834,7 @@ impl ProdMachine<'_, '_> {
     fn run_primitive(&mut self, index: u32) -> Result<(), Halt> {
         let prim = Rc::clone(&self.code.prims[index as usize]);
         let prim = &*prim;
+        pay(UNITS_AT_STEP);
         let definition = &prim.definition;
         let inputs = definition.input.len();
         let outputs = definition.output.len();
@@ -828,6 +867,13 @@ impl ProdMachine<'_, '_> {
             );
         #[cfg(not(test))]
         let unguarded = false;
+        // A text is one block, so a write copies all of it where it is shared.
+        if waits()
+            && prim.guard.writes()
+            && let Some(ProdSlot::Text(bytes)) = self.stack.get(base)
+        {
+            settle(|| Rc::strong_count(bytes) > 1, bytes.len());
+        }
         let shared = self.stack.get(base).is_some_and(ProdSlot::is_shared);
         if !unguarded {
             self.guard(prim, base)?;
@@ -924,9 +970,7 @@ impl ProdMachine<'_, '_> {
             match slot {
                 ProdSlot::Seq(items) => {
                     if let ProdSeq::Items { items, .. } = Rc::make_mut(items) {
-                        for item in items {
-                            replace(item, old, new);
-                        }
+                        items.each_mut(|item| replace(item, old, new));
                     }
                 }
                 ProdSlot::Node(node) => {
@@ -1000,7 +1044,7 @@ impl ProdMachine<'_, '_> {
     /// is shared, a writing handler makes room in its own copy instead.
     fn guard(&mut self, prim: &ProdPrim, base: usize) -> Result<(), Halt> {
         match prim.guard {
-            PrimGuard::Index { .. } => {
+            PrimGuard::Index { writes } => {
                 let length = self.stack[base].data_len().unwrap_or(0);
                 let inside = match self.stack.get(base + 1) {
                     Some(ProdSlot::Int(index)) => {
@@ -1017,6 +1061,14 @@ impl ProdMachine<'_, '_> {
                     }
                     return Err(self.trap(VmError::PrimitiveFault));
                 }
+                if writes
+                    && let (ProdSlot::Seq(items), Some(ProdSlot::Int(index))) =
+                        (&self.stack[base], self.stack.get(base + 1))
+                    && Rc::strong_count(items) == 1
+                    && items.write_room(*index as usize).is_err()
+                {
+                    return Err(self.trap(VmError::AllocationFailure));
+                }
             }
             PrimGuard::Reserve => {
                 if self.stack[base].grow(1).is_err() {
@@ -1031,11 +1083,10 @@ impl ProdMachine<'_, '_> {
                 };
                 let start = bound(self.stack.get(base + 1));
                 let end = bound(self.stack.get(base + 2));
-                let inside = match (start, end) {
-                    (Some(start), Some(end)) => start <= end && end <= length,
-                    _ => false,
-                };
-                if !inside {
+                let Some((start, end)) = start
+                    .zip(end)
+                    .filter(|(start, end)| start <= end && *end <= length)
+                else {
                     self.charge(prim.definition.cost, true);
                     self.cost.primitives += 1;
                     #[cfg(test)]
@@ -1043,6 +1094,12 @@ impl ProdMachine<'_, '_> {
                         return Err(trap_at(VmError::PrimitiveFault, None));
                     }
                     return Err(self.trap(VmError::PrimitiveFault));
+                };
+                if let ProdSlot::Seq(items) = &self.stack[base]
+                    && Rc::strong_count(items) == 1
+                    && items.cut_room(start, end).is_err()
+                {
+                    return Err(self.trap(VmError::AllocationFailure));
                 }
             }
             PrimGuard::Case { case, .. } => {

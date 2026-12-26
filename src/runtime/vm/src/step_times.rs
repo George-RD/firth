@@ -1,0 +1,73 @@
+//! The time of each step of a run, for `examples/step_times`. Only with the feature
+//! `steptime`: reading the clock twice takes longer than most steps.
+
+use alloc::vec::Vec;
+use core::cell::RefCell;
+
+use crate::{DEFECT, Defect};
+
+/// A step that took `LEAST` nanoseconds or more.
+#[derive(Debug, Clone, Copy)]
+pub struct Slow {
+    pub step: u64,
+    /// `push`, `set`, `at`, another primitive, `drop`, `pause` or `other`.
+    pub kind: &'static str,
+    pub nanoseconds: u64,
+}
+
+pub const LEAST: u64 = 2_000;
+/// The room for them, which is made before the run, so that the log is no part of it.
+const MOST: usize = 1 << 18;
+
+/// A defect to show that the measurement finds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Planted {
+    /// A sequence is one block, which doubles when it is full.
+    Doubling,
+    /// What is dropped is freed at once.
+    FreedAtOnce,
+}
+
+std::thread_local! {
+    static LOG: RefCell<Vec<Slow>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Starts the log of this thread, for runs with the defect in them, if there is one.
+pub fn start(planted: Option<Planted>) {
+    DEFECT.set(planted.map(|planted| match planted {
+        Planted::Doubling => Defect::Doubles,
+        Planted::FreedAtOnce => Defect::FreesAtOnce,
+    }));
+    LOG.with(|log| {
+        let mut log = log.borrow_mut();
+        log.clear();
+        log.reserve_exact(MOST);
+    });
+}
+
+/// What was noted.
+///
+/// # Panics
+///
+/// Where the log was full, since the slowest step may be missing.
+pub fn take() -> Vec<Slow> {
+    let log = LOG.with(RefCell::take);
+    assert!(log.len() < MOST, "too many slow steps");
+    log
+}
+
+pub(crate) fn note(step: u64, kind: &'static str, clock: std::time::Instant) {
+    let nanoseconds = clock.elapsed().as_nanos() as u64;
+    if nanoseconds >= LEAST {
+        LOG.with(|log| {
+            let mut log = log.borrow_mut();
+            if log.len() < log.capacity() {
+                log.push(Slow {
+                    step,
+                    kind,
+                    nanoseconds,
+                });
+            }
+        });
+    }
+}

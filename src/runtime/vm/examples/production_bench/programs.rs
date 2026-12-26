@@ -5,8 +5,8 @@
 // tokens and `[ ... ]` for a quotation. Each benchmark's expected result is
 // computed independently (`expected_*`), not by either executor.
 //
-// This file is shared by `examples/production_bench/main.rs` and
-// `src/tests_production.rs`, so it uses nothing but `alloc`/`std` strings.
+// This file is shared by `examples/production_bench/main.rs`, `examples/step_times`,
+// `src/tests_production.rs` and `src/tests_chunks.rs`, so it uses nothing but `alloc`/`std` strings.
 
 /// `sum-to` exactly as `firthCompile` lowers `examples/programs/sum-to.firth`:
 /// a tail-recursive scalar loop, `n -- 1 + 2 + ... + n`.
@@ -219,6 +219,109 @@ pub const READ_BODY: &str = "pick:1 pushi:0 prim:seq.at[Int] drop";
 /// `xs k -- xs k`: replaces element 0 of a copy, so that the bytes of a
 /// sequence it keeps have to be copied.
 pub const SET_COPY_BODY: &str = "pick:1 pushi:0 pick:2 prim:seq.set[Int] drop";
+
+// Programs over long sequences. Each takes n and leaves one integer.
+
+/// `rows n -- rows'`: appends n rows of one integer.
+pub const ROWS: (&str, &str) = (
+    "rows",
+    "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+     pushq:[ pushi:1 prim:int.sub swap prim:seq.empty[Int] pick:2 prim:seq.push[Int] \
+             prim:seq.push[Seq(Int)] swap word:rows ] if",
+);
+
+/// `xs n -- xs'`: sets each of the first n items to its index, from the last on.
+pub const SETS: (&str, &str) = (
+    "sets",
+    "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+     pushq:[ pushi:1 prim:int.sub swap pick:1 dup prim:seq.set[Int] swap word:sets ] if",
+);
+
+/// `n --`: n turns that each make a small quotation and drop it.
+pub const SPIN: (&str, &str) = (
+    "spin",
+    "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+     pushq:[ pushi:1 prim:int.sub dup quote drop word:spin ] if",
+);
+
+/// `t n -- t'`: doubles a text while n is at least 2, halving n.
+pub const GROW: (&str, &str) = (
+    "grow",
+    "dup pushi:2 prim:cmp.lt pushq:[ drop ] \
+     pushq:[ pushi:2 prim:int.div swap dup prim:text.concat swap word:grow ] if",
+);
+
+/// `texts t n -- texts' t`: appends n texts, each a new one of `t` and an `a`.
+pub const TEXTS: (&str, &str) = (
+    "texts",
+    "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+     pushq:[ pushi:1 prim:int.sub roll:2 pick:2 pushv:text:61 prim:text.concat \
+             prim:seq.push[Text] roll:2 roll:2 word:texts ] if",
+);
+
+/// Writes to each of n integers: 5, the item at 5.
+pub const REPLACE: &[(&str, &str)] = &[
+    (
+        "main",
+        "dup prim:seq.empty[Int] swap word:fill swap word:sets pushi:5 prim:seq.at[Int]",
+    ),
+    FILL,
+    SETS,
+];
+
+/// Lets go of n rows of one integer, four times: 4.
+pub const ROWS_DROPPED: &[(&str, &str)] = &[
+    (
+        "main",
+        "dup word:one dup word:one dup word:one word:one pushi:4",
+    ),
+    ("one", "prim:seq.empty[Seq(Int)] swap word:rows drop"),
+    ROWS,
+];
+
+/// Joins 60,000 integers to a copy of them n times, and lets go of the result: 60,000.
+pub const CHURN_INTS: &[(&str, &str)] = &[
+    (
+        "main",
+        "prim:seq.empty[Int] pushi:60000 word:fill swap word:churn prim:seq.len[Int]",
+    ),
+    FILL,
+    (
+        "churn",
+        "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+         pushq:[ pushi:1 prim:int.sub swap dup dup prim:seq.concat[Int] drop swap word:churn ] if",
+    ),
+];
+
+/// The same with 30,000 texts: 30,000.
+pub const CHURN_TEXTS: &[(&str, &str)] = &[
+    (
+        "main",
+        "prim:seq.empty[Text] pushv:text:61 pushi:30000 word:texts drop swap word:churn \
+         prim:seq.len[Text]",
+    ),
+    TEXTS,
+    (
+        "churn",
+        "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+         pushq:[ pushi:1 prim:int.sub swap dup dup prim:seq.concat[Text] drop swap word:churn ] if",
+    ),
+];
+
+/// The same with one text of 450,000 bytes: 450,000.
+pub const CHURN_TEXT: &[(&str, &str)] = &[
+    (
+        "main",
+        "pushv:text:61 pushi:524288 word:grow pushi:0 pushi:450000 prim:text.slice \
+         swap word:churn prim:text.len",
+    ),
+    GROW,
+    (
+        "churn",
+        "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+         pushq:[ pushi:1 prim:int.sub swap dup dup prim:text.concat drop swap word:churn ] if",
+    ),
+];
 
 /// Non-tail recursion n deep: `n -- n`, one frame per level.
 pub const DEEP: &[(&str, &str)] = &[(
