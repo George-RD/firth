@@ -336,6 +336,11 @@ fn both(size: u32, vm_first: bool) {
                 step.nanoseconds, step.faults[0], step.faults[1]
             );
         }
+        println!("VM, set, all freeing|{}|0|0", step_times::freed_in_set());
+        for (name, freed, rest) in step_times::laps() {
+            println!("VM, set, {name}: freeing|{freed}|0|0");
+            println!("VM, set, {name}: the rest|{rest}|0|0");
+        }
     };
     if vm_first {
         vm();

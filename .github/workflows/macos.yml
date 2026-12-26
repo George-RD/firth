@@ -83,10 +83,12 @@ jobs:
             | tee -a "$GITHUB_STEP_SUMMARY"
       # Whether the first write to a shared row takes longer than plain Rust that does the
       # same to memory (meta/todos/todo.sequence-worst-case-time.md). It needs 2.4 GB.
-      - name: Time the first write to a shared row beside plain Rust
+      - name: Time the first write to a shared row beside plain Rust (split, twice)
         if: success() || failure()
         working-directory: src/runtime/vm
         run: |
+          cargo run --release --locked --features steptime --example step_times -- --control 23 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
           cargo run --release --locked --features steptime --example step_times -- --control 23 \
             | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Check, build and run a program

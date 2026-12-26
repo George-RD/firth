@@ -86,6 +86,10 @@ pub(crate) fn note(
     before: Option<[u64; 2]>,
 ) {
     let nanoseconds = clock.elapsed().as_nanos() as u64;
+    let freed = FREED.replace(0);
+    if kind == "set" && before.is_some() {
+        IN_SET.set(freed);
+    }
     if nanoseconds >= LEAST.get() || before.is_some() {
         let faults = before.and_then(|before| {
             let after = faults(kind)?;
@@ -103,4 +107,54 @@ pub(crate) fn note(
             }
         });
     }
+}
+
+std::thread_local! {
+    static FREED: Cell<u64> = const { Cell::new(0) };
+    static IN_SET: Cell<u64> = const { Cell::new(0) };
+    static LAPS: Cell<[(&'static str, u64, u64); 3]> = const { Cell::new([("", 0, 0); 3]) };
+}
+
+/// Adds the time that freeing took.
+pub(crate) fn freed(clock: std::time::Instant) {
+    FREED.set(FREED.get() + clock.elapsed().as_nanos() as u64);
+}
+
+/// The parts of the last `seq.set` that went through its handler.
+pub(crate) struct Lap {
+    clock: std::time::Instant,
+    freed: u64,
+    at: usize,
+}
+
+impl Lap {
+    pub(crate) fn start() -> Self {
+        Self {
+            clock: std::time::Instant::now(),
+            freed: FREED.get(),
+            at: 0,
+        }
+    }
+
+    pub(crate) fn end(&mut self, name: &'static str) {
+        let took = self.clock.elapsed().as_nanos() as u64;
+        let freed = FREED.get() - self.freed;
+        let mut laps = LAPS.get();
+        laps[self.at] = (name, freed, took - freed);
+        LAPS.set(laps);
+        *self = Self {
+            at: self.at + 1,
+            ..Self::start()
+        };
+    }
+}
+
+/// All the freeing of the last `set` that was watched.
+pub fn freed_in_set() -> u64 {
+    IN_SET.get()
+}
+
+/// Their names, the nanoseconds of the freeing in each, and those of the rest of it.
+pub fn laps() -> [(&'static str, u64, u64); 3] {
+    LAPS.get()
 }

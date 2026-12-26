@@ -483,6 +483,8 @@ impl Drop for Deferring {
 fn defer(garbage: impl IntoIterator<Item = Garbage>) {
     #[cfg(feature = "std")]
     if RUNS.get() > 0 {
+        #[cfg(feature = "steptime")]
+        let clock = std::time::Instant::now();
         with_list(|waiting| {
             garbage
                 .into_iter()
@@ -490,6 +492,8 @@ fn defer(garbage: impl IntoIterator<Item = Garbage>) {
             while has(Defect::FreesAtOnce) && waiting.free(1 << 20) {}
             waiting.free(UNITS_AT_DROP)
         });
+        #[cfg(feature = "steptime")]
+        step_times::freed(clock);
         return;
     }
     free_now(garbage);
@@ -525,7 +529,12 @@ fn pay(units: usize) -> bool {
 #[cfg(feature = "std")]
 #[inline(never)]
 fn free_some(units: usize) -> bool {
-    with_list(|waiting| waiting.free(units))
+    #[cfg(feature = "steptime")]
+    let clock = std::time::Instant::now();
+    let waits = with_list(|waiting| waiting.free(units));
+    #[cfg(feature = "steptime")]
+    step_times::freed(clock);
+    waits
 }
 
 /// `pay` for `bytes` that are to be allocated.

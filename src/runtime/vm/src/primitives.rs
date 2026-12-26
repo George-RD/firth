@@ -183,12 +183,20 @@ fn seq_set(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     let items = context.pop_run::<ProdSeq>()?;
     let index = position(index)?;
     let shared = Rc::strong_count(&items) > 1;
+    #[cfg(feature = "steptime")]
+    let mut lap = step_times::Lap::start();
     let mut items = context.held_once(items, 0)?;
+    #[cfg(feature = "steptime")]
+    lap.end("last block and root copied");
     if shared && index < items.len() {
         // Of one held once the guard has made sure (`PrimGuard::Index`).
         items.write_room(index)?;
     }
+    #[cfg(feature = "steptime")]
+    lap.end("room for the path");
     let copied = only(&mut items)?.set(index, item)?;
+    #[cfg(feature = "steptime")]
+    lap.end("path copied");
     context.note_copied(&*items, copied);
     context.push_slot(ProdSlot::Seq(items))
 }
