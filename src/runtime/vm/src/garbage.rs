@@ -24,10 +24,9 @@
 //      where the sequence had a `Far` too.
 //    - A leaf of slots goes in one piece: 4,112 bytes for 256 units. One of numbers gives
 //      back 8 KiB for 8.
-//    - The children of a branch are 16 bytes each. Those that something else holds are let
-//      go of, a unit for each, and the others become a list just as long as they need,
-//      which is made shorter for each that goes. Its entry and the counts of the branch
-//      are paid by the first leaf below it.
+//    - The children of a branch are 16 bytes each. They become a list just as long as they
+//      need, which is made shorter for each that goes. Its entry and the counts of the
+//      branch are paid by the first child.
 //    - A long text gives back `PIECE` bytes or more for 128 units.
 //    So the units that were paid never are more than the memory that came back, but for
 //    what is under way in one step. What a program holds and what waits are together no
@@ -352,7 +351,7 @@ impl Waiting {
             }
             match child {
                 Some(Tree::Leaf(leaf)) => T::free_leaf(leaf, self, left),
-                Some(Tree::Branch(branch)) => self.free_branch(branch, left),
+                Some(Tree::Branch(branch)) => self.free_branch(branch),
                 None => {}
             }
         }
@@ -362,33 +361,22 @@ impl Waiting {
         }
     }
 
-    /// Lets go of the children of a branch that something else holds too, and lists the
-    /// others.
-    fn free_branch<T: Cell>(&mut self, mut branch: Rc<Branch<T>>, left: &mut Units) {
+    /// Lists the children of a branch. None is looked at before its turn: each has its count in
+    /// a block of its own, and those lie far apart in memory.
+    fn free_branch<T: Cell>(&mut self, mut branch: Rc<Branch<T>>) {
         let Some(children) = Rc::get_mut(&mut branch) else {
             return;
         };
-        let own = |child: &Option<Tree<T>>| child.as_ref().is_some_and(|child| !child.is_shared());
-        let count = children.iter().filter(|child| own(child)).count();
-        left.take(BRANCH - count);
         let_go_of_block();
+        let count = children.iter().flatten().count();
         let mut list = Vec::new();
         let listed = list.try_reserve_exact(count).is_ok();
         asked_outside(count * size_of::<Option<Tree<T>>>());
-        for child in children {
-            // Looked at again, since one that the branch has twice is its own by now.
-            if !own(child) {
-                *child = None;
-            } else if listed && list.len() < count {
+        for child in children.iter_mut().filter(|child| child.is_some()) {
+            if listed {
                 list.push(child.take());
             } else {
-                let mut one = Vec::new();
-                if one.try_reserve_exact(1).is_ok() {
-                    one.push(child.take());
-                    self.push(T::garbage(one));
-                } else {
-                    core::mem::forget(child.take());
-                }
+                core::mem::forget(child.take());
             }
         }
         if !list.is_empty() {
