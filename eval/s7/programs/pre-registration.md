@@ -769,3 +769,204 @@ ones in `test_programs.py`. Neither arm is judged again. The coordinating sessio
 
 **Still open.** What follows if a runner that proves wrong is repaired and the second scoring moves a pool across its line is not settled here. That comes in a dated addition of its own, before the first scored
 sample (`dec.r8-trial-readings`, 25 December, A, and `todo.s7-real-software-tier`).
+
+### 26 December 2026: the scored run
+
+This is the addition that "Later parts" asks for, and it settles the point that the addition of 26 December left open. It is committed before the first scored author starts. Task numbers `t01` to
+`t20` stand for the tasks here, four to a shape. The table of numbers and names is in the encrypted archives.
+
+| What | Pin |
+| --- | --- |
+| Specifications, both kinds of cases, bounds, references in both languages, and the arbiters' files (1,101 files) | sha256 of the manifest: `eacb2b69741d4c4a19e58fd3b60798fe0c5883078222b77b1e07e16a9cf7911e` |
+| The specifications in it, unchanged | sha256 of their manifest, as in the first table of this file: `4f38b0765b1d5078dab2269b96daf1f844babc3ef529a82e36c8bfe4c6619485` |
+| The archives of the set, in the order in which they were written | `claude/r8-set-scored`, commit `20091837d31b16e1fc4993922da6c07fe0972d94` |
+| The freeze: the language, its tools, its library and the documents of the Firth prompt | commit `9c65acb1bd9c080405fff2c20180a71e2af96195` |
+| Runner, audit, context scan and analysis | commit `fc06cc91559a89bc9de7a1f8ae9844e4d709eda0` |
+| The driver's script and its steps, which are not in this repository | sha256 `144d134402f904d9f1f64994b94eefe1131d9f634c774ed8a5a0cb371481ec69` and `51b8da7301c6cc22961149003ed2a1ad01fd06cb016c2eb837ff1a2d1390c79c` |
+| The commit in which the authors start, the same as in both pools | commit `c67f2b90203aab60a90f8705543c7cac77d13c6d` |
+
+**Six pins come after this text is merged,** since the order and the kit are made only then: the plan, the prompts, the SHA-256 of the steps for the scoring session (`scoring-prompt.template.md`,
+which is not in this repository either), the first commit of `claude/r8-run-scored-sonnet`, the commit of `claude/r8-set-scored-sonnet`, which is the archive for the scoring session and is pushed
+after the driver's last `DONE`, and the count of each language in each part. A second addition of this date or later gives them, and changes nothing else. It is merged before the first scored author
+starts, and its reviewer draws the plan again from the seed and compares it. If the kit has to be made again because of an error, it gets the same seed and so the same order, and an addition says that
+and why.
+
+**The run.** Twenty tasks, two languages, three samples each: 120 samples of Sonnet 5.5 at effort `medium`, four at a time after the first author of each session. The order is made of three rounds.
+Each round has every task once in each language and is shuffled for itself. The seed is 4228304017, the decimal value of the first eight hexadecimal digits of the commit of the scripts (`fc06cc91`).
+That is the rule of the Firth pool. The order is made once, for all 120, after this text is merged and before the first session. It is not drawn again. A replacement takes the next number after 120,
+for the same task and language.
+
+**What was known by then.** Both arms of pool 1 had been scored before any hidden case of the scored set was written. Within two rounds 13 of 24 passed in Python (the line is 18) and 15 of 24 in Firth
+(the line is 21), 12 and 8 on the first answer. Each arm lost one sample, both void by the audit. So the pool is cleared, the specifications stay as they are, and there is no pool 2. The two arms are
+not compared, and neither is evidence for S7 or R8.
+
+#### The scored set
+
+The archives show the order. `set-1` has the hidden cases as they were first written. `set-2` has them as they are used, with the arbiters' rulings. `set-3` has the bounds, the references, the mutants
+and the random inputs.
+
+| Task | Python lines | Firth lines | Visible cases | Hidden cases |
+| --- | --- | --- | --- | --- |
+| t01 | 362 | 492 | 5 | 45 |
+| t02 | 229 | 401 | 4 | 45 |
+| t03 | 319 | 513 | 5 | 45 |
+| t04 | 243 | 469 | 5 | 45 |
+| t05 | 507 | 869 | 5 | 45 |
+| t06 | 497 | 812 | 5 | 45 |
+| t07 | 327 | 468 | 5 | 38 |
+| t08 | 740 | 1,126 | 5 | 45 |
+| t09 | 241 | 501 | 4 | 45 |
+| t10 | 350 | 754 | 5 | 45 |
+| t11 | 217 | 493 | 4 | 45 |
+| t12 | 292 | 556 | 4 | 45 |
+| t13 | 528 | 873 | 5 | 45 |
+| t14 | 387 | 781 | 5 | 45 |
+| t15 | 463 | 948 | 5 | 45 |
+| t16 | 851 | 1,746 | 3 | 45 |
+| t17 | 237 | 586 | 4 | 45 |
+| t18 | 325 | 624 | 4 | 45 |
+| t19 | 273 | 609 | 4 | 45 |
+| t20 | 307 | 682 | 5 | 45 |
+
+There are 893 hidden and 91 visible cases. Lines are those that `wc -l` counts in the reference, blank lines and comments too. Every reference is over 100 lines in both languages. In Firth fifteen are
+over 500: all but t01, t02, t04, t07 and t11. All twenty tasks could be written in Firth with the frozen tools.
+
+**Who made it.** For each shape one agent wrote the hidden cases, one the Python references and one the Firth references. One agent wrote all bounds. None saw what another had written. They saw the
+page and the visible cases, and the Firth agents also the frozen documents and library. Their written briefs do not give the pool's results and tell them not to open the repository. That shows what
+they were given, and not that they did not know the results. An arbiter for each shape then saw everything and changed nothing itself: it ruled from the page and sent requests.
+
+A search for lines and names of cases that two roles share found 211 pairs after the work. All are between the two authors of references of one shape, and all in their own trial inputs. In 210 pairs
+of large inputs for t16 only ten short generated lines are the same. In one pair for t15 both had built the same obvious heaviest input. The coordinating session read them and saw no sign that one
+role had seen the other's work.
+
+**What the arbiters found.** Both references pass every visible and every hidden case. No program and no expected result was found wrong. One case, of t13, had an input just over a size that the page
+allows. The bounds refused it, and it was replaced.
+
+| | Round 1 | Round 2 | Round 3 |
+| --- | --- | --- | --- |
+| Requests to the hidden cases | 153 | 18 | 0 |
+| Requests to the bounds | 2 (t12, t18) | 0 | 0 |
+| Requests to either reference | 0 | 0 | 0 |
+
+- The requests were for rules that no case tested, and for wrong marks. Marks say which rule a case tests, and which cases the sensitivity results leave out. They decide no pass.
+- The corrections were made by **fresh agents in the directory of the role that wrote the file**, since the writers' sessions had ended. They saw that role's own files and the request. The requests
+  came from an arbiter who had seen both references. So the cases that were added are not as independent of the programs as the first ones, though their results were worked out from the page.
+- Of the 882 cases of `set-1`, 578 are used as they were. The other 304 were replaced or got another input, and there are 11 more cases now. No case has the input of an earlier one and another result.
+- All 1,136 planted wrong cases are refused by the bounds, and no hidden case is. On 1,000 random inputs, 50 for each task, the two references leave the same. A program that always prints the same
+  fails on every task.
+- Of the mutants that were kept, the hidden cases catch 297 of 301 in Python and 48 of 48 in Firth. Of the four misses one is in t11 and three are in t15. The coordinating session accepted those of
+  t15, where a run reports one error and the 45 cases were used up.
+- So the holes were looked for with 301 kept mutants in Python and 48 in Firth, and the slips that the arbiters tried were mostly slips of the Python program. The added cases may therefore catch a
+  Python author's mistakes more often. If that favours a language, it is Firth. The rules that the cases test are the page's and hold for both languages.
+
+**What the cases do not test.** A task has at most 45 hidden cases, so that the scored tasks are as hard as the pool's. A hole was closed by replacing the most redundant case or by making one test
+more. What is left untested is listed for each task, 229 lines for the twenty: 2, 4, 7 and 18 for t01 to t04, 26, 17, 10 and 27 for t05 to t08, 7, 10, 8 and 8 for t09 to t12, 4, 8, 22 and 12 for t13
+to t16, and 6, 11, 10 and 12 for t17 to t20. For t09 to t12 the arbiter tried 114 more likely slips that pass the visible cases. The hidden cases catch 74 (29 of 41, 18 of 28, 9 of 19, 18 of 26). A
+script also made small changes to the Python programs, and of those that pass the visible cases the hidden ones catch 617 of 712 (158 of 186, 132 of 152, 111 of 132, 216 of 242). Some of the rest
+change nothing that can be seen. The other shapes have no such count. So **"passes" means "passes the visible and hidden cases" and not "is right"**, and the report says so beside the result.
+
+- *t08.* One error of its page has no hidden case. A visible case tests it, and a pass needs the visible cases too.
+- *t16, a point open to two readings.* Two sentences of the page meet, and both readings are possible. The page stays. No case turns on it, so an answer under either reading can pass. The report
+  states the point after the run.
+- *t16, time.* The Firth reference takes under 1 second on every hidden case. On inputs that its author built to be slow it took over 6 seconds, up to 12.7 seconds of processor time on a loaded
+  machine. The limit is 60 in both languages. The longest hidden case takes the Firth references 1.8 seconds and the Python ones under 1.
+
+#### Rules that this addition settles
+
+**1. A repaired runner that moves a pool across its line.** If the runner proves wrong about what an author wrote, every kept answer of both languages is scored again, those of the pools too. That was
+the rule already. What follows now depends only on the new count:
+
+- *The pool stays cleared* (18 or fewer in Python and 21 or fewer in Firth): nothing changes. Both counts are reported.
+- *A pool becomes a miss, or not decided, before the first scored author:* the run does not start. The coordinating session settles in a new record how the rule for a miss is carried out. Leaving the
+  miss without consequence is not open to it.
+- *The same after the first scored author:* the run goes on to its end with the set as it is. No task is changed, no sample is left out, and no second pool is run. The report says that the set was not
+  shown to have headroom. "Firth materially higher" is then answered as if a language were at the ceiling: "Higher on this set. S7 stays open until a further set". "Python materially higher" and "No
+  material difference shown" keep their answers, and the lost headroom is not offered as a reason for either. Every other answer of the table stays, "Incomplete, or the floor" included.
+- *Never the other way.* A second scoring cannot clear a pool that had been missed, or take back one of these consequences.
+
+This is stricter than what this file says for a second miss. There "Firth materially higher" keeps its answer if the scored Python rate leaves room for it. Here it does not, whatever that rate is.
+
+*Side:* Python. The rule can take the answer "Yes" from Firth and can give it nothing. The coordinating session knew both pool results when it chose it.
+
+**2. The run has three parts.** Under "The freeze" this file says: "Every session holds both languages, in equal number and in random order." Point 8 of `dec.r8-trial-readings` says: "About ten
+separate sessions, each with only its driver and its authors." The first is changed for the cases named here, and the number in the second. The parts are now fixed: `r8-001` to `r8-040`, `r8-041` to
+`r8-080`, and `r8-081` to the end, replacements included. Each is one round of the order, with every task once in each language. The planned samples of each part are 20 of each language, and the
+script that makes the plan refuses another count. A session after a cut, and the replacements at the end of the last part, need not be equal. This changes the sentence under "The freeze". There are
+three sessions, or a few more, in place of about ten. Each part has a session of its own, or more than one if a session is cut short.
+
+- *Why.* A usage limit is a crash. A Firth author works for 29 minutes on average and a Python author for 2, so a cut finds a Firth author at work far more often. The third loss closes the cell of a
+  task. The Firth pool wrote 6.2 million output tokens in a little over three and a half hours, and no author was cut off. Drawn from the pool's figures, one part takes 5.5 million on average and at
+  most 6.5 in 90 of 100 draws. The size of the limit itself is not known.
+- *How.* The driver's script starts no sample of another part, and refuses one that the driver starts by itself. When all authors of the part are over, what needs a ruling is ruled on, the session
+  ends, and nobody is at work. A new session goes on from the archives. The script refuses to begin one unless the session before it has ended in this way, or a message says that it was lost. A
+  session starts when the usage window is fresh, and nothing large runs beside it. So no message has to reach a driver while authors are still to start.
+- *Nothing is decided between the parts.* The next part always starts, and the coordinating session is bound to that. The maintainer can stop the trial for its cost, but only before the driver's
+  `DONE`. After that every result is reported.
+- *A run that does not reach its end,* whatever the cause, is incomplete: no answer for S7 and no proposal for R8. The report says why it ended and what was run. Its kept answers are scored once and
+  published as an incomplete run, and it is not taken up again after a hidden case has been run.
+- *No look at results before the end, by anyone,* the coordinating session included. What the driver reports before the last author is over gives statuses, causes of loss and tokens by language, and
+  not how an answer did. The coordinating session holds the key of the run and could open the archives. Nothing but its word stands against that. One thing cannot be hidden. The names of the archives
+  show which samples got a second round, so whoever has the plan can count failed first answers by language. The list at the end of a session also gives the cause of a crash, and "feedback not
+  delivered" is a cause that only a missing or failed first answer can have. Nothing may be decided on that, and the next part starts whatever they show.
+- *What the harness shows.* An author is compared with the first author of its part, and not with that of the whole run. A new container may bring a newer harness, and the part has both languages.
+
+*Side:* Firth. It loses fewer authors to a cause that has nothing to do with its programs. No status, pass or replacement is judged otherwise, and the rule is the same for both languages. The easier
+way was one session, and a new one after a cut. It would have cost mostly Firth authors, and perhaps cells.
+
+**3. A stop after the first crash by a usage limit.** Until now the driver stopped only after three losses in a row. That stop stays for every other cause. In this run a session starts nobody else
+after the first crash by an error of the API, which a usage limit always is. An overload and a fault of the server count too, since a log does not always tell them apart. Authors who are at work
+finish, with their feedback, and the session ends. Three losses in a row among them do not stop the session a second time. The rest of the part goes on in a new session, which the coordinating session
+starts when it has looked at the cause.
+
+- The crash counts exactly as this file says. It is replaced, and it is one of the three that close a cell. An author whose answer was complete is no crash.
+- *Side:* Firth. An author who starts while the service is failing is lost if it fails again before the answer is complete. A Python author needs about 2 minutes without a failure and a Firth author
+  about 29, so most of the losses that the stop prevents are Firth's. The rule is the same for both languages and looks at no answer. The report gives these crashes by language.
+
+**4. Which keys go where.** The driver's session gets the key of the run alone. The scoring session gets the same key and the archive of the set that is pushed after `DONE`. Neither gets the two keys
+of `claude/r8-set-scored`, one for the cases (`set-1`, `set-2`) and one for the rest (`set-3`). The reviewer of this pin gets both. All keys are published after the last score, under the conditions
+that this file sets.
+
+**5. Names of tasks in the harness's lines.** A name that is an ordinary word is not looked for in the authors' logs (`dec.r8-trial-readings`, 25 December, D). A fresh agent marked 70 words without
+knowing which were names: the 30 names of tasks and 40 decoys. Of the 25 names that had been looked for it marked 6 as ordinary, 13 as unsure and 6 as not ordinary. The 6 ordinary ones are not looked
+for any more. The unsure ones still are, since none stands in the repository's texts and a find is only ruled on. So of the scored tasks 12 names are looked for and 8 are not. *Side:* not known, as
+for the search itself.
+
+**6. The gaps of Firth.** The authors of the Firth references met 13 gaps in the language, the library, the guide and the diagnostics. They are written down and stay private, and nobody works on them,
+until the last answer is scored. Then each becomes a todo. None kept a task from being written.
+
+**7. A known fault of the frozen compiler.** On 26 December a fault was found in the compiler at the freeze. After a word whose signature changes the row of the stack, a local that was bound earlier
+can be looked for in the wrong place. The program is accepted and gives a wrong answer without a message, or a right program is refused with an error that is not the author's. All executors agree on a
+wrong answer, so the comparison of the executors cannot show it. The pull request of the repair, #381, ran 300 random words that use locals after such calls: the compiler before the repair gets 39
+right and 18 wrong, refuses 170 with a false type error and 73 because it lost track of a local. A review of #381 has since found a second form of the same fault, a quotation that leaves fewer values
+than the word declares. So the fault may not be fully known. In this section "the repair" is the commit of #381 that is merged.
+
+- *The tools stay at the freeze.* The repair does not reach this run. The guide and the prompts of the authors do not mention the fault, and neither does the kit.
+- *How it counts.* An answer that fails a case because of the fault has failed. That is the rule for any defect of Firth that a program meets, and there is no second scoring for it.
+- *How it is counted apart.* After the scores are kept, every kept Firth answer, of both rounds, is compiled and run once more on its visible and hidden cases, with a build that is the freeze and the
+  repair and nothing else. Its commit is named in the report. The report lists each answer that was accepted and is now refused, was refused and is now accepted, or leaves another output, status or
+  files on some case. It says how many of them would pass and how many would no longer pass, and does the same for the Firth arm of pool 1. What an author would have written without a false refusal
+  cannot be known. A case that differs only because one of the two runs met a limit of time or memory is run again and listed apart. No status, pass or fail changes, and the main result stays the only
+  one.
+- *Who knew of it.* The coordinating session has ruled on points of scored tasks and also approves the repair of the compiler, which point 7 of `dec.r8-trial-readings` forbids to others. The repair
+  does not reach this run. The fault was found by a reviewer of another pull request (the second review of #378), with random programs and an evaluator of its own, and not through a scored task.
+- *Side:* Python. The fault can only be met in Firth, and the count beside the result takes nothing back.
+
+**8. A secondary measure that was considered and is left out.** The arbiters have inputs for some of the rules that no hidden case tests, and answers that pass could have been run on them too. That
+was dropped before the run: the inputs were found with slips of the Python programs alone, they cover two shapes of five, and for other tasks their results are missing. Whoever runs such inputs later
+has to call it exploratory. The report gives the number of known limits for each task.
+
+#### What changes, and the side it could favour
+
+| Change | Side it could favour |
+| --- | --- |
+| A miss of a pool after a second scoring weakens the answer "Firth materially higher" and no other | Python |
+| Three parts, each session started with a fresh usage window | Firth: fewer of its authors are cut off |
+| A stop after the first crash by an error of the API. The stop after three losses in a row stays for every other cause | Firth, for the same reason |
+| An author is compared with the first of its part | not known: it can save a ruling, and it can also save a void. Each part has both languages |
+| Three sessions or a few more in place of about ten, and a session after a cut or the replacements at the end need not hold both languages in equal number | not known |
+| The known fault of the frozen compiler stays in, and its failures count | Python |
+| Six names of tasks are not looked for any more, four of them of scored tasks | not known |
+| Hidden cases were added at the request of arbiters who had seen both references | Firth, if either: the holes were looked for mostly with slips of the Python program, so the added cases may catch a Python author's mistakes more often. The rules they test are the page's and hold for both languages |
+
+Approved by the coordinating session (`https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K`), under the delegation in `dec.real-software-direction`,
+on 26 December 2026, on condition that the independent review of the commit that is merged passes.
