@@ -1,5 +1,6 @@
 // Primitives the production executor runs itself, without a call to their
-// handler: the scalar ones, and those that only read a value. A fast path
+// handler: the scalar ones, those that only read a value, and `seq.set` and
+// `seq.push` on a sequence held once, where nothing is copied and no room is made. A fast path
 // takes the operands the primitive is declared for and the inputs it does not
 // fault on. For any others it changes nothing, and `run_primitive` runs the
 // instruction, so every fault is still reported in one place. A value read out
@@ -28,6 +29,8 @@ enum FastPrim {
     TextAt,
     SeqLen,
     SeqAt,
+    SeqSet,
+    SeqPush,
     NodeCase,
     NodeGet,
 }
@@ -53,6 +56,8 @@ impl FastPrim {
             PrimKey::Text(TextOp::At) => Self::TextAt,
             PrimKey::Seq(SeqOp::Len, _) => Self::SeqLen,
             PrimKey::Seq(SeqOp::At, _) => Self::SeqAt,
+            PrimKey::Seq(SeqOp::Set, _) => Self::SeqSet,
+            PrimKey::Seq(SeqOp::Push, _) => Self::SeqPush,
             PrimKey::CaseOf(_) => Self::NodeCase,
             PrimKey::Node(NodeOp::Get(_), _, _) => Self::NodeGet,
             _ => return None,
@@ -122,6 +127,14 @@ impl ProdMachine<'_, '_> {
         #[cfg(not(test))]
         let (wraps, any_element, any_type, any_case, any_result) =
             (false, false, false, false, false);
+        #[cfg(test)]
+        let any_item = planted == Some(ProductionMutant::FastAnyItem);
+        #[cfg(not(test))]
+        let any_item = false;
+        let any = AnyType {
+            sequence: any_element,
+            item: any_item,
+        };
         let definition = &self.code.prims[index as usize].definition;
         match (op, &mut self.stack[..]) {
             (FastPrim::Not, [.., ProdSlot::Bool(value)]) => *value = !*value,
@@ -178,6 +191,31 @@ impl ProdMachine<'_, '_> {
                     return false;
                 }
                 *sequence = item;
+                self.stack.pop();
+            }
+            (FastPrim::SeqSet, [.., sequence, ProdSlot::Int(at), item]) => {
+                let ProdSlot::Seq(items) = sequence else {
+                    return false;
+                };
+                let (Some(items), Ok(at)) = (Rc::get_mut(items), usize::try_from(*at)) else {
+                    return false;
+                };
+                if !items.swap_in(at, item, &definition.input[0], any) {
+                    return false;
+                }
+                // The item that was there goes with the operands.
+                self.stack.truncate(self.stack.len() - 2);
+            }
+            (FastPrim::SeqPush, [.., sequence, item]) => {
+                let ProdSlot::Seq(items) = sequence else {
+                    return false;
+                };
+                let Some(items) = Rc::get_mut(items) else {
+                    return false;
+                };
+                if !items.push_in_room(item, &definition.input[0], any) {
+                    return false;
+                }
                 self.stack.pop();
             }
             (FastPrim::NodeCase, [.., top]) => {

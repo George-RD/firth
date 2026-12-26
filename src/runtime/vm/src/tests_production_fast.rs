@@ -72,6 +72,48 @@ fn fast_corpus() -> Vec<ProductionCase> {
         trees(vec![leaf()]),
     );
 
+    // Writes to a sequence that nothing else holds. The first `push` makes room for more.
+    done(
+        "seq.set[Int]",
+        vec![seq_int(&[4, 5]), int(1), int(6)],
+        seq_int(&[4, 6]),
+    );
+    done(
+        "seq.set[Bool]",
+        vec![seq_bool(&[true, true]), int(0), boolean(false)],
+        seq_bool(&[false, true]),
+    );
+    done(
+        "seq.set[@Tree]",
+        vec![trees(vec![leaf(), leaf()]), int(0), many(1, vec![])],
+        trees(vec![many(1, vec![]), leaf()]),
+    );
+    for (key, stack, result) in [
+        (
+            "seq.push[Int] pushi:7 prim:seq.push[Int]",
+            vec![seq_int(&[4]), int(5)],
+            seq_int(&[4, 5, 7]),
+        ),
+        (
+            "seq.push[Bool] pushb:false prim:seq.push[Bool]",
+            vec![seq_bool(&[]), boolean(true)],
+            seq_bool(&[true, false]),
+        ),
+        (
+            "seq.push[Text] pushv:text:62 prim:seq.push[Text]",
+            vec![seq_text(&[]), text(b"a")],
+            seq_text(&[b"a", b"b"]),
+        ),
+    ] {
+        done(key, stack, result);
+    }
+
+    // One that the program keeps is copied, which the handler does.
+    let kept = seq_int(&[4, 5]);
+    let image = node_image(&[("main", "dup pushi:0 pushi:6 prim:seq.set[Int]")]);
+    let both = vec![kept.clone(), seq_int(&[6, 5])];
+    cases.push(raw_case("a kept sequence", image, vec![kept], both));
+
     let mut faults = |key: &str, stack: Vec<Value>, code| {
         let image = node_image(&[("main", &format!("prim:{key}"))]);
         cases.push(
@@ -121,6 +163,10 @@ fn fast_corpus() -> Vec<ProductionCase> {
         );
         let texts = vec![seq_text(&[b"a"]), int(at)];
         faults("seq.at[Text]", texts, "primitive-fault");
+        let stack = vec![seq_int(&[1]), int(at), int(2)];
+        faults("seq.set[Int]", stack, "primitive-fault");
+        let stack = vec![seq_text(&[b"a"]), int(at), text(b"b")];
+        faults("seq.set[Text]", stack, "primitive-fault");
     }
     // Sequences of another element type, empty ones too.
     for (key, value) in [
@@ -142,6 +188,21 @@ fn fast_corpus() -> Vec<ProductionCase> {
         faults(key, vec![value, int(0)], "type-fault");
     }
     faults("seq.at[Int]", vec![text(b"a"), int(0)], "type-fault");
+    // A sequence of another type, also where the item fits the primitive, and
+    // an item of another type.
+    for (element, value, item) in [
+        ("Int", seq_bool(&[true]), int(1)),
+        ("@Tree", chains(vec![chain(&[])]), leaf()),
+        ("Int", seq_int(&[1]), boolean(true)),
+        ("Bool", seq_bool(&[true]), int(1)),
+        ("@Tree", trees(vec![leaf()]), chain(&[])),
+        ("Text", text(b"a"), text(b"b")),
+    ] {
+        let stack = vec![value.clone(), int(0), item.clone()];
+        faults(&format!("seq.set[{element}]"), stack, "type-fault");
+        let stack = vec![value, item];
+        faults(&format!("seq.push[{element}]"), stack, "type-fault");
+    }
     // Another declared type, and another case of the same one.
     faults("node.case[Tree]", vec![chain(&[1])], "type-fault");
     faults("node.case[Chain]", vec![leaf()], "type-fault");
@@ -162,7 +223,7 @@ fn fast_corpus() -> Vec<ProductionCase> {
 }
 
 /// The primitives that fault on some operands of their own types.
-const PARTIAL: [FastPrim; 8] = [
+const PARTIAL: [FastPrim; 9] = [
     FastPrim::Add,
     FastPrim::Sub,
     FastPrim::Mul,
@@ -170,10 +231,15 @@ const PARTIAL: [FastPrim; 8] = [
     FastPrim::Mod,
     FastPrim::TextAt,
     FastPrim::SeqAt,
+    FastPrim::SeqSet,
     FastPrim::NodeGet,
 ];
 
-const FAST_PRIMS: [FastPrim; 19] = [
+/// Those that leave operands to the handler which it takes: of a value that is held
+/// elsewhere too, or has no room.
+const WRITERS: [FastPrim; 2] = [FastPrim::SeqSet, FastPrim::SeqPush];
+
+const FAST_PRIMS: [FastPrim; 21] = [
     FastPrim::Add,
     FastPrim::Sub,
     FastPrim::Mul,
@@ -191,6 +257,8 @@ const FAST_PRIMS: [FastPrim; 19] = [
     FastPrim::TextAt,
     FastPrim::SeqLen,
     FastPrim::SeqAt,
+    FastPrim::SeqSet,
+    FastPrim::SeqPush,
     FastPrim::NodeCase,
     FastPrim::NodeGet,
 ];
@@ -198,7 +266,7 @@ const FAST_PRIMS: [FastPrim; 19] = [
 /// What `counts` lacks: every fast path must have run, every one must have
 /// been left for operands of another type and, where the primitive faults on
 /// some of its own, for those. A primitive that fell back and then succeeded
-/// is one the fast path should have taken.
+/// is one the fast path should have taken, except for `WRITERS`, which must do so.
 fn fast_counts_missing(counts: &FastCounts) -> Vec<(FastPrim, &'static str)> {
     let seen = |op, outcome| counts.contains_key(&(op, outcome));
     let mut missing = Vec::new();
@@ -211,7 +279,7 @@ fn fast_counts_missing(counts: &FastCounts) -> Vec<(FastPrim, &'static str)> {
         if PARTIAL.contains(&op) && !seen(op, "primitive-fault") {
             missing.push((op, "primitive-fault"));
         }
-        if seen(op, "done") {
+        if seen(op, "done") != WRITERS.contains(&op) {
             missing.push((op, "done"));
         }
     }
@@ -229,9 +297,14 @@ fn the_corpus_runs_every_fast_path_and_every_way_out_of_it() {
     // The check itself: one arm that did not run, and one that should have.
     counts.remove(&(FastPrim::Mod, "primitive-fault"));
     counts.insert((FastPrim::Not, "done"), 1);
+    counts.remove(&(FastPrim::SeqSet, "done"));
     assert_eq!(
         fast_counts_missing(&counts),
-        vec![(FastPrim::Mod, "primitive-fault"), (FastPrim::Not, "done")]
+        vec![
+            (FastPrim::Mod, "primitive-fault"),
+            (FastPrim::Not, "done"),
+            (FastPrim::SeqSet, "done"),
+        ]
     );
 }
 

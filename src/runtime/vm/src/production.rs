@@ -194,9 +194,11 @@ enum ProductionMutant {
     /// The fast paths of `int.add`, `int.sub` and `int.mul` wrap where the
     /// primitive faults.
     FastWraps,
-    /// The fast paths of `seq.len` and `seq.at` take a sequence of another
-    /// element type.
+    /// The fast paths of `seq.len`, `seq.at`, `seq.set` and `seq.push` take a
+    /// sequence of another element type.
     FastAnyElement,
+    /// Those of `seq.set` and `seq.push` put in an item of another type.
+    FastAnyItem,
     /// The fast paths of `node.case` and `node.get` take a value of another
     /// declared type.
     FastAnyType,

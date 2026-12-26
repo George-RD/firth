@@ -913,6 +913,21 @@ impl Run for ProdSeq {
     }
 }
 
+/// The types that a fast write does not look at: none, but for a planted defect.
+#[derive(Clone, Copy)]
+struct AnyType {
+    sequence: bool,
+    item: bool,
+}
+
+impl AnyType {
+    /// Whether a sequence of `element` is one of `own`, and `item` belongs in it.
+    #[inline(always)]
+    fn fits(self, element: &DataType, item: &ProdSlot, own: &DataType) -> bool {
+        (self.sequence || element == own) && (self.item || item.has_type(own))
+    }
+}
+
 impl ProdSeq {
     fn empty(element: &DataType) -> Self {
         match element {
@@ -948,6 +963,61 @@ impl ProdSeq {
                 put(items, index, item)
             }
             _ => Err(VmError::TypeFault),
+        }
+    }
+
+    /// Swaps `item` into the place at `index` of a sequence of type `own`. Where the
+    /// index is outside, or a type is another, it gives `false` and changes nothing.
+    /// The old item is left in `item`. `any` is a planted defect: which types are
+    /// not looked at.
+    #[inline]
+    fn swap_in(
+        &mut self,
+        index: usize,
+        item: &mut ProdSlot,
+        own: &PrimitiveType,
+        any: AnyType,
+    ) -> bool {
+        fn put<T>(items: &mut [T], index: usize, item: &mut T) -> bool {
+            items
+                .get_mut(index)
+                .map(|place| core::mem::swap(place, item))
+                .is_some()
+        }
+        let PrimitiveType::Data(DataType::Seq(own)) = own else {
+            return false;
+        };
+        match (self, item, &**own) {
+            (Self::Ints(items), ProdSlot::Int(item), DataType::Int) => put(items, index, item),
+            (Self::Bools(items), ProdSlot::Bool(item), DataType::Bool) => put(items, index, item),
+            (Self::Items { element, items }, item, own) => {
+                any.fits(element, item, own) && put(items, index, item)
+            }
+            _ => false,
+        }
+    }
+
+    /// Moves `item` to the end of a sequence of type `own` that has room for it, in
+    /// the same way.
+    #[inline]
+    fn push_in_room(&mut self, item: &mut ProdSlot, own: &PrimitiveType, any: AnyType) -> bool {
+        fn put<T>(items: &mut Vec<T>, item: &mut T, blank: T) -> bool {
+            let room = items.len() < items.capacity();
+            if room {
+                items.push(core::mem::replace(item, blank));
+            }
+            room
+        }
+        let PrimitiveType::Data(DataType::Seq(own)) = own else {
+            return false;
+        };
+        match (self, item, &**own) {
+            (Self::Ints(items), ProdSlot::Int(item), DataType::Int) => put(items, item, 0),
+            (Self::Bools(items), ProdSlot::Bool(item), DataType::Bool) => put(items, item, false),
+            (Self::Items { element, items }, item, own) => {
+                any.fits(element, item, own) && put(items, item, ProdSlot::Unit)
+            }
+            _ => false,
         }
     }
 
