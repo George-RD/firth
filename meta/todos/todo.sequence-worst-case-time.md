@@ -62,10 +62,12 @@ Left:
   plain Rust that does the same to memory. That took 46, 67, 75 and 256 after the VM, and 50, 64,
   82 and 96 first. By count the step touches a fixed amount of memory, on Linux: about 3,100
   lines of 128 bytes from 2^20 on, in 114 to 233 pages of 16 KiB up to 2^24, by the counts of at
-  most 128 references for each level of the tree. It touched up to 414 before the last version, which
-  has not run on macOS. Why the time grows and depends on the order is not explained. And a
-  step that freed part of a long text took 0.75 to 0.95 ms in the first three runs, at both sizes. It is
-  bounded, and its cause is not known.
+  most 128 references for each level of the tree. It touched up to 414 before, and 17d45f7, which
+  touches those, took 76, 84, 211 and 366 first and 63, 146, 194 and 493 after the plain Rust,
+  which took 48 to 98 and 45 to 104. Why the time grows and depends on the order is not
+  explained. And a step that freed part of a long text took 0.69 to 1.0 ms there. The VM gives
+  such a text back in another way now (`dec.sequence-blocks`, "Evidence"), which has not run on
+  macOS.
 - **The row.** A PR of its own moves R4, with this evidence, if it meets the row.
 
 ## Acceptance criteria

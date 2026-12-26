@@ -677,10 +677,11 @@ lists, the rename that gives a new file its name only where no file has it,
 and `getrlimit` and `setrlimit` for the memory limit of a run,
 which Rust's standard library lacks, come from one crate, `rustix`
 (`dec.vm-system-calls`, `dec.run-memory-limit`). On macOS the calls that say what a
-process holds and what memory is free, and an allocator for `firth-vm` that counts the
-bytes and passes every call on, are in a crate of the VM's own, `macos-memory`, which
-depends on `libc` (`dec.run-memory-limit-macos`). With glibc on Linux, two settings of the
-allocator are changed, and a call that gives free memory back is made, through a second
+process holds and what memory is free, the one that gives the end of a long text back, and
+an allocator for `firth-vm` that counts the bytes and passes every call on, are in a
+crate of the VM's own, `macos-memory`, which depends on `libc`
+(`dec.run-memory-limit-macos`). With glibc on Linux, two settings of the allocator are
+changed, and a call that gives free memory back is made, through a second
 one, `glibc-memory`, which depends on nothing (`dec.sequence-blocks`). These two have the
 only `unsafe` code of the project's in the VM. A build without `std` has no dependency.
 The VM may be built `no_std` with an injected allocator and host adapters supplied only at

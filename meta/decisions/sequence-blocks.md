@@ -45,7 +45,11 @@ other choice that the todo names. It would have changed the row, and not the VM.
    more after every 1,024 steps. Whether a part is the program's own is looked at when each
    reference to it is let go of. So what a program holds and what waits are together no
    more than what the program held at one time and 3 KiB, however its values share their
-   parts. The argument is point 3 at the head of the file.
+   parts. The argument is point 3 at the head of the file. A long text goes 256 KiB at a
+   time: by `realloc` with glibc, and on macOS, whose `realloc` may copy the rest, by
+   replacing pages. With another allocator it goes at once. Where there is no memory to
+   list something, texts, numbers and values without parts are freed at once. A value in a
+   slot that may be nested, and trees of slots, are then never freed.
 3. **Where memory seems to be out** all that waits is freed, and free memory is given back
    to the system, before the run ends with its limit. That step takes time with the size of
    both. A run ends for want of memory only when nothing waits.
@@ -189,7 +193,8 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   change, 160580168365 on 410116a and 160656256362 on fc84295.
   In the last the longest append took 84 microseconds, read 39, drop 252 (the sequences
   that hold 2,048 others, as on Linux) and pause 41. A fourth run, on b94c587, gave 63, 25,
-  270 and 116. The versions after that have not run there.
+  270 and 116, and a fifth, on 17d45f7 (160737093604), 66, 39, 300 and 162. The versions
+  after that have not run there.
 - **The first write to a row of n integers that n dropped rows held takes longer with n on
   macOS, and the cause is not shown.** Microseconds at 2^14, 2^20, 2^22 and 2^23, the fastest
   of 3 processes, with at most 3 page faults:
@@ -201,8 +206,15 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   | plain Rust, first in its process | 50 | 64 | 82 | 96 |
   | the VM after it | 67 | 91 | 491 | 621 |
 
+  17d45f7 gave the VM 76, 84, 211 and 366 first and 63, 146, 194 and 493 after the control,
+  which took 48, 68, 79 and 98 after the VM and 45, 74, 104 and 88 first. A read of the row took
+  up to 62 and 120 at 2^23. So the VM still grows 5 to 8 times, with fewer pages touched (below),
+  and the control about twice.
+
   The plain Rust is `step_times --control`: as many blocks of the same sizes, made in the
-  same order, and then as many of them freed, copied and referred to. Two runs on fc84295
+  same order, and then as many of them freed, copied and referred to. In these runs it copied
+  a branch of 128 counted places at 2^14, where the VM copies a list of 15. It now copies such
+  a list too. Two runs on fc84295
   gave the VM 67, 85 and 231 at the first three sizes, and 71 and 339 at 2^14 and 2^23. So
   the VM grew 9 to 10 times and the control 2 to 5 times, mostly by its copied references (0.4
   to 191 and 0.5 to 24). It depends on the order. On Linux the VM took 53, 68, 78 and 96 and
@@ -246,10 +258,20 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   and copies it, and not a step on an element ("Not covered"). "128 n bytes of integers freed
   below a small block" has one of 162 and a pause of 116 at 2^22, from 63 and 20 at 2^20.
   Each frees at most 32 leaves of 8 KiB. Why that takes longer at 2^22 is not known.
-- On macOS a step that freed part of a long text took 0.75 to 0.95 ms, for a text of 16
-  MiB and one of 64. The cause is not known. 410116a freed the last 8 MiB in one piece
-  there, and the step took 0.78 ms at both sizes. That special case had no effect that
-  shows, so it is gone.
+- On macOS a step that freed part of a long text took 0.69 to 1.0 ms, for a text of 16 MiB and
+  one of 64, and 1,005 microseconds at 17d45f7, which fails `step_times`. **By its source**
+  (libmalloc 646.40.3; which version the runner has was not checked) `realloc` there
+  gives nothing back of a block made shorter by less than half. Of a longer one it frees the
+  upper half at once, and one that comes down to 8 MiB or less from above that it copies to a new
+  place. That fits one step of about 1 ms at both sizes, and is not measured yet. So the VM no
+  longer makes a text shorter there: `macos-memory` puts new pages in the place of the last
+  256 KiB (`mmap`, `Block`), which copies nothing, and a text of up to 8 MiB goes at once. The
+  times of both are not known before a run on macOS.
+- glibc never copied, by its source (2.39: `mremap` makes a mapped block shorter where it is, and
+  another is split) and by the addresses of blocks of 1 MiB to 1 GiB made shorter 256 KiB at a
+  time, with its own mapping threshold and with 32 MiB: the longest such step took 23
+  microseconds. A whole block freed at once took 0.7 to 2.2 ms at 64 MiB and 21 to 38 at 1 GiB,
+  on a busy machine, so that is no way out on Linux.
 - The settings of glibc: the drop of a small block above 143 MiB of free memory took 3.3
   to 4.7 ms without the trim threshold, and 7 to 8 microseconds with it (one call of
   `brk`, seen with `strace`). A program that makes and drops a text of 900 KB 3,000 times
@@ -353,6 +375,8 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
 - **Free in a second thread.** Drops would cost nothing here, but the reference counts would
   have to be atomic, which every `dup` pays, and memory would be freed at a moment that no
   program can rely on near its limit.
+- **Free a long text at once on every system.** No call of `mmap` in `macos-memory`, and less
+  code. On Linux it takes 21 to 38 ms for 1 GiB; on macOS it is to be measured.
 - **Leave the allocator alone.** No second `unsafe` crate, but the step that frees the last
   block before a large free area took time with that area, in the program with a small
   block above it.
