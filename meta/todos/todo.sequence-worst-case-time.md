@@ -10,7 +10,7 @@ created: 2026-12-25
 
 Row R4 of `docs/roadmap.md` says that reading, replacing or appending one element of a
 sequence the program holds once costs constant time. Until `dec.sequence-blocks`
-(proposed on 26 December 2026) three cases did not. What was done and what is left is
+(26 December 2026) three cases did not. What was done and what is left is
 under "State" below.
 
 **Append.** `seq.push` did so on average only. When the memory of the sequence was
@@ -55,7 +55,8 @@ Left:
   ms for one append, and one with 14,000 texts of up to 200,000 bytes 10 ms for one pause. So
   the row is not met on Linux. `dec.sequence-blocks`, "What glibc does", has the reasoning and
   the alternative that was tried, an allocator whose time has a bound (TLSF), with its cost.
-  The coordinating session chooses.
+  That decision keeps glibc for now: what is left to do is an allocator with a bound that can
+  also give memory back, so that the tests of the memory limit pass.
 - **macOS.** The first write to a row that dropped rows hold too took 68, 86, 169 and 671
   microseconds at 2^14, 2^20, 2^22 and 2^23 first in its process, and 67, 91, 491 and 621 after
   plain Rust that does the same to memory. That took 46, 67, 75 and 256 after the VM, and 50, 64,

@@ -53,7 +53,7 @@ machine, or end the VM with an abort that lost its buffered output.
    32,768 steps or 7 MiB counted the VM checks that 16 MiB can still be had
    (`src/runtime/vm/src/memory.rs` has the argument, and checks its numbers when it
    is compiled). Loading the image comes before this and is not covered.
-   (`dec.sequence-blocks`, proposed on 26 December 2026, amends this: a check that finds
+   (`dec.sequence-blocks`, 26 December 2026, amends this: a check that finds
    too little first frees what the program let go of, and has free memory given back.)
 5. (Changed for macOS, and `--memory` added, by `dec.run-memory-limit-macos`.)
    Where the system does not say how much memory is free, or the limit

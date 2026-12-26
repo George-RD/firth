@@ -1,15 +1,18 @@
 ---
 id: dec.sequence-blocks
 nodes: [firth.runtime.vm]
-status: proposed
+status: accepted
 related: [dec.real-software-direction, dec.run-memory-limit, dec.run-memory-limit-macos, dec.generic-sequences]
 date: 2026-12-26
 ---
 # A long sequence is a tree of blocks, and what a program lets go of is freed later
 
-Proposed under the delegation in `dec.real-software-direction`. It is not approved: the
-coordinating session decides after the independent review. It amends
-`dec.run-memory-limit` (see "What this changes there").
+Approved by the coordinating session
+(https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K) under
+`dec.real-software-direction`, 26 December 2026, after three independent reviews, whose
+findings are in this text, and on condition that the review of the commit that is merged
+passes. It does not say that row R4 is met. It amends `dec.run-memory-limit` (see "What
+this changes there").
 
 ## Context
 
@@ -127,8 +130,14 @@ What it costs: a dependency of 3,100 lines with `unsafe` code in the place where
 comes from; it gives nothing back, so a process stays at its largest size to its end; and two
 tests of the memory limit fail (`memory_that_was_let_go_is_there_when_it_is_needed` and
 `address_space_between_kept_values_is_needed_once_more`), since free memory cannot be given back to make room for a
-large block. An allocator of our own could do that, and is a change of its own. It is not
-part of this decision: the coordinating session chooses.
+large block. An allocator of our own could do that, and is a change of its own.
+
+**Chosen: glibc's allocator stays for now**, and row R4 stays Open with this as a reason.
+Blocks and late freeing are needed with any allocator, and they stay as they are if it is
+replaced. TLSF as it was tried would trade a memory limit that works, and is tested, for
+the time of steps in programs with thousands of large values of different sizes. The cost of waiting: such
+programs keep steps of several milliseconds until `todo.sequence-worst-case-time` is
+done.
 
 ## Measured
 
