@@ -200,7 +200,7 @@ fn can_be_held(bytes: usize) -> bool {
 }
 
 /// Whether the allocator has a block of `bytes`. It is given back at once.
-#[cfg(any(feature = "std", target_env = "gnu"))]
+#[cfg(feature = "std")]
 fn can_have(bytes: usize) -> bool {
     let mut asked = Vec::<u8>::new();
     let had = asked.try_reserve_exact(bytes).is_ok();

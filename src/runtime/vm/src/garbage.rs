@@ -106,7 +106,7 @@ struct Below {
 
 /// Whether the slot is the last to hold something that has values or many blocks inside
 /// it. Any other can be dropped: at most a value and its block go with it.
-#[inline]
+#[inline(always)]
 fn has_parts(slot: &ProdSlot) -> bool {
     match slot {
         ProdSlot::Node(node) => Rc::strong_count(node) == 1 && !node.fields.is_empty(),
@@ -167,12 +167,11 @@ fn let_go(slots: usize) {
 #[inline(never)]
 fn join_freed() {
     #[cfg(all(feature = "std", target_env = "gnu"))]
-    {
-        UNJOINED.set(0);
-        if !has(Defect::NeverJoins) {
-            // Longer than the blocks that it keeps apart.
-            can_have(1 << 12);
-        }
+    UNJOINED.set(0);
+    #[cfg(feature = "std")]
+    if cfg!(target_env = "gnu") && !has(Defect::NeverJoins) {
+        // Longer than the blocks that it keeps apart.
+        can_have(1 << 12);
     }
 }
 
@@ -217,7 +216,7 @@ impl Waiting {
     }
 
     /// Lets go of a slot: lists what is inside it, or drops it if that is little.
-    #[inline]
+    #[inline(always)]
     fn let_go_of(&mut self, slot: ProdSlot) {
         if has_parts(&slot) {
             self.take_apart(slot);
@@ -225,6 +224,7 @@ impl Waiting {
     }
 
     /// Lists what is inside a slot that has parts, and frees the slot.
+    #[inline(never)]
     fn take_apart(&mut self, slot: ProdSlot) {
         match slot {
             ProdSlot::Node(node) => {
