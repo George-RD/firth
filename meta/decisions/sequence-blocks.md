@@ -75,21 +75,23 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
 - The longest step is given by `examples/step_times`, which CI runs. It must stay under
   1 ms, or under ten times the time at 2^14 items, at 2^20. CI also runs it on five VMs with
   a defect, which must fail: sequences that double (an append of 5.6 ms at 2^22), drops
-  that free at once (a read of 39 ms), the same for a value that one leaf holds many times
-  (a replacement of 39 ms), and two that leave the allocator alone (a drop of 3.3 ms and an
-  append of 19 ms).
+  that free at once (a read of 39 to 51 ms), the same for a value that one leaf holds many times
+  (a replacement of 40 ms), and two that leave the allocator alone (a drop of 3.3 ms and an
+  append of 19 to 28 ms).
 - A step is counted at the fastest of its times in five processes. That assumes that a run
   does the same work at the same step each time. It does: nothing in it depends on a clock,
   an address or a random number.
 - `src/runtime/vm/src/tests_chunks.rs` counts the bytes moved and the parts freed in each
   step: at most one bound at every length from 255 to 2^20 items.
-- No step with that bound took more than @MAXSTEP@ microseconds up to 2^22 items in ten
+- No append, replacement, read, drop or pause took more than 102 microseconds up to 2^22 items in ten
   programs, on one element or not. At 3735328 it was 443 milliseconds in the eight that it was
-  measured with. What took longest: @LONGEST@
+  measured with. What took longest
+  is the first write to a row that dropped values hold too. Of the steps that touch no
+  sequence one took 175: the call that doubles the list of the frames.
 - On macOS (the job of run 51901025580, on the first version of this change) the longest
   append took 54 microseconds, the longest read 16, drop 18 and pause 15, up to 2^22 items.
   The first write to a row of n integers that n dropped rows held took 63, 72 and 122 at
-  2^14, 2^20 and 2^22, and here @SETROW@. By count that step does the same work at each size, but for the one more
+  2^14, 2^20 and 2^22, and here 69, 83 and 102. By count that step does the same work at each size, but for the one more
   level of the tree: 16 KiB copied and 1,800 parts freed at 2^14 and at 2^17, 18 KiB and
   2,057 at 2^20. The rest may be parts that lie further apart in memory, or noise. One run
   cannot tell. Several would, with 2^24 beside them.
@@ -97,14 +99,20 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   one of 64. The likely reason is one copy of up to 8 MiB when the block becomes small enough
   for another part of the allocator. This version frees the last 8 MiB in one piece there. It
   has not run on macOS yet.
-- The settings of glibc: the drop of a small block above @N@ of free memory took 3.3 to 4.7
-  ms without the trim threshold, and 7 to 8 microseconds with it (143 MiB in one call, seen
-  with `strace`). A program that makes and drops a text of 900 KB 3,000 times took 0.48 s
+- The settings of glibc: the drop of a small block above 143 MiB of free memory took 3.3 to 4.7
+  ms without the trim threshold, and 7 to 8 microseconds with it (one call of `brk`,
+  seen with `strace`). A program that makes and drops a text of 900 KB 3,000 times took 0.48 s
   without the mapping threshold and 0.09 s with it, as at 3735328.
-- @GEN@
-- No program of `examples/production_bench` was slower than at 3735328 beyond the noise. The
-  scalar loop, run 24 times by turns with each, had medians of 104.0 and 102.7 million
-  steps a second.
+- 555 random programs that share values (`dup`, `pick`, slices of slices, an item many times,
+  captures, nesting to 10^6 levels, versions in a ring) were run by the VM of 3735328, by
+  this one, and by this one with drops that free at once. The results were the same, but for
+  14 that ran out of 3 GB at 3735328 and completed here. The most bytes held were at most
+  3,952 more than with drops that free at once, and the longest step on an element, drop or
+  pause was under 0.5 ms at the fastest of five times. No program of the script is in the
+  repository.
+- The programs of `examples/production_bench` other than the scalar loop took 0.6 to 1.0 times
+  as long as at 3735328. The scalar loop, run 24 times by turns with each, had medians of
+  83.2 million steps a second then and 80.4 now, in runs that spread from 70 to 100.
 - Nine programs were run by `firth-vm exec` with less and less memory, on sequences of up to
   2^24 items. The least `ulimit -v` with which they completed was at most 0.7 MiB more than
   at 3735328, and the least `--memory` never more, and up to 91 MiB less.
@@ -112,6 +120,13 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
 
 ## Consequences
 
+- Copying and dropping whole sequences of a few hundred shared items is slower: a program that
+  does little else took 1.8 times as long as at 3735328.
+- **A slice can keep up to one block that it does not need.** A slice from `start` of a long
+  sequence that is held once hides the items before `start` in its first leaf, up to 4 KiB,
+  or 8 KiB of integers. So a program that keeps many sequences a little longer than a block
+  can need more than 8 MiB more. One of the random programs, which keeps 20,000 slices of
+  about 740 items, held 276 MiB in place of 234 (`todo.slice-keeps-part-of-a-block`).
 - A long sequence takes 0.6 % more memory for integers and 1.2 % for other items, for the
   counts, the branches and the allocator. So above about 0.7 GB of them a program can need
   more than 8 MiB more. An append no longer needs the old and the new block together,
