@@ -679,8 +679,9 @@ which Rust's standard library lacks, come from one crate, `rustix`
 (`dec.vm-system-calls`, `dec.run-memory-limit`). On macOS the calls that say what a
 process holds and what memory is free, and an allocator for `firth-vm` that counts the
 bytes and passes every call on, are in a crate of the VM's own, `macos-memory`, which
-has the only `unsafe` code of the project's in the VM and depends on `libc`
-(`dec.run-memory-limit-macos`). A build without `std` has no dependency. The VM may be built `no_std` with
+depends on `libc` (`dec.run-memory-limit-macos`). With glibc on Linux, three settings of
+the allocator are made through a second one, `glibc-memory`, which depends on nothing
+(`dec.sequence-blocks`). These two have the only `unsafe` code of the project's in the VM. A build without `std` has no dependency. The VM may be built `no_std` with
 an injected allocator and host adapters supplied only at the embedding layer;
 the core must not require an operating system. Runtime and emitted artefacts
 use the project's MIT/Apache-2.0 dual-licensing posture.
@@ -1019,17 +1020,37 @@ shared by a reference count: `DUP`, `PICK`, a literal and a capture that is
 read again take constant time and copy no bytes, so reading an element or the
 length of a value the program keeps is constant time too. The items of a
 sequence are shared in the same way, each a 16-byte slot, except that integers
-take 8 bytes and booleans 1. A primitive that
-writes to its first input (`set`, `push`, `concat`) does it in place when
-the value is held once, and first copies it when it is shared: the outer
-sequence only, since the copy shares the items. `slice` of
-a shared value copies the slice, and `eq` reads both values whole unless they are
-one shared value. A capture read for the last time is moved out
+take 8 bytes and booleans 1.
+
+A sequence of more than 1,024 integers, 8,192 booleans or 256 other items is a tree of
+blocks of that many, with 128 children to a branch, and a last block that is filled by
+appends (`chunks.rs`; `dec.sequence-blocks`). Copies share its blocks. So a `set` or a
+`push` moves or copies at most one path of the tree and the last block, however long the
+sequence is and whether it is shared or not, and an append never moves the whole. A
+shorter sequence, and a text of any length, is one block. A primitive that writes to its first input (`set`, `push`, `concat`) does it
+in place when the value is held once, and otherwise copies what it writes to first: such
+a block whole, or of a longer sequence one path. The items are shared in any case.
+`slice` keeps the blocks inside the slice, and copies the items of its last one; of a
+shared value it copies a slice of up to 128 KiB whole.
+
+What a program lets go of is not freed in the step that lets it go. The step frees a
+fixed number of its parts and lists the rest, and later steps free that: each that
+allocates frees at least as many bytes as it takes, before it takes them, and while
+anything waits the run also frees some after every 1,024 steps (`garbage.rs`). So a step
+on one element takes no time that grows with a sequence, and what waits adds nothing to
+the most that the program held at one time, but for blocks that are partly empty. All is
+freed before a run ends for want of memory. A copied text, `text.concat`, a bulk `seq.concat`, `eq` and
+the other primitives that go through a value still take time with its size, and so do
+the growth of the value stack and of the frames, which double, and the freeing at
+the end of a run. Without `std` everything is freed at once.
+
+`eq` reads both values whole unless they are one shared value. A capture read for the last time is moved out
 of a quotation held once, and `IF` lets go of the branch it does not run
 before it enters the other, so a value that both branches capture is held once
 by the one that runs. The integer, comparison and Boolean primitives,
 `eq[Int]`, `text.len`, `text.at`, `seq.len`, `seq.at`, `node.case` and
-`node.get` have a fast path that does not call their handler
+`node.get`, and `seq.set` and `seq.push` where nothing has to be allocated or
+copied, have a fast path that does not call their handler
 (`production_fast.rs`). It is used only when the registry has the default
 handler and a cost of one, and only for operands on which the primitive does
 not fault; any other operand goes to the handler, which reports the fault.
@@ -1064,7 +1085,16 @@ and is counted, and after 32,768 steps or 7 MiB counted the run checks that 16 M
 can still be had. Where real memory is limited, that check reads what the process
 holds, a growth to 1 MiB or more is checked before it is made, and a write of more
 than 256 bytes into room that was there already is counted, and must fit first if it
-has 1 MiB or more. Without `std` there is
+has 1 MiB or more. The blocks of a long sequence are made by calls that cannot fail, so
+an operation counts all that it will make first, and where a check is due asks for that
+much too. A check that finds too little frees all that waits and gives free memory back
+to the system before it ends the run.
+
+With glibc `firth-vm` has the allocator keep the memory that the process frees while a
+program runs, but for blocks of 32 MiB or more: giving it back takes time in the step
+that happens to do it. So a process may hold more than its program does then, at most
+what the program held before, until the run ends or a check finds too little
+(`dec.sequence-blocks`). Without `std` there is
 no such check, and a small allocation can end the process. Loading an image is not
 covered: a process that has too little for it is aborted. One that has less than
 about 20 MiB beside it ends its run at the first instruction, as above.
@@ -1096,7 +1126,8 @@ instruction is validated before it changes anything. A primitive's inputs are
 kept for undo, which is a reference count each, unless that count alone would
 make a handler copy what it writes to: a default primitive that writes to a
 value held once is guarded instead (an index outside the sequence is found,
-and room for a push reserved, before the handler takes its inputs). `text.at`
+and memory made sure of for a push or for what a write copies, before the
+handler takes its inputs). `text.at`
 has the index guard, `slice` a range guard
 (`0 <= start <= end <= length`), `concat` reserves room for the upper
 value in the lower one, and the length primitives and `text.lt` cannot

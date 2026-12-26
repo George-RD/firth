@@ -11,8 +11,10 @@ does not hold that element, as `R.update-f` does for a field of a record.
 
 `xs i xs i prim seq.at [ l prim seq.push ] Order.update-lines prim seq.set`
 (`add-line` in `examples/programs/orders.firth`) changes an order that `xs`
-still holds. So the order and its lines are copied at each call, and adding `n`
-lines to one order takes time that grows as `n` squared. There is no way to
+still holds. So the order and its lines are copied at each call: all lines up to 256,
+and above that the last block of up to 256 and the path to it (`dec.sequence-blocks`).
+Adding `n` lines to one order takes time that grows as `n` squared up to that length, and
+then `n` times a fixed amount, which is still far more than an append in place. There is no way to
 take an element out: `prim seq.set` needs another value of the type to put in
 its place.
 
