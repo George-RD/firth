@@ -58,12 +58,13 @@ Left:
   That decision keeps glibc for now: what is left to do is an allocator with a bound that can
   also give memory back, so that the tests of the memory limit pass.
 - **macOS.** The first write to a row that dropped rows hold too took 62 to 77 microseconds at
-  2^14, 77 to 108 at 2^20, 211 to 343 at 2^22 and 366 to 648 at 2^23, first in its process in
-  three runs of the present code for it. Plain Rust that does the same to memory took 76 to 110
-  at 2^23 when it was first. By count the step does a fixed amount of work. Its freeing hardly
-  grows, and what grows is the time of raising at most 128 counts for each level of the tree,
-  which lie in blocks far apart: 1 to 2.8 microseconds for each at 2^23. Why one takes so long,
-  and why the plain Rust takes less, is not shown. Two ways to make it less, neither built:
+  2^14, 77 to 119 at 2^20, 159 to 343 at 2^22 and 366 to 648 at 2^23, first in its process in
+  four runs of the present code for it, the last on a9fa75d (run 52000537457). Plain Rust that
+  does the same to memory took 76 to 110 at 2^23 when it was first. By count the step does a
+  fixed amount of work. Its freeing hardly grows, and what grows is the time of raising at most
+  128 counts for each level of the tree, which lie in blocks far apart: 1 to 2.8 microseconds
+  for each at 2^23. Why one takes so long, and why the plain Rust takes less, is not shown. Two
+  ways to make it less, neither built:
   - 32 children to a branch in place of 128: at most 64 counts at 2^20 integers and 96 up to
     2^25, not 136 to 256. Each read and write of a long sequence goes through one or two
     more blocks.
@@ -72,9 +73,13 @@ Left:
     branches share has its count in the block of one of them, which has to stay as long as any
     child does, and each reference needs a second word to find it. `Rc` cannot do that, so the VM
     would count by itself, in a table with indices or in `unsafe` code.
-- **A long text on macOS.** A step that freed part of one took 0.69 to 1.22 ms, over the limit of
-  `step_times` in the last two runs. The VM gives such a text back in another way now
-  (`dec.sequence-blocks`, "Measured"), which has not run on macOS.
+- **A long text on macOS.** A step that freed part of one of 16 or 64 MiB took 0.69 to 1.22 ms,
+  since `realloc` copied up to 8 MiB. The VM gives such a text back by its pages now, and the
+  longest such step took 36 microseconds (run 52000537457, a9fa75d). Blocks of 256 MiB to 1 GiB,
+  timed without the VM, still had single pieces of 1.1 to 2.4 ms, each where what is left comes
+  to a multiple of 128 MiB, and a last free of 1.2 to 4.7. The cause is not shown
+  (`dec.sequence-blocks`, "Measured"). Left: to find it, and to time a VM with a text of that
+  size.
 - **The row.** A PR of its own moves R4, with this evidence, if it meets the row.
 
 ## Acceptance criteria

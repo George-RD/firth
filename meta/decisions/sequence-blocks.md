@@ -198,8 +198,9 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   In the last the longest append took 84 microseconds, read 39, drop 252 (the sequences
   that hold 2,048 others, as on Linux) and pause 41. A fourth run, on b94c587, gave 63, 25,
   270 and 116, and a fifth, on 17d45f7 (160737093604), 66, 39, 300 and 162. The sixth,
-  51989102210, is the same code with a clock in the step. The versions after that have not run
-  there.
+  51989102210, is the same code with a clock in the step. The seventh, run 52000537457, is on
+  a9fa75d, which is 37297e4 with one more example program and a step of CI for it, and passes: 76,
+  82, 314 and 36.
 - **The first write to a row of n integers that n dropped rows held takes longer with n on
   macOS, in the copying of references, whose number is fixed.** Microseconds at 2^14, 2^20, 2^22
   and 2^23, the fastest of 3 processes, with at most 3 page faults:
@@ -213,8 +214,10 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
 
   17d45f7 gave the VM 76, 84, 211 and 366 first and 63, 146, 194 and 493 after the control,
   which took 48, 68, 79 and 98 after the VM and 45, 74, 104 and 88 first. A read of the row took
-  up to 62 and 120 at 2^23. So the VM still grows 5 to 8 times, with fewer pages touched (below),
-  and the control about twice.
+  up to 62 and 120 at 2^23. a9fa75d (run 52000537457) gave the VM 68, 119, 159 and 592 first and
+  72, 141, 174 and 517 after the control, which took 48, 63, 101 and 177 after the VM and 54, 134,
+  129 and 97 first. A read took up to 69 and 90. So the VM still grows 5 to 9 times, with fewer
+  pages touched (below), and the control 2 to 4 times.
 
   The plain Rust is `step_times --control`: as many blocks of the same sizes, made in the
   same order, and then as many of them freed, copied and referred to. In these runs it copied
@@ -265,10 +268,12 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   - **Inferred, not shown**: why one such access takes so long. A plain one takes about
     0.1. On a virtual machine one that misses every cache of addresses can take 15 to 24
     accesses one after the other, so 2 is possible, but only if nearly all of them miss.
-  - **Open**: why the control's references took less, 30 and 92 microseconds for the same 192 at
-    2^23 after the VM and 14 and 41 first. By its code it refers to blocks of the same sizes,
-    made in the same order, with as many rows made after them, so they are no closer together and
-    were not touched later. The addresses on macOS were not compared.
+  - **Open**: why the control's references took less, 30, 92 and 115 microseconds for the same
+    192 at 2^23 after the VM and 14, 41 and 19 first, in the two rounds of run 51989102210 and
+    in 52000537457. They do not grow evenly: in the last, first in its process, they took 62 at
+    2^20. By its code it refers to blocks of the same sizes, made in the same order, with as
+    many rows made after them, so they are no closer together and were not touched later. The
+    addresses on macOS were not compared.
   - `the_first_write_to_a_row_that_garbage_holds_does_a_fixed_amount_of_work` holds the step to
     20,480 bytes copied and 2,584 units freed, at 2^14 to 2^24.
   - Fewer counts could be written with 32 children to a branch: at most 64 at 2^20 integers
@@ -279,15 +284,37 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   and copies it, and not a step on an element ("Not covered"). "128 n bytes of integers freed
   below a small block" has one of 162 and a pause of 116 at 2^22, from 63 and 20 at 2^20.
   Each frees at most 32 leaves of 8 KiB. Why that takes longer at 2^22 is not known.
-- On macOS a step that freed part of a long text took 0.69 to 1.22 ms, for a text of 16 MiB and
-  one of 64, with 1,005 and 1,222 microseconds in the last two runs, which fails `step_times`.
-  **By its source** (libmalloc 646.40.3; which version the runner has was not checked) `realloc`
-  there gives nothing back of a block made shorter by less than half. Of a longer one it frees
-  the upper half at once, and one that comes down to 8 MiB or less from above that it copies to
-  a new place. That fits one step of about 1 ms at both sizes, and is not measured yet. So the
-  VM no longer makes a text shorter there: `macos-memory` puts new pages in the place of the
-  last 256 KiB (`mmap`, `Block`), which copies nothing, and a text of up to 8 MiB goes at once.
-  The times of both are not known before a run on macOS.
+- **A long text on macOS, before.** A step that freed part of one of 16 or 64 MiB took 0.69 to
+  1.22 ms up to 17d45f7, with 1,005 and 1,222 microseconds in the last two runs, which failed
+  `step_times`. The cause was `realloc`. By its source (libmalloc 646.40.3; the runner has macOS
+  15.8.3, and which version that holds was not checked) it gives nothing back of a block made
+  shorter by less than half. Of a longer one it frees the upper half at once, and one that comes
+  down to 8 MiB or less from above that it copies to a new place. Run 52000537457 shows it, on a
+  virtual Apple M1 with 7 GiB: blocks of up to 8 MiB, made shorter 256 KiB at a time, never
+  moved. In the round whose addresses were printed, each longer one, from 9 MiB to 1 GiB, moved
+  once, at the first piece that brought it to 8 MiB or less and to half of what the allocator
+  held for it or less. The fastest of five such pieces took 0.64 to 1.43 ms for blocks of up to
+  128 MiB and 1.0 to 2.4 above, and the one that freed the upper half of 1 GiB 7.7.
+- **A long text on macOS, now.** `macos-memory` puts new pages in the place of the last 256 KiB
+  (`mmap`, `Block`), which copies nothing, and a text of up to 8 MiB goes at once. In the same
+  run the longest drop, pause or other step after the drop of a text of 16 or 64 MiB took 36
+  microseconds. Blocks alone, five of each size:
+
+  | macOS, a9fa75d | up to 8 MiB | 9 to 32 MiB | 48 and 64 MiB | 128 MiB | 256 MiB | 512 MiB | 1 GiB |
+  |---|---:|---:|---:|---:|---:|---:|---:|
+  | the whole block freed at once, ms | up to 0.25 | 0.04 to 0.50 | 0.65 to 2.6 | 1.6 to 2.9 | 3.6 to 6.3 | 5.8 to 12 | 13 to 27 |
+  | the longest piece of 256 KiB, the fastest of five at its place, ms | | 0.007 | 0.008 | 0.011 | 1.6 | 1.8 | 2.4 |
+  | the block at last, ms | | 0.004 to 0.29 | 0.011 to 0.52 | 0.03 to 1.1 | 1.5 to 4.7 | 1.2 to 2.8 | 1.4 to 3.1 |
+
+  **So on macOS a step that frees part of a text of 256 MiB or more can still take over 1 ms**,
+  and `step_times`, which goes to 64 MiB, does not show it. In all seven places that took so
+  long and were printed (the three longest for each size), what is left after the piece is a
+  multiple of 128 MiB. No other piece that was printed took more than 11 microseconds. Each took
+  over 1 ms in all five rounds, so it is no interruption. The cause is not shown, nor is that of
+  the time of the last free, nor whether the memory of the pages goes back to the system with
+  each piece or only at such a place: the test of `Block` looks at the footprint of the process
+  alone. No program of the VM with such a text was run there. One can hold it where 7/8 of the
+  free memory, or `--memory`, has room for it.
 - glibc never copied, by its source (2.39: `mremap` makes a mapped block shorter where it is, and
   another is split) and by the addresses of blocks of 1 MiB to 1 GiB made shorter 256 KiB at a
   time, with its own mapping threshold and with 32 MiB: the longest such step took 23
@@ -399,7 +426,8 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   have to be atomic, which every `dup` pays, and memory would be freed at a moment that no
   program can rely on near its limit.
 - **Free a long text at once on every system.** No call of `mmap` in `macos-memory`, and less
-  code. On Linux it takes 21 to 38 ms for 1 GiB; on macOS it is to be measured.
+  code. For 1 GiB it takes 21 to 38 ms on Linux and 13 to 27 on macOS, and for 64 MiB
+  0.7 to 2.2 and 0.8 to 2.6 ("Measured").
 - **Leave the allocator alone.** No second `unsafe` crate, but the step that frees the last
   block before a large free area took time with that area, in the program with a small
   block above it.
