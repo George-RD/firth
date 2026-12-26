@@ -32,11 +32,20 @@ take a `^linear` quotation as a local and run it once on every path. Such a
 word that builds no quotation of its own must compile without `quote` and
 `compose`: its branches run where they are written and capture nothing.
 
+With `--rows` a word's locals are used after words that run the quotations they
+are given on the caller's stack and may leave more or fewer values there, or
+other ones (`ROW_WORDS`): one whose output row is not its input row, one that
+goes through a row between, one that returns a quotation at the row of the one
+it was given, one that runs a quotation which another leaves, and one that
+never returns, in a branch that is not taken. No other campaign has such words.
+
 `--planted-bug` gives the toolchain a wrong body for one helper, `once` or
 `later`, which still type-checks, and passes only when the comparison reports
 it. With `--branches` the bug is `swapped-join`: the code after an `if` finds
 two locals in each other's places when the false branch ran, as it would if
-the branches left them in different orders.
+the branches left them in different orders. With `--rows` it is `lost-depth`:
+the names of a block that follows a call of such a word are bound one place
+off, so that each has another one's value, where all have one type.
 """
 from __future__ import annotations
 
@@ -130,10 +139,42 @@ LATER = [("locals", ["x", "m"], [("lit", 3), ("ref", "x"), ("lit", 6), ("ref", "
 ADDER = [("locals", ["n"], [("quot", [("ref", "n"), ("prim", "+")])])]
 
 
+# Words that run what they are given on the caller's stack: the effect of each
+# and its body.
+ROW_WORDS = {
+    "ap": ("(forall ρ ρ2; ρ f:[ ρ -- ρ2 ] -- ρ2)", [("atom", "call")]),
+    "ap-more": ("(forall ρ ρ2; ρ x:Int f:[ ρ x:Int -- ρ2 ] -- ρ2 y:Int)", [("atom", "call"), ("lit", 6)]),
+    "ap-less": ("(forall ρ ρ2; ρ f:[ ρ -- ρ2 x:Int ] -- ρ2)", [("atom", "call"), ("atom", "drop")]),
+    "ap-times": ("(forall ρ ρ2; ρ n:Int f:[ ρ -- ρ2 ] -- ρ2)", [("locals", ["n", "f"], [
+        ("ref", "n"), ("lit", 1), ("prim", "<"), ("quot", [("ref", "f"), ("word", "ap")]),
+        ("quot", [("lit", 0), ("ref", "f"), ("word", "ap-times")]), ("atom", "if")])]),
+    # Words with a local to use after a quotation of unknown effect.
+    "ap-keep": ("(forall ρ ρ2; ρ i:Int f:[ ρ -- ρ2 ] -- ρ2 y:Int)", [("locals", ["i", "f"], [
+        ("ref", "f"), ("word", "ap"), ("ref", "i")])]),
+    "ap-sum": ("(forall ρ ρ2; ρ i:Int f:[ ρ -- ρ2 x:Int ] -- ρ2 y:Int)", [("locals", ["i", "f"], [
+        ("ref", "i"), ("lit", 1), ("prim", "+"), ("locals", ["k"], [
+            ("ref", "f"), ("word", "ap"), ("locals", ["x"], [
+                ("ref", "x"), ("ref", "k"), ("prim", "-"), ("ref", "i"), ("prim", "+")])])])]),
+    "chain": ("(forall ρ ρ2 ρ3; ρ f:[ ρ -- ρ2 ] g:[ ρ2 -- ρ3 ] -- ρ3)",
+              [("atom", "swap"), ("atom", "dip"), ("atom", "call")]),
+    "there-and-back": ("(forall ρ ρ2; ρ f:[ ρ -- ρ2 ] g:[ ρ2 -- ρ ] -- ρ)",
+                       [("atom", "swap"), ("atom", "dip"), ("atom", "call")]),
+    "same": ("(forall ρ ρ2; ρ f:[ ρ2 -- ρ2 ] -- ρ g:[ ρ2 -- ρ2 ])", []),
+    "same-int": ("(forall ρ ρ2; ρ f:[ ρ2 x:Int -- ρ2 y:Int ] -- ρ g:[ ρ2 x:Int -- ρ2 y:Int ])", []),
+    "ap-made": ("(forall ρ; ρ x:Int n:Int m:[ n:Int -- f:[ x:Int -- y:Int ] ] -- ρ y:Int)",
+                [("atom", "call"), ("atom", "call")]),
+    "stop": ("(forall ρ ρ2; ρ -- ρ2)", [("word", "stop")]),
+}
+
+
 def callback_type(shape: tuple[int, int]) -> str:
     takes = " ".join(f"a{n}:Int" for n in range(shape[0]))
     leaves = " ".join(f"r{n}:Int" for n in range(shape[1]))
     return " ".join(part for part in ("[", takes, "--", leaves, "]") if part)
+
+
+def row_source() -> str:
+    return "".join(f": {name} {effect}\n  {render(items)};\n" for name, (effect, items) in ROW_WORDS.items())
 
 
 def helper_source(planted: str | None = None) -> str:
@@ -210,7 +251,10 @@ def step(item: tuple, stack: list, env: dict) -> None:
     elif kind == "quot":
         stack.append(Closure(item[1], env))
     elif kind == "word":
-        run({"later": LATER, "adder": ADDER}.get(item[1]) or HELPERS[item[1]][-1], stack, {})
+        if item[1] == "stop":
+            raise Stuck("never returns")
+        run({"later": LATER, "adder": ADDER}.get(item[1]) or
+            (HELPERS.get(item[1]) or ROW_WORDS[item[1]])[-1], stack, {})
     elif kind == "misplaced":
         pass  # where a planted bug leaves two values in each other's places
     elif kind == "locals":
@@ -553,6 +597,127 @@ class Reusing(Generator):
         return [*items, ("locals", [name], body)]
 
 
+class Rows(Generator):
+    """Words that use locals after the words of `ROW_WORDS`."""
+
+    def choose(self, stack: list, env: dict, nesting: int):
+        if nesting < 3 and len(stack) < MAX_DEPTH and self.rng.random() < 0.5 / (nesting + 1):
+            chosen = self.rowed(stack, env, nesting)
+            if chosen is not None:
+                return chosen
+        return super().choose(stack, env, nesting)
+
+    def rowed(self, stack: list, env: dict, nesting: int) -> list | None:
+        rng = self.rng
+        name = rng.choice([*ROW_WORDS, "ap", "ap", "chain"])
+        after = list(stack)
+        if name == "stop":
+            # Another `if`, whose branch not taken stops. What follows the
+            # `stop` is written for a stack that it left alone.
+            taken = self.body(after, env, nesting)
+            other = self.matched([("word", "stop")], list(stack), after)
+            if other is None:
+                return None
+            condition = rng.random() < 0.5
+            branches = [taken, other] if condition else [other, taken]
+            return [("lit", 1), ("lit", 2 if condition else 0), ("prim", "<"),
+                    *(("quot", branch) for branch in branches), ("atom", "if")]
+        given = {"ap-more": 1, "ap-times": 1, "ap-keep": 1, "ap-sum": 1, "ap-made": 2}.get(name, 0)
+        pushed = self.integers(given, env)
+        taken = 1 if name in ("ap-more", "ap-made") else 0
+        run(pushed[:taken], after, env)
+        first = self.body(after, env, nesting)
+        if name in ("ap-less", "ap-sum"):
+            run(more := self.integers(1, env), after, env)
+            first += more
+        if name == "chain":
+            return [("quot", first), ("quot", self.body(after, env, nesting)), ("word", name)]
+        if name == "there-and-back":
+            second = self.matched(self.body(after, env, nesting), after, stack)
+            return None if second is None else [("quot", first), ("quot", second), ("word", name)]
+        if name in ("same", "same-int", "ap-made"):
+            # It must leave the types that it found, but may move their values.
+            if name == "same-int":
+                pushed = self.integers(1, env)
+                after = [*stack]
+                run(pushed, after, env)
+                first = self.body(after, env, nesting)
+            leaves = [*stack, 0] if name != "same" else stack
+            first = self.matched(first, after, leaves)
+            if first is None:
+                return None
+            if name == "ap-made":
+                return [*pushed, ("quot", [("atom", "drop"), ("quot", first)]), ("word", name)]
+            use = [*pushed, ("ref", "g"), ("atom", "call")] if rng.random() < 0.7 else \
+                [*pushed, *self.integers(1, env), ("ref", "g"), ("atom", "dip")]
+            return [("quot", first), ("word", name), ("locals", ["g"], use)]
+        return [*pushed, ("quot", first), ("word", name)]
+
+    def word(self, env: dict) -> list:
+        """The body of a word's `locals` block, which names what a word of
+        `ROW_WORDS` left at least once and then uses an earlier local."""
+        rng, stack = self.rng, []
+        items = self.sequence(stack, env, 2, 0)
+        for _ in range(rng.randint(1, 2)):
+            chosen = None
+            while chosen is None:
+                chosen = self.rowed(stack, env, 0)
+            run(chosen, stack, env)
+            items += chosen
+            count = rng.randint(0, min(3, len(stack)))
+            if not count:
+                items += [("ref", rng.choice(sorted(env)))]
+                stack.append(env[items[-1][1]])
+                continue
+            # A name for each value, and one of the locals from before.
+            names = [f"v{n}" for n in range(count)]
+            inner = {**env, **dict(zip(names, stack[len(stack) - count:]))}
+            del stack[len(stack) - count:]
+            uses = [("ref", rng.choice(sorted(env))), *(("ref", name) for name in names)]
+            rng.shuffle(uses)
+            run(uses, stack, inner)
+            items.append(("locals", names, uses + self.sequence(stack, inner, 2, 1)))
+        return items + self.sequence(stack, env, 2, 0)
+
+
+def lost_depth(items: list, stack: list, env: dict) -> list:
+    """`items`, which run on `stack`, with the names of each block just after a
+    word of `ROW_WORDS` bound one place off, the last one to the lowest value.
+    A block that binds values of several types is left, as the type checker
+    could refuse it."""
+    out, stack, before = [], list(stack), None
+    for item in items:
+        types = {type_name(value) for value in stack[-len(item[1]):]} if item[0] == "locals" else set()
+        run([item], stack, env)
+        if before and before[0] == "word" and before[1] in ROW_WORDS and len(types) == 1 and None not in types:
+            item = ("locals", item[1][1:] + item[1][:1], item[2])
+        out.append(item)
+        before = item
+    return out
+
+
+def rows_program(rng: random.Random, index: int, planted: str | None = None):
+    """Like `program`, for a word that `Rows` makes."""
+    arity = rng.randint(1, 3)
+    inputs = [random_input(rng) for _ in range(arity)]
+    names = rng.sample(NAMES, arity)
+    try:
+        items = [("locals", names, Rows(rng).word(dict(zip(names, inputs))))]
+        stack = list(inputs)
+        run(items, stack, {})
+    except (Stuck, RecursionError):
+        return None
+    types = [type_name(value) for value in stack]
+    if None in types or any(isinstance(v, int) and abs(v) > 2**62 for v in stack):
+        return None
+    if planted:
+        items = [("locals", names, lost_depth(items[0][2], [], dict(zip(names, inputs))))]
+    takes = " ".join(f"i{n}:{type_name(value)}^many" for n, value in enumerate(inputs))
+    leaves = " ".join(f"o{n}:{kind}^many" for n, kind in enumerate(types))
+    source = f": w{index} (forall ρ; ρ {takes} -- ρ {leaves})\n  {render(items)};\n" + row_source()
+    return source, inputs, stack, items
+
+
 # What only a word that makes its own closures needs.
 CLOSING = ("call", "dip", "compose", "quote")
 
@@ -796,25 +961,28 @@ def main(argv: list[str] | None = None) -> int:
                      help="generate words that are mostly `if`s using different locals")
     cli.add_argument("--reused", action="store_true",
                      help="generate words that use a quotation in a local more than once")
+    cli.add_argument("--rows", action="store_true",
+                     help="generate words that use locals after words that change the row")
     cli.add_argument("--planted-bug", nargs="?", const="once",
-                     choices=[*sorted(PLANTED), "swapped-join", "misplaced-result", "unequal-units"],
+                     choices=[*sorted(PLANTED), "swapped-join", "misplaced-result", "unequal-units", "lost-depth"],
                      help="compile this helper (with --callbacks), the code after an `if` (with "
-                          "--branches) or a use of a quotation (with --reused) wrongly, or take two "
+                          "--branches), a use of a quotation (with --reused) or a block after a word "
+                          "that changes the row (with --rows) wrongly, or take two "
                           "units to differ (with none of them), and pass only if it is reported")
     cli.add_argument("--artifacts", type=Path, default=None,
                      help="directory to keep failing programs in")
     args = cli.parse_args(argv)
-    if args.branches + args.callbacks + args.reused > 1:
-        cli.error("--branches, --callbacks and --reused are three campaigns")
+    if args.branches + args.callbacks + args.reused + args.rows > 1:
+        cli.error("--branches, --callbacks, --reused and --rows are four campaigns")
     if args.planted_bug == "unequal-units":
-        if args.branches or args.callbacks or args.reused:
+        if args.branches or args.callbacks or args.reused or args.rows:
             cli.error("--planted-bug unequal-units is for the campaign with none of --callbacks, "
-                      "--branches and --reused")
+                      "--branches, --reused and --rows")
         UNITS_EQUAL[:] = [False]
-    elif args.planted_bug and not {"swapped-join": args.branches, "misplaced-result": args.reused}.get(
-            args.planted_bug, args.callbacks):
-        cli.error("--planted-bug needs --callbacks, --branches for swapped-join, or --reused for "
-                  "misplaced-result")
+    elif args.planted_bug and not {"swapped-join": args.branches, "misplaced-result": args.reused,
+                                   "lost-depth": args.rows}.get(args.planted_bug, args.callbacks):
+        cli.error("--planted-bug needs --callbacks, --branches for swapped-join, --reused for "
+                  "misplaced-result, or --rows for lost-depth")
     seeds = args.seed or [0]
     gate.build_toolchain()
     counts = {"closed": 0, "agreed": 0, "refused": 0, "mismatched": 0, "errored": 0}
@@ -827,6 +995,7 @@ def main(argv: list[str] | None = None) -> int:
             attempts += 1
             generated = branching_program(rng, made, args.planted_bug) if args.branches else \
                 reusing_program(rng, made, args.planted_bug) if args.reused else \
+                rows_program(rng, made, args.planted_bug) if args.rows else \
                 program(rng, made, args.callbacks, args.planted_bug)
             if generated is None:
                 continue

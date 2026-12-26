@@ -34,6 +34,8 @@ structure QuotationShape where
   tied : Bool := false
   /-- Whether it must be used exactly once (`^linear`). -/
   linear : Bool := false
+  /-- The rows its two sides name. -/
+  rows : Option String × Option String := (none, none)
   /-- The shapes of the quotations among the values it leaves, top first. -/
   leaves : List (Option QuotationShape) := []
   deriving Repr, BEq
@@ -52,6 +54,7 @@ def shapeOfTree (row enclosing : Option String) (usage : Usage) : TypeTree → O
              anchored := below == row
              tied := below.isSome && below == enclosing && below != row
              linear := usage == .linear
+             rows := (below, (TypeTree.rowOf output).map (·.1))
              leaves := (shapesOfItems row below output).reverse }
   | _ => none
 
@@ -87,8 +90,15 @@ structure Signature where
   outputVariables : List (Option String) := []
   /-- Whether the effect keeps the rest of the stack, as `ρ ... -- ρ ...`
   does. One that does not, like `ρ -- ρ2`, can leave a stack of any depth,
-  so its input and output counts do not give the depth it leaves. -/
+  so its input and output counts do not give the depth it leaves
+  (`depthChange`). -/
   rowPreserving : Bool := true
+  /-- The rows of its input and of its output. -/
+  rows : Option String × Option String := (none, none)
+  /-- Whether a word with this effect can return. One whose output row is in
+  none of its inputs, as in `ρ -- ρ2`, cannot: it would leave a stack of every
+  depth. What follows a call of it is never run. -/
+  returns : Bool := true
   /-- Whether the effect's input has no row, as `( a b -- r )`: the word
   then takes the whole stack, so no unused local may lie below its inputs. -/
   closed : Bool := false
@@ -509,9 +519,10 @@ structure StackEntry where
   /-- For a quotation built in this body: how many values it consumes and
   produces, as inferred when it was erased. -/
   effect : Option (Nat × Nat) := none
-  /-- Whether `effect` is the depth change the quotation really makes: its
-  body runs only signatures that keep the rest of the stack. `effect` alone
-  may count a word typed `ρ -- ρ2` as taking and leaving nothing. -/
+  /-- Whether `effect` is the depth change the quotation really makes. It is
+  not known to be where its body runs a word that never returns, which counts
+  as one that leaves its stack alone: then it is that change when the
+  quotation returns at all. -/
   exact : Bool := false
   /-- For a quotation built in this body whose effect is unknown because
   erasing its body lost track of the stack: where that happened. -/
@@ -549,9 +560,10 @@ structure State where
   untracked : Bool := false
   /-- The atom that set `untracked`, for the diagnostic. -/
   lostAt : Option LostTrack := none
-  /-- Set once a signature that does not keep the rest of the stack has run,
-  directly or inside a quotation: from then on a quotation built here has no
-  exact effect. -/
+  /-- Set once a word has run, directly or inside a quotation, that may never
+  return or that leaves a stack of unknown depth (`depthSure`): from then on
+  a quotation built here has no exact effect, and two branches of an `if` may
+  differ in the depth they seem to leave. -/
   inexact : Bool := false
   /-- Set once an anchored quotation has run, or been passed to a word that
   runs it on its caller's stack: a quotation with this body is anchored. -/
@@ -623,20 +635,19 @@ def deepestTake : List Carried → Nat
       max (effect.elim 0 (·.1)) (max (deepestTake leaves) (deepestTake rest))
 
 /-- What a declared type says of the values it stands for, given their
-shapes. A quotation at the word's row is anchored, and takes the `extra`
-values that row starts with too; nothing is known of its effect without them.
+shapes. A quotation takes the `extra` values its row starts with too; nothing
+is known of its effect without them. One at the word's row is anchored.
 
 One tied to the enclosing quotation runs on the stack that one is run on.
 Where that one was returned by a word (`free`) it runs on any stack: both are
 then taken to run on the caller's. -/
-def declaredValues (extra : Option Nat) (free : Bool) :
+def declaredValues (extra : Option String → Option Nat) (free : Bool) :
     List (Option QuotationShape) → List Carried
   | [] => []
   | none :: rest => { usage := .many } :: declaredValues extra free rest
-  | some ⟨consumes, produces, exact, anchored, tied, linear, leaves⟩ :: rest =>
+  | some ⟨consumes, produces, exact, anchored, tied, linear, rows, leaves⟩ :: rest =>
       let effect := if !exact then none
-        else if anchored then extra.map fun extra => (consumes + extra, produces + extra)
-        else some (consumes, produces)
+        else (extra rows.1).map fun extra => (consumes + extra, produces + extra)
       let runsWithInner := leaves.any fun shape => (shape.map (·.tied)).getD false
       { usage := if linear then .linear else .many, effect, exact
         anchored := anchored || (free && (tied || runsWithInner))
@@ -956,11 +967,12 @@ private def focusAtoms (id : Nat) (span : Span) (stack : List StackEntry) :
 private def literalAtom : Firth.Elaborator.Literal → Option Firth.Interpreter.Literal := dataLiteral
 
 /-- The effect of a quotation given for an input of `shape`, when it is known
-and changes the depth of the stack as `shape` declares. The type checker
-refuses one that changes it by another number of values. -/
+and changes the depth of the stack as `shape` declares, where `shape` says by
+how much. The type checker refuses one that changes it by another number of
+values. -/
 def fittingEffect (shape : QuotationShape) (entry : StackEntry) : Option (Nat × Nat) :=
   entry.effect.filter fun (takes, leaves) =>
-    entry.exact && takes + shape.produces == leaves + shape.consumes
+    entry.exact && (!shape.exact || takes + shape.produces == leaves + shape.consumes)
 
 /-- The quotations on `stack` that a word takes at its own row, with the
 shapes it declares and how far below the top each lies. -/
@@ -969,14 +981,87 @@ def rowArguments (signature : Signature) (stack : List StackEntry) :
   (signature.inputShapes.zip stack).zipIdx.filterMap fun ((shape, entry), position) =>
     (shape.filter (·.anchored)).map (·, entry, position)
 
-/-- How many values on `stack`, next below its inputs, a word's quotations can
-reach when the word runs them: the most that one of them takes beyond the
-values the word declares that it gives it. `none` when what one takes is not
-known: it can reach any of them. -/
+/-- A quotation a word is given, or one that such a quotation leaves: what its
+declared type says, and what is known of the value. -/
+structure GivenQuotation where
+  shape : QuotationShape
+  entry : StackEntry
+
+/-- The quotations among values of these shapes, and those that they leave. -/
+def givenQuotations : List (Option QuotationShape) → List Carried → List GivenQuotation
+  | [], _ => []
+  | none :: shapes, values => givenQuotations shapes (values.drop 1)
+  | some ⟨consumes, produces, exact, anchored, tied, linear, rows, leaves⟩ :: shapes, values =>
+      let entry := values.head?.elim { usage := .many } Carried.entry
+      { shape := ⟨consumes, produces, exact, anchored, tied, linear, rows, leaves⟩, entry } ::
+        givenQuotations leaves (if entry.exact then entry.leaves else []) ++
+        givenQuotations shapes (values.drop 1)
+
+/-- The quotations a word called on `stack` is given. -/
+def Signature.given (signature : Signature) (stack : List StackEntry) : List GivenQuotation :=
+  givenQuotations signature.inputShapes ((stack.take signature.inputShapes.length).map (·.carried))
+
+/-- A word has only the stacks it was called on and those that its quotations
+leave, as it cannot look into a row. These are the rows it can have from a
+stack at the row `base`, each with how many more values than `base` it stands
+for; `none` when that is not known. A quotation of type `[ ρ a -- ρ2 ]` that
+takes 1 value and leaves 3 makes `ρ2` 3 values more than `ρ`.
+
+The flag is off where the quotation that leads there may never return
+(`StackEntry.exact`). It is right about the row if it returns. So it is asked
+only about a row that no other quotation leads to: another may return where it
+does not, with another number of values. -/
+def rowHeights (base : Option String) (given : List GivenQuotation) :
+    List (Option String × Option (Int × Bool)) :=
+  (List.range given.length).foldl (init := [(base, some (0, true))]) fun known _ =>
+    given.foldl (init := known) fun known { shape, entry } =>
+      match known.lookup shape.rows.1, known.lookup shape.rows.2 with
+      | none, _ | _, some (some _) => known
+      | some height, reached =>
+          let alone := (given.filter (·.shape.rows.2 == shape.rows.2)).length == 1
+          let found := do
+            let (height, sure) ← height
+            let (takes, leaves) ← entry.effect
+            if (sure && entry.exact) || alone then
+              some (height + shape.consumes - takes + leaves - shape.produces, sure && entry.exact)
+            else none
+          if found.isNone && reached.isSome then known else (shape.rows.2, found) :: known
+
+/-- How many values of the row `base` the quotations a word is given can reach
+when the word runs them: the most that one of them takes beyond those that lie
+above that row when it runs, which are the values its type declares and the
+ones by which its row is more than `base`. `none` when what one takes is not
+known: it can reach any of them. One that may never return takes what its
+effect says while it runs, where that fits the declared type. -/
+def rowReach (base : Option String) (given : List GivenQuotation) : Option Nat :=
+  let heights := rowHeights base given
+  given.foldl (init := some 0) fun most { shape, entry } =>
+    match heights.lookup shape.rows.1 with
+    | none => most
+    | some height => do
+        let (height, _) ← height
+        let (takes, leaves) ← entry.effect
+        if shape.exact && takes + shape.produces != leaves + shape.consumes then
+          -- The type checker refuses it, unless it never returns.
+          if entry.exact then most else none
+        else pure (max (← most) (takes - shape.consumes - height).toNat)
+
+/-- `rowReach` of the row a word is called on: the values on `stack`, next
+below its inputs, that its quotations can reach. -/
 def rowExtra (signature : Signature) (stack : List StackEntry) : Option Nat :=
-  (rowArguments signature stack).foldl (init := some 0) fun most (shape, entry, _) =>
-    if !entry.exact || entry.effect.isNone then none else
-    most.map (max · ((fittingEffect shape entry).elim 0 fun effect => effect.1 - shape.consumes))
+  rowReach signature.rows.1 (signature.given stack)
+
+/-- How many values more a call of a word leaves of the stack below its inputs
+than it found there, when that is known. A word that never returns leaves
+none, and is taken to leave them all. -/
+def depthChange (signature : Signature) (stack : List StackEntry) : Option Int :=
+  if signature.rowPreserving || !signature.returns then some 0
+  else ((rowHeights signature.rows.1 (signature.given stack)).lookup signature.rows.2).join.map (·.1)
+
+/-- Whether `depthChange` is known without asking whether the call returns. -/
+def depthSure (signature : Signature) (stack : List StackEntry) : Bool :=
+  signature.rowPreserving || (signature.returns &&
+    ((rowHeights signature.rows.1 (signature.given stack)).lookup signature.rows.2).join.any (·.2))
 
 /-- `rowExtra`, passing over quotations of unknown effect. -/
 def knownRowExtra (signature : Signature) (stack : List StackEntry) : Nat :=
@@ -996,7 +1081,7 @@ def argumentHomes (signature : Signature) (stack : List StackEntry) : List (Opti
 /-- Whether a word returns a quotation at its own row, or one that leaves
 such a quotation. -/
 def anchoredOutput (signature : Signature) : Bool :=
-  holdsAnchored (declaredValues (some 0) false signature.outputShapes)
+  holdsAnchored (declaredValues (fun _ => some 0) false signature.outputShapes)
 
 /-- How many values on `stack`, next below its inputs, a word's row starts
 with before the caller's own stack, for a word that has to be called there:
@@ -1023,10 +1108,14 @@ def outputUsage (signature : Signature) (stack : List StackEntry) (declared : Us
 /-- The entries a word leaves for its outputs when it is called on `stack`,
 top first. A quotation among them has the effect its type declares. One at
 the word's own row is anchored, and takes what that row starts with too. One
-at another row runs on any stack: the call chooses that row. -/
+at another row runs on any stack, as the call chooses that row, unless a
+quotation given to the word names it too: then it may be made of that one, and
+takes as far below its inputs as that one does. -/
 def outputEntries (signature : Signature) (stack : List StackEntry) : List StackEntry :=
+  let extra (row : Option String) :=
+    if row == signature.rows.1 then rowValues signature stack else rowReach row (signature.given stack)
   -- Arrays, as a word may leave many values.
-  let known := (declaredValues (rowValues signature stack) true signature.outputShapes).toArray
+  let known := (declaredValues extra true signature.outputShapes).toArray
   let variables := signature.outputVariables.toArray
   signature.output.zipIdx.map fun (usage, index) =>
     { (known[index]?.elim { usage } Carried.entry : StackEntry) with
@@ -1036,7 +1125,7 @@ private def initialState (effect : StackEffect) : State :=
   let row := rowOfItems effect.input
   { stack := effect.input.reverse.map fun item => match item with
     | .row _ _ => { usage := .many, row := true }
-    | .value name type _ => match declaredValues (some 0) false [shapeOfItem row item] with
+    | .value name type _ => match declaredValues (fun _ => some 0) false [shapeOfItem row item] with
       | value :: _ => { value.entry with
           usage := type.usage
           parameter := if type.usage == .linear && (shapeOfItem row item).isSome then some name else none }
@@ -1349,7 +1438,7 @@ private def outputDepth (fuel : Nat) (env : EffectEnv) (items : List Item) : Nat
   | 0 => 0
   | fuel + 1 => items.foldl (init := 0) fun most item => max most (match item with
     | .word name _ => (env.word name).elim 0 fun signature =>
-        deepestTake (declaredValues (some 0) true signature.outputShapes)
+        deepestTake (declaredValues (fun _ => some 0) true signature.outputShapes)
     | .quotation body _ | .locals _ body _ => outputDepth fuel env body
     | _ => 0)
 
@@ -1405,9 +1494,10 @@ private def atomShortfall (name : String) (state : State) (inBlock : Bool) : Opt
 
 /-- How many top values a call with this signature reaches: its inputs and
 the values below them that its quotations can reach (`rowExtra`), or the whole
-stack when its effect is closed or what they reach is not known. -/
+stack when its effect is closed, or what they reach or how many values it
+leaves is not known. The unused locals are then all above what it changes. -/
 def signatureReach (stack : List StackEntry) (signature : Signature) : Nat :=
-  if signature.closed then stack.length else
+  if signature.closed || (depthChange signature stack).isNone then stack.length else
   match rowExtra signature stack with
   | some extra => signature.input.length + extra
   | none => stack.length
@@ -1415,18 +1505,35 @@ def signatureReach (stack : List StackEntry) (signature : Signature) : Nat :=
 /-- What is known of the values on `stack` after a call with this signature:
 its outputs, and below them the rest of the stack. A quotation given to it may
 have replaced the values it reaches by others of the same types, so of those
-only the usage is still known. No unused local is among them. -/
+only the usage is still known, or by more or fewer values (`depthChange`). When
+those come from the one quotation the word was given, they are what that one
+leaves. No unused local is among the values reached. Where the depth is not
+known, the values from the top down to the last of them are still counted
+right: the stack may only hold more or fewer below. -/
 def calledStack (signature : Signature) (stack : List StackEntry) : List StackEntry :=
   let count := signature.input.length
-  let replaced := ((stack.drop count).take (signatureReach stack signature - count)).map fun entry =>
-    if entry.row || hiddenEntry entry then entry
-    else { slot := entry.slot, usage := entry.usage, parameter := entry.parameter }
+  let reached := (stack.drop count).take (signatureReach stack signature - count)
+  let replaced := match depthChange signature stack with
+    | none | some 0 => reached.map fun entry =>
+        if entry.row || hiddenEntry entry then entry
+        else { slot := entry.slot, usage := entry.usage, parameter := entry.parameter }
+    | some change =>
+        let made : List StackEntry := match signature.given stack with
+          | [{ shape, entry }] =>
+              let (takes, leaves) := entry.effect.getD (0, 0)
+              ((applyEffect (takes, leaves) entry.leaves
+                (List.replicate (max takes (shape.consumes + reached.length)) { usage := .many })).getD []).drop
+                  shape.produces
+          | _ => List.replicate (reached.length + change).toNat { usage := .many }
+        made ++ reached.filter (·.row)
   outputEntries signature stack ++ replaced ++ stack.drop (max count (signatureReach stack signature))
 
 /-- Whether, after a call in a quotation's body, how many values that body
-takes is not known: a quotation given to the word has an unknown effect. -/
+takes or leaves is not known: a quotation given to the word has an unknown
+effect. -/
 def losesDepth (signature : Signature) (state : State) : Bool :=
-  state.inQuotation && !signature.closed && (rowExtra signature state.stack).isNone
+  state.inQuotation && ((depthChange signature state.stack).isNone ||
+    (!signature.closed && (rowExtra signature state.stack).isNone))
 
 /-- Whether an input takes a value of this usage. A `^linear` quotation given
 for one that may be used many times is left to the type checker, which names
@@ -1448,7 +1555,7 @@ inductive AppliesSignature (name : String) (span : Span) (signature : Signature)
           untracked := state.untracked || losesDepth signature state
           lostAt := if state.untracked || !losesDepth signature state then state.lostAt
             else some { atom := name, span }
-          inexact := state.inexact || !signature.rowPreserving
+          inexact := state.inexact || !depthSure signature state.stack
           anchoredRan := state.anchoredRan || !(argumentHomes signature state.stack).isEmpty ||
             anchoredOutput signature
           ranHome := if anchoredOutput signature then none
@@ -1718,7 +1825,7 @@ def anchoredReach (env : EffectEnv) (stack : List StackEntry) : Item → Option 
   | _ => none
 where
   wordReach (stack : List StackEntry) (signature : Signature) : Option Nat :=
-    if signature.closed || !signature.rowPreserving then none else
+    if signature.closed || !signature.returns || (depthChange signature stack).isNone then none else
     (rowValues signature stack).map (signature.input.length + ·)
 
 /-- An anchored quotation the item runs, or gives to a word, that takes fewer
@@ -1743,7 +1850,7 @@ where
     (entry.effect.filter fun effect => entry.anchored && effect.1 < deepest).map
       fun effect => (position, effect, deepest - effect.1)
   inCall (stack : List StackEntry) (signature : Signature) : Option (Nat × (Nat × Nat) × Nat) :=
-    if signature.closed || !signature.rowPreserving then none else
+    if signature.closed || !signature.returns || (depthChange signature stack).isNone then none else
     (rowArguments signature stack).findSome? fun (shape, entry, position) =>
       (fittingEffect shape entry).bind fun _ =>
         shallow entry position (shape.consumes + knownRowExtra signature stack)
