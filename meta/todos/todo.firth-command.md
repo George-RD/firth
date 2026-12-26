@@ -188,9 +188,9 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   event's `word`, `pc`, `image_version` and `frames` are not type-checked,
   and a malformed non-quotation value in a trace stack (as opposed to the
   final stack, which `expectRun` validates since the #267 follow-ups) gives
-  a disagreement (67) rather than a tool failure (69); a trace holding a
-  quotation is not compared, so a junk quotation envelope there is never
-  examined. The production
+  a disagreement (67) rather than a tool failure (69); the stacks
+  of a trace holding a quotation are not compared (see the entry on `--trace`
+  below), so a junk quotation envelope there is never examined. The production
   `verification` must be an object with the `firth.vm-verification.v1`
   schema; its other members are not checked. Under `firth test`, an
   out-of-range integer on a final stack is left to the comparison, which
@@ -203,7 +203,9 @@ by hand) and `firth test examples/programs/cases.json` unless named.
 - Open: under `firth test` with a `ulimit`, a case with a very large stack can end
   `firth` with status 1 and `INTERNAL PANIC: out of memory`, not 69 (a `Seq Int` of
   20 MB at `ulimit -v 6000000`). An answer may have 64 MiB there whatever `firth` has
-  left, and the reference runs in the same process.
+  left, and the reference runs in the same process. On macOS, where the system does
+  not say what is free, 64 MiB and 12 bytes for each byte of the case's files are the most
+  that an answer may have (`largestAnswer`), and `firth test` does not ask the VM.
 - Open: `firth` should read an answer in memory near its own size, which makes the
   limits of an answer in `firth run` and `firth test` (a share of the memory, measured
   and not derived) unnecessary. `firth run` held 39 bytes for each
@@ -219,11 +221,29 @@ by hand) and `firth test examples/programs/cases.json` unless named.
 - Met: `firth run` prints a value of any depth that the memory holds, and on macOS an
   answer may have a share of the free memory in place of 64 MiB. `deep` in
   `src/agent/cli-fixtures/deep-value.firth` ended `firth` with a stack overflow for
-  2,500,000 levels, and prints 5,000,000 in `firthCliTest`.
+  2,500,000 records inside each other, and prints 5,000,000 in `firthCliTest`.
 - Open: `firth test` still ends with "Stack overflow detected", status 134, on a case
   whose result is that deep (`deep` for 2,500,000, on Linux, 25 December 2026). It reads
   the answers as `firth run` does, but the reference and the comparison go into a value by
   recursion. Done is a verdict, or a tool failure with a message.
+- Open: under a low `ulimit -v` all four commands end at their start with an abort, status
+  134, and "failed to create thread", since the stacks of Lean's threads take the address
+  space. On a machine with 4 cores `firth run` and `firth test` did so at 4,400,000 KiB
+  and ran at 4,500,000, and `firth check` and `firth build` did so at 3,200,000 and ran at
+  3,300,000 (Linux, 25 December 2026). `ulimit -d` does the same, at limits a little
+  lower. Done is that they run there, or a message that names the limit, with status 69.
+- Open: a value that a person gives may nest at most 100,000 levels, a sequence counting
+  one and a value of a declared type two (`maxValueNesting` in
+  `src/interpreter/Firth/Data.lean`). So a value of `Nest` in
+  `src/agent/cli-fixtures/deep-value.firth` may have 33,333 records inside each other.
+  (The numbers given for `deep` in this file count its records, not these levels.) This
+  holds for `--stack` (64), and for the starting stack and the expected stack of a case
+  (66), with the message "a value nests deeper than 100000 levels". So a case whose result is
+  deeper cannot pass. A value that a run makes has no such limit, and a sequence written in
+  a program stops at 32 levels. On Linux `--stack` ends earlier, since the system takes no
+  argument of 128 KiB or more. The limit is by design (`src/runtime/vm/target-spec.md`,
+  section 2): the compiler and the Lean runners go into a value by recursion. Done is a
+  decision that keeps it, or runners that need no limit.
 - Open: a program that `--fuel` stops says only `firth: step-limit`, without the
   number, the option or the place, where a word on a stack says the first two.
 - Open: an interrupted run loses the output that the VM still holds, up to 64 KiB.
@@ -233,6 +253,26 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   4096-event cap, because each reference trace event carries the residual
   program and the whole stack, quotation bodies included
   (`todo.reference-trace-residual-program`, with measurements).
+- Open: in `firth test --trace`, one quotation on any stack of either side's trace turns
+  off the comparison of all the trace's stacks (`compareTraces`, `holdsQuotation`), and
+  only the charges are compared. So a wrong `Int` in a trace passes as `ok` with the label
+  `unsupported-quotation-values`, and so does a VM trace that shows a quotation where the
+  reference shows an `Int` (a stand-in VM, 25 December 2026). The final stacks are still
+  compared where none holds a quotation. Where one does, the case has no verdict (69; next
+  entry). Of the 395 cases in `examples/programs/cases.json`, 230 carry that label. Done
+  is a comparison of each event place by place: the same number of values and the same kind
+  at each place, every value but a quotation checked and compared, and only a quotation's
+  body and captures left out, with a label that says so. A quotation with a `literal` is
+  then malformed there as on a final stack (`isQuotation`). Tests: a VM that shows a wrong
+  `Int` in an event of a program with a quotation, and one that shows a quotation for an
+  `Int`, are both rejected. The Python gate's `compare_traces` has the same rule and
+  changes with it, or `Compare.lean` lists the difference.
+- Open: `firth test` gives no verdict on a case whose entry word leaves a quotation: a tool
+  failure (69), "a final stack holds a quotation". A case cannot say that it expects one, and
+  the rest of the stack is not judged. `todo.trap-case-with-quotation` has the same for a
+  fault. Done is that a case can expect a quotation at a place and the rest is compared, or
+  that such an entry is refused before it runs, as `todo.quotation-entry-refused-early` asks
+  of `firth run`.
 - Met: `firthCliTest`, which covers the four commands, runs on macOS in a job of CI that
   blocks nothing (`.github/workflows/macos.yml`). It leaves out what only Linux has, and
   says so in lines that start with `skip`: limits with `ulimit -v`, a process that the
