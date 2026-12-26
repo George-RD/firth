@@ -21,16 +21,21 @@ other choice that the todo names. It would have changed the row, and not the VM.
 
 ## Decision
 
-1. **Layout** (`src/runtime/vm/src/chunks.rs`). A sequence of the production executor of
-   up to 1,024 integers, 8,192 booleans or 256 other items is one block, as before. A
-   longer one has leaves of that size under a tree with 128 children to a branch, and a
-   last block that appends fill. Leaves and branches have reference counts. An append
-   moves at most one leaf, and a write copies at most one leaf and its path. Where
-   something else holds the sequence, either first copies the last block and the root too.
-   A slice of a sequence held once shares the leaves inside it and holds no item outside
-   it, but for numbers. So does a longer slice of a shared one. A slice of up to 128 KiB of
-   a shared one is copied (16,384 integers, 131,072 booleans or 8,192 other items): it
-   would otherwise keep up to a leaf and some branches that it does not need.
+1. **Layout** (`src/runtime/vm/src/chunks.rs`). A sequence of the production executor of up
+   to 1,024 integers, 8,192 booleans or 256 other items is one block, as before. A longer
+   one has leaves of that size under a tree with 128 children to a branch, and a last block
+   that appends fill. Leaves and branches have reference counts. An append moves at most
+   one leaf, and a write copies at most one leaf and its path. Where something else holds
+   the sequence, either first copies the last block and the root too. A slice of a sequence
+   held once shares the leaves inside it and holds no item outside it, but for numbers. So
+   does a slice of all of a shared one, or of more than 128 KiB of it. A shorter one is
+   copied (up to 16,384 integers, 131,072 booleans or 8,192 other items): it would
+   otherwise keep up to a leaf and some branches that it does not need. The places before a
+   slice in its first leaf stay, hidden, and each version of it copies them too. So a slice
+   of which they would be more than one for 16 items, which has fewer than 16 leaves, is
+   moved to blocks of its own, also where it was held once. Then nothing is hidden, and
+   before the next such move more than one item was cut off for each 16 that this one
+   moved: a queue that takes one at a time from its front moves 16 for each.
 2. **Freeing** (`src/runtime/vm/src/garbage.rs`). A drop frees about 256 parts and lists
    what is left. While anything waits, a step that allocates `b` bytes first frees `b / 16`
    parts of at least 16 bytes, one that allocates little frees 24, and the run frees 256
@@ -38,25 +43,28 @@ other choice that the todo names. It would have changed the row, and not the VM.
    reference to it is let go of. So what a program holds and what waits are together no
    more than what the program held at one time and 7 KiB, however its values share their
    parts. The argument is point 3 at the head of the file.
-3. **Where memory seems to be out** all that waits is freed, and free memory is given
-   back to the system, before the run ends with its limit. That step takes time with the
-   size of both. A run ends for want of memory only when nothing waits.
+3. **Where memory seems to be out** all that waits is freed, and free memory is given back
+   to the system, before the run ends with its limit. That step takes time with the size of
+   both. A run ends for want of memory only when nothing waits.
 4. **A second small crate with `unsafe` code**, `src/runtime/vm/glibc-memory`, calls
    `mallopt` and `malloc_trim` of glibc, on Linux only. By default glibc gives memory back
-   to the system in whichever `free` finds enough of it at the end of the heap, which
-   takes time with its size, and that step would then not be constant. "Measured" has a
-   program for each of the two settings. The VM also has glibc join small freed blocks a few
-   at a time, by asking it for 4 KiB: it would otherwise join all of them in one step, some
-   time later. `rustix` has no
-   such calls, and the main crate forbids `unsafe` code, so a crate of its own keeps that
-   ban, as `macos-memory` does. It has no dependency.
-5. **Freed memory stays with the process** of `firth-vm` while a program runs, but for
-   single blocks of 32 MiB or more (512 KiB where a pointer has 32 bits), until the run
-   ends or memory is short. When the last run of the process ends, by a panic of its host
+   to the system in whichever `free` finds enough of it at the end of the heap, which takes
+   time with its size, and that step would then not be constant. "Measured" has a program
+   for each of the two settings. The VM also has glibc join small freed blocks a few at a
+   time, by asking it for 4 KiB: it would otherwise join all of them in one step, some time
+   later. `rustix` has no such calls, and the main crate forbids `unsafe` code, so a crate
+   of its own keeps that ban, as `macos-memory` does. It has no dependency. A second
+   allocator in it, only with a feature that the tests ask for, counts what they allocate.
+5. **Freed memory stays with the process** of `firth-vm` while a program runs, until the
+   run ends or memory is short. Blocks of 32 MiB or more (512 KiB where a pointer has 32
+   bits) that glibc maps by themselves go back when they are freed. That is how glibc
+   places a new block and not a promise: one that it puts in a place that is free already
+   stays, as smaller ones do. When the last run of the process ends, by a panic of its host
    too, the allocator gives back what is free, and from then on frees as glibc does at
    first, before the stack is written out. Thresholds that the user set in the environment
-   (`MALLOC_TRIM_THRESHOLD_`, `MALLOC_MMAP_THRESHOLD_`) are lost. Only the program `firth-vm` and the benches ask for this
-   (`keep_freed_memory`): a library must not change the allocator of its host.
+   (`MALLOC_TRIM_THRESHOLD_`, `MALLOC_MMAP_THRESHOLD_`) are lost. Only the program
+   `firth-vm` and the benches ask for this (`keep_freed_memory`): a library must not change
+   the allocator of its host.
 6. **An allocation of a leaf cannot fail in Rust.** An operation therefore counts all that
    it will make first, and where a check is due asks for that much and the 16 MiB. The
    argument is at the head of `src/runtime/vm/src/memory.rs`.
@@ -73,32 +81,53 @@ it held, until a check needs them.
 On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
 
 - The longest step is given by `examples/step_times`, which CI runs. It must stay under 1
-  ms, or under ten times the time at 2^14 items, at 2^20. CI also runs it on five VMs with a
+  ms, or under ten times the time at 2^14 items, at 2^20. CI also runs it on seven VMs with a
   defect, which must fail: sequences that double (an append of 5.6 ms at 2^22), drops that
   free at once (a read of 39 to 51 ms), the same for a value that one leaf holds many times
-  (a replacement of 40 ms), and two that leave the allocator alone (a drop of 3.3 ms and an
-  append of 19 to 28 ms).
+  (a replacement of 40 ms), one that keeps the settings of the allocator (a drop of 3.3 ms),
+  and three where glibc joins freed blocks when it sees fit: small ones (an append of 19 to
+  28 ms), leaves (a drop of 6.4 ms), and those that steps free one at a time (a pause of 2.5
+  ms).
 - A step is counted at the fastest of its times in five processes. That assumes that a run
   does the same work at the same step each time. It does: nothing in it depends on a clock,
   an address or a random number.
 - `src/runtime/vm/src/tests_chunks.rs` counts the bytes moved and the parts freed in each
   step: at most one bound at every length from 255 to 2^20 items.
-- No append, replacement, read, drop or pause took more than 102 microseconds up to 2^22
-  items in ten programs, on one element or not. At 3735328 it was 443 milliseconds in the
-  eight that it was measured with. What took longest is the first write to a row that
-  dropped values hold too. Of the steps that touch no sequence one took 175: the call that
+- No append, replacement, read, drop or pause took more than 288 microseconds up to 2^22
+  items in twelve programs, on one element or not. At 3735328 it was 443 milliseconds in the
+  eight that it was measured with. What took longest is a drop of a sequence that holds
+  2,048 others, whose parts lie far apart in memory: 9 microseconds for 8 of them, 202 for
+  512 and 288 for 2,048, for at most 256 parts each time. No append took more than 74, no
+  replacement more than 96. Of the steps that touch no sequence one took 176: the call that
   doubles the list of the frames.
-- On macOS (the job of run 51901025580, on the first version of this change) the longest
-  append took 54 microseconds, the longest read 16, drop 18 and pause 15, up to 2^22 items.
-  The first write to a row of n integers that n dropped rows held took 63, 72 and 122 at
-  2^14, 2^20 and 2^22, and here 69, 83 and 102. By count that step does the same work at
-  each size, but for the one more level of the tree: 16 KiB copied and 1,800 parts freed at
-  2^14 and at 2^17, 18 KiB and 2,057 at 2^20. The rest may be parts that lie further apart
-  in memory, or noise. One run cannot tell. Several would, with 2^24 beside them.
-- There a step that freed part of a long text took 0.75 to 0.91 ms, for a text of 16 MiB and
-  one of 64. The likely reason is one copy of up to 8 MiB when the block becomes small
-  enough for another part of the allocator. This version frees the last 8 MiB in one piece
-  there. It has not run on macOS yet.
+- Two more programs than in the version before show a delay that it had: leaves of numbers
+  did not count when the VM decided whether to have glibc join freed blocks. A pause then
+  took 1.2 ms at 2^20 and 1.5 at 2^22, and takes 10 to 12 microseconds now.
+- `an_operation_on_a_sequence_counts_what_it_asks_for` compares what the allocator was asked
+  for with what the VM counted, in 12,000 random appends, writes, slices, copies and
+  concatenations for each kind of item, on sequences with a level of branches. It rejects a
+  VM that does not count the branches that a cut copies, or the list of the root.
+- Three queues of 10^6 items that lose one from the front at each turn took 0.98 to 1.08 times
+  as long as at 410116a, which moved nothing for that, and three that stay at 1,000 to 3,000
+  items 0.95 to 1.17 times. The longest step of the latter took 17 microseconds.
+- On macOS two jobs ran it up to 2^22 items: 160464288946 on the first version of this
+  change, and 160580168365 on 410116a, the version before this one. The longest append took
+  54 and 78 microseconds, read 16 and 23, drop 18 and 25, pause 15 and 42. The present
+  version has not run there.
+- The first write to a row of n integers that n dropped rows held took 63, 72 and 122 there
+  at 2^14, 2^20 and 2^22, and then 61, 69 and 187. The last is the largest both times, so it
+  is not noise alone. On Linux it took 73, 80 and 96 here and 150 at 2^23 with other
+  programs running, and in the review of 410116a 75, 92, 106 and 107 at 2^14, 2^20, 2^22 and
+  2^23. By count that step does the same work at each size, but for the one more level of
+  the tree: 16 KiB copied and 1,800 parts freed at 2^14 and at 2^17, 18 KiB and 2,057 at
+  2^20. So the likely cause is that the parts are not in the cache when there are more of
+  them. A miss for each of 2,000 parts at about 90 nanoseconds would be 0.2 ms, and the time
+  would then stay. This was not shown: no cache miss was counted. The macOS job now runs
+  2^23 too. If the time there keeps growing, the row is not met.
+- On macOS a step that freed part of a long text took 0.75 to 0.91 ms, for a text of 16 MiB
+  and one of 64. The cause is not known. 410116a freed the last 8 MiB in one piece there, and
+  the step took 0.78 ms at both sizes. That special case had no effect that shows, so it is
+  gone.
 - The settings of glibc: the drop of a small block above 143 MiB of free memory took 3.3 to
   4.7 ms without the trim threshold, and 7 to 8 microseconds with it (one call of `brk`,
   seen with `strace`). A program that makes and drops a text of 900 KB 3,000 times took 0.48
@@ -122,13 +151,19 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
 
 ## Consequences
 
-- Copying and dropping whole sequences of a few hundred shared items is slower: a program
-  that does little else took 1.8 times as long as at 3735328.
-- **A slice can keep up to one block that it does not need.** A slice from `start` of a long
-  sequence that is held once hides the items before `start` in its first leaf, up to 4 KiB,
-  or 8 KiB of integers. So a program that keeps many sequences a little longer than a block
-  can need more than 8 MiB more. One of the random programs, which keeps 20,000 slices of
-  about 740 items, held 276 MiB in place of 234 (`todo.slice-keeps-part-of-a-block`).
+- Copying and dropping whole sequences of shared items is slower. It begins at some tens of
+  items: 30 took 1.14 to 1.23 times as long as at 3735328 in the review, and a program that
+  does little else with a few hundred 1.8 times. Dropping 500,000 quotations, one in the
+  other, took about 1.2 times as long.
+- **A slice can hide one place for each 16 of its items.** Until the version after 410116a
+  it could hide up to a block, whatever its length: 100,000 kept versions of 8 integers that
+  were cut from inside a block held 832,776 KiB, and hold 22,000 now, as many as versions of
+  8 integers that were never part of another sequence.
+  `a_slice_needs_no_more_than_its_items` holds such programs to 8 MiB more than ones made of
+  the items alone. What is left above
+  that rule: kept slices of about one to sixteen blocks can each take 1/16 more than their
+  items, so a program that keeps more than about 128 MiB of them can need more than 8 MiB
+  more.
 - A long sequence takes 0.6 % more memory for integers and 1.2 % for other items, for the
   counts, the branches and the allocator. So above about 0.7 GB of them a program can need
   more than 8 MiB more. An append no longer needs the old and the new block together, which

@@ -244,7 +244,9 @@ static KEEPS_FREED: std::sync::Mutex<(bool, usize)> = std::sync::Mutex::new((fal
 
 /// Has the allocator keep the memory that this process frees while a program runs, where
 /// it is that of glibc, so that no step has to give a large part of it back. For a process
-/// that is there to run programs: a check gives it back when memory seems to be out.
+/// that is there to run programs: a check gives it back when memory seems to be out. No
+/// other thread of it may allocate while its first run starts or its last one ends, when
+/// the settings of the allocator change.
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub fn keep_freed_memory() {

@@ -29,7 +29,8 @@ const BRANCH: usize = 1 << BRANCH_BITS;
 
 /// A slice of a sequence that something else holds too is copied whole if it has at most
 /// this many bytes. A longer one shares its leaves and copies the paths to its ends; it
-/// then keeps up to a leaf and some branches that it does not need.
+/// then keeps up to a leaf and some branches that it does not need. A slice of all shares
+/// them too.
 const COPIED_WHOLE: usize = 1 << 17;
 /// The places that a sequence hides in its first leaf are at most one for this many items.
 /// A cut that would leave more copies the items instead, less than 16 leaves. That hides

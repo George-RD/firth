@@ -125,10 +125,14 @@ pub struct ProductionReport {
     /// `push`, the lower operand of `concat`) that is all of a text or of a
     /// sequence of one block, and of a longer sequence its last block and, for
     /// `set`, the leaf that it writes to (`chunks.rs`). When `slice` cuts such a
-    /// value it is the slice, or of a long one the items at its two ends. An item that is itself a text, a sequence or
+    /// value it is the slice, or of a long one the items at its two ends: of a leaf that
+    /// something else holds, so none of an unshared one. A slice that is moved to blocks of
+    /// its own, since its first leaf would hide more than one place for 16 items, counts
+    /// whole, also where the value was held once. An item that is itself a text, a sequence or
     /// a unit counts as 16 bytes, the size of the reference that is copied.
     /// Copying or reading a value (`DUP`, `PICK`, a literal, a capture) shares it and adds zero,
-    /// and so does writing to a value held once. One that only what waits to be freed
+    /// and so does writing to a value held
+    /// once. One that only what waits to be freed
     /// holds too (`garbage.rs`) counts as shared. Not counted: the bytes a
     /// primitive reads or writes to build its result, the lists of captures
     /// and code ranges that `COMPOSE` copies when it extends a shared

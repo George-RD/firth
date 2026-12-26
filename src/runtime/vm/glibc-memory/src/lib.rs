@@ -27,10 +27,13 @@ const LARGEST_THRESHOLD: c_int = if size_of::<usize>() == 8 {
 const FIRST_THRESHOLD: c_int = 128 << 10;
 
 /// From now on this process keeps the memory that it frees, for its next requests, but
-/// for blocks of 32 MiB and more. Gives `false` if the allocator refuses.
+/// for blocks of 32 MiB and more that it asks the system for. Gives `false` if the
+/// allocator refuses. No other thread may allocate meanwhile: it could read a setting
+/// while it is written. That is for the caller to see to, though the function is safe:
+/// the crate that calls it admits no `unsafe` code.
 pub fn keep_freed() -> bool {
-    // SAFETY: `mallopt` takes two numbers and holds the lock of the allocator while it
-    // changes them. Any value is allowed: it returns 0 for one that it does not take.
+    // SAFETY: `mallopt` takes two numbers. Any value is allowed: it returns 0 for one
+    // that it does not take. No other thread allocates, by the contract above.
     // A trim threshold of -1, the largest there is, turns trimming off.
     unsafe {
         mallopt(M_TRIM_THRESHOLD, -1) == 1 && mallopt(M_MMAP_THRESHOLD, LARGEST_THRESHOLD) == 1
@@ -41,7 +44,8 @@ pub fn keep_freed() -> bool {
 /// at the end of the heap, and each block of 128 KiB or more. That is not quite how the
 /// process began: glibc raises both by itself until they are first set, and takes other
 /// values from the environment (`MALLOC_TRIM_THRESHOLD_`), and has no call that gives them.
-/// Gives `false` if the allocator refuses.
+/// Gives `false` if the allocator refuses. No other thread may allocate meanwhile, as in
+/// `keep_freed`.
 pub fn return_freed() -> bool {
     // SAFETY: as in `keep_freed`.
     unsafe {

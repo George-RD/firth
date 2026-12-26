@@ -1032,8 +1032,10 @@ shorter sequence, and a text of any length, is one block. A primitive that write
 first input (`set`, `push`, `concat`) does it in place when the value is held once, and
 otherwise copies what it writes to first: such a block whole, or of a longer sequence its
 last block and one path. The items are shared in any case. `slice` keeps the blocks inside
-the slice, and copies the items of its last one; of a shared value it copies a slice of up
-to 128 KiB whole (16,384 integers, 131,072 booleans or 8,192 other items).
+the slice, and copies the items of its last one. It copies the slice whole where that
+is less than all of a shared value and up to 128 KiB (16,384 integers, 131,072 booleans
+or 8,192 other items), and where its first block would hide more places before the slice
+than one for each 16 items of it.
 
 What a program lets go of is not freed in the step that lets it go. The step frees a
 fixed number of its parts and lists the rest, and later steps free that: each that
@@ -1097,7 +1099,8 @@ to the system before it ends the run.
 With glibc `firth-vm` has the allocator keep the memory that the process frees while a
 program runs, but for blocks of 32 MiB or more (512 KiB where a pointer has 32 bits, the
 most that glibc takes there): giving it back takes time in the step that happens to do
-it. So a process may hold more than its program does then, at most
+it. That is a choice for new blocks, not a promise: glibc may put a block of 32 MiB or
+more in a place that is free already, and then keeps it too. So a process may hold more than its program does then, at most
 what the program held before, until the run ends or a check finds too little
 (`dec.sequence-blocks`). Without `std` there is
 no such check, and a small allocation can end the process. Loading an image is not
