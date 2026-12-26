@@ -10,9 +10,12 @@ Changing one element of a row costs constant time when the program holds the
 rows once.
 
 `rows i seq.at[Seq(Int)]` gives the row while `rows` still holds it, so the row
-is shared, and a `seq.set[Int]` on it copies the row before it writes
-(`dec.generic-sequences`). Putting it back with `seq.set[Seq(Int)]` copies
-nothing more. So each update of a cell costs the length of its row. The outer
+is shared, and a `seq.set[Int]` on it copies before it writes
+(`dec.generic-sequences`): a row of up to 1,024 integers whole, and of a longer one
+the leaf that it writes to, the last block and the branches between them
+(`dec.sequence-blocks`), at most 16 KiB of items for integers. Putting it back with
+`seq.set[Seq(Int)]` copies nothing more. So each update of a cell costs the length of its
+row up to a leaf, and a fixed amount above that. The outer
 sequence is not copied, and neither are the other rows.
 
 A program can avoid the copy by first putting another value in the row's

@@ -119,7 +119,7 @@ jobs:
         working-directory: src/runtime/vm
         run: |
           rustup show
-          fmt_check() { rustfmt --edition 2024 --check $(find src tests examples macos-memory -name '*.rs'); }
+          fmt_check() { rustfmt --edition 2024 --check $(find src tests examples glibc-memory macos-memory -name '*.rs'); }
           fmt_check
           # Rule 9: the check must fail on a planted break in an include!'d file, which cargo fmt never visits.
           printf '\nfn  planted() {}\n' >> src/tests_text.rs
@@ -130,6 +130,8 @@ jobs:
           fi
           git checkout -- src/tests_text.rs
           cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo clippy --locked --lib --example step_times --features steptime -- -D warnings
+          cargo clippy --locked --lib --no-default-features -- -D warnings
           # What is compiled for macOS alone, checked here too, since its own job blocks nothing.
           rustup target add aarch64-apple-darwin
           macos_check() { cargo clippy --locked --workspace --lib --bins --target aarch64-apple-darwin -- -D warnings; }
@@ -143,6 +145,22 @@ jobs:
           git checkout -- macos-memory/src/lib.rs
           cargo test --locked --workspace
           python3 tests/held_memory_planted.py
+      # R4: no step on one element of a sequence takes time with its size.
+      - name: Time the steps on long sequences
+        working-directory: src/runtime/vm
+        run: |
+          step_times() { cargo run --release --locked --features steptime --example step_times -- "$@"; }
+          step_times
+          # Rule 9: it must fail on a VM whose sequences double, on one that frees at once, also
+          # what one leaf holds many times, and on two that leave the allocator alone.
+          for planted in doubling freed-at-once freed-with-its-leaf given-back unjoined; do
+            status=0
+            step_times --planted "$planted" | tee "$RUNNER_TEMP/planted.txt" || status=${PIPESTATUS[0]}
+            if [ "$status" -ne 1 ] || ! grep -q 'grows with n' "$RUNNER_TEMP/planted.txt"; then
+              echo "the step times accepted a VM with a planted defect: $planted" >&2
+              exit 1
+            fi
+          done
       - name: Reject unchecked claims and malformed adapter input
         run: python3 tools/loop/check_trust_boundaries.py 2>&1 | tee /tmp/language-trust.log
       - name: Recheck compiler admission and source binding

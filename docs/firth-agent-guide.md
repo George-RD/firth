@@ -192,7 +192,8 @@ reported with the files there are.
 
 This counts the words of a text. `map.update` is also the way to collect values
 in a sequence for each key: after a `map.get` the map still holds the sequence,
-so a push on it copies all of it.
+so a push on it copies all of it, or its last block of up to 1,024 integers, 8,192
+booleans or 256 other items if it is longer than that.
 
 ```text
 import "std:map.firth";
@@ -535,8 +536,9 @@ record Two { left:Expr right:Expr }
   local `x`. The record does not hold the field meanwhile, so the push is made
   in place, unless something else still holds the sequence, such as `o` used
   again later: then it is copied once. `o o Order.lines x prim seq.push
-  Order.set-lines` copies the whole sequence at every push. In a record inside a
-  record, nest them:
+  Order.set-lines` copies at every push: the whole sequence, or the last block of
+  a longer one, of up to 1,024 integers, 8,192 booleans or 256 other items. In a
+  record inside a record, nest them:
   `[ [ 1 prim + ] Item.update-id ] Shelf.update-item`.
 - A type's name starts with a capital letter, and a type parameter is one
   capital letter. An argument follows with a space: `o:Option Int`,

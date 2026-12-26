@@ -11,8 +11,9 @@ steps, not the work a step does. That was harmless while every primitive did
 a bounded amount of work on 64-bit integers, but `text.concat`, `text.slice`,
 `text.to-bytes` and `text.from-bytes` copy as many bytes as their operands
 hold, and `text.eq` and `text.lt` compare up to all of them, and each still
-costs 1 (as `seq-int.push` and `seq-int.set` already do, since they copy the
-sequence). A cost bound proved or measured over kernel cost therefore says
+costs 1 (as `seq-int.push` and `seq-int.set` already did, since they copied the
+sequence; in the production executor they copy at most a fixed amount since
+`dec.sequence-blocks`). A cost bound proved or measured over kernel cost therefore says
 nothing about the time or memory a program that handles long texts or
 sequences needs.
 

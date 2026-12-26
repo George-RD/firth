@@ -616,6 +616,133 @@ pub const VM_ADMISSION: AdmissionLabel = AdmissionLabel {
     patch_admission: "external-verifier-unauthenticated",
 };
 
+/// What a sequence of the conformance executor is made of.
+trait Item: Clone {
+    fn of_value(value: Value) -> Result<Self, VmError>;
+    fn into_value(self) -> Value;
+    fn items(sequence: SeqValue) -> Result<Arc<Vec<Self>>, VmError>;
+    fn sequence(items: Arc<Vec<Self>>, element: &DataType) -> SeqValue;
+}
+
+macro_rules! packed_item {
+    ($item:ty, $value:path, $sequence:path) => {
+        impl Item for $item {
+            fn of_value(value: Value) -> Result<Self, VmError> {
+                match value {
+                    $value(item) => Ok(item),
+                    _ => Err(VmError::TypeFault),
+                }
+            }
+            fn into_value(self) -> Value {
+                $value(self)
+            }
+            fn items(sequence: SeqValue) -> Result<Arc<Vec<Self>>, VmError> {
+                match sequence {
+                    $sequence(items) => Ok(items),
+                    _ => Err(VmError::TypeFault),
+                }
+            }
+            fn sequence(items: Arc<Vec<Self>>, _: &DataType) -> SeqValue {
+                $sequence(items)
+            }
+        }
+    };
+}
+
+packed_item!(i64, Value::Int, SeqValue::Ints);
+packed_item!(bool, Value::Bool, SeqValue::Bools);
+
+impl Item for Value {
+    fn of_value(value: Value) -> Result<Self, VmError> {
+        Ok(value)
+    }
+    fn into_value(self) -> Value {
+        self
+    }
+    fn items(sequence: SeqValue) -> Result<Arc<Vec<Self>>, VmError> {
+        match sequence {
+            SeqValue::Items { items, .. } => Ok(items),
+            _ => Err(VmError::TypeFault),
+        }
+    }
+    fn sequence(items: Arc<Vec<Self>>, element: &DataType) -> SeqValue {
+        let element = element.clone();
+        SeqValue::Items { element, items }
+    }
+}
+
+fn pop_whole(stack: &mut Vec<Slot>) -> Result<Value, VmError> {
+    match stack.pop().ok_or(VmError::StackFault)? {
+        Slot::Value(value) => Ok(value),
+        Slot::WorldMarker => Err(VmError::ResourceFault),
+    }
+}
+
+/// An operation on a sequence of `element` on the stack of the conformance executor,
+/// which has kept a copy of it.
+fn whole_items<T: Item>(
+    stack: &mut Vec<Slot>,
+    op: SeqOp,
+    element: &DataType,
+) -> Result<(), VmError> {
+    fn pop_index(stack: &mut Vec<Slot>) -> Result<usize, VmError> {
+        match pop_whole(stack)? {
+            Value::Int(index) => position(index),
+            _ => Err(VmError::TypeFault),
+        }
+    }
+    fn pop_items<T: Item>(stack: &mut Vec<Slot>) -> Result<Arc<Vec<T>>, VmError> {
+        match pop_whole(stack)? {
+            Value::Seq(sequence) => T::items(sequence),
+            _ => Err(VmError::TypeFault),
+        }
+    }
+    let items: Arc<Vec<T>> = match op {
+        SeqOp::Empty => Arc::new(Vec::new()),
+        SeqOp::Len => {
+            let length = pop_items::<T>(stack)?.len();
+            let length = i64::try_from(length).map_err(|_| VmError::PrimitiveFault)?;
+            return push_reserved(stack, Slot::Value(Value::Int(length)));
+        }
+        SeqOp::At => {
+            let index = pop_index(stack)?;
+            let items = pop_items::<T>(stack)?;
+            let item = items.get(index).cloned().ok_or(VmError::PrimitiveFault)?;
+            return push_reserved(stack, Slot::Value(item.into_value()));
+        }
+        SeqOp::Set => {
+            let item = T::of_value(pop_whole(stack)?)?;
+            let index = pop_index(stack)?;
+            let mut items = pop_items::<T>(stack)?;
+            let place = Arc::make_mut(&mut items).get_mut(index);
+            *place.ok_or(VmError::PrimitiveFault)? = item;
+            items
+        }
+        SeqOp::Push => {
+            let item = T::of_value(pop_whole(stack)?)?;
+            let mut items = pop_items::<T>(stack)?;
+            push_reserved(Arc::make_mut(&mut items), item)?;
+            items
+        }
+        SeqOp::Slice => {
+            let end = pop_index(stack)?;
+            let start = pop_index(stack)?;
+            let items = pop_items::<T>(stack)?;
+            let part = items.get(start..end).ok_or(VmError::PrimitiveFault)?;
+            Arc::new(part.to_vec())
+        }
+        SeqOp::Concat => {
+            let right = pop_items::<T>(stack)?;
+            let mut left = pop_items::<T>(stack)?;
+            let items = Arc::make_mut(&mut left);
+            reserve(items, right.len())?;
+            items.extend_from_slice(&right);
+            left
+        }
+    };
+    push_reserved(stack, Slot::Value(Value::Seq(T::sequence(items, element))))
+}
+
 /// The operands of a primitive, for its handler: the same handlers run on
 /// the stacks of both executors.
 pub struct PrimitiveContext<'a> {
@@ -698,14 +825,14 @@ impl PrimitiveContext<'_> {
     /// first, so that value does not change.
     fn held_once<T: Run>(&mut self, mut value: Rc<T>, additional: usize) -> Result<Rc<T>, VmError> {
         if let Some(own) = Rc::get_mut(&mut value) {
-            own.grow(additional)?;
+            // The production executor has made room before the operands were taken
+            // (`PrimGuard`), so here nothing can fail and lose them.
+            if matches!(self.stack, ContextStack::Conformance(_)) {
+                own.grow(additional)?;
+            }
             return Ok(value);
         }
-        let length = value.len();
-        let capacity = length
-            .checked_add(additional)
-            .ok_or(VmError::AllocationFailure)?;
-        self.copy_of(&value, 0, length, capacity)
+        self.copy_of(&value, 0, value.len(), additional)
     }
 
     /// The units of `value` from `start` to `end`, which are inside it: cut
@@ -717,121 +844,58 @@ impl PrimitiveContext<'_> {
         end: usize,
     ) -> Result<Rc<T>, VmError> {
         if let Some(own) = Rc::get_mut(&mut value) {
-            own.cut(start, end);
+            let copied = own.cut(start, end);
+            self.note_copied(&*value, copied);
             return Ok(value);
         }
-        self.copy_of(&value, start, end, end - start)
+        self.copy_of(&value, start, end, 0)
     }
 
-    /// A counted copy of part of `value`, with room for `capacity`.
+    /// Adds `units` of `value` to `ProductionReport::copied_bytes`.
+    fn note_copied<T: Run>(&mut self, value: &T, units: usize) {
+        if let ContextStack::Production { copied, .. } = &mut self.stack {
+            let bytes = units.saturating_mul(value.width());
+            **copied = copied.saturating_add(bytes as u64);
+        }
+    }
+
+    /// A counted copy of part of `value`, with room for `additional` more units.
     fn copy_of<T: Run>(
         &mut self,
         value: &T,
         start: usize,
         end: usize,
-        capacity: usize,
+        additional: usize,
     ) -> Result<Rc<T>, VmError> {
         #[cfg(all(test, feature = "std"))]
         if NO_MEMORY.with(core::cell::Cell::get) {
             return Err(VmError::AllocationFailure);
         }
-        let copy = value.copy_range(start, end, capacity)?;
-        if let ContextStack::Production { copied, .. } = &mut self.stack {
-            let bytes = (end - start).saturating_mul(value.width());
-            **copied = copied.saturating_add(bytes as u64);
-        }
+        let (copy, copied) = value.copy_range(start, end, additional)?;
+        self.note_copied(value, copied);
         Ok(Rc::new(copy))
     }
 
-    /// Runs `eq[T]`, or an operation on a sequence of anything but integers and
-    /// booleans, on the values of the conformance executor as they are. It
-    /// gives `false`, and does nothing, for any other primitive and for the
-    /// production executor.
+    /// Runs `eq[T]`, or an operation on a sequence, on the values of the conformance
+    /// executor as they are: the shared form would have to be made for each call. It
+    /// gives `false`, and does nothing, for any other primitive and for the production
+    /// executor.
     fn value_items(&mut self) -> Result<bool, VmError> {
-        fn pop(stack: &mut Vec<Slot>) -> Result<Value, VmError> {
-            match stack.pop().ok_or(VmError::StackFault)? {
-                Slot::Value(value) => Ok(value),
-                Slot::WorldMarker => Err(VmError::ResourceFault),
-            }
-        }
-        fn pop_index(stack: &mut Vec<Slot>) -> Result<usize, VmError> {
-            match pop(stack)? {
-                Value::Int(index) => position(index),
-                _ => Err(VmError::TypeFault),
-            }
-        }
-        fn pop_items(stack: &mut Vec<Slot>) -> Result<Arc<Vec<Value>>, VmError> {
-            match pop(stack)? {
-                Value::Seq(SeqValue::Items { items, .. }) => Ok(items),
-                _ => Err(VmError::TypeFault),
-            }
-        }
         let ContextStack::Conformance(stack) = &mut self.stack else {
             return Ok(false);
         };
-        let (op, element) = match &self.definition.key {
+        match &self.definition.key {
             PrimKey::Eq(_) => {
-                let (right, left) = (pop(stack)?, pop(stack)?);
+                let (right, left) = (pop_whole(stack)?, pop_whole(stack)?);
                 let equal =
                     compare_data(core::slice::from_ref(&left), core::slice::from_ref(&right))?;
                 push_reserved(stack, Slot::Value(Value::Bool(equal)))?;
-                return Ok(true);
             }
-            PrimKey::Seq(op, element) if !matches!(element, DataType::Int | DataType::Bool) => {
-                (op, element)
-            }
+            PrimKey::Seq(op, DataType::Int) => whole_items::<i64>(stack, *op, &DataType::Int)?,
+            PrimKey::Seq(op, DataType::Bool) => whole_items::<bool>(stack, *op, &DataType::Bool)?,
+            PrimKey::Seq(op, element) => whole_items::<Value>(stack, *op, element)?,
             _ => return Ok(false),
-        };
-        let items = match op {
-            SeqOp::Empty => Arc::default(),
-            SeqOp::Len => {
-                let length = pop_items(stack)?.len();
-                let length = i64::try_from(length).map_err(|_| VmError::PrimitiveFault)?;
-                push_reserved(stack, Slot::Value(Value::Int(length)))?;
-                return Ok(true);
-            }
-            SeqOp::At => {
-                let index = pop_index(stack)?;
-                let items = pop_items(stack)?;
-                let item = items.get(index).cloned().ok_or(VmError::PrimitiveFault)?;
-                push_reserved(stack, Slot::Value(item))?;
-                return Ok(true);
-            }
-            SeqOp::Set => {
-                let item = pop(stack)?;
-                let index = pop_index(stack)?;
-                let mut items = pop_items(stack)?;
-                let place = Arc::make_mut(&mut items).get_mut(index);
-                *place.ok_or(VmError::PrimitiveFault)? = item;
-                items
-            }
-            SeqOp::Push => {
-                let item = pop(stack)?;
-                let mut items = pop_items(stack)?;
-                push_reserved(Arc::make_mut(&mut items), item)?;
-                items
-            }
-            SeqOp::Slice => {
-                let end = pop_index(stack)?;
-                let start = pop_index(stack)?;
-                let items = pop_items(stack)?;
-                let part = items.get(start..end).ok_or(VmError::PrimitiveFault)?;
-                Arc::new(part.to_vec())
-            }
-            SeqOp::Concat => {
-                let right = pop_items(stack)?;
-                let mut left = pop_items(stack)?;
-                let items = Arc::make_mut(&mut left);
-                reserve(items, right.len())?;
-                items.extend_from_slice(&right);
-                left
-            }
-        };
-        let element = element.clone();
-        push_reserved(
-            stack,
-            Slot::Value(Value::Seq(SeqValue::Items { element, items })),
-        )?;
+        }
         Ok(true)
     }
 
@@ -892,7 +956,7 @@ impl PrimitiveContext<'_> {
             (PoppedNode::Production(node), ContextStack::Production { stack, .. }) => {
                 let value = field_of(node.case == case, &node.fields, field)?;
                 // The node goes first, so that a field of one held once is
-                // held once.
+                // held once, unless the node waits to be freed (`garbage.rs`).
                 drop(node);
                 push_reserved(stack, value)
             }

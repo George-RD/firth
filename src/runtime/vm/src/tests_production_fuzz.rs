@@ -526,7 +526,7 @@ impl Gen {
     fn fast_path(&mut self, code: &mut Vec<Instruction>, st: &mut Vec<T>) {
         const INTS: &[T] = &[T::I, T::I];
         const BOOLS: &[T] = &[T::B, T::B];
-        let (name, operands, result) = match self.rng.below(24) {
+        let (name, operands, result) = match self.rng.below(28) {
             0 => ("int.add", INTS, T::I),
             1 => ("int.sub", INTS, T::I),
             2 => ("int.mul", INTS, T::I),
@@ -539,7 +539,7 @@ impl Gen {
             9 => ("eq[Int]", INTS, T::B),
             10 => ("bool.and", BOOLS, T::B),
             11 => ("bool.or", BOOLS, T::B),
-            12 => ("bool.not", &[T::B][..], T::B),
+            12 | 26 => ("bool.not", &[T::B][..], T::B),
             13 => ("text.len", &[T::Y][..], T::I),
             14 => ("text.at", &[T::Y, T::I][..], T::I),
             15 => ("seq.len[Int]", &[T::S][..], T::I),
@@ -548,6 +548,8 @@ impl Gen {
             18 => ("seq.at[Text]", &[T::U, T::I][..], T::Y),
             19 | 20 => ("node.case[Tree]", &[T::N][..], T::I),
             21 => ("node.get[Side,1,0]", &[T::D][..], T::I),
+            22 | 23 => ("seq.set[Text]", &[T::U, T::I, T::Y][..], T::U),
+            24 | 25 => ("seq.push[Text]", &[T::U, T::Y][..], T::U),
             _ => ("node.get[Tree,1,0]", &[T::N][..], T::I),
         };
         for kind in operands {
@@ -573,7 +575,22 @@ impl Gen {
                     _ => seq_bool(&[true, false]),
                 },
             };
+            // A literal is held by the code too. A write to it makes a sequence
+            // that nothing else holds, which a fast path takes.
+            let written = match &value {
+                Value::Seq(SeqValue::Ints(_)) => Some((Value::Int(67), "seq.push[Int]")),
+                Value::Seq(SeqValue::Items { element, .. }) if *element == DataType::Text => {
+                    Some((text(b"c"), "seq.push[Text]"))
+                }
+                _ => None,
+            };
             code.push(ins(Op::PushLiteral, Some(Operand::Literal(value))));
+            if let Some((item, push)) = written
+                && result == T::U
+            {
+                code.push(ins(Op::PushLiteral, Some(Operand::Literal(item))));
+                code.push(p_(push));
+            }
         }
         code.push(p_(name));
         st.push(result);

@@ -5,7 +5,7 @@ use firth_vm::{Declarations, WordEntry};
 
 #[allow(dead_code)]
 #[path = "../../examples/production_bench/programs.rs"]
-mod programs;
+pub mod programs;
 
 const PLAIN: &str = "(forallρ;ρ,v0:World^linear--ρ,v0:World^linear)";
 

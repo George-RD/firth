@@ -19,7 +19,7 @@ open Firth.Interpreter
 open Firth.ReferenceRun
 
 /-- SHA-256 of the source text these definitions were generated from. -/
-def sourceDigest : String := "6dee881882511d8b0a95ae51153d42db62f6abdc686fcbe216f43253a7cee734"
+def sourceDigest : String := "860d0d3720172963f8b19ace646569cb4dc7f8bee8fc60fcff5770d200d12b52"
 
 /-- The files `stdlib/map.firth` imports, in load order, each with the SHA-256 of
 its text. Their words come first in `words` and `dictionary`. -/

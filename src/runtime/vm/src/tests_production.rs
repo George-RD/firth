@@ -1128,7 +1128,7 @@ fn the_production_executor_agrees_with_the_conformance_executor_on_the_corpus() 
     // `deep 200` and the 2000-element sum are inside the conformance
     // executor's bounds; nothing in the corpus is compared one-sidedly.
     assert!(one_sided.is_empty(), "{one_sided:?}");
-    assert_eq!(corpus.len(), 354);
+    assert_eq!(corpus.len(), 381);
 }
 
 #[test]
@@ -1181,9 +1181,10 @@ fn the_corpus_covers_faults_fuel_and_quotation_results() {
     }
 }
 
-const MUTANTS: [ProductionMutant; 23] = [
+const MUTANTS: [ProductionMutant; 24] = [
     ProductionMutant::FastWraps,
     ProductionMutant::FastAnyElement,
+    ProductionMutant::FastAnyItem,
     ProductionMutant::FastAnyType,
     ProductionMutant::FastAnyCase,
     ProductionMutant::FastTakesOperand,
@@ -1208,7 +1209,7 @@ const MUTANTS: [ProductionMutant; 23] = [
 ];
 
 /// The planted defects that are in a fast path, and gone without them.
-const FAST_MUTANTS: usize = 5;
+const FAST_MUTANTS: usize = 6;
 
 /// Planted defects (AGENTS.md rule 9): with any one, the corpus
 /// comparison fails, and so it does without the fast paths for those that
