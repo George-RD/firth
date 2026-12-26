@@ -77,11 +77,7 @@ runners of CI was 401,126 MiB on macOS 15 (job 159767172526) and 425,130 MiB on 
    is compiled for macOS alone, and depends on `libc` 0.2.192. It has two calls that only
    read (`proc_pid_rusage` and `host_statistics64`, with `sysconf` for the size of a page)
    and the allocator of point 4, whose four functions call Rust's `System` with what they
-   were given. Since 26 December 2026 it also gives the end of a long text back, page by page,
-   with `mmap` (`dec.sequence-blocks`), and the count of point 4 leaves those pages out.
-   A test of that crate, which passes on macOS (run 52000537457, a9fa75d), checks the count, the
-   footprint and the bytes that are left.
-   `firth-vm` itself keeps `unsafe_code = "forbid"`, and the library without
+   were given. `firth-vm` itself keeps `unsafe_code = "forbid"`, and the library without
    `std` keeps no dependency. `dec.vm-system-calls` rejected `unsafe` code of our own
    because a widely used crate already wraps those calls. Here none that fits does (see
    "Rejected"). `libc` marks `mach_host_self` as deprecated in favour of another crate;

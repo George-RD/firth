@@ -20,6 +20,10 @@ pub struct Slow {
 /// Gives the page faults of the process until now, minor and major.
 pub type Faults = fn() -> [u64; 2];
 
+/// Whether a long text that is dropped goes in pieces, or in one step that takes time with
+/// its size.
+pub const TEXT_IN_PIECES: bool = crate::TEXT_IN_PIECES;
+
 /// The room for them, which is made before the run, so that the log is no part of it.
 const MOST: usize = 1 << 18;
 

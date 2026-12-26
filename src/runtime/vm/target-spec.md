@@ -677,11 +677,10 @@ lists, the rename that gives a new file its name only where no file has it,
 and `getrlimit` and `setrlimit` for the memory limit of a run,
 which Rust's standard library lacks, come from one crate, `rustix`
 (`dec.vm-system-calls`, `dec.run-memory-limit`). On macOS the calls that say what a
-process holds and what memory is free, the one that gives the end of a long text back, and
-an allocator for `firth-vm` that counts the bytes and passes every call on, are in a
-crate of the VM's own, `macos-memory`, which depends on `libc`
-(`dec.run-memory-limit-macos`). With glibc on Linux, two settings of the allocator are
-changed, and a call that gives free memory back is made, through a second
+process holds and what memory is free, and an allocator for `firth-vm` that counts the
+bytes and passes every call on, are in a crate of the VM's own, `macos-memory`, which
+depends on `libc` (`dec.run-memory-limit-macos`). With glibc on Linux, two settings of the
+allocator are changed, and a call that gives free memory back is made, through a second
 one, `glibc-memory`, which depends on nothing (`dec.sequence-blocks`). These two have the
 only `unsafe` code of the project's in the VM. A build without `std` has no dependency.
 The VM may be built `no_std` with an injected allocator and host adapters supplied only at
@@ -1038,20 +1037,23 @@ is less than all of a shared value and up to 128 KiB (16,384 integers, 131,072 b
 or 8,192 other items), and where its first block would hide more places before the slice
 than one for each 16 items of it.
 
-What a program lets go of is not freed in the step that lets it go. The step frees a
-fixed number of its parts and lists the rest, and later steps free that: each that
-allocates frees at least as many bytes as it takes, before it takes them, and while
-anything waits the run also frees some after every 1,024 steps (`garbage.rs`). So a step
-on one element takes no time that grows with a sequence, but for one at which a check of
-the memory is due and finds too little: that one frees all that waits, if it must, and has
-the allocator give back what is free, which takes time with the size of both. With glibc the
-time of a step that frees also grows with the number of different sizes that the free blocks
-of the process have (`dec.sequence-blocks`, "What glibc does"). What a
-program holds and what waits are together no more than what it held at one time and 3 KiB.
-All is freed before a run ends for want of memory. A copied text, `text.concat`, a bulk
-`seq.concat`, `eq` and the other primitives that go through a value still take time with
-its size, and so do the growth of the value stack and of the frames, which double, and the
-freeing at the end of a run (`todo.step-time-outside-sequences`). Without `std` everything is freed at once.
+What a program lets go of is not freed in the step that lets it go. The step frees a fixed
+number of its parts and lists the rest, and later steps free that. A text is one part. With
+glibc 256 KiB of a long one go at a time, but with any other allocator, that of macOS too,
+one step frees all of it, in time that grows with its size. Each later step that allocates
+frees at least as many bytes as it takes, before it takes them, and while anything waits
+the run also frees some after every 1,024 steps (`garbage.rs`). So a step on one element
+takes no time that grows with a sequence, but for one that frees a long text at once, and
+one at which a check of the memory is due and finds too little: that one frees all that
+waits, if it must, and has the allocator give back what is free, which takes time with the
+size of both. With glibc the time of a step that frees also grows with the number of
+different sizes that the free blocks of the process have (`dec.sequence-blocks`, "What
+glibc does"). What a program holds and what waits are together no more than what it held at
+one time and 3 KiB. All is freed before a run ends for want of memory. A copied text,
+`text.concat`, a bulk `seq.concat`, `eq` and the other primitives that go through a value
+still take time with its size, and so do the growth of the value stack and of the frames,
+which double, and the freeing at the end of a run (`todo.step-time-outside-sequences`).
+Without `std` everything is freed at once.
 
 `eq` reads both values whole unless they are one shared value. A capture read for the last time is moved out
 of a quotation held once, and `IF` lets go of the branch it does not run

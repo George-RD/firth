@@ -73,13 +73,15 @@ Left:
     branches share has its count in the block of one of them, which has to stay as long as any
     child does, and each reference needs a second word to find it. `Rc` cannot do that, so the VM
     would count by itself, in a table with indices or in `unsafe` code.
-- **A long text on macOS.** A step that freed part of one of 16 or 64 MiB took 0.69 to 1.22 ms,
-  since `realloc` copied up to 8 MiB. The VM gives such a text back by its pages now, and the
-  longest such step took 36 microseconds (run 52000537457, a9fa75d). Blocks of 256 MiB to 1 GiB,
-  timed without the VM, still had single pieces of 1.1 to 2.4 ms, each where what is left comes
-  to a multiple of 128 MiB, and a last free of 1.2 to 4.7. The cause is not shown
-  (`dec.sequence-blocks`, "Measured"). Left: to find it, and to time a VM with a text of that
-  size.
+- **A long text on macOS, or with any allocator but that of glibc.** It is freed in one step,
+  which takes time with its size: on macOS 0.65 to 2.6 ms for 48 and 64 MiB, 1.6 to 2.9 for 128
+  and 13 to 27 for 1 GiB (run 52000537457, blocks timed alone). So `step_times` prints that step
+  there and **does not hold it to its limit of 1 ms**, and says so in its output. All other
+  steps are held. `realloc` and `mmap` were tried, and the second hides memory that is held from
+  the memory limit (`dec.sequence-blocks`, "Measured"). Two ways are untried: `madvise` with
+  `MADV_FREE_REUSABLE` for each piece, alone or before the `mmap`. Either needs a test that
+  reads the pages that are resident (`VM_REGION_TOP_INFO`, or the free pages of the machine),
+  since the footprint does not show them, and that rejects the `mmap` alone.
 - **The row.** A PR of its own moves R4, with this evidence, if it meets the row.
 
 ## Acceptance criteria

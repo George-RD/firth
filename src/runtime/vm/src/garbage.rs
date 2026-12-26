@@ -6,8 +6,10 @@
 //    the last reference to is freed with it, if it is one or two blocks, or listed in
 //    turn. A drop pays `UNITS_AT_DROP`, a step that allocates `UNITS_AT_STEP` and one for
 //    each 16 bytes that it counts, and a pause of the run `UNITS_AT_PAUSE`. Each may take
-//    up to `WINDOW` units more, to finish the block that it is at. Only where memory
-//    seems to be out is everything freed at once (`waiting_or`).
+//    up to `WINDOW` units more, to finish the block that it is at. There are two
+//    exceptions. Where memory seems to be out everything is freed at once (`waiting_or`).
+//    And a text, however long, goes in one step where texts do not go in pieces
+//    (`TEXT_IN_PIECES`), as on macOS. It takes a unit for each 2 KiB then.
 // 2. Ownership is looked at when a reference is let go of, one reference at a time
 //    (`has_parts`, `Tree::is_shared`). If another is left, only the count goes down. So a
 //    value that a block holds twice is let go of once, and then listed. Everything in the
@@ -27,7 +29,8 @@
 //    - The children of a branch are 16 bytes each. They become a list just as long as they
 //      need, which is made shorter for each that goes. Its entry and the counts of the
 //      branch are paid by the first child.
-//    - A long text gives back `PIECE` bytes or more for 128 units.
+//    - A long text gives back `PIECE` bytes for 128 units, and one that goes at once 2 KiB
+//      for each, but for the first.
 //    So the units that were paid never are more than the memory that came back, but for
 //    what is under way in one step. What a program holds and what waits are together no
 //    more than the program held at one time and 3 KiB: 1 for a block of the list that is
@@ -42,8 +45,16 @@
 //    Outside one, and without `std`, a drop frees everything before it returns, in a
 //    loop. Nothing is left when a run ends, by a panic too, or when a thread does.
 
-/// The most of a long text that is given back at once.
+/// The most of a long text that is given back at once, if texts go in pieces.
 const PIECE: usize = 1 << 18;
+/// Whether a long text goes in pieces from its end on. The `realloc` of glibc makes a block
+/// shorter where it is. That of macOS and others may copy what is left, and may give nothing
+/// back, so there a text goes at once (`dec.sequence-blocks`, "Measured").
+const TEXT_IN_PIECES: bool = cfg!(all(
+    feature = "std",
+    target_os = "linux",
+    target_env = "gnu"
+));
 /// The largest text that a slot is let go of with. A larger one is listed.
 const TEXT_AT_ONCE: usize = 1 << 14;
 #[cfg(feature = "std")]
@@ -83,49 +94,13 @@ type Children<T> = Vec<Option<Tree<T>>>;
 enum Garbage {
     Slots(Vec<ProdSlot>),
     /// A long text.
-    Bytes(Block),
+    Bytes(Vec<u8>),
     Ints(Children<i64>),
     Bools(Children<bool>),
     Items(Children<ProdSlot>),
 }
 
 const _: () = assert!(size_of::<Garbage>() <= 32);
-
-/// The block of a long text, which goes from its end on without any of it being copied.
-#[cfg(all(feature = "std", target_os = "macos"))]
-use firth_vm_macos_memory::Block;
-#[cfg(not(all(feature = "std", target_os = "macos")))]
-struct Block(Vec<u8>);
-
-#[cfg(not(all(feature = "std", target_os = "macos")))]
-impl Block {
-    fn of(text: Vec<u8>) -> Self {
-        Self(text)
-    }
-
-    /// The bytes that are not given back.
-    fn left(&self) -> usize {
-        self.0.capacity()
-    }
-
-    /// Gives the last `size` bytes back, or says that all has to go at once. The `realloc`
-    /// of glibc makes a block shorter where it is. Another allocator may copy what is left,
-    /// so it is not asked, and if one stands in for that of glibc and copies, that is once.
-    fn give_back(&mut self, size: usize) -> bool {
-        if !cfg!(all(
-            feature = "std",
-            target_os = "linux",
-            target_env = "gnu"
-        )) {
-            return false;
-        }
-        let place = self.0.as_ptr();
-        let left = self.left() - size;
-        self.0.truncate(left);
-        self.0.shrink_to(left);
-        self.0.as_ptr() == place
-    }
-}
 
 /// A stack, since a value is taken apart before what came before it.
 struct Waiting {
@@ -234,25 +209,6 @@ fn join_freed() {
     note_unjoined(1);
 }
 
-impl Garbage {
-    /// Frees at once what there is no memory to list, which takes time with its size. The
-    /// leaves and branches of numbers hold no values, so calls inside each other are as many
-    /// as a tree has levels. A value in a slot that has parts of its own, but for a text, may
-    /// be nested to any depth: it is never freed, and neither are trees of slots.
-    #[cold]
-    fn free_unlisted(self) {
-        match self {
-            Self::Bytes(_) | Self::Ints(_) | Self::Bools(_) => {}
-            Self::Slots(slots) => slots.into_iter().for_each(|slot| match slot {
-                ProdSlot::Text(bytes) => drop(Rc::into_inner(bytes).map(TextBytes::into_vec)),
-                slot if has_parts(&slot) => core::mem::forget(slot),
-                _ => {}
-            }),
-            Self::Items(_) => core::mem::forget(self),
-        }
-    }
-}
-
 impl Waiting {
     const fn new() -> Self {
         Self {
@@ -272,7 +228,7 @@ impl Waiting {
                 || listed.try_reserve_exact(LISTED).is_err()
                 || below.try_reserve_exact(1).is_err()
             {
-                garbage.free_unlisted();
+                self.free_unlisted(garbage);
                 return;
             }
             asked_outside(LISTED * size_of::<Garbage>() + size_of::<Below>());
@@ -286,6 +242,33 @@ impl Waiting {
             }
         }
         self.top.push(garbage);
+    }
+
+    /// Frees at once what there is no memory to list, which takes time with its size. The
+    /// leaves and branches of numbers hold no values, so calls inside each other are as many
+    /// as a tree has levels, and one more for a text or numbers in a slot. Any other value in
+    /// a slot that has parts of its own may be nested to any depth: it is never freed, and
+    /// neither are trees of slots.
+    #[cold]
+    fn free_unlisted(&mut self, garbage: Garbage) {
+        match garbage {
+            Garbage::Bytes(_) | Garbage::Ints(_) | Garbage::Bools(_) => {}
+            Garbage::Slots(slots) => {
+                for slot in slots {
+                    let is_flat = match &slot {
+                        ProdSlot::Text(_) => true,
+                        ProdSlot::Seq(items) => !matches!(**items, ProdSeq::Items { .. }),
+                        _ => false,
+                    };
+                    if is_flat || !has_parts(&slot) {
+                        self.let_go_of(slot);
+                    } else {
+                        core::mem::forget(slot);
+                    }
+                }
+            }
+            Garbage::Items(_) => core::mem::forget(garbage),
+        }
     }
 
     fn pop(&mut self) -> Option<Garbage> {
@@ -321,7 +304,7 @@ impl Waiting {
             }
             ProdSlot::Text(bytes) => {
                 if let Some(bytes) = Rc::into_inner(bytes) {
-                    self.push(Garbage::Bytes(Block::of(bytes.into_vec())));
+                    self.push(Garbage::Bytes(bytes.into_vec()));
                 }
             }
             ProdSlot::Seq(items) => match Rc::into_inner(items) {
@@ -364,15 +347,22 @@ impl Waiting {
         !self.is_empty()
     }
 
-    /// Frees the end of a long text, or the whole of one that has to go at once.
-    fn free_bytes(&mut self, mut bytes: Block, left: &mut Units) {
-        let size = bytes.left();
-        if size > PIECE && bytes.give_back(PIECE) {
-            left.take(128);
-            self.push(Garbage::Bytes(bytes));
-        } else {
-            left.take(1 + size / 2048);
+    /// Frees the end of a long text, or the whole of one that is short or does not go in
+    /// pieces.
+    fn free_bytes(&mut self, mut bytes: Vec<u8>, left: &mut Units) {
+        let size = bytes.capacity();
+        if TEXT_IN_PIECES && size > PIECE {
+            let block = bytes.as_ptr();
+            bytes.truncate(size - PIECE);
+            bytes.shrink_to(size - PIECE);
+            // If another allocator stands in for that of glibc and copies, that is once.
+            if bytes.as_ptr() == block {
+                left.take(128);
+                self.push(Garbage::Bytes(bytes));
+                return;
+            }
         }
+        left.take(1 + size / 2048);
     }
 
     /// Frees slots from the last on. What is inside them goes below the rest, whose

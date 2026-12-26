@@ -26,8 +26,9 @@
 // with the process. So a check that finds too little frees all that waits, and then has
 // the allocator give back what is free, before it fails (`waiting_or`). The list
 // of what waits is not counted: it takes no more than what was freed for it, and where
-// there is no memory for it, what it was to hold is never freed. The same holds
-// for the list of a drop outside a run (`queue_dropped`). Neither is checked against a
+// there is no memory for it, what it was to hold is freed at once or never (point 5 of
+// `garbage.rs`). The list of a drop outside a run is not counted either, and what it was to
+// hold is then never freed (`queue_dropped`). Neither is checked against a
 // limit on real memory, which it can pass for that time.
 //
 // `limit_held_memory` puts a limit on the real memory of the process, for a system

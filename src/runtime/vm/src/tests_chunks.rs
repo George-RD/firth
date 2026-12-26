@@ -413,7 +413,8 @@ fn a_slice_keeps_no_room_to_spare() {
 }
 
 /// Without memory for the list of what waits, texts and numbers go at once. The bytes that
-/// stay are those of a value in a slot that has parts, which may be nested.
+/// stay are those of a value in a slot that may be nested, and of trees of slots, which are
+/// never dropped: a drop would call itself for each value inside another.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 #[test]
 fn what_cannot_be_listed_is_freed_at_once() {
@@ -433,11 +434,31 @@ fn what_cannot_be_listed_is_freed_at_once() {
     for full in [false, true] {
         assert_eq!(stays(&|| vec![ProdSlot::Int(1), text(), text()], full), 0);
     }
-    assert_eq!(stays(&|| vec![ints(), text()], false), 0);
-    let left = stays(&|| vec![ints(), text()], true);
-    assert!((1 << 21..(1 << 21) + (1 << 17)).contains(&left), "{left}");
+    let bools = || {
+        ProdSlot::Seq(Rc::new(ProdSeq::Bools(Chunks::from_vec(vec![
+            true;
+            1 << 18
+        ]))))
+    };
+    // 300 items, of which the first is in the tree and the last 44 are not.
+    let row = |first: ProdSlot| {
+        let mut items = vec![ProdSlot::Int(7); 300];
+        items[0] = first;
+        ProdSlot::Seq(Rc::new(ProdSeq::Items {
+            element: DataType::Int,
+            items: Chunks::from_vec(items),
+        }))
+    };
+    let nested = || row(row(row(ProdSlot::Int(7))));
+    for full in [false, true] {
+        assert_eq!(stays(&|| vec![ints(), bools(), text()], full), 0);
+    }
+    assert_eq!(stays(&|| vec![nested()], false), 0);
+    // Three leaves of 256 and three last blocks of 44.
+    let left = stays(&|| vec![nested()], true);
+    assert!(left >= 3 * 300 * 16, "{left}");
     // The lists that a value in a register is taken apart into.
-    for slot in [&text as &dyn Fn() -> ProdSlot, &ints] {
+    for slot in [&text as &dyn Fn() -> ProdSlot, &ints, &bools] {
         let before = firth_vm_glibc_memory::held();
         let slot = slot();
         LIST_IS_FULL.set(true);
@@ -447,6 +468,14 @@ fn what_cannot_be_listed_is_freed_at_once() {
         LIST_IS_FULL.set(false);
         assert_eq!(firth_vm_glibc_memory::held().wrapping_sub(before), 0);
     }
+    // Of a sequence the last block goes, and its tree stays with all that is inside.
+    let before = firth_vm_glibc_memory::held();
+    let slot = nested();
+    LIST_IS_FULL.set(true);
+    Waiting::new().let_go_of(slot);
+    LIST_IS_FULL.set(false);
+    let left = firth_vm_glibc_memory::held().wrapping_sub(before);
+    assert!(left >= (3 * 300 - 44) * 16, "{left}");
 }
 
 /// All that long sequences held is free again, with one and two levels of branches, also
@@ -500,6 +529,27 @@ fn a_slice_counts_the_references_that_it_copies() {
     };
     assert_eq!(raised(200, 300), 100);
     assert_eq!(raised(0, 900), 132);
+}
+
+/// What a step frees of a text pays for its units: 16 bytes at least for each, and 2 KiB for
+/// each but the first, so that no unit frees much more either.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn a_text_gives_back_what_its_units_say() {
+    let mut waiting = Waiting::new();
+    waiting.push(Garbage::Bytes(Vec::with_capacity(1 << 20)));
+    waiting.push(Garbage::Bytes(Vec::with_capacity(100_000)));
+    let mut steps = Vec::with_capacity(8);
+    while !waiting.is_empty() {
+        let before = firth_vm_glibc_memory::held();
+        STEP_WORK.set(Work::NONE);
+        waiting.free(1);
+        let after = firth_vm_glibc_memory::held();
+        steps.push((before - after, STEP_WORK.get().freed));
+    }
+    // 100,000 / 2,048 is 48 and some, and 2^18 / 2,048 is 128.
+    let piece = (1 << 18, 128);
+    assert_eq!(steps, [(100_000, 49), piece, piece, piece, (1 << 18, 129)]);
 }
 
 /// Which of the first `count` texts a slice of them still holds.
@@ -818,8 +868,8 @@ fn filling_a_sequence_moves_a_leaf_at_a_time() {
     assert!(doubled > MOVED_IN_A_STEP);
 }
 
-/// Values nested deep, a long text and rows are dropped in steps of a fixed size too.
-/// Freed at once, rows are not.
+/// Values nested deep, a long text and rows are dropped in steps of a fixed size too, but for
+/// the text where it does not go in pieces. Freed at once, a text and rows are not.
 #[test]
 fn a_drop_frees_a_fixed_number_of_parts() {
     let [spin, rows, grow] = [bench::SPIN, bench::ROWS, bench::GROW].map(|(name, code)| {
@@ -840,7 +890,6 @@ fn a_drop_frees_a_fixed_number_of_parts() {
     for make in [
         "pushi:16384 word:make",
         "pushi:131072 word:make",
-        "pushv:text:61 pushi:67108864 word:grow",
         "pushi:5 pushi:16384 word:nest",
         "pushi:5 pushi:131072 word:nest",
         "prim:seq.empty[Seq(Int)] pushi:16384 word:rows",
@@ -851,6 +900,21 @@ fn a_drop_frees_a_fixed_number_of_parts() {
         let freed = work(make);
         assert!(freed <= FREED_IN_A_STEP, "{freed} parts: {make}");
         assert!(freed >= UNITS_AT_DROP, "nothing was counted: {make}");
+    }
+    let text = "pushv:text:61 pushi:67108864 word:grow";
+    let freed = work(text);
+    // 2^26 / 2,048 is 32,768.
+    if TEXT_IN_PIECES {
+        assert!(
+            (UNITS_AT_DROP..=FREED_IN_A_STEP).contains(&freed),
+            "{freed}"
+        );
+        assert!(with_defect(Defect::FreesAtOnce, || work(text)) >= 32_768);
+    } else {
+        assert!(
+            (32_769..=32_769 + FREED_IN_A_STEP).contains(&freed),
+            "{freed}"
+        );
     }
     let at_once = with_defect(Defect::FreesAtOnce, || {
         work("prim:seq.empty[Seq(Int)] pushi:16384 word:rows")

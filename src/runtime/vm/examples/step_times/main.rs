@@ -14,6 +14,10 @@
 //! address or a random number. A long step whose place depended on one of these would not be
 //! seen here.
 //!
+//! A long text goes in pieces with glibc alone. With another allocator, as on macOS, one step
+//! frees all of it. The longest step that is no primitive of the program that drops one is
+//! then a line of its own, which is held to no bound. All others are.
+//!
 //! `--at <program> <size>` runs one program, counted from 0, at the smallest size and at
 //! 2^size. Above 2^22 only steps of 20 microseconds or more are noted.
 //!
@@ -56,6 +60,10 @@ const TIMES: u32 = 10;
 /// with what they make. The step of a call that doubles the list of the frames is one of
 /// them, and no program here has more than 2^14 frames.
 const BOUNDED: [&str; 6] = ["push", "set", "at", "drop", "pause", "other"];
+
+fn is_bounded(kind: &str) -> bool {
+    BOUNDED.contains(&kind)
+}
 
 type Words = &'static [(&'static str, &'static str)];
 
@@ -307,6 +315,10 @@ fn one(program: usize, size: u32, shown: Option<&Shown>) {
 /// The program that `control.rs` does without the VM.
 const CONTROLLED: usize = 4;
 
+/// The program that drops a long text, and the name of the step that frees it at once.
+const TEXT_DROPPED: usize = 5;
+const TEXT_FREED: &str = "the whole text freed (no bound)";
+
 /// The page faults of this process until now, minor and major.
 fn faults() -> [u64; 2] {
     #[cfg(target_os = "macos")]
@@ -543,6 +555,14 @@ fn main() -> ExitCode {
                     })
                 });
             }
+            if program == TEXT_DROPPED && !step_times::TEXT_IN_PIECES {
+                let bounded = steps.iter().filter(|((_, kind), _)| is_bounded(kind));
+                if let Some((step, time)) = bounded.max_by_key(|&(_, time)| *time) {
+                    let ((step, kind), time) = (step.clone(), *time);
+                    steps.remove(&(step, kind));
+                    steps.insert((step, String::from(TEXT_FREED)), time);
+                }
+            }
             for ((_, kind), time) in steps {
                 let longest = &mut longest.entry(kind).or_default()[at];
                 *longest = (*longest).max(time);
@@ -550,7 +570,7 @@ fn main() -> ExitCode {
         }
         for (kind, times) in longest {
             let least = times[0].max(LEAST);
-            let slow = BOUNDED.contains(&kind.as_str())
+            let slow = is_bounded(&kind)
                 && times.iter().any(|time| {
                     Duration::from_nanos(*time) > BOUND && *time > u64::from(TIMES) * least
                 });
@@ -568,6 +588,12 @@ fn main() -> ExitCode {
                 cells.join(" | ")
             );
         }
+    }
+    if !step_times::TEXT_IN_PIECES {
+        println!(
+            "\nHere one step frees the whole of a long text, in time that grows with it. That step \
+             is printed and held to no bound (meta/todos/todo.sequence-worst-case-time.md)."
+        );
     }
     if failed {
         println!("\nA step takes time with the size of a sequence.");

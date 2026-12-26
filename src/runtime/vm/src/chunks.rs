@@ -1488,7 +1488,7 @@ impl Drop for TextBytes {
     #[inline]
     fn drop(&mut self) {
         if self.0.capacity() > PIECE {
-            defer([Garbage::Bytes(Block::of(core::mem::take(&mut self.0)))]);
+            defer([Garbage::Bytes(core::mem::take(&mut self.0))]);
         }
     }
 }
