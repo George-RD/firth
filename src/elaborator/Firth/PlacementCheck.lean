@@ -146,8 +146,8 @@ private def refuseReach (id : Nat) : Check α := do
 /-! ## Terms -/
 
 /-- Counts a visit to a part of a type. A type can be as large as two to the length
-of the word, so the work is bounded, to a second or two. The words of this
-repository take some thousands of steps at most. -/
+of the word, so the work is bounded, to a few seconds. The words of this
+repository take some two thousand steps at most. -/
 private def step : Check Unit := do
   modify fun state => { state with steps := state.steps + 1 }
   if (← get).steps > 10000000 then refuse "its types are too large to check"
