@@ -59,8 +59,24 @@ For `600 true` `branch` left `8 600 7`, and means `7 8 600`; the compiler before
 2026-12-26 refused it. The other three were wrong in that one too. For `100 200`
 `takes` left `100 201` in place of `101 200`, and `reach` left `100 206 5 7 3` in
 place of `100 200 5 13 3`. For `1 2` and `[ 1 prim + ]` `stale` left `20 40` on
-top in place of `10 50`. Random programs (`check_locals_erasure.py`) find such a
-fault only if they draw a word that shows it.
+top in place of `10 50`.
+
+The third repair took a quotation that never returns to take nothing more than
+the one it was chosen beside:
+
+```
+: halt-two (forall ρ ρ2; ρ x:Int y:Int -- ρ2) 9223372036854775807 1 prim + stop ;
+: halts (forall ρ; ρ a:Int b:Int c:Bool i:Int -- ρ a:Int b:Int i:Int)
+  locals { c i } { c [ [ halt-two ] ] [ [ ] ] if ap i } ;
+: halts-held (forall ρ; ρ a:Int b:Int c:Bool i:Int -- ρ a:Int b:Int i:Int)
+  locals { c i } { [ halt-two ] [ ] locals { f g } { [ c f g if ] } ap i } ;
+```
+
+For `4 5 true 2` both ran `halt-two` on `5 2` in place of `4 5`. The compiler
+before 2026-12-26 gets both right. The second repair had `halts-held` wrong too.
+
+Random programs (`check_locals_erasure.py`) find such a fault only if they draw a
+word that shows it.
 
 ## Way
 
@@ -81,10 +97,15 @@ needed for them.
 - A use or cleanup that reads another place is refused, and the report calls it
   a defect of the toolchain, not an error of the program.
 - Planted: the faults above, that of the compiler before 2026-12-26, that of
-  the first repair and the four of the second, `reach` and `stale` included, are
-  refused by a check of the erased program, each with the program shown and with
-  the kernel's own check accepting it.
+  the first repair, the four of the second, `reach` and `stale` included, and
+  that of the third, are refused by a check of the erased program, each with the
+  program shown and with the kernel's own check accepting it.
 - No program in `examples/`, `stdlib/` or the evaluation's references is newly
-  refused.
+  refused, and none of these bodies. All are right, and a first prototype of the
+  check refused them (`with` is as in `todo.chosen-quotation-depths`):
+  - `locals { i c } { 5 c [ [ ] ] [ [ ] [ ] with ] if ap i }`
+  - `locals { i } { 5 [ [ ] [ ] with ] ap ap i }`
+  - `locals { a1 d2 a3 } { [ true [ ] [ stop 75 ] if ] ap a3 a1 d2 }`
+  - `true [ z2 ] [ stop ] if z1 y4 z2`, after `locals { z1 y4 z2 }`
 - What it costs in checking time is measured, over the repository's files and
   for the slowest of them.

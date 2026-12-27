@@ -622,7 +622,11 @@ class RowWordTests(unittest.TestCase):
     """What `check_locals_erasure.py --rows` takes the words that run a
     quotation on their caller's stack to leave."""
 
-    CI_SEEDS = (1, 2, 8)
+    CI_SEEDS = (3, 11, 55)
+
+    # What the compiler of `campaign` leaves on the stack where a program traps:
+    # what is there by the names, or for `None` the program does not trap.
+    trapped = staticmethod(lambda trap: trap.stack)
 
     def left(self, items: list) -> list:
         stack = [4, 9]
@@ -663,7 +667,7 @@ class RowWordTests(unittest.TestCase):
                     continue
                 made += 1
                 called |= set(generated[0].split("\n: ap ")[0].split())
-        self.assertEqual({*erasure.ROW_WORDS, *erasure.HIDING_WORDS} - called, set())
+        self.assertEqual({*erasure.WORDS} - called, set())
 
     def test_the_ci_seeds_make_words_of_every_form(self):
         """The first version of the campaign had only words from a list, always
@@ -707,21 +711,29 @@ class RowWordTests(unittest.TestCase):
                 ([("quot", [eight]), ("word", "twice-led")], [4, 9, 8]),
                 ([drop, ("word", "runner"), call], [4]),
                 ([plus, ("lit", 8), ("word", "runner-with"), call], [4, 17]),
-                ([plus, eight, ("word", "both")], [13, 8])]:
+                ([plus, eight, ("word", "both")], [13, 8]),
+                ([("lit", True), drop, eight, ("word", "either")], [4]),
+                ([("lit", False), drop, eight, ("word", "chooser"), call], [4, 9, 8])]:
             with self.subTest(items=items):
                 self.assertEqual(self.left(items), expected)
 
     def campaign(self, refused, code="firth.elaboration.untracked-local") -> int:
         """`--rows` with a compiler that refuses with `code` what `refused` names
         in each program, and gives the right answer to the others."""
-        def rebuild(case, directory, stack):
+        def rebuild(case, directory, stack, expected_trap):
             word = refused()
             if word:
-                raise erasure.gate.GateError(
-                    "locals elaborate: status 'failure', expected 'success': [{'body': {'code': "
-                    f"'{code}', 'message_params': {{'word': '{word}'}}}}}}]")
+                # `refused` names one word, or gives the reports.
+                reports = [(code, word)] if isinstance(word, str) else word
+                raise erasure.gate.GateError("locals elaborate: status 'failure', expected 'success': " + str(
+                    [{"body": {"code": code, "message_params": {"word": word}}} for code, word in reports]))
             left = list(stack)
-            erasure.run(self.items, left, {})
+            try:
+                erasure.run(self.items, left, {})
+            except erasure.Overflow as trap:
+                if self.trapped is None or not expected_trap:
+                    raise erasure.gate.GateError("w0: both hosts exhausted the budget")
+                left = self.trapped(trap)
             return {"stack": [{"literal": {"value": value}} for value in left], "closure_atoms": 0}
 
         make = erasure.rows_program
@@ -758,10 +770,57 @@ class RowWordTests(unittest.TestCase):
         for kind, code, status in (("takes-quotation", "firth.elaboration.untracked-local", 0),
                                    ("takes-quotation", "firth.type.quotation-two-stacks", 1),
                                    ("unknown-reach", "firth.type.quotation-two-stacks", 0),
-                                   ("unknown-branch", "firth.type.branch-mismatch", 1)):
+                                   ("unknown-branch", "firth.type.branch-mismatch", 1),
+                                   ("call-away", "firth.elaboration.untracked-local", 0),
+                                   ("call-away", "firth.type.branch-mismatch", 1),
+                                   ("stops-deeper", "firth.type.branch-mismatch", 1),
+                                   ("stops-in-place", "firth.elaboration.untracked-local", 1)):
             left = [1]
             with self.subTest(kind=kind, code=code):
                 self.assertEqual(self.campaign(lambda: refuse(kind) if left and left.pop() else None, code), status)
+
+    def test_each_report_is_judged_by_its_own_word(self):
+        """The first code once stood for the reports of all the words."""
+        two, away = "firth.type.quotation-two-stacks", "firth.elaboration.untracked-local"
+        def refuse(reports):
+            erasure.MADE_KINDS.update(w0={"unknown-reach"}, m0={"call-away"})
+            return reports
+        for reports, status in (([(two, "w0"), (away, "m0")], 0), ([(away, "m0"), (two, "w0")], 0),
+                                ([(two, "m0"), (away, "w0")], 1), ([(away, "m0"), (two, "m0")], 1),
+                                ([(away, "w0"), (away, "ap")], 1)):
+            left = [1]
+            with self.subTest(reports=reports):
+                self.assertEqual(self.campaign(lambda: refuse(reports) if left and left.pop() else None), status)
+
+    def test_a_program_that_should_trap_is_compared(self):
+        for name, trapped, status in (("as the names say", lambda trap: trap.stack, 0),
+                                      ("with a local below what was taken", lambda trap: [7, *trap.stack], 0),
+                                      ("with another value taken", lambda trap: [
+                                          "another" if index == len(trap.stack) - 2 - trap.taken and trap.taken
+                                          else value for index, value in enumerate(trap.stack)], 1),
+                                      ("without a trap", None, 1)):
+            with self.subTest(name), patch.object(self, "trapped", trapped):
+                self.assertEqual(self.campaign(lambda: None), status)
+
+    def test_a_quotation_that_never_returns_is_run_in_every_form(self):
+        """The first versions of the campaign had it only in branches not taken."""
+        trap, deeper, forms = 0, 0, set()
+        for seed in self.CI_SEEDS:
+            rng, made = random.Random(seed), 0
+            while made < 100:
+                generated = erasure.rows_program(rng, made)
+                if generated is None:
+                    continue
+                made += 1
+                if isinstance(generated[2], erasure.Trap):
+                    trap += 1
+                    deeper += len(generated[2].values) > 2
+                    forms |= {form for form, text in (("either", "] either"), ("chooser", "] chooser"),
+                                                      ("held", "< f g if ]"), ("left", "] ] if"),
+                                                      ("compose", "compose call")) if text in generated[0]}
+        self.assertGreater(trap, 40)
+        self.assertGreater(deeper, 20)
+        self.assertEqual(forms, {"either", "chooser", "held", "left", "compose"})
 
     def test_an_undetermined_type_argument_fails_as_any_other_refusal(self):
         """The campaign once passed over every refusal with this code."""

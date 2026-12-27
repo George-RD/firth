@@ -219,11 +219,12 @@ branches, after `call`, `dip` and `compose`, quotations kept in locals) by
 running each program as it is built, in a small Python interpreter where a
 block takes its values off the stack and a name pushes the value bound to it.
 Each program then runs through the real elaborator, compiler and both hosts;
-the final stack must equal the interpreter's. Only the documented checker
-limits (`firth.elaboration.untracked-local` and `firth.elaboration.hidden-local`)
-are counted as refusals; any other refusal of a generated program fails, and
-so does a run in which fewer programs are accepted than refused. `--rows` is
-stricter, as said below.
+the final stack must equal the interpreter's. A run in which fewer programs are
+accepted than refused fails. In all campaigns but `--rows` only the documented
+checker limits (`firth.elaboration.untracked-local` and
+`firth.elaboration.hidden-local`) are counted as refusals, and any other refusal
+of a generated program fails. `--rows` goes by the word and the code, as said
+below.
 
 ```sh
 python3 src/diffharness/check_locals_erasure.py --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-locals
@@ -233,7 +234,7 @@ python3 src/diffharness/check_locals_erasure.py --branches --seed 0 --seed 1 --s
 python3 src/diffharness/check_locals_erasure.py --branches --planted-bug swapped-join --seed 0 --cases 30
 python3 src/diffharness/check_locals_erasure.py --reused --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-reused
 python3 src/diffharness/check_locals_erasure.py --reused --planted-bug misplaced-result --seed 0 --cases 30
-python3 src/diffharness/check_locals_erasure.py --rows --seed 1 --seed 2 --seed 8 --cases 100 --artifacts /tmp/firth-rows
+python3 src/diffharness/check_locals_erasure.py --rows --seed 3 --seed 11 --seed 55 --cases 100 --artifacts /tmp/firth-rows
 python3 src/diffharness/check_locals_erasure.py --rows --planted-bug lost-depth --seed 0 --cases 30
 python3 src/diffharness/check_locals_erasure.py --planted-bug unequal-units --seed 0 --cases 100
 ```
@@ -276,11 +277,19 @@ calling word stay on the stack without a name, below what it does. Locals are
 used after each call. Now and then a program has something whose effect the
 compiler cannot know: a branch that leaves a stack of unknown depth, a returned
 quotation that takes a quotation, or a quotation of unknown reach given with a
-known one. A refusal fails the run, unless each word it names does something of
-a kind in `KINDS`, which `todo.chosen-quotation-depths` describes, and the code
-is one of those stated for that kind. Those are counted by kind, and more than
-one program in ten of them fails the run too. On the compiler of 10453f3, which
-took each of the three as known, the CI seeds give five wrong answers, with each
-of the three among them. The planted bug `lost-depth` binds the names of a block
-that follows such a call one place off, so that each has another one's value,
-where all have one type.
+known one. In others a quotation is chosen from one that returns and one that
+never does, by an `if`, a word or a branch, and run in several ways. Where the
+second is chosen it adds 1 to the largest integer above the values it took. The
+program then has to trap with those values on top, on every host, and a run
+that goes on is a mismatch (`Rows.stopping`).
+
+A refusal fails the run, unless each of its reports names a word that does
+something of a kind in `KINDS`, which `todo.chosen-quotation-depths`
+describes, and has a code that is stated there for that kind. Those are
+counted by kind, and more than one program in ten of them fails the run too.
+The CI seeds are chosen to show the faults that reviews found: the compiler of
+10453f3 gives wrong answers for all three of the kinds first named, and that
+of 031a505, which let a quotation that never returns read a local, for three
+programs that should trap. The planted bug `lost-depth` binds the names of a
+block that follows such a call one place off, so that each has another one's
+value, where all have one type.

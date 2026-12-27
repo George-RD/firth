@@ -43,10 +43,14 @@ take and leave and at which rows, which of them they run, join, choose between
 or return, and what they declare to leave. No other campaign has such words.
 Some programs also have what nothing tells the effect of (`HIDING_WORDS`): a
 branch that leaves a stack of unknown depth, a returned quotation that takes a
-quotation, and one of unknown reach given together with a known one.
-Here a refusal is a failure, unless every word that it names does something the
-compiler is known not to accept (`KINDS`) and the report is one of those stated
-for it. Those are counted by kind, and only one program in ten may be among them.
+quotation, and one of unknown reach given together with a known one. In others a
+quotation that never returns is chosen beside one that does (`Rows.stopping`),
+and in most of those it is run. It then traps with the values that it took on
+top, and those are compared.
+Here a refusal is a failure, unless each of its reports names a word that does
+something the compiler is known not to accept (`KINDS`), with a code that is
+stated for that. Those are counted by kind, and only one program in ten may be
+among them.
 
 `--planted-bug` gives the toolchain a wrong body for one helper, `once` or
 `later`, which still type-checks, and passes only when the comparison reports
@@ -59,6 +63,7 @@ off, so that each has another one's value, where all have one type.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import random
 import re
@@ -185,6 +190,15 @@ HIDING_WORDS = {
     "both": ("(forall ρ; ρ f:[ ρ -- ρ ] g:[ ρ -- ρ ] -- ρ)", [("locals", ["f", "g"], [
         ("ref", "f"), ("atom", "call"), ("ref", "g"), ("atom", "call")])]),
 }
+# Words that choose between two quotations they are given (`Rows.stopping`).
+CHOOSING_WORDS = {
+    "either": ("(forall ρ ρ2; ρ c:Bool f:[ ρ -- ρ2 ] g:[ ρ -- ρ2 ] -- ρ2)", [("atom", "if")]),
+    "chooser": ("(forall ρ ρ2 ρ3; ρ c:Bool f:[ ρ2 -- ρ3 ] g:[ ρ2 -- ρ3 ] -- ρ h:[ ρ2 -- ρ3 ])", [
+        ("locals", ["c", "f", "g"], [
+            ("ref", "c"), ("quot", [("ref", "f")]), ("quot", [("ref", "g")]), ("atom", "if")])]),
+}
+# All of them but `MADE`.
+WORDS = {**ROW_WORDS, **HIDING_WORDS, **CHOOSING_WORDS}
 
 
 # Those that `RowWord` makes for one program, in the same form.
@@ -196,19 +210,25 @@ MADE_KINDS: dict[str, set] = {}
 # another row, where a word like `ap` would run it. In the word that `Rows` makes
 # (`Rows.unknown`, `Rows.together`), where a local is used after it: a branch that
 # leaves a stack of unknown depth, a returned quotation that takes a quotation,
-# and one that runs on two stacks, given with another of unknown effect. For
-# those, with the reports that a program may be refused with.
+# and one that runs on two stacks, given with another of unknown effect. And
+# (`Rows.stopping`) one that never returns, chosen beside one that is tied to the
+# caller's stack, or in a branch. Each with the codes it may be refused with.
 KINDS = {
-    "call-away": None,
+    "call-away": ("firth.elaboration.untracked-local", "firth.type.stack-underflow"),
     "unknown-branch": ("firth.elaboration.untracked-local", "firth.type.stack-underflow"),
-    "takes-quotation": ("firth.elaboration.untracked-local",),
+    "takes-quotation": ("firth.elaboration.untracked-local", "firth.type.stack-underflow"),
     "unknown-reach": ("firth.elaboration.untracked-local", "firth.type.quotation-two-stacks",
                       "firth.type.callback-mismatch", "firth.type.quotation-input-mismatch",
                       "firth.type.occurs-check"),
+    "stops-deeper": ("firth.elaboration.untracked-local", "firth.type.stack-underflow"),
+    "stops-in-place": ("firth.type.branch-mismatch",),
 }
-# How often a program has one of the last three: `Rows.unknown` for each step, and
-# `Rows.together` for each word.
+# How often a program has one of the three before those: `Rows.unknown` for each
+# step, and `Rows.together` for each word.
 UNKNOWN, TOGETHER = 0.005, 0.03
+# How often a step chooses between a quotation that returns and one that does not
+# (`Rows.stopping`), and in how many of the programs with one the latter is run.
+STOPPING, STOPPED = 0.06, 0.6
 # How many of the programs may be refused for those, and all kinds together.
 MOST_KNOWN = 0.1
 
@@ -220,7 +240,7 @@ def callback_type(shape: tuple[int, int]) -> str:
 
 
 def row_source() -> str:
-    return "".join(f": {name} {effect}\n  {render(items)};\n" for name, (effect, items) in {**ROW_WORDS, **HIDING_WORDS, **MADE}.items())
+    return "".join(f": {name} {effect}\n  {render(items)};\n" for name, (effect, items) in {**WORDS, **MADE}.items())
 
 
 def helper_source(planted: str | None = None) -> str:
@@ -257,6 +277,23 @@ UNITS_EQUAL = [True]
 
 class Stuck(Exception):
     """The direct interpreter cannot run the program (it is not generated)."""
+
+
+class Overflow(Stuck):
+    """Arithmetic whose result is no `Int`, where the program traps. `stack` is
+    what is there with the two operands. An item that is meant to do it
+    (`Rows.stopping`) says how many values it took and put next below them."""
+
+    def __init__(self, stack: list, taken: int, env: dict):
+        super().__init__("overflow")
+        self.stack, self.taken, self.env = stack, taken, env
+
+
+@dataclass
+class Trap:
+    """What a program that traps is expected to have on top then. What lies
+    below is not compared, as locals not used yet may lie there."""
+    values: list
 
 
 def run(items: list, stack: list, env: dict) -> None:
@@ -300,7 +337,7 @@ def step(item: tuple, stack: list, env: dict) -> None:
         if item[1] == "stop":
             raise Stuck("never returns")
         run({"later": LATER, "adder": ADDER}.get(item[1]) or
-            (HELPERS.get(item[1]) or MADE.get(item[1]) or {**ROW_WORDS, **HIDING_WORDS}[item[1]])[-1], stack, {})
+            (HELPERS.get(item[1]) or MADE.get(item[1]) or WORDS[item[1]])[-1], stack, {})
     elif kind == "misplaced":
         pass  # where a planted bug leaves two values in each other's places
     elif kind == "locals":
@@ -318,7 +355,7 @@ def step(item: tuple, stack: list, env: dict) -> None:
                   "<": left < right, "=": left == right, "<=": left <= right,
                   ">": left > right, ">=": left >= right}[item[1]]
         if not -2**63 <= result < 2**63:
-            raise Stuck("overflow")
+            raise Overflow([*stack, left, right], item[2] if len(item) > 2 else 0, env)
         stack.append(result)
     else:
         name = item[1]
@@ -797,11 +834,54 @@ class Rows(Generator):
             chosen = self.unknown(stack, env, nesting)
             if chosen is not None:
                 return chosen
+        if nesting < 2 and len(stack) < MAX_DEPTH and self.rng.random() < STOPPING:
+            return self.stopping(stack, env, nesting)
         if nesting < 3 and len(stack) < MAX_DEPTH and self.rng.random() < 0.5 / (nesting + 1):
             chosen = self.rowed(stack, env, nesting)
             if chosen is not None:
                 return chosen
         return super().choose(stack, env, nesting)
+
+    def stopping(self, stack: list, env: dict, nesting: int) -> list:
+        """Runs a quotation that is chosen from one that returns and one that
+        takes some values, often more than the other, and then traps with them
+        on top, so that it shows which it took. The one that returns is chosen
+        here, and `rows_program` may turn that round."""
+        rng = self.rng
+        given = self.integers(rng.randint(0, 2), env)
+        run(given, before := list(stack), env)
+        returns = ("quot", self.body(list(before), env, nesting) if rng.random() < 0.6 else [])
+        names = [f"x{n}" for n in range(rng.randint(0, min(3, len(before))))]
+        way = rng.choice(["chosen", "chosen", "deeper", "held", "held", "direct", "either", "chooser"])
+        stop = ("word", "stop", "stops-in-place") if way == "direct" else \
+            ("word", "stop", "stops-deeper") if names and tied(returns[1]) else ("word", "stop")
+        trap = [*(("ref", name) for name in names), ("lit", 2**63 - 1), ("lit", 1), ("prim", "+", len(names)),
+                *[("atom", "drop")] * rng.randint(0, len(names) + 1), stop]
+        stops = ("quot", [("locals", names, trap)] if names else trap)
+        first = rng.random() < 0.5
+        condition = [("lit", 1), ("lit", 2 if first else 0, "chooses"), ("prim", "<")]
+        pair = [returns, stops] if first else [stops, returns]
+        if way == "direct":
+            items = [*condition, *pair, ("atom", "if")]
+            return given + (items if rng.random() < 0.5 else [("quot", items), ("atom", "call")])
+        if way == "either":
+            return [*given, *condition, *pair, ("word", "either")]
+        if way == "held":
+            chosen = [*pair, ("locals", ["f", "g"], [
+                ("quot", [*condition, ("ref", "f"), ("ref", "g"), ("atom", "if")])])]
+        elif way == "chooser":
+            chosen = [*condition, *pair, ("word", "chooser")]
+        else:
+            left = [("quot", [("quot", [one])] if way == "deeper" else [one]) for one in pair]
+            chosen = [*condition, *left, ("atom", "if"), *[("atom", "call")] * (way == "deeper")]
+        use = rng.choice(["call", "ap", "dip", "compose", "local"])
+        if use == "compose":
+            chosen += [("quot", []), *[("atom", "swap")] * rng.randint(0, 1), ("atom", "compose")]
+        return given + chosen + {
+            "ap": [("word", "ap")],
+            "dip": [("locals", ["h"], [*self.integers(1, env), ("ref", "h"), ("atom", "dip")])],
+            "local": [("locals", ["h"], [("quot", [("ref", "h"), ("atom", "call")]), ("atom", "call")])],
+        }.get(use, [("atom", "call")])
 
     def rowed(self, stack: list, env: dict, nesting: int) -> list | None:
         rng = self.rng
@@ -1006,7 +1086,7 @@ def lost_depth(items: list, stack: list, env: dict) -> list:
     for item in items:
         types = {type_name(value) for value in stack[-len(item[1]):]} if item[0] == "locals" else set()
         run([item], stack, env)
-        if before and before[0] == "word" and before[1] in {**ROW_WORDS, **HIDING_WORDS, **MADE} and len(types) == 1 and None not in types:
+        if before and before[0] == "word" and before[1] in {**WORDS, **MADE} and len(types) == 1 and None not in types:
             item = ("locals", item[1][1:] + item[1][:1], item[2])
         out.append(item)
         before = item
@@ -1032,6 +1112,14 @@ def rows_program(rng: random.Random, index: int, planted: str | None = None):
     types = [type_name(value) for value in stack]
     if None in types or any(isinstance(v, int) and abs(v) > 2**62 for v in stack):
         return None
+    if not planted and (turned := turned_round(items)) != items and rng.random() < STOPPED:
+        try:
+            run(turned, list(inputs), {})
+        except Overflow as trap:
+            # The hosts compare no stack that holds a quotation, not even below.
+            if not any(isinstance(value, (Closure, Composed, Constant))
+                       for value in [*trap.stack, *trap.env.values()]):
+                items, stack = turned, Trap(trap.stack[-2 - trap.taken:])
     if planted:
         items = [("locals", names, lost_depth(items[0][2], inputs[:unnamed], env))]
     takes = " ".join(f"i{n}:{type_name(value)}^many" for n, value in enumerate(inputs))
@@ -1039,6 +1127,19 @@ def rows_program(rng: random.Random, index: int, planted: str | None = None):
     source = f": w{index} (forall ρ; ρ {takes} -- ρ {leaves})\n  {render(items)};\n" + row_source()
     MADE_KINDS[f"w{index}"] = marked(items)
     return source, inputs, stack, items
+
+
+def tied(items: list) -> bool:
+    """Whether these items call a word that may return a quotation, and which
+    the compiler then calls on the stack of the quotation they are in."""
+    return any(item[0] == "word" and "h:[" in {**WORDS, **MADE}[item[1]][0] or
+               item[0] in ("quot", "locals") and tied(item[-1]) for item in items)
+
+
+def turned_round(items: list) -> list:
+    """`items` with each choice that `Rows.stopping` made the other way."""
+    return [("lit", 2 - item[1], item[2]) if item[0] == "lit" and len(item) > 2 else
+            (*item[:-1], turned_round(item[-1])) if item[0] in ("quot", "locals") else item for item in items]
 
 
 def marked(items: list) -> set:
@@ -1285,16 +1386,22 @@ def refusal_code(error: gate.GateError) -> str | None:
     return text.split(marker, 1)[1].split("'", 1)[0]
 
 
+def reports(error: gate.GateError) -> list:
+    """The code and the word of each report in a refusal; none for any other
+    error."""
+    marker = "status 'failure', expected 'success': "
+    text = str(error)
+    if marker not in text:
+        return []
+    bodies = [report["body"] for report in ast.literal_eval(text.split(marker, 1)[1])]
+    return [(body["code"], body["message_params"].get("word")) for body in bodies]
+
+
 def known_kind(error: gate.GateError) -> str | None:
     """The kind of `KINDS` that a refusal in the `--rows` campaign is counted
-    as: every word it names is one that does something of a kind which that
-    report is known for. `None` for every other refusal, which is a failure."""
-    code = refusal_code(error)
-    if code is None:
-        return None
-    words = set(re.findall(r"'word': '([^']*)'", str(error)))
-    kinds = [{kind for kind in MADE_KINDS.get(word, ()) if KINDS[kind] is None or code in KINDS[kind]}
-             for word in words]
+    as: each of its reports has a code that is stated for a kind of its own word.
+    `None` for every other refusal, which is a failure."""
+    kinds = [{kind for kind in MADE_KINDS.get(word, ()) if code in KINDS[kind]} for code, word in reports(error)]
     return "+".join(sorted(set().union(*kinds))) if kinds and all(kinds) else None
 
 
@@ -1333,6 +1440,7 @@ def main(argv: list[str] | None = None) -> int:
     seeds = args.seed or [0]
     gate.build_toolchain()
     counts = {"closed": 0, "agreed": 0, "refused": 0, "mismatched": 0, "errored": 0}
+    trapped = 0
     refusals: dict[str, int] = {}
     for seed in seeds:
         rng = random.Random(seed)
@@ -1358,9 +1466,17 @@ def main(argv: list[str] | None = None) -> int:
                         {"name": "locals", "entry": f"w{made - 1}", "source": str(path),
                          "source_path": "case.firth"},
                         Path(directory), stack=inputs,
+                        expected_trap="primitive-fault" if isinstance(expected, Trap) else None,
                     )
                 except gate.GateError as error:
                     code = refusal_code(error)
+                    if isinstance(expected, Trap) and code is None:
+                        # It ran, and did something else.
+                        counts["mismatched"] += 1
+                        print(f"MISMATCH {label}: inputs {inputs}, locals semantics {expected}, "
+                              f"toolchain {str(error)[:400]}\n{source}")
+                        keep(args.artifacts, label, source, inputs, expected, str(error))
+                        continue
                     if args.rows:
                         code = known_kind(error)
                     elif code not in TOLERATED_REFUSALS:
@@ -1374,6 +1490,9 @@ def main(argv: list[str] | None = None) -> int:
                         keep(args.artifacts, label, source, inputs, expected, str(error))
                     continue
             actual = [value["literal"].get("value") for value in observation["stack"]]
+            if isinstance(expected, Trap):
+                actual = Trap(actual[-len(expected.values):])
+                trapped += 1
             if actual != expected:
                 counts["mismatched"] += 1
                 print(f"MISMATCH {label}: inputs {inputs}, locals semantics {expected}, "
@@ -1385,7 +1504,8 @@ def main(argv: list[str] | None = None) -> int:
                       f"compiles to `quote` or `compose`\n{source}")
             else:
                 counts["agreed"] += 1
-    print(json.dumps({"seeds": seeds, **counts, "refusals": refusals}, sort_keys=True))
+    print(json.dumps({"seeds": seeds, **counts, **({"trapped": trapped} if args.rows else {}),
+                      "refusals": refusals}, sort_keys=True))
     if args.planted_bug:
         if counts["mismatched"] and not counts["errored"]:
             print("the planted bug was reported")

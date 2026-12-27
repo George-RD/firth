@@ -230,20 +230,32 @@ private def increment : Value :=
 
 /-- Runs the body of the word `f` in `source` on `stack`, given bottom first.
 Returns the final stack bottom first, the steps and the cost. -/
-private def runWord (source : String) (stack : List Value) : IO (List Value × Nat × Nat) := do
-  match elaborateWith agentConfig source with
-  | .success program =>
-      let entries := program.words.map fun word =>
-        (word.name, ({ type := { rowVariables := ["ρ"], input := .row "ρ", output := .row "ρ" }
-                       body := toProgram word.program } : WordEntry))
-      match program.words.find? (·.name == "f") with
-      | some word =>
-          match run (standardGamma []) (entries.lookup ·) defaultCosts 10000
-              { stack := stack.reverse, program := toProgram word.program } with
-          | .terminal final steps cost => pure (final.stack.reverse, steps, cost)
-          | result => fail s!"{source} did not finish: {repr result}"
-      | none => fail s!"no word f in {source}"
-  | .failure diagnostics => fail s!"{source} was refused: {repr diagnostics}"
+private def runTo (finish : RunResult → IO α) (source : String) (stack : List Value) : IO α := do
+  let program ← match elaborateWith agentConfig source with
+    -- The declared types that a run needs are found with the instances.
+    | .success program => if program.types.isEmpty then pure program else match monomorphise agentConfig.typingEnv [({ path := "f.firth", text := source }, program)] with
+      | .ok [(_, program)] => pure program
+      | result => fail s!"{source} was refused: {repr (result.toOption.map (·.length))}"
+    | .failure diagnostics => fail s!"{source} was refused: {repr diagnostics}"
+  let entries := program.words.map fun word =>
+    (word.name, ({ type := { rowVariables := ["ρ"], input := .row "ρ", output := .row "ρ" }
+                   body := toProgram word.program } : WordEntry))
+  match entries.lookup "f" with
+  | some word =>
+      finish (run (standardGamma program.instances) (entries.lookup ·) defaultCosts 10000
+        { stack := stack.reverse, program := word.body })
+  | none => fail s!"no word f in {source}"
+
+private def runWord (source : String) (stack : List Value) : IO (List Value × Nat × Nat) :=
+  runTo (fun
+    | .terminal final steps cost => pure (final.stack.reverse, steps, cost)
+    | result => fail s!"{source} did not finish: {repr result}") source stack
+
+/-- The stack where the word `f` traps. -/
+private def trapOf (source : String) (stack : List Value) : IO (List Value) :=
+  runTo (fun
+    | .stuck final _ _ => pure final.stack.reverse
+    | result => fail s!"{source} did not trap: {repr result}") source stack
 
 /-- `4k + r` steps and `3k + r` cost for the moves around one call, where `k`
 values are moved and `r` results are put back
@@ -742,6 +754,73 @@ private def runRowTests : IO Unit := do
     | .failure diagnostics => fail s!"{body} was refused otherwise: {repr diagnostics}"
     | .success _ => fail s!"{body} was accepted: it means {meaning}, so test that it gives that"
 
+/-- Two quotations of which one never returns, and takes more than the other. It
+runs all the same, up to where it stops, so it has to find the values that it
+takes, and no local among them. That shows only when it is run: here it adds 1
+to the largest integer above the two values that it takes, and traps. -/
+private def runHaltTests : IO Unit := do
+  let words := "variant Shape { round flat }\n" ++ rowWords ++
+    ": halt-two (forall ρ ρ2; ρ x:Int y:Int -- ρ2) 9223372036854775807 1 prim + stop ;\n" ++
+    ": shape (forall ρ; ρ c:Bool -- ρ s:Shape) [ Shape.round ] [ Shape.flat ] if ;\n" ++
+    ": five (forall ρ ρ2; ρ n:Int f:[ ρ x:Int -- ρ2 ] -- ρ h:[ ρ x:Int -- ρ2 ]) locals { n f } { f } ;\n" ++
+    ": chooser (forall ρ ρ2 ρ3; ρ c:Bool f:[ ρ2 -- ρ3 ] g:[ ρ2 -- ρ3 ] -- ρ h:[ ρ2 -- ρ3 ]) " ++
+      "locals { c f g } { c [ f ] [ g ] if } ;\n"
+  let word (body : String) :=
+    s!"{words}: f (forall ρ; ρ a:Int b:Int c:Bool i:Int -- ρ a:Int b:Int i:Int) locals \{ c i } \{ {body} } ;"
+  let given (choice : Bool) := [int 100, int 4, int 5, .literal (.bool choice), int 2]
+  -- What each leaves when the other one is chosen.
+  for (body, expected) in
+      [ -- Chosen by an `if`, and run in every way.
+        ("c [ [ halt-two ] ] [ [ ] ] if call i", [4, 5, 2]),
+        ("c [ [ halt-two ] ] [ [ ] ] if ap i", [4, 5, 2]),
+        ("c prim not [ [ ] ] [ [ halt-two ] ] if ap i", [4, 5, 2]),
+        ("c [ [ halt-two ] ] [ [ 1 prim + ] ] if ap i", [4, 6, 2]),
+        ("c [ [ halt-two ] ] [ [ swap ] ] if ap i", [5, 4, 2]),
+        ("c [ [ halt-two ] ] [ [ ] ] if [ ] compose call i", [4, 5, 2]),
+        ("c [ [ halt-two ] ] [ [ ] ] if [ ] swap compose call i", [4, 5, 2]),
+        ("c [ [ halt-two ] ] [ [ ] ] if locals { h } { 7 h dip drop } i", [4, 5, 2]),
+        ("c [ [ halt-two ] ] [ [ ] ] if locals { h } { [ h call ] } call i", [4, 5, 2]),
+        -- Left by what was chosen, or by the quotation that chooses.
+        ("c [ [ [ halt-two ] ] ] [ [ [ ] ] ] if call call i", [4, 5, 2]),
+        ("[ c [ [ halt-two ] ] [ [ ] ] if ] call call i", [4, 5, 2]),
+        ("[ c [ [ halt-two ] ] [ [ ] ] if ] twice-led i", [4, 5, 2]),
+        -- Chosen inside a quotation, from two that it holds.
+        ("[ halt-two ] [ ] locals { f g } { [ c f g if ] } call i", [4, 5, 2]),
+        ("[ halt-two ] [ ] locals { f g } { [ c f g if ] } ap i", [4, 5, 2]),
+        ("[ ] [ halt-two ] locals { f g } { [ c prim not f g if ] } ap i", [4, 5, 2]),
+        -- Chosen where they stand, by a word, and by a `match`.
+        ("[ halt-two ] [ ] locals { f g } { c f g if } i", [4, 5, 2]),
+        ("c [ halt-two ] [ ] either i", [4, 5, 2]),
+        ("c [ halt-two ] [ ] chooser call i", [4, 5, 2]),
+        ("c [ halt-two ] [ ] if i", [4, 5, 2]),
+        ("[ c [ halt-two ] [ ] if ] call i", [4, 5, 2]),
+        ("c shape Shape match { round [ halt-two ] flat [ ] } i", [4, 5, 2]),
+        ("c shape Shape match { round [ [ halt-two ] ] flat [ [ ] ] } call i", [4, 5, 2]),
+        ("c shape Shape match { round [ [ ] ] flat [ [ ] ] } drop c [ [ halt-two ] ] [ [ ] ] if held ap i", [4, 5, 2]),
+        -- One that takes the values by `dip`, by a word or after another.
+        ("c [ [ 7 [ halt-two ] dip ] ] [ [ ] ] if ap i", [4, 5, 2]),
+        ("c [ [ [ halt-two ] ap ] ] [ [ ] ] if ap i", [4, 5, 2]),
+        ("c [ [ ] [ halt-two ] compose ] [ [ ] ] if ap i", [4, 5, 2]),
+        ("c [ [ halt-two drop drop ] ] [ [ ] ] if ap i", [4, 5, 2]),
+        ("c [ [ [ halt-two ] [ halt-two ] both ] ] [ [ ] ] if ap i", [4, 5, 2]),
+        -- Beside one that is parked.
+        ("[ ] locals { q } { c [ [ q call halt-two ] ] [ [ q call ] ] if ap i }", [4, 5, 2]),
+        ("c [ [ [ true ] call [ halt-two ] [ ] if ] ] [ [ ] ] if ap i", [4, 5, 2]),
+        -- With an `if` before it, or around it.
+        ("c [ [ ] ] [ [ ] ] if ap c [ [ halt-two ] ] [ [ ] ] if ap i", [4, 5, 2]),
+        ("c [ c [ [ halt-two ] ] [ [ drop 1 ] ] if ] [ [ ] ] if ap i", [4, 5, 2]),
+        ("c [ [ halt-two ] ] [ [ [ ] held drop ] ] if ap i", [4, 5, 2]),
+        ("c [ [ halt-two ] ] [ [ 7 [ 1 prim + ] five drop ] ] if ap i", [4, 5, 2]) ] do
+    expectEq (← trapOf (word body) (given true)) [int 100, int 4, int 5, int 9223372036854775807, int 1]
+      s!"what lies on the stack where {body} stops"
+    expectEq (← runWord (word body) (given false)).1 (int 100 :: expected.map (int ·)) s!"result of {body}"
+  -- The other one has to run on the caller's stack, as it calls a word that
+  -- returns a quotation there, so it cannot take more values than it does.
+  let body := "c [ [ halt-two ] ] [ [ [ ] held drop ] ] if call i"
+  match elaborateWith agentConfig (word body) with
+  | .failure (.erasure _ (.untrackedStack ..) :: _) => pure ()
+  | result => fail s!"{body} was not refused: {repr result}"
+
 /-- Quotations that another quotation leaves are run like any other. -/
 private def runLeftTests : IO Unit := do
   let prelude :=
@@ -1090,6 +1169,7 @@ def main : IO Unit := do
   runResultTests
   runReachTests
   runRowTests
+  runHaltTests
   runLeftTests
   runReuseTests
   runParkingChoiceTests

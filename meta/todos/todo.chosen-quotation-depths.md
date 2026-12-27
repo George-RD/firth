@@ -36,6 +36,18 @@ This gives `firth.type.branch-mismatch`. The way out is to let the first take
 what the second takes: `[ [ locals { x y } { x y f call } ] ]`. Without the
 quotations inside, `a b c [ f call ] [ swap ] if` is accepted.
 
+### A word that chooses between a quotation written out and a returned one
+
+```
+: with (forall ρ ρ2; ρ f:[ ρ -- ρ2 ] g:[ ρ2 -- ρ2 ] -- ρ2 h:[ ρ2 -- ρ2 ]) swap dip ;
+: either (forall ρ ρ2; ρ c:Bool f:[ ρ -- ρ2 ] g:[ ρ -- ρ2 ] -- ρ2) if ;
+: p (forall ρ; ρ i:Int c:Bool -- ρ x:Int y:Int z:Int)
+  locals { i c } { 5 c [ 7 [ 3 prim + ] ] [ [ 7 ] [ 4 prim + ] with ] either ap i } ;
+```
+
+This gives `firth.type.callback-mismatch`. The compiler accepted it before
+2026-12-26. The way out is `if` in place of `either`.
+
 ### A body that runs a quotation it finds on the stack
 
 `[ call ]` or `[ ap ]` is refused with a value in the way, with a use of a
@@ -83,6 +95,38 @@ or an operation here needs more values than the stack holds", which is false.
 
 The way out is a word like `ap`: `g ap i` and `g ap locals { y z }`.
 
+### A value above two inputs that lead to another row and back
+
+```
+: back (forall ρ ρ2; ρ f:[ ρ -- ρ2 ] g:[ ρ2 -- ρ ] -- ρ) swap dip call ;
+: q (forall ρ ρ2; ρ f:[ ρ -- ρ2 ] g:[ ρ2 -- ρ ] -- ρ x:Int) locals { f g } { 9 f g back } ;
+```
+
+`f` runs on the caller's stack, so the 9 has to be moved out of its way. How far
+`f` and `g` reach is not known, so it is not. This gives
+`firth.type.callback-mismatch`, in a quotation
+`firth.type.quotation-compose-mismatch`, and in a branch of an `if`
+`firth.type.branch-mismatch`. The compiler accepted it before 2026-12-26. The way
+out is to push the value after the call, `f g back 9`, or to put the call in
+`dip`, `9 [ f g back ] dip`.
+
+### Names for values that a returned quotation passes on
+
+The type of an input can say that a quotation takes values that it only passes
+on. Where the one given is a returned one that takes a quotation, erasure does not
+count those as left:
+
+```
+: with-two (forall ρ ρ2; ρ a:Int b:Int h:[ ρ a:Int b:Int k:[ ρ a:Int b:Int -- ρ a:Int b:Int ] -- ρ2 ] -- ρ2)
+  [ ] swap call ;
+: s (forall ρ; ρ i:Int -- ρ x:Int y:Int z:Int)
+  locals { i } { 7 8 runner with-two locals { a b } { i a b } } ;
+```
+
+with `runner` as below gives `firth.type.stack-underflow`, though the 7 and the
+8 are there. So did the compiler before 2026-12-26. The way out is to use the
+locals before the call: `i 7 8 runner with-two`.
+
 ### A local after a returned quotation that takes a quotation
 
 The type of `h:[ ρ2 k:[ ρ2 -- ρ2 ] -- ρ2 ]` does not say what the quotation
@@ -122,9 +166,10 @@ an `if` the same is refused in a quotation:
 in the one that leaves it: `[ [ 1 prim - ] ] twice-led`, and
 `[ 5 [ [ 1 prim + ] ] twice-led ] call i`.
 
-### A held quotation given with one of unknown reach
+### A quotation tied to a stack, given with one of unknown reach
 
-A quotation held in a local and run on two stacks is run on the lower one, with
+A quotation held in a local and run on two stacks is run on the lower one, and
+one that the word was given on the caller's stack, with
 the values above it moved away. If the word is also given a quotation of unknown
 reach, that one might take the values moved, so they are not (`unknown-reach`):
 
@@ -139,8 +184,22 @@ reach, that one might take the values moved, so they are not (`unknown-reach`):
 This gives `firth.type.quotation-two-stacks`. Main accepted it before and gave
 the right answer. Larger words can get `firth.elaboration.untracked-local`,
 `firth.type.callback-mismatch`, `firth.type.quotation-input-mismatch` or
-`firth.type.occurs-check`. Without the outer quotation it is
-accepted: nothing can take a value of the caller's row, so the reach has a
+`firth.type.occurs-check`. So it is with an input of the word, in a quotation and
+in a word's body after a call that leaves a stack of unknown depth:
+
+```
+: on-both (forall ρ; ρ f:[ ρ x:Int -- ρ x:Int ] g:[ ρ x:Int -- ρ x:Int ] x:Int -- ρ y:Int)
+  locals { f g x } { x f call g call } ;
+: k (forall ρ; ρ f:[ ρ x:Int -- ρ y:Int ] -- ρ a:Int b:Int)
+  locals { f } { [ 3 f [ [ 2 prim * ] [ call ] call ] 5 on-both ] call } ;
+: l (forall ρ; ρ f:[ ρ x:Int -- ρ y:Int ] -- ρ a:Int b:Int)
+  locals { f }
+  { 3 [ [ 1 prim + ] [ call ] call ] ap f [ [ 2 prim * ] [ call ] call ] 5 on-both } ;
+```
+
+`k` gives `firth.type.quotation-compose-mismatch`, and `l`
+`firth.type.callback-mismatch`. In a word's body, before any such call, all three
+are accepted: nothing can take a value of the caller's row, so the reach has a
 bound there. The way out is to write the second quotation without `[ call ]`:
 `7 q [ 2 prim * ] both`.
 
@@ -158,6 +217,37 @@ that its other branch does not:
 This gives `firth.type.stack-underflow`. The compiler accepted it before
 2026-12-26. The way out is to write nothing after the word that never returns:
 `[ stop ]`.
+
+### A quotation that never returns and takes more than one tied to a stack
+
+Where one of two quotations never returns, what is chosen takes as many values as
+the deeper one. One that has to run on the caller's stack cannot take more than it
+does (`stops-deeper`):
+
+```
+: held (forall ρ ρ2; ρ f:[ ρ -- ρ2 ] -- ρ h:[ ρ -- ρ2 ]) ;
+: n (forall ρ; ρ a:Int c:Bool i:Int -- ρ a:Int i:Int)
+  locals { c i } { c [ [ drop stop ] ] [ [ [ ] held drop ] ] if call i } ;
+```
+
+This gives `firth.elaboration.untracked-local`, as it did before 2026-12-26;
+larger words can get `firth.type.stack-underflow`. The way out is `ap` in place of
+`call`.
+
+### A branch in place that never returns, beside one that puts values above a local
+
+The branches of an `if` run beneath the locals that are still to be used, unless
+they use them. So the type of a branch that never returns can end in such a
+local, where the other has something else (`stops-in-place`):
+
+```
+: o (forall ρ; ρ d:Int -- ρ u:Unit v:Unit d:Int)
+  unit swap locals { d } { 1 2 prim < [ stop ] [ locals { u } { u u } ] if d } ;
+```
+
+This gives `firth.type.branch-mismatch`; before 2026-12-26 it was refused with
+`firth.elaboration.untracked-local`. The way out is to put the `if` in a
+quotation: `[ 1 2 prim < [ stop ] [ locals { u } { u u } ] if ] call d`.
 
 ### A quotation in a local run on one stack and left for another
 
@@ -185,7 +275,11 @@ way out is to write the quotation out at both its uses, `[ [ ] call [ ] ]`.
   that section leave `6 2`, and the last one `53 2` with `p` = `[ 7 ]`.
 - `m` leaves `6`.
 - `2 w` leaves `10 2`, `2 true v` leaves `10 2` and `2 false v` leaves `8 2`, and
-  `2 u` leaves `7 18`.
+  `2 u` leaves `7 18`. With `[ 1 prim + ]` given, `k` leaves `3 12` and `l` `4 12`.
+- `4 [ 1 prim + 5 ] [ drop 2 prim * ] q` leaves `10 9`, `100 true p` leaves
+  `5 10 100` and `100 false p` leaves `5 11 100`, and `2 s` leaves `2 7 8`.
+- `4 false 2 n` leaves `4 2`, and `3 o` leaves `unit unit 3` where the test is
+  `2 1 prim <`.
 - `2 [ 8 ] c` and `2 [ 8 ] d` leave `8 2`, and `[ 9 4 ] e` leaves `-5`.
 - A program that is still refused for a quotation of unknown effect says so,
   names the `if` or the body it comes from, and gives the way out.

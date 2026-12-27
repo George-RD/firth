@@ -706,7 +706,7 @@ where
     List (Option QuotationShape) → List Carried
   | [] => []
   | none :: rest => { usage := .many } :: go place rest
-  | some ⟨consumes, produces, exact, anchored, tied, linear, rows, takesQuotation, leaves⟩ :: rest =>
+  | some ⟨consumes, produces, _, anchored, tied, linear, rows, takesQuotation, leaves⟩ :: rest =>
       let runsWithInner := leaves.any fun shape => (shape.map (·.tied)).getD false
       let byType := !inPlace && (anchored || (free && (tied || runsWithInner)))
       let place' := if free && takesQuotation then none else place rows
@@ -823,14 +823,25 @@ private def branchEffect : Option (Nat × Nat) → Option (Nat × Nat) → Optio
       if o + i' = o' + i then some (max i i', max i i' + o - i) else none
   | _, _ => none
 
+/-- The effect of two quotations of which one is run, where only the one with
+the effect `returning` returns: how it changes the depth. But the other runs up
+to where it stops, so the values it takes are taken too. -/
+private def returningEffect (returning other : Nat × Nat) : Nat × Nat :=
+  let taken := max returning.1 other.1
+  (taken, taken - returning.1 + returning.2)
+
 /-- The effect of an `if` with these quotations. The type checker gives both
 one type. So where the known effect of one is exact and the other's, which may
 never return (`StackEntry.exact`), changes the depth by another amount, the
-other does not return, and what follows runs only after the first. -/
+other does not return, and what follows runs only after the first
+(`returningEffect`). -/
 private def ifEffect (onTrue onFalse : StackEntry) : Option (Nat × Nat) :=
   (branchEffect onTrue.effect onFalse.effect).or <|
-    if onTrue.effect.isNone || onFalse.effect.isNone || onTrue.exact == onFalse.exact then none
-    else if onTrue.exact then onTrue.effect else onFalse.effect
+    match onTrue.effect, onFalse.effect with
+    | some effect, some effect' =>
+        if onTrue.exact == onFalse.exact then none
+        else some (if onTrue.exact then returningEffect effect effect' else returningEffect effect' effect)
+    | _, _ => none
 
 /-- The tracked stack after a higher-order atom, and whether it is still
 exact. A quotation of unknown effect leaves as many values as there were, of
@@ -913,8 +924,9 @@ mutual
   they have one type, so the other also runs with the values that this one
   takes on its stack. Only an anchored one cannot: the stack it runs on is
   given. Where one never returns unless its effect is the one counted
-  (`StackEntry.exact`), what follows is run only after the other, so what is
-  known of that one is known of the two (as in `ifEffect`). The result is anchored
+  (`StackEntry.exact`), what follows is run only after the other, so the two
+  leave what that one leaves, and take what the deeper one takes
+  (`returningEffect`, as in `ifEffect`). The result is anchored
   when one is: the type checker gives both one type, so where one runs only on
   the caller's stack, the value does, and a mark too many costs only steps
   (`StackEntry.anchored`). The same holds of each quotation they leave, and of
@@ -924,13 +936,18 @@ mutual
         ⟨usage', effect', exact', _, anchored', leaves', home', declared'⟩ =>
         let usage := if usage == .linear || usage' == .linear then .linear else .many
         let joined := branchEffect effect effect'
+        let returning := if exact == exact' then none else do
+          if exact then pure (returningEffect (← effect) (← effect'))
+          else pure (returningEffect (← effect') (← effect))
+        let takesAll (own both : Option (Nat × Nat)) := own.map (·.1) == both.map (·.1)
         if joined.isSome && exact && exact' && (effect == joined || !anchored) &&
             (effect' == joined || !anchored') then
           { usage, effect := joined, exact := true, anchored := anchored || anchored'
             leaves := joinLeaves leaves leaves'
             home := joinHomes [(anchored, home), (anchored', home')] }
-        else if effect.isSome && effect'.isSome && exact != exact' then
-          { usage, effect := if exact then effect else effect', exact := true, anchored := anchored || anchored'
+        else if returning.isSome && (takesAll effect returning || !anchored) &&
+            (takesAll effect' returning || !anchored') then
+          { usage, effect := returning, exact := true, anchored := anchored || anchored'
             leaves := if exact then leaves else leaves'
             home := joinHomes [(anchored, home), (anchored', home')] }
         else if declared.isSome && declared == declared' then

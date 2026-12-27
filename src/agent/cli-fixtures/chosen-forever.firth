@@ -1,0 +1,12 @@
+\ A quotation that never returns, chosen beside one that takes nothing. It has
+\ to say the text on the stack, not the one that `secret` holds.
+: forever (forall ρ ρ2; ρ -- ρ2) forever ;
+: ap (forall ρ ρ2; ρ f:[ ρ -- ρ2 ] -- ρ2) call ;
+: say (forall ρ ρ2; ρ t:Text w:World^linear -- ρ2)
+  swap prim io.write-out locals { w } { w forever } ;
+
+: chosen (forall ρ; ρ t:Text secret:Text c:Bool w:World^linear -- ρ t:Text w:World^linear secret:Text)
+  locals { secret c w } { w c [ [ say ] ] [ [ ] ] if ap secret } ;
+
+: main (w:World^linear -- w:World^linear)
+  locals { w } { "right\n" "secret\n" true w chosen drop swap drop } ;

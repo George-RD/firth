@@ -813,9 +813,13 @@ erased against the smallest number of anonymous input values for which no step
 lacks inputs, so the pair is exact. `quote` gives `(0, 1)`; `compose` combines
 the two pairs; `if` uses its branches' common effect, or that of the one that
 takes more values, if both change the depth alike. The checker gives both one
-type, so where only one has a word in it that never returns, the effect is the
-other's, and so it is for the quotation that an `if` chooses between two. `call`,
-`dip` and `if` then move `S` by that effect, and fail when `S`
+type, so where only one has a word in it that never returns, the depth changes as
+the other one says. But the one that never returns runs up to there, so the
+values taken are again those of the one that takes more: with `(2, 0)` and
+`(0, 0)`, of which the first never returns, the effect is `(2, 2)`. So it is for
+the quotation that an `if` chooses between two, unless one of them has to run on
+the caller's stack (below) and takes fewer values: then the effect is not known.
+`call`, `dip` and `if` then move `S` by that effect, and fail when `S`
 holds fewer values than it takes rather than truncating. The effect is not known
 of `[ call ]`, of an input `g:[ ρ -- ρ2 ]`, and of a quotation that a word
 returned if its type takes a quotation, nor of the quotations that one leaves.

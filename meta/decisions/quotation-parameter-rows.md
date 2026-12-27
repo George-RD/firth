@@ -99,7 +99,9 @@ and locals on the stack at that point.
    the search makes for the whole word (`spec/surface/syntax.md`, section 5.1)
    would do. Where the two branches of an `if` leave quotations that change
    the depth alike, the one chosen counts as the one that takes more values,
-   and where only one of them never returns, as the other.
+   and where only one of them never returns, as one that changes the depth as
+   the other does and takes what the deeper one takes. It runs up to where it
+   stops, so it has to find its values.
    If the other one runs a quotation that the word was given, the `if` is
    refused. The effect of a quotation that a body finds on the stack, as in
    `[ call ]`, is not known. Neither is that of a returned quotation whose type
@@ -110,12 +112,12 @@ and locals on the stack at that point.
    unknown reach, except above the caller's own row, which nothing may touch,
    and after it has run nothing is known of the values left
    (`spec/surface/syntax.md`, section 5.1). The effect of an input whose type
-   names two rows is not known either: once `call` has run one, no local can be used, while after a word
-   like `ap` erasure goes by what the type takes and leaves above the two rows
-   (`todo.chosen-quotation-depths`). A quotation left by another is not
-   wrapped as in point 7: if it runs a quotation the word was given, it has to
-   take exactly the values its declared type gives it
-   (`todo.returned-quotation-inputs`).
+   names two rows is not known either: once `call` has run one, no local can be
+   used, while after a word like `ap` erasure goes by what the type takes and
+   leaves above the two rows (`todo.chosen-quotation-depths`).
+   A quotation left by another is not wrapped as in point 7: if it runs a
+   quotation the word was given, it has to take exactly the values its declared
+   type gives it (`todo.returned-quotation-inputs`).
 
 ## Consequences
 
