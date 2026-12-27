@@ -1045,11 +1045,13 @@ changes in the facts of rule 7. It changes no rule. It is committed before the f
 
 **The repair as it was merged (rule 7).** The addition above describes #381 as it stood on 26 December.
 
-- Its figures from 300 random words are those of an earlier version, whose random programs have changed since. The merged commit reports about 86,000 accepted random words of two reviews without a
-  wrong answer. The compiler of `main` before it gave 1,199 wrong answers on 62,400 of them. The sources of that compiler's elaborator, where the fault is, are those of the freeze.
+- Its figures from 300 random words are those of an earlier version, whose random programs have changed since. For the last version #381 reports two reviews with 164,000 random words. The repair accepted
+  about 88,000 of them and gave no wrong answer. The compiler of `main` before it was given 62,400 of the 164,000: it gave 1,199 wrong answers and 14,008 right ones, and refused nearly all the others.
+  The message of the merged commit reads as if the 62,400 were accepted words. They are words that were drawn. The sources of that compiler's elaborator, where the fault is, are those of the freeze.
 - Reviews found more forms of the fault than the two that the addition above names, and wrong answers in three earlier versions of the repair, but none in the last. It is tested and not proved, so the
   fault may still not be fully known.
-- **The repair also refuses some right words that the freeze accepts**, because it does not know where their locals lie. `todo.chosen-quotation-depths` lists the kinds that were found, and there may be others.
+- **The repair also refuses some right words that the freeze accepts**, mostly because it does not know where their locals lie. `todo.chosen-quotation-depths` and the text of #381 list the kinds that were
+  found, and there may be others.
   So the count can lose as well as gain. An answer that was accepted and is now refused need not have met the fault, and one that passes at the freeze can be among those that would no longer pass.
   The script counts both directions, as rule 7 says, and the report states this beside the count. It is no corrected score.
 
