@@ -1388,13 +1388,13 @@ def refusal_code(error: gate.GateError) -> str | None:
 
 def reports(error: gate.GateError) -> list:
     """The code and the word of each report in a refusal; none for any other
-    error."""
+    error. A `compile_error` is an object in place of a list of reports."""
     marker = "status 'failure', expected 'success': "
     text = str(error)
-    if marker not in text:
+    found = ast.literal_eval(text.split(marker, 1)[1]) if marker in text else []
+    if not isinstance(found, list):
         return []
-    bodies = [report["body"] for report in ast.literal_eval(text.split(marker, 1)[1])]
-    return [(body["code"], body["message_params"].get("word")) for body in bodies]
+    return [(report["body"]["code"], report["body"]["message_params"].get("word")) for report in found]
 
 
 def known_kind(error: gate.GateError) -> str | None:

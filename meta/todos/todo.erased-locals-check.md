@@ -13,9 +13,9 @@ type checker cannot see that where both values have the same type, as it checks
 the erased program, which has no names. The executors agree on the wrong answer,
 because they run the same program.
 
-This has given silent wrong answers in main, and again in two versions of the
-repair. Until 2026-12-26 a word whose output
-row is not its input row was taken to leave the stack as it was:
+This has given silent wrong answers in main, and again in three versions of the
+repair. Until 2026-12-26 a word whose output row is not its input row was taken to
+leave the stack as it was:
 
 ```
 : ap (forall ρ ρ2; ρ f:[ ρ -- ρ2 ] -- ρ2) call ;
@@ -65,6 +65,7 @@ The third repair took a quotation that never returns to take nothing more than
 the one it was chosen beside:
 
 ```
+: stop (forall ρ ρ2; ρ -- ρ2) stop ;
 : halt-two (forall ρ ρ2; ρ x:Int y:Int -- ρ2) 9223372036854775807 1 prim + stop ;
 : halts (forall ρ; ρ a:Int b:Int c:Bool i:Int -- ρ a:Int b:Int i:Int)
   locals { c i } { c [ [ halt-two ] ] [ [ ] ] if ap i } ;

@@ -792,6 +792,22 @@ class RowWordTests(unittest.TestCase):
             with self.subTest(reports=reports):
                 self.assertEqual(self.campaign(lambda: refuse(reports) if left and left.pop() else None), status)
 
+    def test_a_failure_of_the_compiler_is_counted_and_kept(self):
+        """The gate gives its error as an object, not as a list of reports."""
+        error = {"code": "firth.compile.unsupported-value", "message": "the compiler failed"}
+        with self.assertRaises(erasure.gate.GateError) as failed:
+            erasure.gate.expect_status({"status": "failure", "compile_error": error}, "success", "locals compile")
+        self.assertIsNone(erasure.known_kind(failed.exception))
+        left, kept = [1], []
+
+        def fail():
+            if left:
+                left.pop()
+                raise failed.exception
+        with patch.object(erasure, "keep", lambda *program: kept.append(program)):
+            self.assertEqual(self.campaign(fail), 1)
+        self.assertEqual(len(kept), 1)
+
     def test_a_program_that_should_trap_is_compared(self):
         for name, trapped, status in (("as the names say", lambda trap: trap.stack, 0),
                                       ("with a local below what was taken", lambda trap: [7, *trap.stack], 0),

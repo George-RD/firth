@@ -228,8 +228,8 @@ private def int (value : Int) : Value := .literal (.int value)
 private def increment : Value :=
   .quotation (.cons (.lit (.int 1)) (.cons (.prim (.int .add)) .empty)) .many
 
-/-- Runs the body of the word `f` in `source` on `stack`, given bottom first.
-Returns the final stack bottom first, the steps and the cost. -/
+/-- Runs the body of the word `f` in `source` on `stack`, given bottom first, and
+gives `finish` how the run ends. -/
 private def runTo (finish : RunResult → IO α) (source : String) (stack : List Value) : IO α := do
   let program ← match elaborateWith agentConfig source with
     -- The declared types that a run needs are found with the instances.
@@ -246,12 +246,15 @@ private def runTo (finish : RunResult → IO α) (source : String) (stack : List
         { stack := stack.reverse, program := word.body })
   | none => fail s!"no word f in {source}"
 
+/-- Runs the word `f` in `source` on `stack`, given bottom first. Returns the
+final stack bottom first, the steps and the cost. -/
 private def runWord (source : String) (stack : List Value) : IO (List Value × Nat × Nat) :=
   runTo (fun
     | .terminal final steps cost => pure (final.stack.reverse, steps, cost)
     | result => fail s!"{source} did not finish: {repr result}") source stack
 
-/-- The stack where the word `f` traps. -/
+/-- The stack, bottom first, where the word `f` in `source` traps when it is run
+on `stack`, given bottom first. -/
 private def trapOf (source : String) (stack : List Value) : IO (List Value) :=
   runTo (fun
     | .stuck final _ _ => pure final.stack.reverse
