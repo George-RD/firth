@@ -1145,8 +1145,8 @@ same run of items, as the extra `m` in `m e m m e 16 prim div dlt undo4`
 for `undo4 ( m:Seq Int e:Int d:Int -- ... )`. Every item written before the
 operation, at any depth and of any kind (a word, a primitive, a quotation, a
 value inside brackets), is removed in turn and the word checked again
-(`checkCallEdit`). An edit is named only when exactly one edited source lets
-the word check, so removing either of two adjacent `m`s, which leaves one
+(`checkCallEdit`). An edit is named only when in exactly one edited source
+the word is typed, so removing either of two adjacent `m`s, which leaves one
 text, counts once, and only when that removal is of a local or a literal
 in the same run of items as the operation (`sameRun`). It never changes what is
 accepted. -/
@@ -1211,7 +1211,7 @@ private def extraValueEdit (config : PipelineConfig) (source : String) (word : W
           text != " ".intercalate (run.map fun item => bytesText source item.start.offset item.stop.offset)
         let stop := if alone then span.stop.offset else last
         let replacement := collapseSpace (bytesText source span.stop.offset stop)
-        -- The same items as the removal that checks, so this checks too.
+        -- The same items as the removal that is typed, so this is typed too.
         (checkCallEdit config source word start stop replacement
             (replacement.utf8ByteSize + (opStart - stop))).map fun edit =>
           { edit with removed := some (removed, line, column) }

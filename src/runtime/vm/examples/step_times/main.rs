@@ -3,10 +3,11 @@
 //! `cargo run --release --features steptime --example step_times` runs each program
 //! below at two sizes, and with `--large` at a third, in `PROCESSES` processes of their
 //! own. The system interrupts a program now and then, so of each step the fastest of its
-//! times counts, and of those the longest is printed for each kind of step. It fails if a
-//! step whose time must not depend on the size takes more than `BOUND` at one of the larger
-//! sizes and more than `TIMES` as long as at the smallest: a step that does work for
-//! each item takes 64 or 256 times as long there.
+//! times counts, and of those the longest is printed for each kind of step. It fails if, in
+//! a program, the longest step of a kind whose time must not depend on the size takes more
+//! than `BOUND` at one of the larger sizes and more than `TIMES` as long as the longest of
+//! that kind in that program at the smallest: a step that does work for each item takes 64
+//! or 256 times as long there.
 //!
 //! So a step counts only if it is slow at the same place in every process. That takes for
 //! granted that a run is deterministic: that the VM decides when to pause, to free and to
@@ -326,10 +327,10 @@ fn faults() -> [u64; 2] {
     #[cfg(not(target_os = "macos"))]
     {
         // The 10th and the 12th field. The second is a name in brackets.
-        let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+        let stat = std::fs::read_to_string("/proc/self/stat").expect("/proc/self/stat");
         let after = stat.rsplit(')').next().unwrap_or_default();
         let fields: Vec<&str> = after.split_whitespace().collect();
-        [7, 9].map(|at| fields.get(at).and_then(|f| f.parse().ok()).unwrap_or(0))
+        [7, 9].map(|at| fields[at].parse().expect("a count of page faults"))
     }
 }
 
