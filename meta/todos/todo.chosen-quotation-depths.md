@@ -314,10 +314,11 @@ branch that returns and two that do not goes by the order of the branches:
 
 This gives `firth.elaboration.untracked-local`, and with `[ halt-one ]` first,
 `[ ]` second and `[ halt-two ]` last it is accepted. So does a branch in which a
-word chooses, `[ c [ halt-two ] [ halt-two ] either ]`, as the depth that `either`
-leaves is not known, and
+word chooses, beside a branch that changes the depth, or in a quotation,
+`[ c [ halt-two ] [ halt-two ] either ]`, as the depth that `either` leaves is not
+known, and
 
-`[ ] [ c [ halt-one ] [ stop ] if ] locals { g h } { [ c g h if ] } same call i`.
+`[ ] [ c [ halt-one ] [ stop ] if ] locals { g h } { [ c h g if ] } same call i`.
 
 The compiler refused `j` before 2026-12-26 too. It accepted the last body, and
 gave the wrong answer for it, and accepted the one with `either` beside a branch

@@ -977,6 +977,16 @@ identity is selected across a quotation boundary. The completed unique kernel
 expansion of a nested body is then used as the body of its enclosing quotation
 or local expansion.
 
+A word that the checker accepts is checked once more
+(`dec.locals-placement-check`): its source and its erased program are read side
+by side, with an opaque type for the value that each local holds. The word is
+refused with `firth.elaboration.misplaced-value` unless this confirms that each
+use selects its own local, that no operation takes or moves a value that a local
+holds, that the other values keep their order, and that no operation reaches a
+value moved out of its way or leaves one on the wrong side of it. A word refused
+in this way may be right, and the report says that the limit is the compiler's.
+The check is tested and not proved.
+
 The linter reports `LOCAL_DEPTH` when a local block declares more than four
 names, and `STACK_JUGGLE` when a body, outside its quotations, has more than
 four stack operations (`dup`, `drop`, `swap`, `dip`) in a row as written. A run
