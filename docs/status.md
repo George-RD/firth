@@ -63,9 +63,9 @@ What works, and where to check it:
   syntax error still stops the file there, and a word that calls one with
   an invalid signature is reported as unchecked
   ([the guide's section on diagnostics](firth-agent-guide.md#6-deterministic-diagnostics)).
-- **Example programs.** `firth test examples/programs/cases.json` runs 395 cases
+- **Example programs.** `firth test examples/programs/cases.json` runs 397 cases
   of the small programs, including sort, sieve, gcd, Fibonacci and factorial:
-  320 expected values, 33 expected traps, and 42 programs that the checker must
+  322 expected values, 33 expected traps, and 42 programs that the checker must
   refuse. The five tools under `examples/tools/` (`calc`, `json`, `csv`,
   `inventory` and `count`) read input and write output, each with a specification
   and its own cases. The earlier inventory allocator (`examples/inventory/`) passes all

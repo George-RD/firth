@@ -424,6 +424,11 @@ private def runs (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "run a word that never ends, with a step limit" ["run",
     "src/agent/cli-fixtures/limits.firth", "--entry", "spin", "--stack", "[5]", "--fuel", "3000000"] 70 (stdout := some "")
     (stderr := some "src/agent/cli-fixtures/limits.firth: `spin` reached the limit of 3000000 steps that --fuel gave\n  stack before the step that would pass it, bottom to top: [5]\n")
+  -- A quotation that never returns says the text that it takes from the stack, and
+  -- not one that a local holds, though the one it is chosen beside takes none.
+  for fixture in ["chosen-forever", "held-forever"] do
+    let _ ← expectRun counter s!"run {fixture} up to a step limit" ["run",
+      s!"src/agent/cli-fixtures/{fixture}.firth", "--fuel", "5000"] 70 (stdout := some "right\n")
   -- With no --fuel nothing limits the steps: `down` takes 9 for each round and 7
   -- at the end (`executors.firth`), so 3,000,004 here.
   let _ ← expectRun counter "run 3000004 steps with no --fuel" ["run",

@@ -13,8 +13,8 @@ limits. Times are processor time of `firth check` on a 4-core cloud container on
 2026-12-25.
 
 **Values that erasure does not see.** The work of a check is taken from the stacks that
-erasure saw. The effect of `ap` below changes the row, so erasure does not know what it
-leaves, and those values are not counted, though the checker works on all of them:
+erasure saw. It does not know the effect of `[ call ]` below, which runs what it finds on
+the stack, so the values left are not counted, though the checker works on all of them:
 
 ```python
 import sys
@@ -28,9 +28,10 @@ print(": w (forall ρ; ρ x:Int -- ρ r:Int h:[ x:Int -- y:Int ]) " + "[ 1 prim 
       + f"] drop 0 {uses} q0 }} ;")
 ```
 
-With `ap` as its argument this writes a word that is refused after 99 to 105 s, with
-6,626,547 of the 20,000,000 used. With `call` the search stops at its limit after about
-4 s.
+With `"[ call ] call"` as its argument this writes a word that is refused after 91 s
+(2026-12-26). With `call` the search stops at its limit after about 4 s. So it does with
+`ap` since 2026-12-26: before, erasure did not know what a word leaves whose output row is
+not its input row, and the refusal took 99 to 105 s, with 6,626,547 of the 20,000,000 used.
 
 **The first check of each arm and of each comparison.** To find which arm of a `match`
 is wrong, each arm is checked in its place and the arms are compared in pairs. The first
@@ -50,8 +51,9 @@ and with 60 arms and 1,000 times 10 to 15 s. No quotation is held.
 
 ## Acceptance criteria
 
-- The word with `ap` is answered in at most twice the time of the one with `call`,
-  either because those values count or because the check no longer takes that long.
+- The words with `[ call ] call` and with `ap` are answered in at most twice the time of
+  the one with `call`, either because those values count or because the check no longer
+  takes that long.
 - The `match` with 60 arms and 2,000 times `1 drop` is refused in under 5 s, and the
   report still says that the arms do not agree.
 - Each of the two has a test on the work counted, or on the number of checks, that

@@ -60,9 +60,9 @@ their loss. The time of a refusal is still not bounded. The known cases are in
 `todo.quotation-type-size` (nor is the size of types) and
 `todo.uncounted-checking-work` (nor are some checks and values).
 
-A quotation whose effect erasure does not know, such as one chosen by an `if`
-whose branches leave quotations of different effects, or one that never
-returns, is not covered by the first part either (`todo.chosen-quotation-depths`).
+A quotation whose effect erasure does not know, such as `[ call ]`, an input that
+leads to another row, or a returned one whose type takes a quotation, is not
+covered by the first part either (`todo.chosen-quotation-depths`).
 
 ## Acceptance criteria
 

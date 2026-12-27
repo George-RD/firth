@@ -808,16 +808,75 @@ The expansion is checked normally, so locals cannot bypass stack, usage, or
 refinement checking.
 
 A quotation literal records the stack effect of its body as a pair (values
-taken, values left) when every step of the body has a known effect. The body
-is erased against the smallest number of anonymous input values for which no
-step lacks inputs, so the pair is exact. `quote` gives `(0, 1)`; `compose`
-combines the two pairs; `if` uses its branches' common effect. `call`, `dip`
-and `if` then move `S` by that effect, and fail when `S` holds fewer values
-than it takes rather than truncating. A quotation whose effect is not known
-(`[ call ]`, or one chosen by an `if` whose
-branches leave quotations of different effects) leaves `S` inexact from there on: a
-later select or cleanup of a local fails with
+taken, values left) when every step of the body has a known effect. The body is
+erased against the smallest number of anonymous input values for which no step
+lacks inputs, so the pair is exact. `quote` gives `(0, 1)`; `compose` combines
+the two pairs; `if` uses its branches' common effect, or that of the one that
+takes more values, if both change the depth alike. The checker gives both one
+type, so where only one has a word in it that never returns, the depth changes as
+the other one says. But the one that never returns runs up to there, so the
+values taken are again those of the one that takes more: with `(2, 0)` and
+`(0, 0)`, of which the first never returns, the effect is `(2, 2)`. So it is for
+the quotation that an `if` chooses between two, unless one of them has to run on
+the caller's stack (below) and takes fewer values: then the effect is not known.
+`call`, `dip` and `if` then move `S` by that effect, and fail when `S`
+holds fewer values than it takes rather than truncating. The effect is not known
+of `[ call ]`, of an input `g:[ ρ -- ρ2 ]`, and of a quotation that a word
+returned if its type takes a quotation, nor of the quotations that one leaves.
+Running one leaves `S` inexact from there on, and nothing is known any more of
+the quotations in it: a later select or cleanup of a local fails with
 `firth.elaboration.untracked-local` rather than guess where the local is.
+
+A called word moves `S` by its declared inputs and outputs, and by what the
+quotations it is given do to the stack below its inputs. It cannot look into a
+row, so it has only the row it is called on and the rows that these quotations,
+and the ones that they leave, make of that row. Where `[ ρ a -- ρ2 b ]` is
+declared and the quotation given takes `t` values and leaves `l`, `ρ2` is `ρ`
+with `|a| - t + l - |b|` values more, its height. This gives how many values
+more or fewer than before lie below the word's outputs. After `: ap (forall ρ
+ρ2; ρ f:[ ρ -- ρ2 ] -- ρ2) call ;`, `[ 8 ] ap` leaves one value more.
+
+The call reaches the values below its inputs that a quotation takes, and those
+that a quotation passes on as outputs it declares. For a quotation that is run
+at a row of height `h` these are the top `t + max(|b| - l, 0) - |a| - h`
+values. After `: less (forall ρ ρ2; ρ f:[ ρ -- ρ2 z:Int ] -- ρ2) call drop ;`,
+`[ ] less` reaches one value, though `[ ]` takes none: `less` has it as `z`. A
+quotation with a call in it that never returns is asked what a row is only
+where no other leads there. A block has taken its values off the stack, so
+neither the word nor a quotation it runs sees an unused local: one that lies
+among the values reached is first brought above them, and the word is run
+beneath it by `dip`.
+
+Where the effect of a quotation given is not known, all unused locals are
+brought above; in a quotation's body `S` is then inexact, and in a word's it is
+not, as every later position is counted from the top. How many values lie below
+is then not known. So where a branch of an `if` has such a call, and the two
+branches seem to leave different numbers of values, `S` is inexact after the
+`if`. That is not the case of a branch that never returns, after which `S` is
+what the other one leaves. No other value is moved out of the way of such a call either, as it might be
+one that the quotation takes. One case is excepted: in a word's body, while `S`
+still holds all that lies above the caller's row, the values are moved as far
+as the quotations of known reach need, since nothing can take a value of that
+row. An input whose type names
+two rows, as `g:[ ρ a -- ρ2 b ]`, has no known effect in the word. There `S`
+loses `|a|` values and gains `|b|`, as if the rows were of one height. The
+values on top are then right, and so is how many lie above the caller's stack
+once other inputs have led back to it.
+
+A quotation that a word returns at a row that one of its inputs names reaches
+as far as the quotations given for that row. A call of a word that returns one
+at its own row is made on the caller's stack, with the values above that moved
+away and back, if the word leaves the row that it finds. Any other word that
+returns one at a row of its inputs is called where it stands; only where the
+checker refuses the word around it, with or without parked locals (below), are
+all such calls made on the caller's stack instead, and that is used if it is
+accepted. If it is not, or no such word is called, the opposite is tried last,
+with half of the work that is left (below): the word that keeps its row is
+called where it stands too, unless it is given a quotation that has to run on
+the caller's stack, and the quotation it returns is run where that stands. So is
+a quotation that only leaves one that a parked local ties to its stack. A word whose output row is in none of its inputs, as
+in `ρ -- ρ2`, never returns, and is taken to leave the stack below its inputs
+as it was.
 
 A quotation inside a block may use the block's locals, and those of enclosing
 blocks. Its body is erased on its own, so the quotation is closed over the
@@ -852,8 +911,9 @@ The search has a limit, which is counted in work and not in time, so that a word
 is accepted or refused alike on every machine. Checking an erased word is as much
 work as the sum, over its kernel program and each quotation in it, of the
 operations of that body times one more than the most values that erasure saw on
-its stack, those that its last operation leaves included. Erasure does not see the
-values that a word leaves whose effect changes the row, so they do not count. The
+its stack, those that its last operation leaves included. Erasure does not see how
+many values a quotation of unknown effect leaves when it runs, so any it adds do not
+count. The
 search, with the checks that look for two uses to report, may do 20,000,000 in
 all, not counting the first check. It stops before a check that would pass that.
 The word is then refused with the checker's first report, which says that the
