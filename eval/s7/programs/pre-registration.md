@@ -1028,7 +1028,7 @@ of the results repeats them from the archives.
 Approved by the coordinating session (`https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K`), under the delegation in `dec.real-software-direction`,
 on 26 December 2026, on condition that the independent review of the commit that is merged passes.
 
-### 26 December 2026: the seven pins of the scored run
+### 27 December 2026: the seven pins of the scored run
 
 This is the second addition that the one above asks for. It gives the seven pins, and below them what the merged form of #381
 changes in the facts of rule 7. It changes no rule. It is committed before the first scored author starts.
@@ -1053,4 +1053,5 @@ changes in the facts of rule 7. It changes no rule. It is committed before the f
   So the count can lose as well as gain. An answer that was accepted and is now refused need not have met the fault, and one that passes at the freeze can be among those that would no longer pass.
   The script counts both directions, as rule 7 says, and the report states this beside the count. It is no corrected score.
 
-Approved by `[GAP: APPROVAL AND DATE]`.
+Approved by the coordinating session (`https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K`), under the delegation in `dec.real-software-direction`,
+on 27 December 2026, before the first scored author starts and on condition that an independent reviewer approves the exact head.
