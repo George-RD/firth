@@ -37,11 +37,13 @@ their findings showed them, and not a test.
 3. A word that it cannot confirm is refused, with
    `firth.elaboration.misplaced-value`. The report says that this is a limit of
    the compiler and not a mistake in the word, names the word, the place and the
-   local, and gives a way out.
+   local, and gives the ways out that are known.
 4. The check takes nothing from erasure but the program. A form of erased code
    that it has no rule for is a refusal, never a pass.
-5. It is made once for a word, on the program that the search has settled on,
-   and has no part in the search. So no program that is accepted changes.
+5. It is made on the program that the search has settled on, and has no part in
+   the search. So no program that is accepted changes. It is made too on a word
+   as an edit that a report offers would leave it, so that the report does not
+   say that the word then checks where it would be refused.
 6. An input that is a quotation at the word's own row runs beneath the values of
    the body (`dec.quotation-parameter-rows`, point 6). The check takes that as
    given: it does not compare it with what the names alone would mean. No decision
@@ -56,8 +58,7 @@ of the standard library, with the `World` and other linear values, records,
 variants and `match`. A generic word is checked once, for all types, and its
 instances are its program with only the names in its calls changed, which
 `monomorphise` confirms. The operations on declared types become the kernel's
-primitives after the check, and are not covered by it. Nor are words that the
-compiler makes only to try an edit for a report.
+primitives after the check, and are not covered by it.
 
 It says what a word does if the words it calls do what their source says, so it
 holds for a program as a whole. It is checked and tested, not proved. Two

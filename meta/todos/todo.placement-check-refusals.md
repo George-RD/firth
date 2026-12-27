@@ -46,7 +46,7 @@ in place of `[ drop ] prep`.
 
 The operation runs beneath a value that erasure moved off the stack, and its type
 names a value below, which it does not take. It was met only in large random
-words.
+words. No way out is known.
 
 ### A given quotation run beside one that a word returned
 

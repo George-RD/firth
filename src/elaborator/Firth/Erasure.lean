@@ -298,7 +298,7 @@ structure CallEdit where
   /-- How far checking the edited word got: the stage that refused it
   (`PipelineDiagnostic.stage`) and where in the source as written, as a byte
   offset (the end of the text replaced when that is inside the edit), or
-  `none` when it then checks. Where `after` is `undecided`, it says nothing. -/
+  `none` when it is then typed. Where `after` is `undecided`, it says nothing. -/
   reached : Option (Nat × Nat) := none
   /-- For an operation handed one value more than it takes, the local or
   literal the edit removes, as written, and where it starts, as a line and
