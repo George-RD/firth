@@ -129,14 +129,15 @@ was found, and 1/75 leaves 1.9 times. This is measured, not proved, and another 
 take more.
 
 On macOS 15 and 26 the peak was measured only for an earlier version (38aafa8), which still
-held the whole printed form: B took 32 and 37 at 17 and 36 MB, refused 40 and 41, and `Nest` 30 and
-34 (jobs 160219156757 and 160219156363 on `claude/macos-job`; the script printed
-1,024 times that, since macOS gives a peak in bytes where Linux gives KiB). Answers of
-63 MB were refused there, with 3.6 to 3.9 GB free. That version took on Linux what it took
-on macOS, to about one byte. The CI job of ba01658 (160326627452) passed `firthCliTest` on macOS
-15: A and `[0]` many times, 8 MB each, were read, checked and printed without `ps` showing
-more than 440 MiB, which is about 48 bytes for each byte. `ps` gives what is held at the
-moment, so a short peak can be missed, and the test forgives one in the first second. So the 1.9 is still expected there and not measured.
+held the whole printed form: B took 32 and 37 at 17 and 36 MB, refused 40 and 41, and `Nest`
+30 and 34 (jobs 160219156757 and 160219156363 on `claude/macos-job`; the script printed
+1,024 times that, since macOS gives a peak in bytes where Linux gives KiB). Answers of 63 MB
+were refused there, with 3.6 to 3.9 GB free. That version took on Linux what it took on
+macOS, to about one byte. The CI job of ba01658 (160326627452) passed `firthCliTest` on
+macOS 15: A and `[0]` many times, 8 MB each, were read, checked and printed without `ps`
+showing more than 440 MiB, which is about 48 bytes for each byte. `ps` gives what is held at
+the moment, so a short peak can be missed, and the test forgives one in the first second. So
+the 1.9 is still expected there and not measured.
 
 `firthCliTest` checks on both systems that two answers of 8 MB, A and `[0]` many times, are
 read, checked and printed within about 48 bytes for each byte. The reader before was not.
@@ -186,13 +187,13 @@ ends it with a stack overflow (`todo.firth-command`).
 - The limit is on address space. A run may be stopped with some memory left, since a
   vector that grows doubles.
 - Memory that others take after the start is not seen beyond the eighth.
-- `firth` itself takes about 4.5 GiB of address space, for the stacks of Lean's
-  threads, so `ulimit -v` or `ulimit -d` below that ends it at its start. The VM alone needs about
-  20 MiB and what its image takes; a control group limits both.
+- `firth` itself takes about 4.5 GiB of address space, for the stacks of Lean's threads, so
+  `ulimit -v` or `ulimit -d` below that ends it at its start. The VM alone needs about 20
+  MiB and what its image takes; a control group limits both.
 - Runs that start together are each promised 7/8 of the same memory, so two endless
-  recursions can together use up the machine. The system then kills a process, usually one of the runs: status 137,
-  no message, and buffered output is lost. Whoever runs programs unattended or side by
-  side gives `--fuel` or a limit for each.
+  recursions can together use up the machine. The system then kills a process, usually one
+  of the runs: status 137, no message, and buffered output is lost. Whoever runs programs
+  unattended or side by side gives `--fuel` or a limit for each.
 - An endless loop that is interrupted loses output not yet handed over, up to 64 KiB.
 - `rustix` is used with its feature `process` too, for `getrlimit` and `setrlimit`.
   No crate is added.

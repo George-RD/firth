@@ -147,9 +147,9 @@ run     Checks and compiles the program and runs <word> on the Rust VM. What
         firth is interrupted, or once its answer or error output is larger than
         1/100 of the free memory, or 1/320 of what a `ulimit` leaves firth
         itself, or 64 MiB where neither the system nor the VM says. On
-        macOS it may be at least 64 MiB, or 1/75 if that is less. It
-        makes a temporary directory under $TMPDIR (else $TMP, $TEMP, /tmp)
-        per run. run uses the VM's production executor, which keeps no trace,
+        macOS that limit is at least 64 MiB, or 1/75 of the free memory
+        where that is less. run makes a temporary directory under $TMPDIR
+        (else $TMP, $TEMP, /tmp) per run. run uses the VM's production executor, which keeps no trace,
         so its answer does not grow with the number of steps. Its limits:
         --fuel, and memory. A run may take 7/8 of the memory that is free when
         it starts, or the <MiB> that --memory gives, at least 32, or what
