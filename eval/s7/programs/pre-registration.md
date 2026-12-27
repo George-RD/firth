@@ -1030,7 +1030,8 @@ on 26 December 2026, on condition that the independent review of the commit that
 
 ### 26 December 2026: the seven pins of the scored run
 
-This is the second addition that the one above asks for. It gives the seven pins and changes nothing else. It is committed before the first scored author starts.
+This is the second addition that the one above asks for. It gives the seven pins, and below them what the merged form of #381
+changes in the facts of rule 7. It changes no rule. It is committed before the first scored author starts.
 
 | What | Pin |
 | --- | --- |
@@ -1040,6 +1041,16 @@ This is the second addition that the one above asks for. It gives the seven pins
 | The branch of the run and its first commit, with the driver's script, the plan, the prompts and the known items | `claude/r8-run-scored-sonnet`, commit `904f00882a2c2c9a85015833657dc2715d10fdfa` |
 | The encrypted archive for the scoring session, pushed after the driver's last `DONE` to `claude/r8-set-scored-sonnet` | commit `9b16a9626569020198fc9701d4c704f128739f2f` |
 | Samples of each language in each part | `r8-001` to `r8-040`, `r8-041` to `r8-080` and `r8-081` to `r8-120`: 20 in Firth and 20 in Python each |
-| The repair of the compiler, #381 (rule 7) | `[GAP: MERGED COMMIT, OR THE WORD THAT IT IS NOT MERGED AND THE COUNT IS LEFT OUT]` |
+| The repair of the compiler, #381 (rule 7) | commit `fdb3b2b35948ef25f9f7aa9474003d85c79d16a4`. Its change to `src` and `stdlib` applies to the freeze as it is, and that build was made, so the count is not left out |
+
+**The repair as it was merged (rule 7).** The addition above describes #381 as it stood on 26 December.
+
+- Its figures from 300 random words are those of an earlier version, whose random programs have changed since. The merged commit reports about 86,000 accepted random words of two reviews without a
+  wrong answer. The compiler of `main` before it gave 1,199 wrong answers on 62,400 of them. The sources of that compiler's elaborator, where the fault is, are those of the freeze.
+- Reviews found more forms of the fault than the two that the addition above names, and wrong answers in three earlier versions of the repair, but none in the last. It is tested and not proved, so the
+  fault may still not be fully known.
+- **The repair also refuses some right words that the freeze accepts**, because it does not know where their locals lie. `todo.chosen-quotation-depths` lists the kinds that were found, and there may be others.
+  So the count can lose as well as gain. An answer that was accepted and is now refused need not have met the fault, and one that passes at the freeze can be among those that would no longer pass.
+  The script counts both directions, as rule 7 says, and the report states this beside the count. It is no corrected score.
 
 Approved by `[GAP: APPROVAL AND DATE]`.
