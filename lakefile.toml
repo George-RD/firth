@@ -1,6 +1,6 @@
 name = "firth"
 version = "0.1.0"
-defaultTargets = ["Firth", "FirthProofs", "FirthProofTests", "firthProofRecords", "firthAxiomAudit", "firthTest", "firthParserTest", "firthCompilerTest", "firthElaborateTest", "firthErasureTest", "firthStackEffectTest", "firthAgentDiagnosticTest", "firthPipelineTest", "firthQuotationTest", "firthGenericTest", "firthDataTest", "firthNamesTest", "firthImportsTest", "firthReferenceRunTest", "firthExportsTest", "firthKernelCorpusTest", "firthExportLean", "firthSources", "firth", "inventoryHost", "firthAllTest"]
+defaultTargets = ["Firth", "FirthProofs", "FirthProofTests", "firthProofRecords", "firthAxiomAudit", "firthTest", "firthParserTest", "firthCompilerTest", "firthElaborateTest", "firthErasureTest", "firthStackEffectTest", "firthAgentDiagnosticTest", "firthPipelineTest", "firthQuotationTest", "firthPlacementTest", "firthGenericTest", "firthDataTest", "firthNamesTest", "firthImportsTest", "firthReferenceRunTest", "firthExportsTest", "firthKernelCorpusTest", "firthExportLean", "firthSources", "firth", "inventoryHost", "firthAllTest"]
 testDriver = "firthAllTest"
 
 [[lean_lib]]
@@ -11,7 +11,7 @@ roots = ["Firth", "Firth.SpecTyping", "Firth.SpecRules", "Firth.KernelCheck", "F
 [[lean_lib]]
 name = "FirthElaborator"
 srcDir = "src"
-roots = ["elaborator.Firth.TypeSyntax", "elaborator.Firth.Types", "elaborator.Firth.Parser", "elaborator.Firth.Names", "elaborator.Firth.Erasure", "elaborator.Firth.ErasureMoves", "elaborator.Firth.StackEffect", "elaborator.Firth.Declarations", "elaborator.Firth.Account", "elaborator.Firth.Pipeline", "elaborator.Firth.PrivateNames", "elaborator.Firth.Imports", "elaborator.Firth.KernelTypes", "elaborator.Firth.DataLowering", "elaborator.Firth.Monomorphise", "elaborator.FirthElaborator"]
+roots = ["elaborator.Firth.TypeSyntax", "elaborator.Firth.Types", "elaborator.Firth.Parser", "elaborator.Firth.Names", "elaborator.Firth.Erasure", "elaborator.Firth.ErasureMoves", "elaborator.Firth.StackEffect", "elaborator.Firth.PlacementCheck", "elaborator.Firth.Declarations", "elaborator.Firth.Account", "elaborator.Firth.Pipeline", "elaborator.Firth.PrivateNames", "elaborator.Firth.Imports", "elaborator.Firth.KernelTypes", "elaborator.Firth.DataLowering", "elaborator.Firth.Monomorphise", "elaborator.FirthElaborator"]
 
 [[lean_lib]]
 name = "FirthCompiler"
@@ -81,6 +81,11 @@ srcDir = "src"
 [[lean_exe]]
 name = "firthQuotationTest"
 root = "elaborator.FirthQuotationTest"
+srcDir = "src"
+
+[[lean_exe]]
+name = "firthPlacementTest"
+root = "elaborator.FirthPlacementTest"
 srcDir = "src"
 
 [[lean_exe]]

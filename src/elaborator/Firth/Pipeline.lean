@@ -2,6 +2,7 @@ import elaborator.Firth.Parser
 import elaborator.Firth.Names
 import elaborator.Firth.Erasure
 import elaborator.Firth.StackEffect
+import elaborator.Firth.PlacementCheck
 import elaborator.Firth.Account
 import elaborator.Firth.Declarations
 import Std.Data.HashMap
@@ -46,6 +47,9 @@ inductive PipelineDiagnostic where
   | stackEffect (diagnostic : StackEffect.Diagnostic)
   /-- A `match` in `word` that the checker refused. -/
   | matched (word : String) (fault : MatchFault)
+  /-- `word` is accepted as it was erased, but it is not clear that its values
+  are where the source means them (`PlacementCheck.lean`). -/
+  | misplaced (word : String) (refusal : PlacementCheck.Refusal)
   /-- `word` was not type-checked: at `span` it calls `callee`, whose
   declared effect is not a type scheme, so there is nothing to check the
   call against. -/
@@ -241,11 +245,12 @@ def PipelineDiagnostic.span? : PipelineDiagnostic → Option Span
   | .erasure _ error => some (erasureSpan error)
   | .stackEffect diagnostic => some diagnostic.primary
   | .matched _ fault => some fault.primary
+  | .misplaced _ refusal => some refusal.span
   | .unchecked _ _ span => some span
   | .assumes _ _ _ inner => inner.span?
 
 /-- The stage that made a report, in the order the stages run: names and
-`locals` order, erasure, typing. -/
+`locals` order, erasure, typing, the places of the values. -/
 private def PipelineDiagnostic.stage : PipelineDiagnostic → Nat
   | .parse _ | .unchecked .. => 0
   | .erasure .. => 1
@@ -253,6 +258,7 @@ private def PipelineDiagnostic.stage : PipelineDiagnostic → Nat
   | .matched _ fault => match fault.reason with
       | .depth .. => 1
       | _ => 2
+  | .misplaced .. => 3
   | .assumes _ _ _ inner => inner.stage
 
 /-- The end of the `locals` block that binds the name at `span`, if one in
@@ -718,7 +724,10 @@ private def twoStacks (env : EffectEnv) (typing : Env) (word : WordDefinition) (
 /-- What checking a word within a limit came to. A search that stopped is no
 answer, so it is neither of the others. -/
 private inductive Outcome where
-  | accepted
+  /-- The word is typed. `misplaced` is what the check of where its values lie
+  refuses, made only when it is asked for: it says nothing of what the author
+  meant, so what compares words does without it. -/
+  | accepted (misplaced : Thunk (Option PlacementCheck.Refusal))
   | refused (error : PipelineDiagnostic)
   /-- The search stopped, so the word may be right or not. `first` is the
   report it began from, if there was work left for one check. -/
@@ -747,10 +756,16 @@ private def firstErrorWithin (config : PipelineConfig) (words : List WordDefinit
         if diagnostic.word.isSome && diagnostic.word != some word.name then .ok () else .error diagnostic
   match settle limit (makeErasureEnv config (word :: others)) config.typingEnv word check with
   | .error error => pure (.refused (.erasure word.name error))
-  | .ok { result, left, .. } =>
+  | .ok { erased, result, left, .. } =>
       set left
       pure <| match result with
-        | .ok () => .accepted
+        | .ok () => .accepted <| Thunk.mk fun _ => do
+            let typing : Env := { config.typingEnv with
+              word := fun name => match (word :: typed).find? (·.name == name) with
+                | some other => (schemeIn config.typingEnv other.effect).toOption
+                | none => config.typingEnv.word name }
+            let declared ← typing.word word.name
+            PlacementCheck.misplaced typing declared word.body erased.program word.effect.span
         | .error diagnostic =>
             let found := .stackEffect diagnostic
             if left.isNone then .undecided (some found) else .refused found
@@ -799,13 +814,21 @@ private def lineColumn (source : String) (offset : Nat) : Nat × Nat :=
 /-- What a hint may say of the word `word` of the source `edited`, which an edit
 made, by the `outcome` of its check: that, and an error with its place. `none` where the edit is
 not to be named: `past` tells whether an error at a place is one that is only
-met once what was refused is passed. A search that stopped has passed what lies
-before the report it began from, and says nothing of what comes after. -/
+met once what was refused is passed. A word that is typed has passed it, and its
+values may still not be confirmed to lie where the source means them: that is
+then its next error, and `none` stands for the error, as for a word that
+checks. A search that stopped has passed what lies before the report it began
+from, and says nothing of what comes after. -/
 private def afterEdit (config : PipelineConfig) (edited : String) (words : List WordDefinition)
     (word : WordDefinition) (outcome : Outcome) (past : PipelineDiagnostic → Nat → Bool) :
     Option (AfterEdit × Option (PipelineDiagnostic × Nat)) :=
   match outcome with
-  | .accepted => some (.checks, none)
+  | .accepted misplaced => some <| match misplaced.get with
+      | none => (.checks, none)
+      | some refusal =>
+          let offset := seenAt config edited words word (.misplaced word.name refusal)
+          let (line, column) := lineColumn edited offset
+          (.nextError line column, none)
   | .refused error =>
       let offset := seenAt config edited words word error
       let (line, column) := lineColumn edited offset
@@ -1010,10 +1033,12 @@ private partial def itemsAfter (span : Span) : List Item → Option (List Item)
 `replacement`, in which the operation starts `operationAt` bytes in: kept
 only when `word` then checks, or is refused only later in the source than
 the operation, and saying which. One whose check stopped is kept where it got
-past the operation, or always with `keepUndecided`, for a caller that compares
-edits. -/
+past the operation. With `comparing`, for a caller that compares many edits, it is
+always kept, and one that types the word is said to check whether or not its values
+are confirmed to lie where the source means them: the caller checks the edit that
+it states once more without. -/
 private def checkCallEdit (config : PipelineConfig) (source : String) (word : WordDefinition)
-    (start stop : Nat) (replacement : String) (operationAt : Nat) (keepUndecided : Bool := false) :
+    (start stop : Nat) (replacement : String) (operationAt : Nat) (comparing : Bool := false) :
     Option CallEdit := do
   if !oneLine replacement then none else
   let edited := bytesText source 0 start ++ replacement ++ bytesText source stop source.utf8ByteSize
@@ -1025,8 +1050,10 @@ private def checkCallEdit (config : PipelineConfig) (source : String) (word : Wo
   let editedWord ← (resolved.find? fun (candidate, error) => candidate.name == word.name && error.isNone).map (·.1)
   let operation := start + operationAt
   let outcome := firstErrorAlone config editedWords editedWord
-  let (after, error) ← if keepUndecided && outcome matches .undecided _ then some (.undecided, none) else
-    afterEdit config edited editedWords editedWord outcome fun _ offset => offset > operation
+  let (after, error) ← match comparing, outcome with
+    | true, .undecided _ => some (.undecided, none)
+    | true, .accepted _ => some (.checks, none)
+    | _, _ => afterEdit config edited editedWords editedWord outcome fun _ offset => offset > operation
   -- Where that error is in the source as written: past the edit, the same
   -- item; inside it, the end of the text replaced.
   let reached := error.map fun (error, offset) =>
@@ -1138,7 +1165,7 @@ private def extraValueEdit (config : PipelineConfig) (source : String) (word : W
   if before.length > extraValueBudget || before.length * source.utf8ByteSize > extraValueCost then none else
   let removals := before.filterMap fun (item, span) =>
     (checkCallEdit config source word span.start.offset span.stop.offset "" (opStart - span.stop.offset)
-      (keepUndecided := true)).map (·, item, span)
+      (comparing := true)).map (·, item, span)
   -- That a removal is the only one is not known where another was not decided.
   if removals.any (·.1.after == .undecided) then none else
   let checking := removals.filterMap fun (edit, item, span) =>
@@ -1345,9 +1372,9 @@ private def unpushedEdit (config : PipelineConfig) (source : String) (word : Wor
     let movedLocals := (names.zipIdx.filter fun (_, at_) => (mask >>> at_) % 2 == 1).map (·.1)
     let kept := (names.zipIdx.filter fun (_, at_) => (mask >>> at_) % 2 == 0).map (·.1)
     (checkCallEdit config source word start stop (replacement ++ String.join (kept.map (" " ++ ·)))
-      (prefix_.utf8ByteSize + 1) (keepUndecided := true)).map ({ · with pushedLocals := names, movedLocals })
+      (prefix_.utf8ByteSize + 1) (comparing := true)).map ({ · with pushedLocals := names, movedLocals })
   let written := checkCallEdit config source word start account.span.stop.offset
-    replacement (prefix_.utf8ByteSize + 1) (keepUndecided := true)
+    replacement (prefix_.utf8ByteSize + 1) (comparing := true)
   let choices := (written.map ({ · with pushedLocals := names })).toList ++ moves
   -- How far one got is not known where its check stopped.
   if choices.any (·.after == .undecided) then none else
@@ -1359,7 +1386,9 @@ private def unpushedEdit (config : PipelineConfig) (source : String) (word : Wor
     | none => some edit
     | some other => if further (rank edit) (rank other) then some edit else best) none
   best.bind fun edit =>
-    if (choices.filter fun other => rank other == rank edit).length == 1 then some edit else none
+    if (choices.filter fun other => rank other == rank edit).length != 1 then none else
+    (checkCallEdit config source word start edit.stop edit.replacement (prefix_.utf8ByteSize + 1)).map
+      ({ · with pushedLocals := names, movedLocals := edit.movedLocals })
 
 /-- The edit for an operation handed fewer values than it takes: the values
 written after it moved before it (`shortEdit`), or else the locals of the
@@ -1757,12 +1786,12 @@ private def checkLocalsEdits (config : PipelineConfig) (source : String) (words 
             (block.renames.lookup name).isNone || editedType name == some type
           -- `none` where a check stopped, so that nothing is known.
           let fits : Option Bool := match firstErrorAlone config words edited with
-            | .accepted => some true
+            | .accepted _ => some true
             | .undecided _ => none
             | .refused error =>
                 let typed := !(error matches .erasure ..)
                 match firstErrorAlone config words word with
-                | .accepted => some false
+                | .accepted _ => some false
                 | .undecided _ => none
                 | .refused before => some ((typesKept || typed) &&
                     seenAt config source words edited error ≥ seenAt config source words word before)
@@ -1808,7 +1837,7 @@ private partial def matchError (config : PipelineConfig) (source : String) (word
       | .undecided _ => throw ()
       | .refused (.erasure _ error) => pure (word, some (.inl error))
       | .refused (.stackEffect diagnostic) => pure (word, some (.inr diagnostic))
-      | .accepted | .refused _ => pure (word, none)
+      | .accepted _ | .refused _ => pure (word, none)
     let results ← arms.mapM fun (name, span, items) => do
       let (alone, inside) ← checked items
       pure (name, span, alone, inside.filter fun inside => undetermined error || !undetermined inside)
@@ -1926,7 +1955,7 @@ private def namedUnknownType (word : WordDefinition) (diagnostic : StackEffect.D
 
 /-- One word, stage by stage, as the whole-program pipeline would check it:
 the declared types, names, the `locals` order, source refinements (refused),
-erasure, the declared effect and typing. A word that calls a word whose effect is refused is
+erasure, the declared effect, typing and where the values lie. A word that calls a word whose effect is refused is
 skipped before erasure, unless its own effect is refused too. The other words are trusted to have their declared
 effects, whatever their bodies do, so an error in one word is never charged
 to another. `words` are all the file's words, resolved where they could be.
@@ -1999,6 +2028,10 @@ private def checkWord (config : PipelineConfig) (source : String)
         | _, none => stopped (first.getD diagnostic)
   | .ok found =>
       if let some fault := matchTooDeep word.matches_ erased.program then .refused [.matched word.name fault] else
+      -- Once, on the program that is kept: a refusal here is not an answer to
+      -- the search, which may not look for a program that this check passes.
+      if let some refusal := PlacementCheck.misplaced typing declared word.body erased.program word.effect.span then
+        .refused [.misplaced word.name refusal] else
       .checked
         { name := word.name
           scheme := declared

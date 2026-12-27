@@ -443,7 +443,13 @@ private def runQuotationMessageTests : IO Unit := do
     (": a (forall ρ ρ1 ρ2; ρ x:Int g:[ ρ1 b:Bool x:Int -- ρ2 b:Bool y:Int ] -- ρ y:Int) apply ;",
       "firth.type.callback-changes-stack", "", "leaves the stack below those values to its caller"),
     (": a (forall ρ; ρ x:Int g:[ x:Int -- y:Int ] c:Bool -- ρ r:Int) locals { x g c } { [ 5 ] c [ 1 g call drop ] [ drop [ drop ] ] if call x prim + } ;",
-      "firth.elaboration.untracked-local", "", "declare its type in the stack effect")]
+      "firth.elaboration.untracked-local", "", "declare its type in the stack effect"),
+    -- A right word that the compiler cannot confirm it erased rightly. The
+    -- report says whose limit it is, and names the word and the local.
+    (": with (forall ρ ρ1; ρ f:[ ρ -- ρ1 ] g:[ ρ1 -- ρ1 ] -- ρ1 h:[ ρ1 -- ρ1 ]) swap dip ;\n: a (forall ρ; ρ -- ρ r:Int) 5 [ ] [ ] with locals { d q } { q call d } ;",
+      "firth.elaboration.misplaced-value",
+      "The compiler could not confirm that `a`, as compiled, keeps the local `d` in its place on the stack here, so it refuses `a` rather than risk a wrong result.",
+      "This is a limit of the compiler, not a mistake in the word.")]
   for (source, code, message, hint) in cases do
     match elaboratePipeline pipelineContext (prelude ++ source) agentConfig with
     | .failure (envelope :: _) =>
@@ -1331,6 +1337,25 @@ private def runCallAccountTests : IO Unit := do
       ": f (forall ρ; ρ i:Int^many xs:Seq Int^many -- ρ r:Int^many) drop ;\n: w (forall ρ; ρ xs:Seq Int^many i:Int^many -- ρ r:Int^many) locals { xs i } { i xs f i xs prim seq-int.at prim + } ;"
       ["write `xs i` in place of `i xs` on line 2, column 87. With that edit `w` checks."] []
       "w" [.intSeq [5, 6, 7], .int 1] [.int 7]
+  -- With the edit this word is typed, but is refused as its values are not
+  -- confirmed to lie where the source means them: the hint does not say that it checks.
+  let placed (word : String) :=
+    ": ap (forall ρ ρ2; ρ f:[ ρ -- ρ2 ] -- ρ2) call ; : tee (forall ρ ρ2; ρ f:[ ρ -- ρ2 ] -- ρ2 g:[ ρ -- ρ2 ]) locals { f } { f ap f } ;\n: g (forall ρ; ρ n:Int^many b:Bool^many -- ρ r:Int^many) drop ;\n" ++
+    word.replace "HERE" "3 [ 1 prim + ] [ call [ ] tee ap ] call prim +"
+  let at_ (call : String) := placed s!": w (forall ρ; ρ xs:Seq Int^many i:Int^many -- ρ r:Int^many) locals \{ xs i } \{ {call} prim seq-int.at HERE } ;"
+  let _ ← callReport "an edit after which the values are not confirmed" "firth.type.primitive-input-mismatch" (at_ "i xs")
+    ["write `xs i` in place of `i xs` on line 3. With that edit, the next error in `w` is at line 3, column 131."]
+    ["With that edit `w` checks.", "which has an error of its own"]
+  let _ ← callReport "the word as that edit leaves it" "firth.elaboration.misplaced-value" (at_ "xs i") []
+  -- An edit that is chosen among several is still named: that the values
+  -- are not confirmed says nothing of what the author meant.
+  let _ ← callReport "a removal after which the values are not confirmed" "firth.type.primitive-input-mismatch" (at_ "xs i i")
+    ["One value too many is pushed before it.", "Remove the `i` written at line 3, column 85. With that edit, the next error in `w` is at line 3, column 132."]
+    ["With that edit `w` checks."]
+  let _ ← callReport "a local moved after which the values are not confirmed" "firth.type.stack-underflow"
+    (placed ": w (forall ρ; ρ n:Int^many -- ρ r:Int^many) locals { n } { true g n HERE } ;")
+    ["by moving the local of that name, `n`, written after `g`, into its place before it: write `n true g` in place of `true g n` on line 3. With that edit, the next error in `w` is at line 3, column 100."]
+    ["With that edit `w` checks."]
   -- Haiku's seq-sum at 470c6d0 (haiku-firth-1, answer 2), verbatim: `main`
   -- pushes the sequence last. `xs` is named like the input it is for, so
   -- it goes first; the two `0`s are the same. 4 + 5 + 6.

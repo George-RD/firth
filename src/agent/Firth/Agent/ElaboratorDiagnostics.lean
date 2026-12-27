@@ -1864,6 +1864,27 @@ private def uncheckedEnvelope (context : EmissionContext) (word callee : String)
     expectedStack := none
     actualStack := none }
 
+/-- A word that was erased and typed, and of which it is not clear that its
+values lie where the source means them. The author has nothing to correct. -/
+private def misplacedEnvelope (context : EmissionContext) (word : String)
+    (refusal : Firth.Elaborator.PlacementCheck.Refusal) : Envelope :=
+  let subject := match refusal.name with
+    | some name => s!"the local `{name}`"
+    | none => "every value"
+  envelope context {
+    code := "firth.elaboration.misplaced-value"
+    severity := "error"
+    messageKey := messageKey "firth.elaboration.misplaced-value"
+    messageParams := .mkObj ([("word", .str word)] ++
+      (refusal.name.map fun name => ("name", .str name)).toList ++
+      [("message", .str s!"The compiler could not confirm that `{word}`, as compiled, keeps {subject} in its place on the stack here, so it refuses `{word}` rather than risk a wrong result."),
+        ("hint", .str "This is a limit of the compiler, not a mistake in the word. Most often a quotation runs that fits only the stack it was made on, and a `locals` block has since named a value of that stack: run that quotation before the `locals` block, or give its body where it runs. Where an `if` chooses between quotations, write their code there in place of a word that returns one. In a quotation that runs both one it is given and one that a word returned, name the given one in `locals` and run it with a word that does `call`. In a quotation, leave out code after a call that never returns, and drop a local that is not used before that call. Split a word whose types are very large."),
+        ("reason", .str refusal.reason)])
+    location := locationFromSpan context.source refusal.span
+    cause := { kind := "elaboration" }
+    expectedStack := none
+    actualStack := none }
+
 /-- `callees` as prose: "`f`", "`f` and `g`", "`f`, `g` and `h`". -/
 private def wordList (callees : List String) : String :=
   match callees.map (s!"`{·}`") |>.reverse with
@@ -1935,6 +1956,7 @@ private def pipelineDiagnosticEnvelope (context : EmissionContext) :
   | .erasure word error => erasureEnvelope context error word
   | .stackEffect diagnostic => stackEffectEnvelope context diagnostic
   | .matched word fault => matchEnvelope context word fault
+  | .misplaced word refusal => misplacedEnvelope context word refusal
   | .unchecked word callee span => uncheckedEnvelope context word callee span
   | .assumes word callees edits inner => withAssumes word callees edits (pipelineDiagnosticEnvelope context inner)
 
