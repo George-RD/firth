@@ -46,16 +46,17 @@ The operation runs beneath a value that erasure moved off the stack, and its typ
 names a value below, which it does not take. It was met only in large random
 words.
 
-### Code after a call that never returns, in a branch above two locals
+### Code after a call that never returns, in a `locals` block of a branch
 
 ```
 : stop (forall ρ ρ2; ρ -- ρ2) stop ;
-: w (forall ρ; ρ x:Int y:Int b:Int c:Int -- ρ r:Int s:Int t:Int)
-  locals { b c } { c true [ drop drop ] [ stop drop drop ] if b c } ;
+: w (forall ρ; ρ x:Int y:Int b:Int c:Int -- ρ r:Int s:Int t:Int) locals { b c }
+  { c true [ drop drop ] [ c locals { d } { stop drop drop } ] if b c } ;
 ```
 
-What follows `stop` is never run, but is checked, and by then nothing is known
-of the stack. Way out: leave out what follows.
+What follows `stop` is never run, and in the branch itself it is not checked. In a
+`locals` block there it is, when nothing is known of the stack any more. Way out:
+leave out what follows.
 
 ### A word whose types are very large
 

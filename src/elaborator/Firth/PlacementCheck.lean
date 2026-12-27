@@ -28,7 +28,8 @@ rule here knows. The rules:
    wrong side. No type of a value that the body is given may name these rows
    (`quotation`).
 4. **Branches.** Both branches of an `if` leave the same stack, locals included,
-   unless one never returns (`returnsTo`): what that one takes is checked as ever.
+   unless one never returns (`returnsTo`). What that one does is checked up to the
+   call that never returns, and what follows is not run.
 5. **Nothing left over.** Each item of the source has its code, and all code has
    its item.
 
@@ -690,16 +691,20 @@ private def returnsTo (level : Nat) : Check Bool := do
 variable (env : Env)
 
 mutual
-  private partial def readItems (scope : Scope) (items : List Item) : Check Unit := do
+  /-- Reads `items`. In a branch entered at the level `branch`, only up to a call that
+  never returns. -/
+  private partial def readItems (scope : Scope) (items : List Item) (branch : Option Nat := none) :
+      Check Unit := do
+    if let some level := branch then unless ← returnsTo level do return
     match items with
     | [] => pure ()
     | item :: rest => match literalIf items with
       | some (branches, rest) =>
           readBranches scope branches
-          readItems scope rest
+          readItems scope rest branch
       | none =>
           readItem scope item
-          readItems scope rest
+          readItems scope rest branch
 
   private partial def readItem (scope : Scope) (item : Item) : Check Unit := do
     modify ({ · with place := itemSpan item })
@@ -777,10 +782,11 @@ mutual
           modify ({ · with values := start.values, below := start.below, level := start.level + 1 })
           within code do
             cleanup
-            readItems scope items
-            let some moves := (← get).code.mapM (moveDepth ·.atom) | refuse "erased code is left over"
+            readItems scope items (branch := some start.level)
             let returns ← returnsTo start.level
-            if returns then move moves (ordered := true)
+            if returns then
+              let some moves := (← get).code.mapM (moveDepth ·.atom) | refuse "erased code is left over"
+              move moves (ordered := true)
             modify ({ · with code := [] })
             leaveLevel start.level
             let state ← get

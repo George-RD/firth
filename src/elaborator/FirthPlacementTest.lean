@@ -217,6 +217,18 @@ private def cases : List Case := [
     stack := [int 9223372036854775807, int 1, int (-5), .literal (.bool true)], answer := none
     right := ["[ [@+ + ] dip@+ [@stop stop ] dip@stop ] [ ] if"]
     wrong := [("[ + stop ] [ ] if", "it reaches local i")] },
+  -- What follows the call that stops is not run, and what comes before it is.
+  { takes := "x:Int y:Int b:Int c:Int", leaves := "r:Int s:Int t:Int"
+    body := "locals { b c } { c true [ drop drop ] [ stop drop drop ] if b c }"
+    stack := [int 1, int 2, int 3, int 4], answer := some [int 1, int 3, int 4]
+    right := ["dup@c true [ drop [@drop@2 [@drop@2 drop ] dip@drop@2 ] dip@drop@2 ] " ++
+      "[ stop drop [@drop@4 [@drop@4 drop ] dip@drop@4 ] dip@drop@4 ] if swap@b swap@c@2"]
+    wrong := [] },
+  { takes := "a:Int b:Int i:Int c:Bool", leaves := "r:Int s:Int t:Int"
+    body := "locals { i c } { c [ prim + stop drop ] [ ] if i }"
+    stack := [int 9223372036854775807, int 1, int (-5), .literal (.bool true)], answer := none
+    right := ["[ + stop drop ] [ ] roll3@if [@if if ] dip@if"]
+    wrong := [("[ + stop drop ] [ ] if", "it reaches local i")] },
   -- 2. The moves at the end of a branch take the local past the 1 and the 2, and
   -- leave those in their order.
   { takes := "d:Int", leaves := "r:Int s:Int t:Int", body := "locals { d } { d 19 prim < [ 1 2 ] [ 3 4 ] if d }"
