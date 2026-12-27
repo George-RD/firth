@@ -12,7 +12,8 @@
 //!
 //! Every timing is the fastest of `REPEATS` runs, in CPU time of the thread
 //! where the system says it (Linux, `/proc/thread-self/schedstat`) and in wall
-//! time elsewhere; the first line printed says which. CPU time leaves out the
+//! time elsewhere; one of the two is chosen once for all of a process's timings,
+//! and the first line printed says which. CPU time leaves out the
 //! time other programs ran, but not what they do to the caches and the clock
 //! rate, so the figures are indicative only. A per-iteration time is the difference of two such
 //! timings over the iteration count; where that difference is under a tenth
@@ -32,6 +33,7 @@
 //! `tools/loop/run_production_bench.py` compiles `wc` and `calc` and runs
 //! them so, in CI.
 
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use firth_vm::{
@@ -57,28 +59,78 @@ fn image<S: AsRef<str>>(words: &[(&str, S)]) -> Image {
 
 /// The time this thread has run, if the system says it.
 fn cpu_time() -> Option<Duration> {
-    let schedstat = std::fs::read_to_string("/proc/thread-self/schedstat").ok()?;
-    let nanoseconds = schedstat.split_whitespace().next()?.parse().ok()?;
-    // Zero where the kernel does not keep the count.
-    (nanoseconds > 0).then(|| Duration::from_nanos(nanoseconds))
+    schedstat_time(&std::fs::read_to_string("/proc/thread-self/schedstat").ok()?)
+}
+
+/// The CPU time in the text of a `schedstat` file, whose counts are the time
+/// run, the time waited and the turns on a processor. A time of zero is a time:
+/// the system adds to it only at a tick or a switch, so a process that has just
+/// started can read it. `None` where there have been no turns: a kernel that
+/// keeps no counts writes `0 0 0`, and a thread that reads this has had one.
+fn schedstat_time(text: &str) -> Option<Duration> {
+    let mut counts = text
+        .split_whitespace()
+        .map(|count| count.parse::<u64>().ok());
+    let run = counts.next()??;
+    let turns = counts.nth(1)??;
+    (turns > 0).then(|| Duration::from_nanos(run))
+}
+
+/// What the timings of a process are read from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Clock {
+    /// The CPU time of the thread.
+    Cpu,
+    /// Wall time, since the instant held.
+    Wall(Instant),
+}
+
+impl Clock {
+    /// The one clock of this process, chosen when it is first asked for.
+    fn get() -> Self {
+        static CLOCK: OnceLock<Clock> = OnceLock::new();
+        *CLOCK.get_or_init(|| Clock::choose(cpu_time()))
+    }
+
+    /// CPU time if the first reading of it gave one.
+    fn choose(cpu_time: Option<Duration>) -> Self {
+        match cpu_time {
+            Some(_) => Clock::Cpu,
+            None => Clock::Wall(Instant::now()),
+        }
+    }
+
+    /// The time now, to subtract from a later one of the same clock. A CPU time
+    /// that can no longer be read ends the bench: wall time would not compare.
+    fn now(self) -> Duration {
+        match self {
+            Clock::Cpu => cpu_time().expect("the CPU time of this thread, as read before"),
+            Clock::Wall(origin) => origin.elapsed(),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Clock::Cpu => "CPU time",
+            Clock::Wall(_) => "wall time (the system does not say the CPU time of a thread)",
+        }
+    }
 }
 
 /// The result of `run` and its time, the fastest of `REPEATS` measurements.
 /// The system adds to a thread's CPU time only every few milliseconds, so one
 /// measurement repeats a short run until `MEASURED` has gone by.
 fn best<T>(mut run: impl FnMut() -> T) -> (T, Duration) {
+    let clock = Clock::get();
     let mut fastest = Duration::MAX;
     let mut result = None;
     for _ in 0..REPEATS {
-        let start = (cpu_time(), Instant::now());
+        let start = clock.now();
         let mut runs = 0;
         let time = loop {
             result = Some(run());
             runs += 1;
-            let time = match (start.0, cpu_time()) {
-                (Some(start), Some(end)) => end.saturating_sub(start),
-                _ => start.1.elapsed(),
-            };
+            let time = clock.now().saturating_sub(start);
             if time >= MEASURED {
                 break time;
             }
@@ -322,10 +374,7 @@ fn main() {
         eprintln!("production_bench: {error}");
         std::process::exit(64);
     });
-    let clock = match cpu_time() {
-        Some(_) => "CPU time",
-        None => "wall time (the system does not say the CPU time of a thread)",
-    };
+    let clock = Clock::get().name();
     firth_vm::keep_freed_memory();
     println!("Times are {clock}, the fastest of {REPEATS} runs.\n");
     if !timed.is_empty() {
@@ -389,5 +438,26 @@ fn main() {
             })
             .collect();
         println!("| {name} | {} |", cells.join(" | "));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cpu_time_of_zero_is_a_time() {
+        let zero = schedstat_time("0 51041 1\n");
+        assert_eq!(zero, Some(Duration::ZERO));
+        assert_eq!(Clock::choose(zero), Clock::Cpu);
+        assert_eq!(schedstat_time("7 0 2\n"), Some(Duration::from_nanos(7)));
+    }
+
+    #[test]
+    fn no_counts_are_no_cpu_time() {
+        for text in ["0 0 0\n", "", "7\n", "7 0\n", "a 0 1\n", "7 0 a\n"] {
+            assert_eq!(schedstat_time(text), None, "{text:?}");
+        }
+        assert!(matches!(Clock::choose(None), Clock::Wall(_)));
     }
 }

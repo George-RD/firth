@@ -175,8 +175,8 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   clock, an address or a random number.
 - `src/runtime/vm/src/tests_chunks.rs` counts the bytes moved and the parts freed in each
   step: at most one bound at every length from 255 to 2^20 items.
-- On the present code the longest step on an element, drop or pause took 232 microseconds up to
-  2^22 items, the longest append 70 and replacement 78. On fc84295:
+- On 3afa698 the longest step on an element, drop or pause took 232 microseconds up to 2^22
+  items, the longest append 70 and replacement 78. On fc84295:
   no append, replacement, read, drop or pause took more than 288 microseconds up to 2^22
   items in twelve programs, on one element or not. At 3735328 it was 443 milliseconds in
   the eight that it was measured with. What took longest is a drop of a sequence that
@@ -205,8 +205,9 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
   (160737093604), 66, 39, 300 and 162. The sixth, 51989102210, is the same code with a clock in
   the step. The seventh, run 52000537457, is on a9fa75d, which is 37297e4 with one more example
   program and a step of CI for it, and passes: 76, 82, 314 and 36. The 36 is in the program that
-  drops a text, which has one step now that frees all of it. The present version, which frees a
-  text at once, has not run on macOS.
+  drops a text, which has one step now that frees all of it. The eighth, 160849277320, ran
+  522be81, which frees a text at once, and passes: every step that is held to a bound held, and
+  the step that frees a whole text took 89 microseconds at 2^20 (16 MiB) and 857 at 2^22 (64 MiB).
 - **The first write to a row of n integers that n dropped rows held takes longer with n on
   macOS, in the copying of references, whose number is fixed.** Microseconds at 2^14, 2^20, 2^22
   and 2^23, the fastest of 3 processes, with at most 3 page faults:
@@ -414,8 +415,11 @@ On Linux, 26 December 2026, a shared container with 4 cores. Tests, not proofs.
 - Not covered: a step at which a check finds too little memory (point 3). Nor is what is
   still one block, which doubles: a text, the value stack and the frames. And the end of a
   run frees all (`todo.step-time-outside-sequences`).
-- Without `keep_freed_memory`, or with another allocator than those of glibc and macOS,
-  the time of a step is not measured. That is so for a library in another program.
+- Without `keep_freed_memory` a step can take longer with glibc. `step_times --planted
+  given-back`, the VM without that call, had a drop of 8.7 ms in job 160656256724 and of 4,174
+  microseconds at 2^20 in job 160849278271 (522be81), both on Linux. That is so for a library in
+  another program.
+- With another allocator than those of glibc and macOS, the time of a step is not measured.
 
 ## Alternatives rejected
 

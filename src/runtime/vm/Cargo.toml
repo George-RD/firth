@@ -47,6 +47,11 @@ path = "src/lib.rs"
 name = "firth-vm"
 path = "src/main.rs"
 
+# Its own tests are of the choice of its clock.
+[[example]]
+name = "production_bench"
+test = true
+
 [[example]]
 name = "step_times"
 required-features = ["steptime"]
