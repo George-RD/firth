@@ -1027,3 +1027,33 @@ of the results repeats them from the archives.
 
 Approved by the coordinating session (`https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K`), under the delegation in `dec.real-software-direction`,
 on 26 December 2026, on condition that the independent review of the commit that is merged passes.
+
+### 27 December 2026: the seven pins of the scored run
+
+This is the second addition that the one above asks for. It gives the seven pins, and below them what the merged form of #381
+changes in the facts of rule 7. It changes no rule. It is committed before the first scored author starts.
+
+| What | Pin |
+| --- | --- |
+| The order, languages and numbers of the 120 samples, from the seed 4228304017 | sha256 of the plan: `8e3c0b097da137f3c7912a344e0dc61f1b5b3d295fadce6ee3794f49c99c4c5d` |
+| The prompts | sha256 of their list, as `sha256sum *` prints it in the kit's `prompts/`: `73f634c7ef10adffd1c60e0378c62162a311ec64b908266960a784bb6c45a539` |
+| The steps for the scoring session, `scoring-prompt.template.md`, which are not in this repository | sha256 `f0d72188d9c754f8cdbbe855c0b6b3e3c03f847cbf748bf917fea29ad12182cd` |
+| The branch of the run and its first commit, with the driver's script, the plan, the prompts and the known items | `claude/r8-run-scored-sonnet`, commit `904f00882a2c2c9a85015833657dc2715d10fdfa` |
+| The encrypted archive for the scoring session, pushed after the driver's last `DONE` to `claude/r8-set-scored-sonnet` | commit `9b16a9626569020198fc9701d4c704f128739f2f` |
+| Samples of each language in each part | `r8-001` to `r8-040`, `r8-041` to `r8-080` and `r8-081` to `r8-120`: 20 in Firth and 20 in Python each |
+| The repair of the compiler, #381 (rule 7) | commit `fdb3b2b35948ef25f9f7aa9474003d85c79d16a4`. Its change to `src` and `stdlib` applies to the freeze as it is, and that build was made, so the count is not left out |
+
+**The repair as it was merged (rule 7).** The addition above describes #381 as it stood on 26 December.
+
+- Its figures from 300 random words are those of an earlier version, whose random programs have changed since. For the last version #381 reports two reviews with 164,000 random words. The repair accepted
+  about 88,000 of them and gave no wrong answer. The compiler of `main` before it was given 62,400 of the 164,000: it gave 1,199 wrong answers and 14,008 right ones, and refused nearly all the others.
+  The message of the merged commit reads as if the 62,400 were accepted words. They are words that were drawn. The sources of that compiler's elaborator, where the fault is, are those of the freeze.
+- Reviews found more forms of the fault than the two that the addition above names, and wrong answers in three earlier versions of the repair, but none in the last. It is tested and not proved, so the
+  fault may still not be fully known.
+- **The repair also refuses some right words that the freeze accepts**, mostly because it does not know where their locals lie. `todo.chosen-quotation-depths` and the text of #381 list the kinds that were
+  found, and there may be others.
+  So the count can lose as well as gain. An answer that was accepted and is now refused need not have met the fault, and one that passes at the freeze can be among those that would no longer pass.
+  The script counts both directions, as rule 7 says, and the report states this beside the count. It is no corrected score.
+
+Approved by the coordinating session (`https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K`), under the delegation in `dec.real-software-direction`,
+on 27 December 2026, before the first scored author starts and on condition that an independent reviewer approves the exact head.
