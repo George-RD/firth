@@ -545,8 +545,8 @@ its own at every use, no more are tried. A word is searched once more with
 each call that returns a quotation at a row of its caller's stack made on that
 stack (`Signature.atHome`), where that gets it accepted, and else once more
 with each quotation that leaves one tied to its stack run where it stands
-(`EffectEnv.tiedInPlace`), and so each word that keeps its row and returns one
-at it (`Signature.inPlace`). Not every choice is tried, so a word that only
+(`EffectEnv.tiedInPlace`), and so each word that returns one at its row, and
+the one it returns (`Signature.inPlace`). Not every choice is tried, so a word that only
 another one makes acceptable is refused. The search stops before a check that
 would take it past `limit`, and the word is then refused with its first
 report. -/
@@ -639,8 +639,9 @@ private def settle (limit : Nat) (env : EffectEnv) (typing : Env) (word : WordDe
         accepted { env with word := fun name => (env.word name).map ({ · with atHome := true }) }
       else pure none
     if let some moved := moved then pure moved else
-    -- Only a parked local ties a quotation to the stack of a body.
-    if first.2.1.held.isEmpty && !returning true then pure found else
+    -- Only a parked local, or a word that returns a quotation at such a row,
+    -- ties one to the stack of a body.
+    if first.2.1.held.isEmpty && !returning true && !returning false then pure found else
     -- It gets half of what is left, so that work remains for the report.
     let some left ← get | pure found
     set (some (left / 2))

@@ -185,6 +185,11 @@ needed: it moves the values in its way off the stack around the call and back
   criterion of `todo.returned-quotation-reuse`: no program of the repository is
   refused, and a larger limit would move these sizes, not remove them. Of
   9,000 words tried, most of them random, none was lost.
+  The search that makes calls on the caller's stack, or runs them in place
+  (`spec/surface/syntax.md`, section 5.1), takes from the same limit since
+  2026-12-26. So less work is left for the report, and a word with some dozens held
+  that is refused anyway can get the checker's first report, whose place is not the
+  one at fault, where it named the two uses before.
 
 - A word that calls other refused words is checked again for each of them, each
   time with a limit of its own, but the two uses are looked for only once.

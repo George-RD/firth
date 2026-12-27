@@ -78,9 +78,10 @@ would have held.
 
 A local can't be used after `call`, `dip` or `if` runs a quotation whose stack
 effect isn't known at that point: one like `[ call ]`, which runs whatever
-quotation it finds on the stack, or an input `g:[ ρ -- ρ2 ]` that leads to
+quotation it finds on the stack, an input `g:[ ρ -- ρ2 ]` that leads to
 another row (`refused/call-leads-away.firth`; `g ap` works, with `ap` as
-declared there). Any other quotation the word takes as an input, or that a word
+declared there), or one that a word returned and that itself takes a quotation.
+Any other quotation the word takes as an input, or that a word
 returned, has the effect its declared type says, and so has one that an `if`
 chooses (`chosen-quotation.firth`). The checker can't tell where the local sits
 afterwards, so it refuses the program with

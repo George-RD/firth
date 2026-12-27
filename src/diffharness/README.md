@@ -233,7 +233,7 @@ python3 src/diffharness/check_locals_erasure.py --branches --seed 0 --seed 1 --s
 python3 src/diffharness/check_locals_erasure.py --branches --planted-bug swapped-join --seed 0 --cases 30
 python3 src/diffharness/check_locals_erasure.py --reused --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-reused
 python3 src/diffharness/check_locals_erasure.py --reused --planted-bug misplaced-result --seed 0 --cases 30
-python3 src/diffharness/check_locals_erasure.py --rows --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-rows
+python3 src/diffharness/check_locals_erasure.py --rows --seed 1 --seed 2 --seed 8 --cases 100 --artifacts /tmp/firth-rows
 python3 src/diffharness/check_locals_erasure.py --rows --planted-bug lost-depth --seed 0 --cases 30
 python3 src/diffharness/check_locals_erasure.py --planted-bug unequal-units --seed 0 --cases 100
 ```
@@ -273,9 +273,14 @@ random for each program: what quotations they take, at which rows, what those
 take, leave and return, and what the word does with them. A quotation may pass
 on values it finds as the outputs it declares, and up to two inputs of the
 calling word stay on the stack without a name, below what it does. Locals are
-used after each call. A refusal fails the run, whatever its code, unless each
-word it names does something of a kind in `KINDS`, which
-`todo.chosen-quotation-depths` describes. Those are counted by kind, and more
-than one program in ten of them fails the run too. The planted bug `lost-depth` binds the names of a block that follows
-such a call one place off, so that each has another one's value, where all
-have one type.
+used after each call. Now and then a program has something whose effect the
+compiler cannot know: a branch that leaves a stack of unknown depth, a returned
+quotation that takes a quotation, or a quotation of unknown reach given with a
+known one. A refusal fails the run, unless each word it names does something of
+a kind in `KINDS`, which `todo.chosen-quotation-depths` describes, and the code
+is one of those stated for that kind. Those are counted by kind, and more than
+one program in ten of them fails the run too. On the compiler of 10453f3, which
+took each of the three as known, the CI seeds give five wrong answers, with each
+of the three among them. The planted bug `lost-depth` binds the names of a block
+that follows such a call one place off, so that each has another one's value,
+where all have one type.

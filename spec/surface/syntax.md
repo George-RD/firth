@@ -814,10 +814,13 @@ lacks inputs, so the pair is exact. `quote` gives `(0, 1)`; `compose` combines
 the two pairs; `if` uses its branches' common effect, or that of the one that
 takes more values, if both change the depth alike. The checker gives both one
 type, so where only one has a word in it that never returns, the effect is the
-other's. `call`, `dip` and `if` then move `S` by that effect, and fail when `S`
-holds fewer values than it takes rather than truncating. A quotation whose
-effect is not known (`[ call ]`, or an input `g:[ ρ -- ρ2 ]`) leaves `S` inexact from there on:
-a later select or cleanup of a local fails with
+other's, and so it is for the quotation that an `if` chooses between two. `call`,
+`dip` and `if` then move `S` by that effect, and fail when `S`
+holds fewer values than it takes rather than truncating. The effect is not known
+of `[ call ]`, of an input `g:[ ρ -- ρ2 ]`, and of a quotation that a word
+returned if its type takes a quotation, nor of the quotations that one leaves.
+Running one leaves `S` inexact from there on, and nothing is known any more of
+the quotations in it: a later select or cleanup of a local fails with
 `firth.elaboration.untracked-local` rather than guess where the local is.
 
 A called word moves `S` by its declared inputs and outputs, and by what the
@@ -842,7 +845,15 @@ beneath it by `dip`.
 
 Where the effect of a quotation given is not known, all unused locals are
 brought above; in a quotation's body `S` is then inexact, and in a word's it is
-not, as every later position is counted from the top. An input whose type names
+not, as every later position is counted from the top. How many values lie below
+is then not known. So where a branch of an `if` has such a call, and the two
+branches seem to leave different numbers of values, `S` is inexact after the
+`if`. That is not the case of a branch that never returns, after which `S` is
+what the other one leaves. No other value is moved out of the way of such a call either, as it might be
+one that the quotation takes. One case is excepted: in a word's body, while `S`
+still holds all that lies above the caller's row, the values are moved as far
+as the quotations of known reach need, since nothing can take a value of that
+row. An input whose type names
 two rows, as `g:[ ρ a -- ρ2 b ]`, has no known effect in the word. There `S`
 loses `|a|` values and gains `|b|`, as if the rows were of one height. The
 values on top are then right, and so is how many lie above the caller's stack
@@ -858,8 +869,8 @@ all such calls made on the caller's stack instead, and that is used if it is
 accepted. If it is not, or no such word is called, the opposite is tried last,
 with half of the work that is left (below): the word that keeps its row is
 called where it stands too, unless it is given a quotation that has to run on
-the caller's stack, and so is a quotation that only leaves one that a parked
-local ties to its stack. A word whose output row is in none of its inputs, as
+the caller's stack, and the quotation it returns is run where that stands. So is
+a quotation that only leaves one that a parked local ties to its stack. A word whose output row is in none of its inputs, as
 in `ρ -- ρ2`, never returns, and is taken to leave the stack below its inputs
 as it was.
 

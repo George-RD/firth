@@ -41,9 +41,12 @@ never returns, in a branch that is not taken. Two more words are made at random
 for each program (`RowWord`): how many quotations they are given, what those
 take and leave and at which rows, which of them they run, join, choose between
 or return, and what they declare to leave. No other campaign has such words.
+Some programs also have what nothing tells the effect of (`HIDING_WORDS`): a
+branch that leaves a stack of unknown depth, a returned quotation that takes a
+quotation, and one of unknown reach given together with a known one.
 Here a refusal is a failure, unless every word that it names does something the
-compiler is known not to accept (`KINDS`). Those are counted by kind, and only
-one program in ten may be among them.
+compiler is known not to accept (`KINDS`) and the report is one of those stated
+for it. Those are counted by kind, and only one program in ten may be among them.
 
 `--planted-bug` gives the toolchain a wrong body for one helper, `once` or
 `later`, which still type-checks, and passes only when the comparison reports
@@ -172,16 +175,40 @@ ROW_WORDS = {
                 [("atom", "call"), ("atom", "call")]),
     "stop": ("(forall ρ ρ2; ρ -- ρ2)", [("word", "stop")]),
 }
+# More of them, given or returning what nothing is known of (`Rows.unknown`,
+# `Rows.together`).
+HIDING_WORDS = {
+    "twice-led": ("(forall ρ ρ2 ρ3; ρ f:[ ρ -- ρ2 g:[ ρ2 -- ρ3 ] ] -- ρ3)", [("word", "ap"), ("word", "ap")]),
+    "runner": ("(forall ρ ρ2; ρ -- ρ h:[ ρ2 k:[ ρ2 -- ρ2 ] -- ρ2 ])", [("quot", [("atom", "call")])]),
+    "runner-with": ("(forall ρ ρ2; ρ n:Int -- ρ h:[ ρ2 k:[ ρ2 x:Int -- ρ2 y:Int ] -- ρ2 y:Int ])", [
+        ("locals", ["n"], [("quot", [("locals", ["k"], [("ref", "n"), ("ref", "k"), ("word", "ap")])])])]),
+    "both": ("(forall ρ; ρ f:[ ρ -- ρ ] g:[ ρ -- ρ ] -- ρ)", [("locals", ["f", "g"], [
+        ("ref", "f"), ("atom", "call"), ("ref", "g"), ("atom", "call")])]),
+}
 
 
 # Those that `RowWord` makes for one program, in the same form.
 MADE: dict[str, tuple[str, list]] = {}
 # What a word of `MADE` does of the following, by its name.
 MADE_KINDS: dict[str, set] = {}
-# What the compiler may refuse in a word that `RowWord` makes, as
-# `todo.chosen-quotation-depths` says under the same name: `call` of an input
-# that leads to another row, where a word like `ap` would run it.
-KINDS = ("call-away",)
+# What the compiler may refuse, as `todo.chosen-quotation-depths` says under the
+# same name. In a word that `RowWord` makes: `call` of an input that leads to
+# another row, where a word like `ap` would run it. In the word that `Rows` makes
+# (`Rows.unknown`, `Rows.together`), where a local is used after it: a branch that
+# leaves a stack of unknown depth, a returned quotation that takes a quotation,
+# and one that runs on two stacks, given with another of unknown effect. For
+# those, with the reports that a program may be refused with.
+KINDS = {
+    "call-away": None,
+    "unknown-branch": ("firth.elaboration.untracked-local", "firth.type.stack-underflow"),
+    "takes-quotation": ("firth.elaboration.untracked-local",),
+    "unknown-reach": ("firth.elaboration.untracked-local", "firth.type.quotation-two-stacks",
+                      "firth.type.callback-mismatch", "firth.type.quotation-input-mismatch",
+                      "firth.type.occurs-check"),
+}
+# How often a program has one of the last three: `Rows.unknown` for each step, and
+# `Rows.together` for each word.
+UNKNOWN, TOGETHER = 0.005, 0.03
 # How many of the programs may be refused for those, and all kinds together.
 MOST_KNOWN = 0.1
 
@@ -193,7 +220,7 @@ def callback_type(shape: tuple[int, int]) -> str:
 
 
 def row_source() -> str:
-    return "".join(f": {name} {effect}\n  {render(items)};\n" for name, (effect, items) in {**ROW_WORDS, **MADE}.items())
+    return "".join(f": {name} {effect}\n  {render(items)};\n" for name, (effect, items) in {**ROW_WORDS, **HIDING_WORDS, **MADE}.items())
 
 
 def helper_source(planted: str | None = None) -> str:
@@ -273,7 +300,7 @@ def step(item: tuple, stack: list, env: dict) -> None:
         if item[1] == "stop":
             raise Stuck("never returns")
         run({"later": LATER, "adder": ADDER}.get(item[1]) or
-            (HELPERS.get(item[1]) or MADE.get(item[1]) or ROW_WORDS[item[1]])[-1], stack, {})
+            (HELPERS.get(item[1]) or MADE.get(item[1]) or {**ROW_WORDS, **HIDING_WORDS}[item[1]])[-1], stack, {})
     elif kind == "misplaced":
         pass  # where a planted bug leaves two values in each other's places
     elif kind == "locals":
@@ -766,6 +793,10 @@ class Rows(Generator):
         self.made = {name: RowWord(rng, name) for name in ("m0", "m1")}
 
     def choose(self, stack: list, env: dict, nesting: int):
+        if nesting < 2 and len(stack) < MAX_DEPTH and self.rng.random() < UNKNOWN:
+            chosen = self.unknown(stack, env, nesting)
+            if chosen is not None:
+                return chosen
         if nesting < 3 and len(stack) < MAX_DEPTH and self.rng.random() < 0.5 / (nesting + 1):
             chosen = self.rowed(stack, env, nesting)
             if chosen is not None:
@@ -820,6 +851,56 @@ class Rows(Generator):
                 [*pushed, *self.integers(1, env), ("ref", "g"), ("atom", "dip")]
             return [("quot", first), ("word", name), ("locals", ["g"], use)]
         return [*pushed, ("quot", first), ("word", name)]
+
+    def unknown(self, stack: list, env: dict, nesting: int) -> list | None:
+        """Items of a kind that the compiler may refuse, as it does not know how
+        many values are left, or reached. Each has the kind as its third part."""
+        rng = self.rng
+        after = list(stack)
+        if rng.random() < 0.5:
+            # A branch that leaves a stack of unknown depth, and one that is
+            # written out and leaves the same types.
+            first = self.body(after, env, nesting) if rng.random() < 0.5 else []
+            pushed = self.declared(rng.randint(1, 3), after, env)
+            unknown = rng.choice([
+                [("quot", [("quot", [*first, *pushed]), ("quot", [("atom", "call")]), ("atom", "call")]),
+                 ("word", "ap", "unknown-branch")],
+                [("quot", first), ("quot", [("quot", pushed)]), ("word", "chain"), ("word", "ap", "unknown-branch")],
+                # The empty one is given what lies below it.
+                [("quot", [*first, *pushed]), ("quot", []), ("word", "twice-led", "unknown-branch")]])
+            after = list(stack)
+            run(unknown, after, env)
+            other = self.matched(self.body(before := list(stack), env, nesting), before, after)
+            if other is None:
+                return None
+            branches = [("quot", unknown), ("quot", other)]
+            rng.shuffle(branches)
+            return [*self.integers(2, env), ("prim", "<"), *branches, ("atom", "if")]
+        # A quotation that a word returned runs the one it is given on what is
+        # there, which that one may change but not its types.
+        given = self.integers(1, env) if (with_ := rng.random() < 0.5) else []
+        leaves = [*stack, 0] if with_ else stack
+        run(given, after, env)
+        first = self.matched(self.body(after, env, nesting), after, leaves)
+        if first is None:
+            return None
+        return [("quot", first), *given, ("word", "runner-with" if with_ else "runner", "takes-quotation"),
+                ("atom", "call") if rng.random() < 0.7 else ("word", "ap")]
+
+    def together(self, env: dict) -> list:
+        """A quotation in a local, run with one value above the others and with
+        two, and there given to a word together with one that takes both, whose
+        effect the compiler may not know (`KINDS`). No local is used after it:
+        the compiler would only refuse that."""
+        rng = self.rng
+        change = [*self.integers(1, env), ("prim", rng.choice("+-*"))]
+        taken = [("prim", rng.choice("+-")), *self.integers(1, env)]
+        if rng.random() < 0.7:
+            taken = [("quot", taken), ("quot", [("atom", "call")]), ("atom", "call")]
+        items = [("quot", change), ("locals", ["q"], [
+            *self.integers(1, env), ("ref", "q"), ("atom", "call"), *self.integers(2, env), ("ref", "q"),
+            ("quot", taken), ("word", "both", "unknown-reach")])]
+        return [("quot", items), ("atom", "call")] if rng.random() < 0.8 else items
 
     def declared(self, count: int, after: list, env: dict) -> list:
         """The integers a quotation still has to push, when it has made `after`
@@ -909,7 +990,11 @@ class Rows(Generator):
             rng.shuffle(uses)
             run(uses, stack, inner)
             items.append(("locals", names, uses + self.sequence(stack, inner, 2, 1)))
-        return items + self.sequence(stack, env, 2, 0)
+        items += self.sequence(stack, env, 2, 0)
+        if rng.random() < TOGETHER:
+            run(last := self.together(env), stack, env)
+            items += last
+        return items
 
 
 def lost_depth(items: list, stack: list, env: dict) -> list:
@@ -921,7 +1006,7 @@ def lost_depth(items: list, stack: list, env: dict) -> list:
     for item in items:
         types = {type_name(value) for value in stack[-len(item[1]):]} if item[0] == "locals" else set()
         run([item], stack, env)
-        if before and before[0] == "word" and before[1] in {**ROW_WORDS, **MADE} and len(types) == 1 and None not in types:
+        if before and before[0] == "word" and before[1] in {**ROW_WORDS, **HIDING_WORDS, **MADE} and len(types) == 1 and None not in types:
             item = ("locals", item[1][1:] + item[1][:1], item[2])
         out.append(item)
         before = item
@@ -952,7 +1037,19 @@ def rows_program(rng: random.Random, index: int, planted: str | None = None):
     takes = " ".join(f"i{n}:{type_name(value)}^many" for n, value in enumerate(inputs))
     leaves = " ".join(f"o{n}:{kind}^many" for n, kind in enumerate(types))
     source = f": w{index} (forall ρ; ρ {takes} -- ρ {leaves})\n  {render(items)};\n" + row_source()
+    MADE_KINDS[f"w{index}"] = marked(items)
     return source, inputs, stack, items
+
+
+def marked(items: list) -> set:
+    """The kinds of `KINDS` that `Rows` put in these items."""
+    kinds = set()
+    for item in items:
+        if item[0] == "word" and len(item) > 2:
+            kinds.add(item[2])
+        elif item[0] in ("quot", "locals"):
+            kinds |= marked(item[-1])
+    return kinds
 
 
 # What only a word that makes its own closures needs.
@@ -1190,19 +1287,15 @@ def refusal_code(error: gate.GateError) -> str | None:
 
 def known_kind(error: gate.GateError) -> str | None:
     """The kind of `KINDS` that a refusal in the `--rows` campaign is counted
-    as: every word it names is one that does something of a kind. A
-    comparison in a quotation that never runs, of two values whose type nothing
-    decides, is not a gap but a rule of the language, and counted as
-    `undecided`. `None` for every other refusal, which is a failure."""
+    as: every word it names is one that does something of a kind which that
+    report is known for. `None` for every other refusal, which is a failure."""
     code = refusal_code(error)
     if code is None:
         return None
-    if code == "firth.type.undetermined-type-argument":
-        return "undecided"
     words = set(re.findall(r"'word': '([^']*)'", str(error)))
-    if not words or not all(MADE_KINDS.get(word) for word in words):
-        return None
-    return "+".join(sorted(set().union(*(MADE_KINDS[word] for word in words))))
+    kinds = [{kind for kind in MADE_KINDS.get(word, ()) if KINDS[kind] is None or code in KINDS[kind]}
+             for word in words]
+    return "+".join(sorted(set().union(*kinds))) if kinds and all(kinds) else None
 
 
 def main(argv: list[str] | None = None) -> int:

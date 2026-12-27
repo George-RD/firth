@@ -427,7 +427,17 @@ private def rowWords : String :=
   ": held (forall ρ ρ2; ρ f:[ ρ -- ρ2 ] -- ρ h:[ ρ -- ρ2 ]) ;\n" ++
   ": chain (forall ρ ρ2 ρ3; ρ f:[ ρ -- ρ2 ] g:[ ρ2 -- ρ3 ] -- ρ3) swap dip call ;\n" ++
   ": composed (forall ρ ρ3 ρ4 ρ5; ρ f:[ ρ3 -- ρ4 ] g:[ ρ4 -- ρ5 ] -- ρ h:[ ρ3 -- ρ5 ]) compose ;\n" ++
-  ": never (forall ρ ρ2 ρ3; ρ f:[ ρ3 -- ρ2 ] -- ρ2) never ;\n"
+  ": never (forall ρ ρ2 ρ3; ρ f:[ ρ3 -- ρ2 ] -- ρ2) never ;\n" ++
+  ": twice-led (forall ρ ρ2 ρ3; ρ f:[ ρ -- ρ2 g:[ ρ2 -- ρ3 ] ] -- ρ3) ap ap ;\n" ++
+  ": first-of (forall ρ ρ2; ρ f:[ ρ -- ρ2 ] g:[ ρ -- ρ ] -- ρ2) drop call ;\n" ++
+  ": both (forall ρ; ρ f:[ ρ -- ρ ] g:[ ρ -- ρ ] -- ρ) locals { f g } { f call g call } ;\n" ++
+  -- Words that return a quotation which takes one, and runs it.
+  ": runner (forall ρ ρ2; ρ -- ρ h:[ ρ2 k:[ ρ2 -- ρ2 ] -- ρ2 ]) [ call ] ;\n" ++
+  ": runner-on (forall ρ ρ2; ρ -- ρ h:[ ρ2 k:[ ρ2 x:Int -- ρ2 y:Int ] x:Int -- ρ2 y:Int ]) " ++
+    "[ locals { k x } { x k call } ] ;\n" ++
+  ": runner-with (forall ρ ρ2; ρ n:Int -- ρ h:[ ρ2 k:[ ρ2 x:Int -- ρ2 ] -- ρ2 ]) " ++
+    "locals { n } { [ locals { k } { n k ap } ] } ;\n" ++
+  ": giver (forall ρ ρ2; ρ -- ρ h:[ ρ2 k:[ ρ2 -- ρ2 ] -- ρ2 g:[ ρ2 -- ρ2 ] ]) [ ] ;\n"
 
 /-- A local used after a word whose effect does not say how it leaves the stack
 below its inputs, `ρ f:[ ρ -- ρ2 ] -- ρ2`, or that is given a quotation that
@@ -572,7 +582,46 @@ private def runRowTests : IO Unit := do
           "locals { c i } { [ 1 2 prim < [ 5 prim + ] [ i 7 stop ] if i ] call }", [9, 2]),
         -- Two put together by a word: its result takes and leaves what the two
         -- do one after the other.
-        (s!"{two} ρ r:Int s:Int t:Int u:Int", "locals { a i } { 7 [ 8 ] [ ] composed call a i }", [7, 8, 4, 2]) ] do
+        (s!"{two} ρ r:Int s:Int t:Int u:Int", "locals { a i } { 7 [ 8 ] [ ] composed call a i }", [7, 8, 4, 2]),
+        -- A branch that leaves a stack of unknown depth, and what `i` is there,
+        -- or with nothing left to use after the `if`: 5 and 7, as 2 is below 19.
+        (s!"{one} ρ r:Int s:Int", "locals { i } { i 19 prim < [ [ 5 ] [ [ 7 ] ] chain ap ] [ 1 2 ] if }", [5, 7]),
+        (s!"{one} ρ r:Int s:Int t:Int",
+          "locals { i } { i 19 prim < [ [ 5 ] [ [ 7 ] ] chain ap i ] [ 1 2 3 ] if }", [5, 7, 2]),
+        -- A returned quotation that runs the one it is given, with no local to
+        -- lose: 2 + 1. And one that runs `drop` and 9 on the 4 and the 2.
+        (s!"{one} ρ r:Int", "[ 1 prim + ] runner call", [3]),
+        (s!"{two} ρ r:Int s:Int", "[ drop 9 ] runner ap", [4, 9]),
+        -- `ap` runs it below the local, whatever it takes: 4 + 1.
+        (s!"{two} ρ r:Int s:Int", "locals { i } { [ 1 prim + ] runner ap i }", [5, 2]),
+        -- Both quotations given to `both` are known: 4 + 1, 7 + (5 + 1) and 3.
+        (s!"{one} ρ r:Int s:Int t:Int u:Int",
+          "[ [ 1 prim + ] locals { q } { 4 q call 7 5 q [ [ prim + 3 ] ap ] both } ] call", [2, 5, 13, 3]),
+        -- One is not, which has no part in how many values are left.
+        (s!"{one} ρ r:Int s:Int",
+          "locals { i } { i 19 prim < [ [ 7 ] [ [ ] [ call ] call ] first-of ] [ 8 ] if i }", [7, 2]),
+        -- Chosen by an `if` one side of which never returns: 5 + 1. In both
+        -- orders, in a quotation, where that side is told by its effect, and
+        -- run twice, 1 + 1 and 2 + 1.
+        (s!"{one} ρ r:Int s:Int", "locals { i } { 5 false [ [ stop ] ] [ [ 1 prim + ] ] if call i }", [6, 2]),
+        (s!"{one} ρ r:Int s:Int", "locals { i } { 5 true [ [ 1 prim + ] ] [ [ stop ] ] if call i }", [6, 2]),
+        (s!"{one} ρ r:Int s:Int",
+          "locals { i } { [ 5 false [ [ stop ] ] [ [ 1 prim + ] ] if call i ] call }", [6, 2]),
+        (s!"{one} ρ r:Int s:Int",
+          "locals { i } { 5 i 0 prim < [ [ 1 prim + stop ] ] [ [ 1 prim + ] ] if call i }", [6, 2]),
+        (s!"{one} ρ r:Int s:Int",
+          "locals { i } { 5 i 0 prim < [ [ 3 stop ] ] [ [ 1 prim + ] ] if call i }", [6, 2]),
+        (s!"{one} ρ r:Int s:Int t:Int",
+          "false [ [ stop ] ] [ [ 1 prim + ] ] if locals { q } { 1 q call 2 q call }", [2, 2, 3]),
+        -- A quotation that `held` returns above a value that another quotation
+        -- left, or in one of two that `either` chooses between: 5 is not below 2.
+        (s!"{one} ρ r:Int s:Int t:Int", "[ 5 ] [ [ 8 ] held ] chain ap", [2, 5, 8]),
+        (s!"{one} ρ r:Int s:Int t:Int", "[ 5 ] [ [ 8 ] held ] chain call", [2, 5, 8]),
+        (s!"{one} ρ r:Int s:Int t:Int", "[ 5 ] ap [ 8 ] held ap", [2, 5, 8]),
+        (s!"{one} ρ r:Int s:Int", "locals { i } { [ i ] [ [ i ] held ] chain ap }", [2, 2]),
+        (s!"{three} ρ r:Int s:Int", "prim < [ [ 8 ] held ] [ [ 7 ] ] either ap", [4, 7]),
+        (s!"{three} ρ r:Int s:Int", "swap prim < [ [ 8 ] held ] [ [ 7 ] ] either ap", [4, 8]),
+        (s!"{three} ρ r:Int", "prim < [ [ ] tee ] [ [ ] ] either ap", [4]) ] do
     let source := s!"{rowWords}: f (forall ρ; {effect}) {body} ;"
     let given :=
       if effect.startsWith two then [int 4, int 2] else if effect.startsWith three then [int 4, int 5, int 2]
@@ -619,7 +668,21 @@ private def runRowTests : IO Unit := do
         -- The same for one of two such inputs, chosen by an `if`.
         ("(forall ρ ρ1; ρ c:Bool p:[ ρ -- ρ1 h:[ ρ1 -- ρ y:Int ] ] q:[ ρ -- ρ1 h:[ ρ1 -- ρ y:Int ] ] -- ρ r:Int)",
           "locals { c p q } { c [ p ] [ q ] if ap locals { h } { h ap 1 prim - } }",
-          "2 1 prim < [ 7 [ 1 prim + ] ] [ 7 [ 2 prim * ] ] w", [13])] do
+          "2 1 prim < [ 7 [ 1 prim + ] ] [ 7 [ 2 prim * ] ] w", [13]),
+        -- An input that takes a quotation runs it on the caller's row, where it
+        -- finds none of the values that the word has.
+        ("(forall ρ; ρ i:Int h:[ ρ k:[ ρ -- ρ x:Int ] -- ρ x:Int ] -- ρ r:Int s:Int)",
+          "locals { i h } { [ 9 ] h call i }", "3 [ call ] w", [9, 3]),
+        -- After a quotation of unknown effect the compiler took the values to be
+        -- those that were there, so the `prim +` left on top for `q`, which it
+        -- had moved the 10 or the 20 away from: 20 + 30, above the 10. By
+        -- `call`, and by a branch of an `if`.
+        ("(forall ρ; ρ a:Int b:Int q:[ ρ x:Int -- ρ y:Int ] -- ρ a:Int b:Int q:[ ρ x:Int -- ρ y:Int ] r:Int s:Int)",
+          "[ [ 10 20 30 [ prim + ] 0 ] [ call ] call ] call drop call",
+          "1 2 [ 1 prim + ] w locals { q r s } { r s }", [1, 2, 10, 50]),
+        ("(forall ρ; ρ a:Int b:Int q:[ ρ x:Int -- ρ y:Int ] -- ρ a:Int b:Int q:[ ρ x:Int -- ρ y:Int ] r:Int s:Int)",
+          "1 2 prim < [ [ [ 10 20 30 [ prim + ] 0 ] [ call ] call ] call ] [ 5 6 7 [ prim - ] 0 ] if drop call",
+          "1 2 [ 1 prim + ] w locals { q r s } { r s }", [1, 2, 10, 50])] do
     let source := s!"{rowWords}: w {effect} {body} ;\n: f (forall ρ; ρ -- ρ " ++
       " ".intercalate (expected.zipIdx.map fun (_, index) => s!"r{index}:Int") ++ s!") {call} ;"
     expectEq (← runWord source [int 100]).1 (int 100 :: expected.map (int ·)) s!"result of {body}"
@@ -638,6 +701,46 @@ private def runRowTests : IO Unit := do
     | .failure (.stackEffect _ :: _) => pure ()
     | .failure diagnostics => fail s!"{body} was refused otherwise: {repr diagnostics}"
     | .success _ => fail s!"{body} was accepted"
+  -- Where nothing tells how many values lie below a local, or which of them a
+  -- call reaches, a program is refused. Each of these has a meaning, which is
+  -- given with it. The compiler once accepted them all and gave a local's value
+  -- for another's, as it took what it did not know for nothing.
+  let given := "ρ d:Int e:Int c:Bool s:Shape -- ρ x:Int y:Int"
+  for (effect, body, meaning) in
+      [ -- Branches in place, of which one calls a word that leaves a stack of
+        -- unknown depth. In both orders, nested, and as the arms of a `match`.
+        (s!"{given} z:Int", "drop locals { d e c } { [ 7 8 ] c [ [ ] twice-led ] [ drop 5 e ] if d }", "7 8 d"),
+        (s!"{given} z:Int", "drop locals { d e c } { [ 7 8 ] c [ drop 5 e ] [ [ ] twice-led ] if d }", "5 e d"),
+        (s!"{given} z:Int",
+          "drop locals { d e c } { c [ 7 8 ] [ [ [ 730 ] [ call ] call ] ap 9 ] if d }", "7 8 d or 730 9 d"),
+        (s!"{given} z:Int",
+          "drop locals { d e c } { c [ [ [ 730 ] [ call ] call ] ap 9 ] [ 7 8 ] if d }", "730 9 d or 7 8 d"),
+        (s!"{given} z:Int", "drop locals { d e c } { c [ 1 2 ] [ [ 5 ] [ [ 7 ] ] chain ap ] if d }", "1 2 d or 5 7 d"),
+        (s!"{given} z:Int", "drop locals { d e c } { c [ [ 5 ] [ [ 7 ] ] chain ap ] [ 1 2 ] if d }", "5 7 d or 1 2 d"),
+        (given, "drop locals { d e c } { c [ 1 ] [ d 30 prim < [ [ 6 ] ] [ [ 7 ] ] either ap ] if d }", "1 d, 6 d or 7 d"),
+        (given, "drop locals { d e c } { c [ d 30 prim < [ [ 6 ] ] [ [ 7 ] ] either ap ] [ 1 ] if d }", "6 d, 7 d or 1 d"),
+        (given, "drop locals { d e c } { c [ 1 2 ] [ [ 5 ] [ [ 7 ] ] chain ap ] if prim - d }", "-1 d or -2 d"),
+        (s!"{given} z:Int",
+          "locals { d e c s } { s Shape match { round [ 1 2 ] flat [ [ 5 ] [ [ 7 ] ] chain ap ] } d }", "1 2 d or 5 7 d"),
+        (s!"{given} z:Int",
+          "locals { d e c s } { s Shape match { round [ [ 5 ] [ [ 7 ] ] chain ap ] flat [ 1 2 ] } d }", "5 7 d or 1 2 d"),
+        -- A returned quotation runs the one it is given, on the value below the
+        -- local: the `d` left unnamed becomes d + 1.
+        (s!"{given} z:Int", "drop drop locals { e } { [ swap 1 prim + swap ] 7 runner-on call e }", "(d + 1) 7 e"),
+        (given, "drop drop locals { e } { [ 1 prim + ] runner call e }", "(d + 1) e"),
+        (given, "drop drop locals { e } { [ [ 1 prim + ] runner call ] call e }", "(d + 1) e"),
+        (given, "drop drop locals { e } { [ prim + ] 10 runner-with call e }", "(d + 10) e"),
+        (given, "drop drop locals { e } { [ 1 prim + ] giver call call e }", "(d + 1) e"),
+        -- Of two given together one is of unknown reach: it takes the 7, and
+        -- the caller's values are left alone.
+        (s!"{given} r:Int s:Int t:Int", "drop drop [ [ 1 prim + ] locals { q } " ++
+          "{ 4 q call 7 5 q [ [ prim + 3 ] [ call ] call ] both } ] call", "d e 5 13 3"),
+        (s!"{given} r:Int s:Int t:Int", "drop drop [ 1 prim + ] locals { q } " ++
+          "{ [ [ 730 ] [ call ] call ] ap 7 q call 5 q [ [ prim + 3 ] [ call ] call ] both }", "d e 730 14 3") ] do
+    match elaborateWith agentConfig (s!"variant Shape \{ round flat }\n{rowWords}: f (forall ρ; {effect}) {body} ;") with
+    | .failure (.stackEffect _ :: _) | .failure (.erasure _ _ :: _) => pure ()
+    | .failure diagnostics => fail s!"{body} was refused otherwise: {repr diagnostics}"
+    | .success _ => fail s!"{body} was accepted: it means {meaning}, so test that it gives that"
 
 /-- Quotations that another quotation leaves are run like any other. -/
 private def runLeftTests : IO Unit := do

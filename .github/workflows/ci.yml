@@ -176,7 +176,7 @@ jobs:
       - name: Compare words that use a held quotation more than once against direct semantics
         run: python3 src/diffharness/check_locals_erasure.py --reused --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-reused 2>&1 | tee /tmp/language-reused.log
       - name: Compare words that run a quotation on their caller's stack against direct semantics
-        run: python3 src/diffharness/check_locals_erasure.py --rows --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-rows 2>&1 | tee /tmp/language-rows.log
+        run: python3 src/diffharness/check_locals_erasure.py --rows --seed 1 --seed 2 --seed 8 --cases 100 --artifacts /tmp/firth-rows 2>&1 | tee /tmp/language-rows.log
       - name: Check that the comparison reports a planted bug
         run: |
           python3 src/diffharness/check_locals_erasure.py --branches --planted-bug swapped-join --seed 0 --cases 30
@@ -213,6 +213,8 @@ jobs:
             /tmp/firth-locals
             /tmp/firth-callbacks
             /tmp/firth-branches
+            /tmp/firth-reused
+            /tmp/firth-rows
             /tmp/firth-ingress-*
           retention-days: 7
           if-no-files-found: ignore

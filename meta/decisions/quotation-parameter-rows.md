@@ -98,11 +98,19 @@ and locals on the stack at that point.
    still refused in the cases below, and where only a mix of the choices that
    the search makes for the whole word (`spec/surface/syntax.md`, section 5.1)
    would do. Where the two branches of an `if` leave quotations that change
-   the depth alike, the one chosen counts as the one that takes more values.
+   the depth alike, the one chosen counts as the one that takes more values,
+   and where only one of them never returns, as the other.
    If the other one runs a quotation that the word was given, the `if` is
    refused. The effect of a quotation that a body finds on the stack, as in
-   `[ call ]`, is not known. Neither is that of an input whose type names two
-   rows: once `call` has run one, no local can be used, while after a word
+   `[ call ]`, is not known. Neither is that of a returned quotation whose type
+   takes a quotation, `h:[ ρ2 k:[ ρ2 -- ρ2 ] -- ρ2 ]`: it can run the one it
+   takes, and its declared type then says nothing of the values reached below.
+   Nor is that of the quotations that such a one leaves. What is not known is
+   never read as a count: no value is moved out of the way of a quotation of
+   unknown reach, except above the caller's own row, which nothing may touch,
+   and after it has run nothing is known of the values left
+   (`spec/surface/syntax.md`, section 5.1). The effect of an input whose type
+   names two rows is not known either: once `call` has run one, no local can be used, while after a word
    like `ap` erasure goes by what the type takes and leaves above the two rows
    (`todo.chosen-quotation-depths`). A quotation left by another is not
    wrapped as in point 7: if it runs a quotation the word was given, it has to

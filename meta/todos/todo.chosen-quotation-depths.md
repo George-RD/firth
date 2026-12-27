@@ -17,7 +17,7 @@ and not declared are
 : stop (forall ρ ρ2; ρ -- ρ2) stop ;
 ```
 
-The name in brackets is the one in `KINDS` of `check_locals_erasure.py`, whose
+A name in brackets is one in `KINDS` of `check_locals_erasure.py`, whose
 `--rows` campaign counts the refusals of that kind and fails on any other.
 
 ### An `if` that chooses beside a quotation the word was given
@@ -83,6 +83,67 @@ or an operation here needs more values than the stack holds", which is false.
 
 The way out is a word like `ap`: `g ap i` and `g ap locals { y z }`.
 
+### A local after a returned quotation that takes a quotation
+
+The type of `h:[ ρ2 k:[ ρ2 -- ρ2 ] -- ρ2 ]` does not say what the quotation
+reaches when it runs, as that depends on the one it is then given. So its effect
+is not known, nor is that of the quotations that it leaves (`takes-quotation`):
+
+```
+: runner (forall ρ ρ2; ρ -- ρ h:[ ρ2 k:[ ρ2 -- ρ2 ] -- ρ2 ]) [ call ] ;
+: w (forall ρ; ρ i:Int -- ρ r:Int s:Int)
+  locals { i } { 9 [ 1 prim + ] runner call i } ;
+```
+
+This gives `firth.elaboration.untracked-local`. Until 2026-12-27 it was accepted
+and right, but the same rule gave wrong answers where the quotation given takes
+more than its declared values. The way out in a word's body is `ap` in place of
+`call`: `9 [ 1 prim + ] runner ap i`. In a quotation `ap` is refused too, and the
+way out is to use the local before: `i 9 [ 1 prim + ] runner call swap`.
+
+### A branch that leaves a stack of unknown depth
+
+After a word like `ap` has run `[ call ]`, or `twice-led` a quotation that it
+was not given but finds on the stack, erasure does not know how many values are
+left. Such a branch of an `if` cannot be compared with the other
+(`unknown-branch`):
+
+```
+: twice-led (forall ρ ρ2 ρ3; ρ f:[ ρ -- ρ2 g:[ ρ2 -- ρ3 ] ] -- ρ3) ap ap ;
+: v (forall ρ; ρ i:Int c:Bool -- ρ r:Int s:Int)
+  locals { i c } { 9 c [ 1 prim + ] [ [ 1 prim - ] [ ] twice-led ] if i } ;
+```
+
+This gives `firth.elaboration.untracked-local`; larger words can get
+`firth.type.stack-underflow`. Here `[ ]` leaves the quotation that `twice-led`
+then runs, which was there before the call. Without
+an `if` the same is refused in a quotation:
+`[ 5 [ 1 prim + ] [ ] twice-led ] call i`. The way out is to give the quotation
+in the one that leaves it: `[ [ 1 prim - ] ] twice-led`, and
+`[ 5 [ [ 1 prim + ] ] twice-led ] call i`.
+
+### A held quotation given with one of unknown reach
+
+A quotation held in a local and run on two stacks is run on the lower one, with
+the values above it moved away. If the word is also given a quotation of unknown
+reach, that one might take the values moved, so they are not (`unknown-reach`):
+
+```
+: both (forall ρ; ρ f:[ ρ -- ρ ] g:[ ρ -- ρ ] -- ρ) locals { f g } { f call g call } ;
+: u (forall ρ; ρ i:Int -- ρ r:Int s:Int)
+  locals { i }
+  { [ [ i prim + ] locals { q }
+      { 5 q call 7 q [ [ 2 prim * ] [ call ] call ] both } ] call } ;
+```
+
+This gives `firth.type.quotation-two-stacks`. Main accepted it before and gave
+the right answer. Larger words can get `firth.elaboration.untracked-local`,
+`firth.type.callback-mismatch`, `firth.type.quotation-input-mismatch` or
+`firth.type.occurs-check`. Without the outer quotation it is
+accepted: nothing can take a value of the caller's row, so the reach has a
+bound there. The way out is to write the second quotation without `[ call ]`:
+`7 q [ 2 prim * ] both`.
+
 ### Operations after a word that never returns
 
 In a quotation, the operations after a word that never returns count as if they
@@ -123,6 +184,8 @@ way out is to write the quotation out at both its uses, `[ [ ] call [ ] ]`.
   `7 x f [ call ] call prim -` leaves `1`. For `i` = 2 the next two bodies of
   that section leave `6 2`, and the last one `53 2` with `p` = `[ 7 ]`.
 - `m` leaves `6`.
+- `2 w` leaves `10 2`, `2 true v` leaves `10 2` and `2 false v` leaves `8 2`, and
+  `2 u` leaves `7 18`.
 - `2 [ 8 ] c` and `2 [ 8 ] d` leave `8 2`, and `[ 9 4 ] e` leaves `-5`.
 - A program that is still refused for a quotation of unknown effect says so,
   names the `if` or the body it comes from, and gives the way out.
