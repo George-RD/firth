@@ -29,7 +29,8 @@ rule here knows. The rules:
    (`quotation`).
 4. **Branches.** Both branches of an `if` leave the same stack, locals included,
    unless one never returns (`returnsTo`). What that one does is checked up to the
-   call that never returns, and what follows is not run.
+   call that never returns, and what follows is not run. The same holds for the
+   word's own body, and for a `locals` block in either.
 5. **Nothing left over.** Each item of the source has its code, and all code has
    its item.
 
@@ -691,8 +692,8 @@ private def returnsTo (level : Nat) : Check Bool := do
 variable (env : Env)
 
 mutual
-  /-- Reads `items`. In a branch entered at the level `branch`, only up to a call that
-  never returns. -/
+  /-- Reads `items`. In a branch entered at the level `branch`, or in the word itself,
+  only up to a call that never returns. -/
   private partial def readItems (scope : Scope) (items : List Item) (branch : Option Nat := none) :
       Check Unit := do
     if let some level := branch then unless ← returnsTo level do return
@@ -703,10 +704,10 @@ mutual
           readBranches scope branches
           readItems scope rest branch
       | none =>
-          readItem scope item
+          readItem scope item branch
           readItems scope rest branch
 
-  private partial def readItem (scope : Scope) (item : Item) : Check Unit := do
+  private partial def readItem (scope : Scope) (item : Item) (branch : Option Nat := none) : Check Unit := do
     modify ({ · with place := itemSpan item })
     match item with
     | .literal literal _ =>
@@ -727,7 +728,7 @@ mutual
     | .atom name span => operation span (atom name)
     | .locals names body _ =>
         let bound ← bindAll names.reverse
-        readItems (bound ++ scope) body
+        readItems (bound ++ scope) body branch
         cleanup
     | .quotation body span => match captured (scope.map (·.1)) body with
         | [] =>
@@ -817,12 +818,20 @@ def misplaced (env : Env) (scheme : Scheme) (body : List Item) (program : Kernel
     (span : Span) : Option Refusal :=
   if !carriesBodies program then some { span, reason := "a quotation does not carry its body" } else
   let own := term.stack (.con · [])
+  -- The word starts at level 1, so that a stack of which nothing is known is above
+  -- 0: only a call that never returns leaves one here, as every value of the word
+  -- has a declared type. In a quotation it could also be left by a quotation that
+  -- was given.
   let check : Check Unit := do
-    within program (readItems env [] body)
+    let returns ← within program do
+      readItems env [] body (branch := some 0)
+      let returns ← returnsTo 0
+      unless returns do modify ({ · with code := [] })
+      pure returns
     modify ({ · with place := span })
-    unify (← wholeStack) (own scheme.output)
+    if returns then unify (← wholeStack) (own scheme.output)
   let caller := term.stack (.con · []) ((StackEffect.stackValues scheme.input).2.elim .empty .row)
-  match check.run { code := program, below := own scheme.input, caller, place := span } with
+  match check.run { code := program, below := own scheme.input, level := 1, caller, place := span } with
   | .ok _ => none
   | .error refusal => some refusal
 

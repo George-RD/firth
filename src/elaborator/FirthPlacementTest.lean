@@ -211,6 +211,10 @@ private def cases : List Case := [
   { takes := "i:Int", leaves := "r:Int s:Int", body := "locals { i } { 5 [ [ ] [ ] with ] ap ap i }"
     stack := [int 4], answer := some [int 5, int 4]
     right := ["5 [ [ ] [ ] with ] ap ap swap@i"], wrong := [] },
+  { takes := "a:Int b:Int c:Int", leaves := "r:Int s:Int t:Int"
+    body := "locals { a b c } { [ true [ ] [ stop 75 ] if ] ap c a b }"
+    stack := [int 1, int 2, int 3], answer := some [int 3, int 1, int 2]
+    right := ["[ true [ ] [ stop 75 ] if ] ap roll2@a roll2@b"], wrong := [] },
   -- Nor does it matter that a branch that stops has no stack to agree on.
   { takes := "a:Int b:Int i:Int c:Bool", leaves := "r:Int s:Int t:Int"
     body := "locals { i c } { c [ prim + stop ] [ ] if i }"
@@ -229,6 +233,15 @@ private def cases : List Case := [
     stack := [int 9223372036854775807, int 1, int (-5), .literal (.bool true)], answer := none
     right := ["[ + stop drop ] [ ] roll3@if [@if if ] dip@if"]
     wrong := [("[ + stop drop ] [ ] if", "it reaches local i")] },
+  -- The same in the word itself, where what follows may be erasure's drop of `i`.
+  { takes := "a:Int b:Int i:Int", leaves := "r:Int", body := "locals { i } { prim + stop i }"
+    stack := [int 9223372036854775807, int 1, int (-5)], answer := none
+    right := ["[@+ + ] dip@+ stop"]
+    wrong := [("+ stop", "it reaches local i")] },
+  { takes := "a:Int b:Int i:Int", leaves := "r:Int", body := "locals { i } { prim + [ stop ] call }"
+    stack := [int 9223372036854775807, int 1, int (-5)], answer := none
+    right := ["[@+ + ] dip@+ [ stop ] call drop@{i}"]
+    wrong := [("+ [ stop ] call drop@{i}", "it reaches local i")] },
   -- 2. The moves at the end of a branch take the local past the 1 and the 2, and
   -- leave those in their order.
   { takes := "d:Int", leaves := "r:Int s:Int t:Int", body := "locals { d } { d 19 prim < [ 1 2 ] [ 3 4 ] if d }"
@@ -392,13 +405,45 @@ private def cases : List Case := [
       "[ drop [ 5 ] [ [ 7 ] ] roll2@chain [@chain chain ] dip@chain [@ap ap ] dip@ap ] if"]
     wrong := [("Shape.flat dup Shape#case 1 < [ drop 1 2 ] " ++
       "[ drop [ 5 ] [ [ 7 ] ] chain roll2@ap [@ap ap ] dip@ap ] if roll2@d", "it reaches local d")] },
+  -- The moves before an `if` keep the 1 and the 2 in their order.
+  { takes := "c:Bool", leaves := "r:Int", body := "locals { c } { 1 2 c [ ] [ ] if prim - }"
+    stack := [.literal (.bool true)], answer := some [int (-1)]
+    right := ["1 2 roll2@c [ ] [ ] if -"]
+    wrong := [("1 2 roll2@c swap@if roll2@if roll2@if [ ] [ ] if -", "the values are left in another order")] },
+  -- What is left at the end is what the source leaves, and no local.
+  { takes := "a:Int i:Int", leaves := "r:Int s:Int", body := "locals { i } { inc }"
+    stack := [int 1, int 2], answer := some [int 2]
+    right := []
+    wrong := [("[@inc inc ] dip@inc", "it reaches local i")] },
+  -- A stack that the word is given a name for is known, though not what is on it.
+  { binds := "ρ ρ2", takes := "f:[ ρ -- ρ2 ] i:Int", leaves := "r:Int", onto := "ρ2"
+    body := "locals { f i } { f ap 5 i prim - }"
+    stack := [.quotation .empty .many, int 2], answer := some [int 3]
+    right := ["swap@f swap@ap [@ap ap ] dip@ap 5 swap@i -"]
+    wrong := [("swap@f swap@ap [@ap ap ] dip@ap 5 -", "the use of i reads another place")] },
   -- 5. Each item has its code, and all code its item.
   { takes := "", leaves := "r:Int", body := "1 2 prim - 3 prim +", stack := [], answer := some [int 2]
     right := ["1 2 - 3 +"]
     wrong := [
       ("1 2 +@- 3 +", "the erased code is not that of the item"),
       ("1 2 -", "the item has no erased code"),
-      ("1 2 - 3 + 1@+ +@+", "erased code is left over")] }]
+      ("1 2 - 3 + 1@+ +@+", "erased code is left over")] }] ++
+  -- 4. A call that returns is not taken for one that never does, however little the
+  -- type of what it runs says of the stack: what follows it is checked.
+  [ "[ ] keep call",
+    "[ [ ] ] call call",
+    "[ ] [ ] with call",
+    "[ [ ] keep ] call call",
+    "[ ] keep [ ] compose call",
+    "[ ] keep dup tie",
+    "1 2 < [ [ ] ] [ [ stop ] ] if call",
+    "1 2 < [ ] keep [ stop ] keep if",
+    "1 2 < [ ] [ stop ] if" ].map fun run =>
+  { takes := "i:Int", leaves := "r:Int"
+    body := s!"locals \{ i } \{ {run.replace "<" "prim <"} 5 i prim - }"
+    stack := [int 2], answer := some [int 3]
+    right := [s!"{run} 5 swap@i -"]
+    wrong := [(s!"{run} 5 -", "the use of i reads another place")] }
 
 /-! ## Which case guards which rule
 
@@ -424,11 +469,14 @@ program beside it is passed. Do the same after a change to a rule.
 | `quotation` | no value given is tied to a frame's row | `[ 1 + ] [ 5 swap@f swap@call ..` |
 | `quotation` | a row of the body around goes to that body | `[ 1 + ] [ quote@[@3 [ 5 swap@f swap@call ..` |
 | `quotation` | a frame's row has no values | `[ 7 ] swap@[@2 quote@[@2 [ .. - ] compose@[@2 call` |
+| `readBranches` | the moves before the `if` are ordered | `1 2 roll2@c swap@if roll2@if roll2@if ..` |
 | `readBranches` | `join` | `dup@d 19 < [ 1 2 roll2@if ] [ 3 4 roll2@if swap@if ] if` |
 | `returnsTo` | the level (say no of every unknown row) | `[ 5 ] 3 true [ .. ] [ swap@{f} drop@{f} 7 ] if swap@d ..` |
 | `take` | the atom is that of the item | `1 2 +@- 3 +` |
 | `within` | no code is left | `1 2 - 3 + 1@+ +@+` |
-| `step` | the limit | the last word of `runCompilerTest` |
+| `returnsTo` | a named row is known (say no of one that is not the caller's) | `swap@f swap@ap [@ap ap ] dip@ap 5 -` |
+| `misplaced` | the stack at the end is the declared one | `[@inc inc ] dip@inc` |
+| `step` | the limit | the last word that `runCompilerTest` wants refused |
 
 These let no wrong program through that is known, and stay for another reason.
 `unify` refuses a type that would hold itself: without that the check may not end.
@@ -437,7 +485,9 @@ the next, which would then not be looked at. `readClosure` asks of the values th
 quotation takes with it what `quotation` asks of those that it is given. And
 `quotation` asks of every row whether a value given is tied to it, not only of the
 body's own: `[ 7 ] [ ] compose [ 1 + 7 ] ..` was passed where it did not, but is
-refused since `make` has each use of a value choose its type anew.
+refused since `make` has each use of a value choose its type anew. `carriesBodies`
+refuses a program whose places are not those of its code, which the reader above
+cannot write.
 -/
 
 /-! ## Damage -/
@@ -541,21 +591,42 @@ private def runCompilerTest : IO Unit := do
       unless text == "call" do fail s!"the report is at `{text}`, not at the `call`"
   | .failure reports => fail s!"the word was refused otherwise: {repr reports}"
   | .success _ => fail "the word was not refused as misplaced"
-  match elaborateWith config (library ++ ": prep (forall ρ ρ2; ρ f:[ ρ x:Int -- ρ2 ] -- ρ g:[ ρ -- ρ2 ]) [ 7 ] swap compose ;\n" ++
-      ": w (forall ρ; ρ a:Int i:Int -- ρ a:Int i:Int) locals { i } " ++
-      "{ 9 2 1 prim < [ [ drop ] prep ] [ [ locals { p q } { p q } ] ] if drop drop i } ;") with
-  | .failure [.misplaced "w" { name := some "i", .. }] => pure ()
-  | .failure reports => fail s!"the word was refused otherwise: {repr reports}"
-  | .success _ => fail "the word was not refused as misplaced"
-  match elaborateWith config (library ++ ": w (forall ρ; ρ -- ρ) " ++ String.join (List.replicate 2000 "[ ] ") ++
-      String.join (List.replicate 1000 "[ ] call ") ++ "stop ;") with
-  | .failure [.misplaced "w" { reason := "its types are too large to check", .. }] => pure ()
-  | .failure reports => fail s!"the word was refused otherwise: {(toString (repr reports)).take 1000}"
-  | .success _ => fail "the word was not refused as too large"
-  for body in ["5 [ ] [ ] with call", "5 locals { d } { [ ] call d }"] do
-    match elaborateWith config s!"{library}: w (forall ρ; ρ -- ρ r:Int) {body} ;" with
-    | .success _ => pure ()
-    | .failure reports => fail s!"{body} was refused: {repr reports}"
+  -- Right words of the kinds that the report names, each refused, with what it says
+  -- to write in place of it.
+  let words := library ++
+    ": prep (forall ρ ρ2; ρ f:[ ρ x:Int -- ρ2 ] -- ρ g:[ ρ -- ρ2 ]) [ 7 ] swap compose ;\n" ++
+    ": tee (forall ρ ρ2; ρ f:[ ρ -- ρ2 ] -- ρ2 g:[ ρ -- ρ2 ]) locals { f } { f ap f } ;\n" ++
+    ": calls (forall ρ; ρ -- ρ) " ++ String.join (List.replicate 1000 "[ ] call ") ++ ";\n"
+  let many := String.join (List.replicate 2000 "[ ] ")
+  for (effect, right, others) in [
+      ("ρ; ρ -- ρ r:Int", "5 [ ] [ ] with locals { d q } { q call d }",
+        ["5 [ ] [ ] with call", "5 locals { d } { [ ] call d }"]),
+      ("ρ; ρ a:Int i:Int -- ρ a:Int i:Int",
+        "locals { i } { 9 2 1 prim < [ [ drop ] prep ] [ [ locals { p q } { p q } ] ] if drop drop i }",
+        ["locals { i } { 9 2 1 prim < [ [ 7 drop ] ] [ [ locals { p q } { p q } ] ] if drop drop i }"]),
+      ("ρ; ρ a:Int -- ρ a:Int", "[ 1 prim + ] [ call [ ] tee ap ] call",
+        ["[ 1 prim + ] [ locals { f } { f ap [ ] tee ap } ] call"]),
+      ("ρ; ρ a:Int -- ρ a:Int", "[ 1 prim + ] [ [ ] tee ap ap ] call",
+        ["[ 1 prim + ] [ locals { f } { [ ] tee ap f ap } ] call"]),
+      ("ρ; ρ a:Int -- ρ r:Int", "[ locals { x } { [ stop ] call x } ] call",
+        ["[ locals { x } { x drop [ stop ] call } ] call"]),
+      ("ρ; ρ a:Int -- ρ", "[ locals { x } { [ stop ] call } ] call",
+        ["[ locals { x } { x drop [ stop ] call } ] call"]),
+      ("ρ; ρ -- ρ", many ++ String.join (List.replicate 1000 "[ ] call ") ++ "stop", [many ++ "calls stop"])] do
+    let compiled (body : String) := elaborateWith config s!"{words}: w (forall {effect}) {body} ;"
+    match compiled right with
+    | .failure [.misplaced "w" _] => pure ()
+    | .failure reports => fail s!"{right.take 100} was refused otherwise: {(toString (repr reports)).take 1000}"
+    | .success _ => fail s!"{right.take 100} was not refused as misplaced"
+    for other in others do
+      if let .failure reports := compiled other then
+        fail s!"{other.take 100} was refused: {(toString (repr reports)).take 1000}"
+  -- What follows a call that never returns is not checked in the word itself, nor
+  -- in a `locals` block of it, erasure's drop of a local included.
+  for body in ["5 locals { d } { [ stop ] call d }", "5 6 locals { d e } { e [ drop stop ] call }",
+      "5 true locals { d c } { c [ stop ] [ d drop stop ] if d }"] do
+    if let .failure reports := elaborateWith config s!"{library}: w (forall ρ; ρ -- ρ r:Int) {body} ;" then
+      fail s!"{body} was refused: {repr reports}"
 
 def main : IO Unit := do
   let .success program := elaborateWith config library | fail "the library was refused"

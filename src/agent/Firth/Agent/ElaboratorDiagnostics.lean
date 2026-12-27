@@ -1878,7 +1878,7 @@ private def misplacedEnvelope (context : EmissionContext) (word : String)
     messageParams := .mkObj ([("word", .str word)] ++
       (refusal.name.map fun name => ("name", .str name)).toList ++
       [("message", .str s!"The compiler could not confirm that `{word}`, as compiled, keeps {subject} in its place on the stack here, so it refuses `{word}` rather than risk a wrong result."),
-        ("hint", .str "This is a limit of the compiler, not a mistake in the word. It is met where a quotation runs that fits only the stack it was made on, and a `locals` block has since named a value of that stack. Run that quotation before the `locals` block, or give its body where it runs. Code after a call that never returns can be left out. A word whose types are very large has to be split."),
+        ("hint", .str "This is a limit of the compiler, not a mistake in the word. Most often a quotation runs that fits only the stack it was made on, and a `locals` block has since named a value of that stack: run that quotation before the `locals` block, or give its body where it runs. Where an `if` chooses between quotations, write their code there in place of a word that returns one. In a quotation that runs both one it is given and one that a word returned, name the given one in `locals` and run it with a word that does `call`. In a quotation, leave out code after a call that never returns, and drop a local that is not used before that call. Split a word whose types are very large."),
         ("reason", .str refusal.reason)])
     location := locationFromSpan context.source refusal.span
     cause := { kind := "elaboration" }
