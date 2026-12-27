@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Time the production executor on its built-in benchmarks and on two programs.
 
-`src/runtime/vm/examples/production_bench` times a scalar loop, a sort, a sieve
-and a sequence sum by itself. This script also compiles `examples/io/wc.firth`
+`src/runtime/vm/examples/production_bench` times a scalar loop, a sort, a sieve,
+a sequence sum and loops that write to, build and drop long sequences by itself. This script also compiles `examples/io/wc.firth`
 and `examples/tools/calc/calc.firth` with the Lean adapters, as
 `check_vm_executor_agreement.py` does, and has the bench run each on a large
 standard input. The output each must write is worked out here, without

@@ -310,17 +310,24 @@ fn writes_through_an_if_copy_nothing() {
             mutant,
         )
     };
-    for write in [
-        "pushi:0 pushi:7 prim:seq.set[Int]",
-        "pushi:7 prim:seq.push[Int]",
+    // With a branch kept, each of the 50 turns copies something. Up to 1,024 integers
+    // are one block, and all are copied. 10,000 are nine leaves and 784 in the last
+    // block, and that block is copied, and with a write to item 0 its leaf.
+    let set = [100, 1_000, 784 + 1_024].map(|integers| 50 * integers);
+    // The last block grows by one a turn: 0 + 1 + ... + 49 = 1,225. From 1,000 it is
+    // full after 24 turns, so 1,000 to 1,024 are copied and then 1 to 25.
+    let push = [50 * 100 + 1_225, 25 * 1_012 + 325, 50 * 784 + 1_225];
+    for (write, kept) in [
+        ("pushi:0 pushi:7 prim:seq.set[Int]", set),
+        ("pushi:7 prim:seq.push[Int]", push),
     ] {
-        for size in [100, 1_000, 10_000] {
+        for (size, integers) in [100, 1_000, 10_000].into_iter().zip(kept) {
             assert_eq!(run(write, size, None), 0, "{write} at {size}");
-            let kept = run(write, size, Some(ProductionMutant::KeptBranch));
-            // Every turn copies the sequence, which is never smaller.
-            assert!(
-                kept >= 8 * size as u64 * TURNS as u64,
-                "a kept branch is not detected: {kept} bytes at {size}"
+            let copied = run(write, size, Some(ProductionMutant::KeptBranch));
+            assert_eq!(
+                copied,
+                8 * integers,
+                "{write} at {size}, with a branch kept"
             );
         }
     }

@@ -155,7 +155,8 @@ fn seq_at(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     let index = context.pop_int()?;
     let items = context.pop_run::<ProdSeq>()?;
     let item = items.get(position(index)?).ok_or(VmError::PrimitiveFault)?;
-    // The sequence goes first, so that an item of one held once is held once.
+    // The sequence goes first. A short one is freed here, so its item is then held once.
+    // One that waits to be freed (`garbage.rs`) holds the item until then.
     drop(items);
     context.push_slot(item)
 }
@@ -180,8 +181,15 @@ fn seq_set(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     let item = context.pop_slot()?;
     let index = context.pop_int()?;
     let items = context.pop_run::<ProdSeq>()?;
+    let index = position(index)?;
+    let shared = Rc::strong_count(&items) > 1;
     let mut items = context.held_once(items, 0)?;
-    only(&mut items)?.set(position(index)?, item)?;
+    if shared && index < items.len() {
+        // Of one held once the guard has made sure (`PrimGuard::Index`).
+        items.write_room(index)?;
+    }
+    let copied = only(&mut items)?.set(index, item)?;
+    context.note_copied(&*items, copied);
     context.push_slot(ProdSlot::Seq(items))
 }
 
@@ -237,7 +245,7 @@ fn node_put(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
 /// end is a primitive fault, like `seq.at`.
 fn text_at(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     let index = context.pop_int()?;
-    let bytes = context.pop_run::<Vec<u8>>()?;
+    let bytes = context.pop_run::<TextBytes>()?;
     let byte = *bytes.get(position(index)?).ok_or(VmError::PrimitiveFault)?;
     context.push_int(i64::from(byte))
 }
@@ -245,17 +253,15 @@ fn text_at(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
 /// Bytewise lexicographic order: `[u8]` compares bytes as unsigned values and
 /// puts a proper prefix first.
 fn text_lt(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-    let right = context.pop_run::<Vec<u8>>()?;
-    let left = context.pop_run::<Vec<u8>>()?;
-    context.push_bool(left < right)
+    let right = context.pop_run::<TextBytes>()?;
+    let left = context.pop_run::<TextBytes>()?;
+    context.push_bool(left.0 < right.0)
 }
 
 /// The bytes of a text as a `Seq Int`, each from 0 to 255.
 fn text_to_bytes(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-    let bytes = context.pop_run::<Vec<u8>>()?;
-    let mut items = Vec::new();
-    reserve(&mut items, bytes.len())?;
-    items.extend(bytes.iter().map(|byte| i64::from(*byte)));
+    let bytes = context.pop_run::<TextBytes>()?;
+    let items = Chunks::of_items(bytes.iter().map(|byte| i64::from(*byte)))?;
     context.push_slot(ProdSlot::Seq(Rc::new(ProdSeq::Ints(items))))
 }
 
@@ -268,10 +274,10 @@ fn text_from_bytes(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     };
     let mut bytes = Vec::new();
     reserve(&mut bytes, items.len())?;
-    for item in items {
+    for item in items.parts() {
         bytes.push(u8::try_from(*item).map_err(|_| VmError::PrimitiveFault)?);
     }
-    context.push_slot(ProdSlot::Text(Rc::new(bytes)))
+    context.push_slot(ProdSlot::Text(Rc::new(TextBytes(bytes))))
 }
 
 /// A primitive that costs one unit, as every primitive does.
@@ -392,10 +398,20 @@ pub fn default_registry() -> PrimitiveRegistry {
             logic(BoolOp::And, and_bool, &[BOOL, BOOL]),
             logic(BoolOp::Or, or_bool, &[BOOL, BOOL]),
             logic(BoolOp::Not, not_bool, &[BOOL]),
-            text(TextOp::Len, len_run::<Vec<u8>>, &[TEXT], INT),
+            text(TextOp::Len, len_run::<TextBytes>, &[TEXT], INT),
             text(TextOp::At, text_at, &[TEXT, INT], INT),
-            text(TextOp::Slice, slice_run::<Vec<u8>>, &[TEXT, INT, INT], TEXT),
-            text(TextOp::Concat, concat_runs::<Vec<u8>>, &[TEXT, TEXT], TEXT),
+            text(
+                TextOp::Slice,
+                slice_run::<TextBytes>,
+                &[TEXT, INT, INT],
+                TEXT,
+            ),
+            text(
+                TextOp::Concat,
+                concat_runs::<TextBytes>,
+                &[TEXT, TEXT],
+                TEXT,
+            ),
             text(TextOp::Lt, text_lt, &[TEXT, TEXT], BOOL),
             text(TextOp::ToBytes, text_to_bytes, &[TEXT], ints.clone()),
             text(TextOp::FromBytes, text_from_bytes, &[ints], TEXT),

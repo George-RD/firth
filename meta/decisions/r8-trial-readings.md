@@ -20,6 +20,7 @@ author's own prompt in its notice that a file was cut. An answer whose text is w
 
 The section "Added on 25 December 2026" changes point 6 and clarifies points 3 and 7. It was written after the result of pool 1 in Python was known, and has an approval of its own.
 The section "Added on 26 December 2026" changes point 8: it raises the limit and leaves out the Haiku row. It clarifies point 6. It has an approval of its own too.
+The section "Added on 26 December 2026: the scored run" settles what point A of 25 December left open. It changes who starts after a loss (point 6) and the number of sessions (point 8), and says where point 7 is not kept by the coordinating session. It has an approval of its own too.
 
 ## Context
 
@@ -260,6 +261,71 @@ Rejected for F:
 - *Fewer samples, a lower effort or a smaller limit for each author.* Each is easier on tokens. The first lowers the power that the gap of 1/6 in point 3 needs. The others change the subject between the pool and the run,
   and would reach Firth's authors first.
 - *Decide on Haiku after Sonnet's run.* By then Sonnet's results are known.
+
+## Added on 26 December 2026: the scored run
+
+Accepted on 26 December 2026 by the coordinating session (`https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K`), under the delegation in `dec.real-software-direction`, on condition that the independent review of the commit that is merged passes.
+It was written after both arms of pool 1 had been scored (13 of 24 in Python, 15 of 24 in Firth) and the hidden cases of the scored set were final, and before any scored
+author had started. The addition of the same day to the pre-registration has the figures.
+
+H. **A repaired runner that moves a pool across its line** (left open by A of 25 December). A pool that stays cleared changes nothing. If one becomes a miss or not decided before the first scored
+   author, the run does not start until a new record settles how the rule for a miss is carried out. After the first scored author the run goes on unchanged. The report says that the set was not shown
+   to have headroom, and "Firth materially higher" is answered as if a language were at the ceiling. Every other answer of the table stays, "Incomplete, or the floor" included. This is stricter than
+   the rule for a second miss, which keeps "Yes" if the scored Python rate leaves room. A second scoring never clears a pool that was missed.
+   *Side:* Python.
+   *Rejected:* to let the first count stand whatever the repaired runner says. It is easier and would keep an answer "Yes" that rests on headroom that was not there. *Also rejected:* a second pool
+   after the run has begun. Results would be known by then.
+I. **Three parts, and a stop at the first usage limit.** The parts are `r8-001` to `r8-040`, `r8-041` to `r8-080`, and the rest with the replacements. The planned samples of each part are 20 of each
+   language. A session after a cut, and the replacements at the end, need not be equal. Each part has a session of its own. This changes "About ten separate sessions" in point 8, and the
+   pre-registration's sentence on equal numbers under "The freeze". The order is one for all 120, made once before the first session. The next part always starts, which binds the coordinating session.
+   The maintainer can stop the trial for its cost, but only before the driver's `DONE`. After that every result is reported. A run that does not reach its end, whatever the cause, is incomplete: no
+   answer for S7 and no proposal for R8. Its kept answers are scored once and published as an incomplete run, and it is not taken up again after a hidden case has been run. Nobody looks at results
+   before the last author is over, the coordinating session included. One thing cannot be hidden: the names of the archives show which samples got a second round, so whoever has the plan can count
+   failed first answers by language. The cause "feedback not delivered" at the end of a session shows one too. Nothing may be decided on that, and the next part starts whatever they show. A session
+   starts nobody else after the first crash by an error of the API, which a usage limit is. The stop after three losses in a row stays for every other cause. Authors at work finish. Such a crash stays
+   a crash (point 6), is replaced, and counts towards the closing of a cell.
+   *Side:* Firth, for both. Its authors are at work about fifteen times as long (29 minutes for 2), so a limit or a failing service cuts them off more often, and most losses that this prevents are
+   Firth's. The rules are the same for both languages.
+   *Rejected:* one session with a pause. The message that ends the pause leaves a note in the context of every later author. *Also rejected:* not to count these crashes towards the closing of a cell.
+   That would change what a loss is, mostly for Firth, after the pool was known.
+J. **The names that are not looked for** (D of 25 December). Six more names count as ordinary words, by the marks of a fresh agent who did not know which words were names. A word that the agent was
+   unsure about is still looked for.
+   *Side:* not known, as in D.
+K. **The known fault of the frozen compiler.** After a word that changes the row, a local can be looked for in the wrong place. The program gives a wrong answer without a message, or a right program
+   is refused with an error that is not the author's. A second form was found in a review of the repair (#381), so the fault may not be fully known. The freeze does not move. An answer that fails
+   because of it has failed, as point 6 says of any defect of Firth. Such answers are looked for after the scores are kept, by running every kept Firth answer again with the freeze and the repair
+   alone, and are only counted: those accepted and now refused, refused and now accepted, or with another output, status or files. What an author would have written without a false refusal cannot be
+   known. "The repair" is the commit of #381 that is merged. The coordinating session has ruled on points of scored tasks and also approves that repair, which point 7 forbids to others. The repair
+   does not reach this run. The fault was found by a reviewer of another pull request (#378) with random programs and an evaluator of its own, and not through a scored task.
+   *Side:* Python.
+   *Rejected:* to repair the tools before the run. It is easier to defend to a user of Firth, but the freeze was fixed so that nothing in the language moves once the tasks are known, and the pool ran
+   on the tools with the fault.
+L. **Two endings that the pinned scripts do not have.** The scripts stay at `fc06cc9`. They cannot score an incomplete run (I), and with a pool that became a miss after the first scored author (H)
+   they would still print "Yes" below the ceiling. A script beside the driver's, `outcome.py`, written, tested and pinned before the first scored author, does what H and I say in these two cases and
+   refuses in every other. The text decides if a line of a script differs from it. A run whose samples are all over can no longer be ended.
+   *Side:* none. It can only withhold an answer.
+   *Rejected:* to change the pinned scripts. That is one script fewer, but the seed comes from their commit and the driver was rehearsed with them. *Also rejected:* to do it by hand when it is needed.
+   Results would be known by then.
+M. **Three points that were left open, and the count of K.**
+   1. *"Complete" has one meaning.* More than two tasks left out is incomplete for S7 and for R8 alike, and gives no proposal for R8. R8 counts only the samples that the analysis counts, and a withheld
+      answer as failed. `outcome.py` prints the conditions of R8, and "met" is only the ground for a proposal.
+      *Side:* against R8, and so against Firth. It is the stricter reading of a word that the registration left open.
+      *Rejected:* to ask of R8 only `DONE` and the passes. A run too thin for S7 would then carry R8.
+   2. *A void or crash found after `DONE`.* It is replaced, as registered, after a ruling committed on `main` that names the sample and the cause and was written without a look at how the sample did. The
+      cause must be one that the registration already calls a void or a crash, and the kept files of the sample must show it. Before the ruling is written, the same look is taken at every kept sample
+      of both languages, by a script or by somebody who is told no result. The coordinating session starts the replacement in a session of its own, with the same kit, freeze and driver. If the kit
+      cannot be made byte for byte, or the model or its effort is no longer offered, the sample is lost and its cell closed. If the tools of the scoring are not the same byte for byte, every kept
+      answer is scored again and that pass counts; nobody chooses. The reviewer of the results looks for such voids once, before publication, with the pinned scripts.
+      *Side:* not known.
+      *Rejected:* to leave the sample out without a replacement. That would thin a cell after its result is known.
+   3. *A container lost with an item not ruled on.* If the author was over, the sample is void, in both languages, as when a log is gone before the test has read it. If not, it is a crash like every
+      other lost container.
+      *Side:* not known.
+      *Rejected:* to rule from the name of the item alone.
+   4. *The count of K* is done by a script that was written and tested before the run, with the merged commit of #381 as a pin of the second addition. If #381 is not
+      merged by then, or does not apply to the freeze, the count is left out and the report says so. No decision hangs on it.
+      *Side:* none.
+      *Rejected:* to pin the head of #381 as it is. It is not reviewed to its end.
 
 ## Consequences
 

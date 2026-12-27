@@ -115,34 +115,9 @@ jobs:
         run: |
           python3 tools/loop/check_runtime_bounds.py --artifacts /tmp/firth-ingress-bounds-std 2>&1 | tee /tmp/language-bounds-std.log
           python3 tools/loop/check_runtime_bounds.py --no-default-features --artifacts /tmp/firth-ingress-bounds-core 2>&1 | tee /tmp/language-bounds-core.log
-      - name: Verify Rust VM
-        working-directory: src/runtime/vm
-        run: |
-          rustup show
-          fmt_check() { rustfmt --edition 2024 --check $(find src tests examples macos-memory -name '*.rs'); }
-          fmt_check
-          # Rule 9: the check must fail on a planted break in an include!'d file, which cargo fmt never visits.
-          printf '\nfn  planted() {}\n' >> src/tests_text.rs
-          if fmt_check >/dev/null 2>&1; then
-            git checkout -- src/tests_text.rs
-            echo "the format check accepted a planted unformatted include!'d file" >&2
-            exit 1
-          fi
-          git checkout -- src/tests_text.rs
-          cargo clippy --locked --workspace --all-targets -- -D warnings
-          # What is compiled for macOS alone, checked here too, since its own job blocks nothing.
-          rustup target add aarch64-apple-darwin
-          macos_check() { cargo clippy --locked --workspace --lib --bins --target aarch64-apple-darwin -- -D warnings; }
-          macos_check
-          printf '\nfn planted() -> u8 { 0u32 }\n' >> macos-memory/src/lib.rs
-          if macos_check >/dev/null 2>&1; then
-            git checkout -- macos-memory/src/lib.rs
-            echo "the check for macOS accepted a planted type error" >&2
-            exit 1
-          fi
-          git checkout -- macos-memory/src/lib.rs
-          cargo test --locked --workspace
-          python3 tests/held_memory_planted.py
+      # It runs the debug firth-vm, and the steps before it built that without `std` last.
+      - name: Build the VM
+        run: cd src/runtime/vm && cargo build --locked
       - name: Reject unchecked claims and malformed adapter input
         run: python3 tools/loop/check_trust_boundaries.py 2>&1 | tee /tmp/language-trust.log
       - name: Recheck compiler admission and source binding
@@ -241,6 +216,63 @@ jobs:
             /tmp/firth-ingress-*
           retention-days: 7
           if-no-files-found: ignore
+
+  vm:
+    # Its own job: with it the language job reached its limit on a slower runner. It
+    # needs no Lean.
+    name: Rust VM and the time of its steps
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Verify Rust VM
+        working-directory: src/runtime/vm
+        run: |
+          rustup show
+          fmt_check() { rustfmt --edition 2024 --check $(find src tests examples glibc-memory macos-memory -name '*.rs'); }
+          fmt_check
+          # Rule 9: the check must fail on a planted break in an include!'d file, which cargo fmt never visits.
+          printf '\nfn  planted() {}\n' >> src/tests_text.rs
+          if fmt_check >/dev/null 2>&1; then
+            git checkout -- src/tests_text.rs
+            echo "the format check accepted a planted unformatted include!'d file" >&2
+            exit 1
+          fi
+          git checkout -- src/tests_text.rs
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo clippy --locked --lib --example step_times --features steptime -- -D warnings
+          cargo clippy --locked --lib --no-default-features -- -D warnings
+          # What is compiled for macOS alone, checked here too, since its own job blocks nothing.
+          rustup target add aarch64-apple-darwin
+          macos_check() { cargo clippy --locked --workspace --lib --bins --target aarch64-apple-darwin -- -D warnings; }
+          macos_check
+          printf '\nfn planted() -> u8 { 0u32 }\n' >> macos-memory/src/lib.rs
+          if macos_check >/dev/null 2>&1; then
+            git checkout -- macos-memory/src/lib.rs
+            echo "the check for macOS accepted a planted type error" >&2
+            exit 1
+          fi
+          git checkout -- macos-memory/src/lib.rs
+          cargo test --locked --workspace
+          python3 tests/held_memory_planted.py
+      # R4: no step on one element of a sequence takes time with its size.
+      - name: Time the steps on long sequences
+        working-directory: src/runtime/vm
+        run: |
+          step_times() { cargo run --release --locked --features steptime --example step_times -- "$@"; }
+          step_times
+          # Rule 9: it must fail on a VM whose sequences double, on one that frees at once, also
+          # what one leaf holds many times, and on two that leave the allocator alone.
+          for planted in doubling freed-at-once freed-with-its-leaf given-back unjoined; do
+            status=0
+            step_times --planted "$planted" | tee "$RUNNER_TEMP/planted.txt" || status=${PIPESTATUS[0]}
+            if [ "$status" -ne 1 ] || ! grep -q 'grows with n' "$RUNNER_TEMP/planted.txt"; then
+              echo "the step times accepted a VM with a planted defect: $planted" >&2
+              exit 1
+            fi
+          done
 
   s7-harder:
     # Its own jobs: the Firth references alone run about 490 cases through the

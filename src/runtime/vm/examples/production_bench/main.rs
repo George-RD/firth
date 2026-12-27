@@ -1,7 +1,8 @@
 //! Benchmarks of the production executor against the conformance executor.
 //!
 //! `cargo run --release --example production_bench` runs the built-in set:
-//! a scalar loop, an insertion sort, a sieve and a sequence sum (see
+//! a scalar loop, an insertion sort, a sieve, a sequence sum, writes to a long sequence,
+//! rows built and let go, and three loops that let a long value go in each turn (see
 //! `programs.rs`), each checked against its independently computed result,
 //! and, for `set`, `push`, a read of a sequence that is kept and a `set` on a
 //! copy of one, on a sequence of 1e3 to 1e6 elements, the bytes copied per iteration (`ProductionReport::copied_bytes`,
@@ -123,13 +124,7 @@ fn seq_int(values: &[i64]) -> Value {
 fn benchmark(name: &str, words: &[(&str, &str)], sizes: &[i64], expected: impl Fn(i64) -> Value) {
     let image = image(words);
     for &size in sizes {
-        let (report, time) = production(&image, vec![Value::Int(size)]);
-        assert_eq!(report.status, ProductionStatus::Complete, "{name} {size}");
-        assert_eq!(
-            report.stack,
-            vec![expected(size)],
-            "{name} {size}: wrong result"
-        );
+        let (report, time) = production_of(name, &image, size, &expected);
         let steps = report.cost.steps;
         let conformance = if steps <= CONFORMANCE_FUEL {
             let (conformance_steps, stack, conformance_time) =
@@ -147,12 +142,40 @@ fn benchmark(name: &str, words: &[(&str, &str)], sizes: &[i64], expected: impl F
         } else {
             String::from("past the conformance fuel cap")
         };
-        println!(
-            "| {name:<9} | {size:>8} | {steps:>11} | {:>9} ms {:>7} M/s | {conformance} |",
-            format!("{:.1}", time.as_secs_f64() * 1e3),
-            rate(steps, time),
-        );
+        benchmark_row(name, size, steps, time, &conformance);
     }
+}
+
+/// The same on the production executor alone: programs of so many or such large steps
+/// that the other would take minutes.
+fn benchmark_production(name: &str, words: &[(&str, &str)], size: i64, expected: i64) {
+    let (report, time) = production_of(name, &image(words), size, |_| Value::Int(expected));
+    benchmark_row(name, size, report.cost.steps, time, "not run");
+}
+
+/// The report of a benchmark that gives what is expected, and its time.
+fn production_of(
+    name: &str,
+    image: &Image,
+    size: i64,
+    expected: impl Fn(i64) -> Value,
+) -> (ProductionReport, Duration) {
+    let (report, time) = production(image, vec![Value::Int(size)]);
+    assert_eq!(report.status, ProductionStatus::Complete, "{name} {size}");
+    assert_eq!(
+        report.stack,
+        vec![expected(size)],
+        "{name} {size}: wrong result"
+    );
+    (report, time)
+}
+
+fn benchmark_row(name: &str, size: i64, steps: u64, time: Duration, conformance: &str) {
+    println!(
+        "| {name:<12} | {size:>8} | {steps:>11} | {:>9} ms {:>7} M/s | {conformance} |",
+        format!("{:.1}", time.as_secs_f64() * 1e3),
+        rate(steps, time),
+    );
 }
 
 /// Bytes copied and time taken per iteration of `body` on a sequence of
@@ -303,6 +326,7 @@ fn main() {
         Some(_) => "CPU time",
         None => "wall time (the system does not say the CPU time of a thread)",
     };
+    firth_vm::keep_freed_memory();
     println!("Times are {clock}, the fastest of {REPEATS} runs.\n");
     if !timed.is_empty() {
         requests(&timed);
@@ -322,6 +346,15 @@ fn main() {
     benchmark("seq-sum", programs::SEQ_SUM, &[4_000, 20_000], |n| {
         Value::Int(programs::expected_seq_sum(n))
     });
+    // Long sequences, and values that each turn makes and lets go of.
+    const LONG: i64 = 1 << 20;
+    let sum = programs::expected_seq_sum(LONG);
+    benchmark_production("seq-sum", programs::SEQ_SUM, LONG, sum);
+    benchmark_production("replace", programs::REPLACE, LONG, 5);
+    benchmark_production("rows-dropped", programs::ROWS_DROPPED, 1 << 17, 4);
+    benchmark_production("churn-ints", programs::CHURN_INTS, 1_000, 60_000);
+    benchmark_production("churn-texts", programs::CHURN_TEXTS, 100, 30_000);
+    benchmark_production("churn-text", programs::CHURN_TEXT, 1_000, 450_000);
     println!();
     println!(
         "Bytes copied (deterministic) and nanoseconds (measured, noisy) per loop iteration \
@@ -339,10 +372,10 @@ fn main() {
         let cells: Vec<String> = [1_000, 10_000, 100_000, 1_000_000]
             .iter()
             .map(|&size| {
-                // A `set` on a copy costs the sequence's size, so it runs fewer
-                // iterations at the larger sizes, but at least 200, so the
-                // copies outweigh building the sequence (the baseline the
-                // noise cutoff is judged against) even at 1e6 elements.
+                // A `set` on a copy copies a leaf, the last block and the path between
+                // them, and it runs fewer iterations at the larger sizes, but at least
+                // 200. At 1e6 elements building the sequence takes longer than they do,
+                // so the time is lost in the noise there.
                 let count = if count == 0 {
                     (20_000_000 / size).clamp(200, 100_000)
                 } else {

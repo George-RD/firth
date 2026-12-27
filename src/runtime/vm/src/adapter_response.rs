@@ -77,7 +77,7 @@ fn write_data(out: &mut String, value: &Value, types: &Declarations, limit: usiz
     /// A value that is being written: what is inside it and still to come,
     /// the names of a node's fields, and what ends it.
     struct Open<'a> {
-        rest: core::slice::Iter<'a, Value>,
+        rest: Parts<'a, Value>,
         names: Option<core::slice::Iter<'a, (String, DataType)>>,
         first: bool,
         end: &'static str,

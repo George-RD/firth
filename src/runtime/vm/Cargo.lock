@@ -22,9 +22,14 @@ dependencies = [
 name = "firth-vm"
 version = "0.1.0"
 dependencies = [
+ "firth-vm-glibc-memory",
  "firth-vm-macos-memory",
  "rustix",
 ]
+
+[[package]]
+name = "firth-vm-glibc-memory"
+version = "0.1.0"
 
 [[package]]
 name = "firth-vm-macos-memory"

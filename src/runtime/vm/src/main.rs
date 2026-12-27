@@ -46,6 +46,8 @@ fn read_bounded(source: impl Read, limit: usize) -> std::io::Result<Vec<u8>> {
 }
 
 fn main() -> ExitCode {
+    #[cfg(feature = "std")]
+    firth_vm::keep_freed_memory();
     let args: Vec<OsString> = env::args_os().skip(1).collect();
     // A panic is a defect of the VM, not an outcome of the program; the
     // default hook has said on standard error what it was.

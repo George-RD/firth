@@ -130,11 +130,11 @@ impl Drop for Node {
 /// `SeqValue` with its items shared.
 #[derive(Debug, Clone)]
 enum ProdSeq {
-    Ints(Vec<i64>),
-    Bools(Vec<bool>),
+    Ints(Chunks<i64>),
+    Bools(Chunks<bool>),
     Items {
         element: DataType,
-        items: Vec<ProdSlot>,
+        items: Chunks<ProdSlot>,
     },
 }
 
@@ -159,8 +159,9 @@ impl core::fmt::Debug for ProdNode {
 }
 
 impl Drop for ProdNode {
+    #[inline]
     fn drop(&mut self) {
-        drop_data(core::mem::take(&mut self.fields));
+        drop_slots(&mut self.fields);
     }
 }
 
@@ -195,12 +196,11 @@ impl SeqValue {
     }
 }
 
-/// One level of a data value, taken apart. `T` is what holds the values
-/// inside it.
-enum Level<T> {
+/// One level of a data value, taken apart. `I` is the list of the values inside it.
+enum Level<I> {
     Leaf(Leaf),
-    Items(DataType, Vec<T>),
-    Node(Arc<str>, u32, Vec<T>),
+    Items(DataType, I),
+    Node(Arc<str>, u32, I),
 }
 
 /// A data value with no other inside it.
@@ -219,31 +219,30 @@ enum View<'a, T> {
     Bool(bool),
     Unit,
     Text(&'a [u8]),
-    Ints(&'a [i64]),
-    Bools(&'a [bool]),
-    Items(&'a DataType, &'a [T]),
-    Node(&'a Arc<str>, u32, &'a [T]),
+    Ints(Parts<'a, i64>),
+    Bools(Parts<'a, bool>),
+    Items(&'a DataType, Parts<'a, T>),
+    Node(&'a Arc<str>, u32, Parts<'a, T>),
     /// Not a data value.
     Other,
 }
 
 /// What `Value` and `ProdSlot` have in common.
 trait Data: Sized + Clone {
+    /// The values inside one that is taken apart.
+    type Inside: ExactSizeIterator<Item = Self>;
+
     fn view(&self) -> View<'_, Self>;
 
     /// Takes a data value apart. What is held elsewhere too is copied, one
     /// level deep. `None` for a value that is not data.
-    fn open(self) -> Option<Level<Self>>;
+    fn open(self) -> Option<Level<Self::Inside>>;
 
-    fn close(level: Level<Self>) -> Self;
+    fn close(level: Level<Vec<Self>>) -> Self;
 
     /// Where the value is, if it is held by a reference, and whether it is
     /// held elsewhere too.
     fn place(&self) -> Option<(usize, bool)>;
-
-    /// Moves the values inside this one to `pending`, if it held them alone,
-    /// so that dropping it is not recursive.
-    fn empty_into(self, pending: &mut Vec<Self>);
 
     /// The equality of two values that are not data.
     fn same_other(&self, _other: &Self) -> bool {
@@ -251,10 +250,10 @@ trait Data: Sized + Clone {
     }
 
     /// The values inside this one.
-    fn inside(&self) -> &[Self] {
+    fn inside(&self) -> Parts<'_, Self> {
         match self.view() {
             View::Items(_, inside) | View::Node(_, _, inside) => inside,
-            _ => &[],
+            _ => Parts::of(&[]),
         }
     }
 
@@ -276,23 +275,25 @@ trait Data: Sized + Clone {
 }
 
 impl Data for Value {
+    type Inside = vec::IntoIter<Self>;
+
     fn view(&self) -> View<'_, Self> {
         match self {
             Self::Int(value) => View::Int(*value),
             Self::Bool(value) => View::Bool(*value),
             Self::Unit => View::Unit,
             Self::Text(bytes) => View::Text(bytes),
-            Self::Seq(SeqValue::Ints(items)) => View::Ints(items),
-            Self::Seq(SeqValue::Bools(items)) => View::Bools(items),
-            Self::Seq(SeqValue::Items { element, items }) => View::Items(element, items),
-            Self::Node(node) => View::Node(&node.name, node.case, &node.fields),
+            Self::Seq(SeqValue::Ints(items)) => View::Ints(Parts::of(items)),
+            Self::Seq(SeqValue::Bools(items)) => View::Bools(Parts::of(items)),
+            Self::Seq(SeqValue::Items { element, items }) => View::Items(element, Parts::of(items)),
+            Self::Node(node) => View::Node(&node.name, node.case, Parts::of(&node.fields)),
             Self::Bytes(_) | Self::Quotation(_) | Self::PrimitiveValue { .. } | Self::World => {
                 View::Other
             }
         }
     }
 
-    fn open(self) -> Option<Level<Self>> {
+    fn open(self) -> Option<Level<Self::Inside>> {
         Some(match self {
             Self::Int(value) => Level::Leaf(Leaf::Int(value)),
             Self::Bool(value) => Level::Leaf(Leaf::Bool(value)),
@@ -305,14 +306,14 @@ impl Data for Value {
                 Level::Leaf(Leaf::Bools(Arc::unwrap_or_clone(items)))
             }
             Self::Seq(SeqValue::Items { element, items }) => {
-                Level::Items(element, Arc::unwrap_or_clone(items))
+                Level::Items(element, Arc::unwrap_or_clone(items).into_iter())
             }
             Self::Node(mut node) => {
                 let fields = match Arc::get_mut(&mut node) {
                     Some(node) => core::mem::take(&mut node.fields),
                     None => node.fields.clone(),
                 };
-                Level::Node(Arc::clone(&node.name), node.case, fields)
+                Level::Node(Arc::clone(&node.name), node.case, fields.into_iter())
             }
             Self::Bytes(_) | Self::Quotation(_) | Self::PrimitiveValue { .. } | Self::World => {
                 return None;
@@ -320,7 +321,7 @@ impl Data for Value {
         })
     }
 
-    fn close(level: Level<Self>) -> Self {
+    fn close(level: Level<Vec<Self>>) -> Self {
         match level {
             Level::Leaf(Leaf::Int(value)) => Self::Int(value),
             Level::Leaf(Leaf::Bool(value)) => Self::Bool(value),
@@ -350,30 +351,32 @@ impl Data for Value {
         }
     }
 
-    fn empty_into(self, pending: &mut Vec<Self>) {
-        match self {
-            Self::Node(node) => {
-                if let Some(mut node) = Arc::into_inner(node) {
-                    queue_dropped(pending, &mut node.fields, |field| {
-                        !field.inside().is_empty()
-                    });
-                }
-            }
-            Self::Seq(SeqValue::Items { items, .. }) => {
-                if let Some(mut items) = Arc::into_inner(items) {
-                    queue_dropped(pending, &mut items, |item| !item.inside().is_empty());
-                }
-            }
-            _ => {}
-        }
-    }
-
     fn same_other(&self, other: &Self) -> bool {
         self == other
     }
 }
 
 impl Data for ProdSlot {
+    type Inside = Taken<Self>;
+
+    /// As the default, but without the parts, which take time to make.
+    #[inline]
+    fn has_type(&self, data_type: &DataType) -> bool {
+        match (self, data_type) {
+            (Self::Int(_), DataType::Int)
+            | (Self::Bool(_), DataType::Bool)
+            | (Self::Unit, DataType::Unit)
+            | (Self::Text(_), DataType::Text) => true,
+            (Self::Seq(items), DataType::Seq(element)) => match &**items {
+                ProdSeq::Ints(_) => **element == DataType::Int,
+                ProdSeq::Bools(_) => **element == DataType::Bool,
+                ProdSeq::Items { element: own, .. } => *own == **element,
+            },
+            (Self::Node(node), DataType::Named(name)) => node.name == *name,
+            _ => false,
+        }
+    }
+
     fn view(&self) -> View<'_, Self> {
         match self {
             Self::Int(value) => View::Int(*value),
@@ -381,11 +384,11 @@ impl Data for ProdSlot {
             Self::Unit => View::Unit,
             Self::Text(bytes) => View::Text(bytes),
             Self::Seq(items) => match &**items {
-                ProdSeq::Ints(items) => View::Ints(items),
-                ProdSeq::Bools(items) => View::Bools(items),
-                ProdSeq::Items { element, items } => View::Items(element, items),
+                ProdSeq::Ints(items) => View::Ints(items.parts()),
+                ProdSeq::Bools(items) => View::Bools(items.parts()),
+                ProdSeq::Items { element, items } => View::Items(element, items.parts()),
             },
-            Self::Node(node) => View::Node(&node.name, node.case, &node.fields),
+            Self::Node(node) => View::Node(&node.name, node.case, Parts::of(&node.fields)),
             Self::Bytes(_)
             | Self::Prim(_)
             | Self::Quote(_)
@@ -395,22 +398,23 @@ impl Data for ProdSlot {
         }
     }
 
-    fn open(self) -> Option<Level<Self>> {
+    fn open(self) -> Option<Level<Self::Inside>> {
         Some(match self {
             Self::Int(value) => Level::Leaf(Leaf::Int(value)),
             Self::Bool(value) => Level::Leaf(Leaf::Bool(value)),
             Self::Unit => Level::Leaf(Leaf::Unit),
-            Self::Text(bytes) => Level::Leaf(Leaf::Text(Rc::unwrap_or_clone(bytes))),
+            Self::Text(bytes) => Level::Leaf(Leaf::Text(Rc::unwrap_or_clone(bytes).into_vec())),
             Self::Seq(items) => match Rc::unwrap_or_clone(items) {
-                ProdSeq::Ints(items) => Level::Leaf(Leaf::Ints(items)),
-                ProdSeq::Bools(items) => Level::Leaf(Leaf::Bools(items)),
-                ProdSeq::Items { element, items } => Level::Items(element, items),
+                ProdSeq::Ints(items) => Level::Leaf(Leaf::Ints(items.into_vec())),
+                ProdSeq::Bools(items) => Level::Leaf(Leaf::Bools(items.into_vec())),
+                ProdSeq::Items { element, items } => Level::Items(element, Taken::of(items)),
             },
             Self::Node(mut node) => {
                 let fields = match Rc::get_mut(&mut node) {
                     Some(node) => core::mem::take(&mut node.fields),
                     None => node.fields.clone(),
                 };
+                let fields = Taken::of(Chunks::Near(fields));
                 Level::Node(Arc::clone(&node.name), node.case, fields)
             }
             Self::Bytes(_)
@@ -422,16 +426,19 @@ impl Data for ProdSlot {
         })
     }
 
-    fn close(level: Level<Self>) -> Self {
+    fn close(level: Level<Vec<Self>>) -> Self {
         let sequence = |items| Self::Seq(Rc::new(items));
         match level {
             Level::Leaf(Leaf::Int(value)) => Self::Int(value),
             Level::Leaf(Leaf::Bool(value)) => Self::Bool(value),
             Level::Leaf(Leaf::Unit) => Self::Unit,
-            Level::Leaf(Leaf::Text(bytes)) => Self::Text(Rc::new(bytes)),
-            Level::Leaf(Leaf::Ints(items)) => sequence(ProdSeq::Ints(items)),
-            Level::Leaf(Leaf::Bools(items)) => sequence(ProdSeq::Bools(items)),
-            Level::Items(element, items) => sequence(ProdSeq::Items { element, items }),
+            Level::Leaf(Leaf::Text(bytes)) => Self::Text(Rc::new(TextBytes(bytes))),
+            Level::Leaf(Leaf::Ints(items)) => sequence(ProdSeq::Ints(Chunks::from_vec(items))),
+            Level::Leaf(Leaf::Bools(items)) => sequence(ProdSeq::Bools(Chunks::from_vec(items))),
+            Level::Items(element, items) => sequence(ProdSeq::Items {
+                element,
+                items: Chunks::from_vec(items),
+            }),
             Level::Node(name, case, fields) => Self::Node(Rc::new(ProdNode { name, case, fields })),
         }
     }
@@ -453,33 +460,28 @@ impl Data for ProdSlot {
             _ => None,
         }
     }
+}
 
-    fn empty_into(self, pending: &mut Vec<Self>) {
-        match self {
-            Self::Node(node) => {
-                if let Some(mut node) = Rc::into_inner(node) {
-                    queue_dropped(pending, &mut node.fields, |field| {
-                        !field.inside().is_empty()
-                    });
+/// Drops values however deep they nest.
+fn drop_data(mut pending: Vec<Value>) {
+    if pending.iter().all(|value| value.inside().is_done()) {
+        return;
+    }
+    let nested = |value: &Value| !value.inside().is_done();
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Node(node) => {
+                if let Some(mut node) = Arc::into_inner(node) {
+                    queue_dropped(&mut pending, &mut node.fields, nested);
                 }
             }
-            Self::Seq(items) => {
-                if let Some(ProdSeq::Items { mut items, .. }) = Rc::into_inner(items) {
-                    queue_dropped(pending, &mut items, |item| !item.inside().is_empty());
+            Value::Seq(SeqValue::Items { items, .. }) => {
+                if let Some(mut items) = Arc::into_inner(items) {
+                    queue_dropped(&mut pending, &mut items, nested);
                 }
             }
             _ => {}
         }
-    }
-}
-
-/// Drops values however deep they nest.
-fn drop_data<T: Data>(mut pending: Vec<T>) {
-    if pending.iter().all(|value| value.inside().is_empty()) {
-        return;
-    }
-    while let Some(value) = pending.pop() {
-        value.empty_into(&mut pending);
     }
 }
 
@@ -498,7 +500,7 @@ fn compare_data<T: Data>(left: &[T], right: &[T]) -> Result<bool, VmError> {
         return Ok(false);
     }
     let mut compared = alloc::collections::BTreeSet::new();
-    let mut top = left.iter().zip(right);
+    let mut top = Parts::of(left).zip(Parts::of(right));
     // What is still to do outside `top`, none of it finished, so that a long
     // list takes no room. Most comparisons are of two scalars or texts and
     // never make one.
@@ -562,7 +564,7 @@ fn compare_data<T: Data>(left: &[T], right: &[T]) -> Result<bool, VmError> {
         if inside.0.len() != inside.1.len() {
             return Ok(false);
         }
-        let outside = core::mem::replace(&mut top, inside.0.iter().zip(inside.1));
+        let outside = core::mem::replace(&mut top, inside.0.zip(inside.1));
         if outside.len() > 0 {
             reserve(&mut pending, 1)?;
             pending.push(outside);
@@ -587,18 +589,18 @@ fn walk<'a, T: Data, E>(
     value: &'a T,
     mut visit: impl FnMut(&'a T) -> Result<(), E>,
 ) -> Result<(), E> {
-    let mut pending = vec![core::slice::from_ref(value).iter()];
+    let mut pending = vec![Parts::of(core::slice::from_ref(value))];
     while let Some(top) = pending.last_mut() {
         let Some(value) = top.next() else {
             pending.pop();
             continue;
         };
-        if top.len() == 0 {
+        if top.is_done() {
             pending.pop();
         }
         visit(value)?;
-        if !value.inside().is_empty() {
-            pending.push(value.inside().iter());
+        if !value.inside().is_done() {
+            pending.push(value.inside());
         }
     }
     Ok(())
@@ -623,20 +625,20 @@ impl Shape {
 /// places in `value` is held in as many places in the result, so the result is
 /// no larger. `None` for a value that is not data.
 fn convert<A: Data, B: Data>(mut value: A) -> Option<B> {
-    struct Open<A, B> {
+    struct Open<A: Data, B> {
         shape: Shape,
         /// Where the value was, if it is held elsewhere too.
         shared: Option<usize>,
-        rest: vec::IntoIter<A>,
+        rest: A::Inside,
         done: Vec<B>,
     }
-    impl<A, B> Open<A, B> {
-        fn new(shape: Shape, shared: Option<usize>, inside: Vec<A>) -> Self {
+    impl<A: Data, B> Open<A, B> {
+        fn new(shape: Shape, shared: Option<usize>, inside: A::Inside) -> Self {
             Self {
                 shape,
                 shared,
                 done: Vec::with_capacity(inside.len()),
-                rest: inside.into_iter(),
+                rest: inside,
             }
         }
     }
@@ -709,7 +711,7 @@ impl ProdSlot {
     fn shared_bytes(&self) -> u64 {
         let mut bytes = 0_u64;
         let mut seen = alloc::collections::BTreeSet::new();
-        let mut pending = vec![(core::slice::from_ref(self).iter(), false)];
+        let mut pending = vec![(Parts::of(core::slice::from_ref(self)), false)];
         while let Some((top, kept)) = pending.last_mut() {
             let Some(slot) = top.next() else {
                 pending.pop();
@@ -717,7 +719,7 @@ impl ProdSlot {
             };
             let place = slot.place();
             let kept = *kept || place.is_some_and(|(_, shared)| shared);
-            if top.len() == 0 {
+            if top.is_done() {
                 pending.pop();
             }
             // A node or a sequence of items is written out once, wherever it is
@@ -738,8 +740,8 @@ impl ProdSlot {
                     _ => 0,
                 } as u64);
             }
-            if !slot.inside().is_empty() {
-                pending.push((slot.inside().iter(), kept));
+            if !slot.inside().is_done() {
+                pending.push((slot.inside(), kept));
             }
         }
         bytes
@@ -779,11 +781,19 @@ trait Run: Sized {
     fn len(&self) -> usize;
     /// The bytes one unit counts for when it is copied.
     fn width(&self) -> usize;
-    /// The units from `start` to `end`, which are inside, with room for
-    /// `capacity`.
-    fn copy_range(&self, start: usize, end: usize, capacity: usize) -> Result<Self, VmError>;
-    /// Keeps only the units from `start` to `end`, which are inside.
-    fn cut(&mut self, start: usize, end: usize);
+    /// The units from `start` to `end`, which are inside, with room for `additional`
+    /// more, and how many were copied and not shared.
+    fn copy_range(
+        &self,
+        start: usize,
+        end: usize,
+        additional: usize,
+    ) -> Result<(Self, usize), VmError>;
+    /// Before `cut`: memory for what it copies.
+    fn cut_room(&self, start: usize, end: usize) -> Result<(), VmError>;
+    /// Keeps only the units from `start` to `end`, which are inside. Gives how many it
+    /// copied.
+    fn cut(&mut self, start: usize, end: usize) -> usize;
     /// Makes room for `additional` more units.
     fn grow(&mut self, additional: usize) -> Result<(), VmError>;
     /// Adds the units of `other`, which is of the same type.
@@ -802,12 +812,7 @@ fn copy_items<T: Clone>(
     Ok(copy)
 }
 
-fn cut_items<T>(items: &mut Vec<T>, start: usize, end: usize) {
-    items.truncate(end);
-    items.drain(..start);
-}
-
-impl Run for Vec<u8> {
+impl Run for TextBytes {
     fn of_slot(slot: ProdSlot) -> Result<Rc<Self>, ProdSlot> {
         match slot {
             ProdSlot::Text(bytes) => Ok(bytes),
@@ -820,27 +825,42 @@ impl Run for Vec<u8> {
     }
 
     fn len(&self) -> usize {
-        Vec::len(self)
+        self.0.len()
     }
 
     fn width(&self) -> usize {
         1
     }
 
-    fn copy_range(&self, start: usize, end: usize, capacity: usize) -> Result<Self, VmError> {
-        copy_items(self, start, end, capacity)
+    fn copy_range(
+        &self,
+        start: usize,
+        end: usize,
+        additional: usize,
+    ) -> Result<(Self, usize), VmError> {
+        let length = end - start;
+        let capacity = length
+            .checked_add(additional)
+            .ok_or(VmError::AllocationFailure)?;
+        Ok((Self(copy_items(self, start, end, capacity)?), length))
     }
 
-    fn cut(&mut self, start: usize, end: usize) {
-        cut_items(self, start, end);
+    fn cut_room(&self, _: usize, _: usize) -> Result<(), VmError> {
+        Ok(())
+    }
+
+    fn cut(&mut self, start: usize, end: usize) -> usize {
+        self.0.truncate(end);
+        self.0.drain(..start);
+        0
     }
 
     fn grow(&mut self, additional: usize) -> Result<(), VmError> {
-        reserve(self, additional)
+        reserve(&mut self.0, additional)
     }
 
     fn append(&mut self, other: &Self) -> Result<(), VmError> {
-        self.extend_from_slice(other);
+        self.0.extend_from_slice(other);
         Ok(())
     }
 }
@@ -873,39 +893,59 @@ impl Run for ProdSeq {
         }
     }
 
-    fn copy_range(&self, start: usize, end: usize, capacity: usize) -> Result<Self, VmError> {
+    fn copy_range(
+        &self,
+        start: usize,
+        end: usize,
+        additional: usize,
+    ) -> Result<(Self, usize), VmError> {
         Ok(match self {
-            Self::Ints(items) => Self::Ints(copy_items(items, start, end, capacity)?),
-            Self::Bools(items) => Self::Bools(copy_items(items, start, end, capacity)?),
-            Self::Items { element, items } => Self::Items {
-                element: element.clone(),
-                items: copy_items(items, start, end, capacity)?,
-            },
+            Self::Ints(items) => {
+                let (items, copied) = items.copy_range(start, end, additional)?;
+                (Self::Ints(items), copied)
+            }
+            Self::Bools(items) => {
+                let (items, copied) = items.copy_range(start, end, additional)?;
+                (Self::Bools(items), copied)
+            }
+            Self::Items { element, items } => {
+                let (items, copied) = items.copy_range(start, end, additional)?;
+                let element = element.clone();
+                (Self::Items { element, items }, copied)
+            }
         })
     }
 
-    fn cut(&mut self, start: usize, end: usize) {
+    fn cut_room(&self, start: usize, end: usize) -> Result<(), VmError> {
         match self {
-            Self::Ints(items) => cut_items(items, start, end),
-            Self::Bools(items) => cut_items(items, start, end),
-            Self::Items { items, .. } => cut_items(items, start, end),
+            Self::Ints(items) => items.cut_room(start, end),
+            Self::Bools(items) => items.cut_room(start, end),
+            Self::Items { items, .. } => items.cut_room(start, end),
+        }
+    }
+
+    fn cut(&mut self, start: usize, end: usize) -> usize {
+        match self {
+            Self::Ints(items) => items.cut(start, end),
+            Self::Bools(items) => items.cut(start, end),
+            Self::Items { items, .. } => items.cut(start, end),
         }
     }
 
     fn grow(&mut self, additional: usize) -> Result<(), VmError> {
         match self {
-            Self::Ints(items) => reserve(items, additional),
-            Self::Bools(items) => reserve(items, additional),
-            Self::Items { items, .. } => reserve(items, additional),
+            Self::Ints(items) => items.grow(additional),
+            Self::Bools(items) => items.grow(additional),
+            Self::Items { items, .. } => items.grow(additional),
         }
     }
 
     fn append(&mut self, other: &Self) -> Result<(), VmError> {
         match (self, other) {
-            (Self::Ints(items), Self::Ints(more)) => items.extend_from_slice(more),
-            (Self::Bools(items), Self::Bools(more)) => items.extend_from_slice(more),
+            (Self::Ints(items), Self::Ints(more)) => items.append(more),
+            (Self::Bools(items), Self::Bools(more)) => items.append(more),
             (Self::Items { items, .. }, Self::Items { items: more, .. }) => {
-                items.extend_from_slice(more);
+                items.append(more);
             }
             _ => return Err(VmError::TypeFault),
         }
@@ -913,15 +953,39 @@ impl Run for ProdSeq {
     }
 }
 
+/// The types that a fast write does not look at: none, but for a planted defect.
+#[derive(Clone, Copy)]
+struct AnyType {
+    sequence: bool,
+    item: bool,
+}
+
+impl AnyType {
+    /// Whether a sequence of `element` is one of `own`, and `item` belongs in it.
+    #[inline(always)]
+    fn fits(self, element: &DataType, item: &ProdSlot, own: &DataType) -> bool {
+        (self.sequence || element == own) && (self.item || item.has_type(own))
+    }
+}
+
 impl ProdSeq {
     fn empty(element: &DataType) -> Self {
         match element {
-            DataType::Int => Self::Ints(Vec::new()),
-            DataType::Bool => Self::Bools(Vec::new()),
+            DataType::Int => Self::Ints(Chunks::new()),
+            DataType::Bool => Self::Bools(Chunks::new()),
             _ => Self::Items {
                 element: element.clone(),
-                items: Vec::new(),
+                items: Chunks::new(),
             },
+        }
+    }
+
+    /// Before `set` at `index`, which is inside: memory for what it copies.
+    fn write_room(&self, index: usize) -> Result<(), VmError> {
+        match self {
+            Self::Ints(items) => items.write_room(index),
+            Self::Bools(items) => items.write_room(index),
+            Self::Items { items, .. } => items.write_room(index),
         }
     }
 
@@ -934,12 +998,14 @@ impl ProdSeq {
         }
     }
 
-    /// Replaces the item at `index`. An index past the end is a primitive
-    /// fault, and an item of another type a type fault.
-    fn set(&mut self, index: usize, item: ProdSlot) -> Result<(), VmError> {
-        fn put<T>(items: &mut [T], index: usize, item: T) -> Result<(), VmError> {
-            *items.get_mut(index).ok_or(VmError::PrimitiveFault)? = item;
-            Ok(())
+    /// Replaces the item at `index`, and gives how many items were copied for that. An
+    /// index past the end is a primitive fault, and an item of another type a type
+    /// fault.
+    fn set(&mut self, index: usize, item: ProdSlot) -> Result<usize, VmError> {
+        fn put<T: Cell>(items: &mut Chunks<T>, index: usize, item: T) -> Result<usize, VmError> {
+            let (place, copied) = items.get_mut(index).ok_or(VmError::PrimitiveFault)?;
+            *place = item;
+            Ok(copied)
         }
         match (self, item) {
             (Self::Ints(items), ProdSlot::Int(item)) => put(items, index, item),
@@ -948,6 +1014,55 @@ impl ProdSeq {
                 put(items, index, item)
             }
             _ => Err(VmError::TypeFault),
+        }
+    }
+
+    /// Swaps `item` into the place at `index` of a sequence of type `own`. Where the
+    /// index is outside, a type is another or something would have to be copied, it
+    /// gives `false` and changes nothing.
+    /// The old item is left in `item`. `any` is a planted defect: which types are
+    /// not looked at.
+    #[inline]
+    fn swap_in(
+        &mut self,
+        index: usize,
+        item: &mut ProdSlot,
+        own: &PrimitiveType,
+        any: AnyType,
+    ) -> bool {
+        fn put<T: Cell>(items: &mut Chunks<T>, index: usize, item: &mut T) -> bool {
+            items
+                .own_mut(index)
+                .map(|place| core::mem::swap(place, item))
+                .is_some()
+        }
+        let PrimitiveType::Data(DataType::Seq(own)) = own else {
+            return false;
+        };
+        match (self, item, &**own) {
+            (Self::Ints(items), ProdSlot::Int(item), DataType::Int) => put(items, index, item),
+            (Self::Bools(items), ProdSlot::Bool(item), DataType::Bool) => put(items, index, item),
+            (Self::Items { element, items }, item, own) => {
+                any.fits(element, item, own) && put(items, index, item)
+            }
+            _ => false,
+        }
+    }
+
+    /// Moves `item` to the end of a sequence of type `own` that has room for it, in
+    /// the same way.
+    #[inline]
+    fn push_in_room(&mut self, item: &mut ProdSlot, own: &PrimitiveType, any: AnyType) -> bool {
+        let PrimitiveType::Data(DataType::Seq(own)) = own else {
+            return false;
+        };
+        match (self, item, &**own) {
+            (Self::Ints(items), ProdSlot::Int(item), DataType::Int) => items.push_in_room(item),
+            (Self::Bools(items), ProdSlot::Bool(item), DataType::Bool) => items.push_in_room(item),
+            (Self::Items { element, items }, item, own) => {
+                any.fits(element, item, own) && items.push_in_room(item)
+            }
+            _ => false,
         }
     }
 
@@ -1218,7 +1333,7 @@ fn check_data(
     }
     let mut known = KnownTypes::new(types);
     let mut seen = alloc::collections::BTreeSet::new();
-    let mut pending = vec![(core::slice::from_ref(value).iter(), None, 0)];
+    let mut pending = vec![(Parts::of(core::slice::from_ref(value)), None, 0)];
     while let Some((top, expected, nesting)) = pending.last_mut() {
         let Some(value) = top.next() else {
             pending.pop();
@@ -1231,7 +1346,7 @@ fn check_data(
             }
         }
         let mut nesting = *nesting;
-        if top.len() == 0 {
+        if top.is_done() {
             pending.pop();
         }
         let expected = match value.view() {
@@ -1267,7 +1382,7 @@ fn check_data(
             // Checked where it was seen first. (Its size counts each time.)
             continue;
         }
-        if !value.inside().is_empty() {
+        if !value.inside().is_done() {
             pending.push((value.inside().iter(), expected, nesting));
         }
     }

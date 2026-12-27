@@ -40,12 +40,18 @@ pub const MAX_INPUT_BYTES: usize = MAX_BYTES;
 #[doc(hidden)]
 pub mod replaced;
 
+#[cfg(feature = "steptime")]
+#[doc(hidden)]
+pub mod step_times;
+
 include!("types.rs");
 include!("host.rs");
 include!("prim_key.rs");
 include!("declarations.rs");
 include!("data.rs");
 include!("memory.rs");
+include!("chunks.rs");
+include!("garbage.rs");
 #[cfg(feature = "std")]
 include!("host_real.rs");
 include!("fixtures.rs");
