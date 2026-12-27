@@ -54,8 +54,8 @@ Left:
 - **glibc.** The time that it takes to sort a freed block grows with the number of different
   sizes that the large free blocks have, and no request can prevent that. A program with 30,000
   texts of 11,000 to 40,000 bytes, all of different sizes, and a small row after each took 4.1
-  ms for one append, and one with 14,000 texts of up to 200,000 bytes 10 ms for one pause. So
-  the row is not met on Linux. `dec.sequence-blocks`, "What glibc does", has the reasoning and
+  ms for one append, and one with 14,000 texts of up to 200,000 bytes 7.5 ms for
+  one append and 10 for one pause. So the row is not met on Linux. `dec.sequence-blocks`, "What glibc does", has the reasoning and
   the alternative that was tried, an allocator whose time has a bound (TLSF), with its cost.
   That decision keeps glibc for now: what is left to do is an allocator with a bound that can
   also give memory back, so that the tests of the memory limit pass.
@@ -96,6 +96,15 @@ Left:
   that takes no new memory, such as one that goes through the blocks that are being freed, since
   it can grow with the depth of the value and a reserve of fixed size is not enough. Then
   `what_cannot_be_listed_is_freed_at_once` in `tests_chunks.rs` asserts 0 for nested values too.
+- **Other builds and hosts.** The times were taken with the allocators of glibc and macOS, in
+  programs that call `keep_freed_memory`, as `firth-vm` does, and with pointers of 64 bits. A
+  program that uses the VM as a library without that call has steps that take time with the
+  size of what is free: `given-back` of `step_times` is one, and its drop took 4.2 ms at 2^20
+  on Linux (job 160849278271). With another allocator there is only the trial of TLSF
+  (`dec.sequence-blocks`), and nothing is recorded on 32 bits.
+  A build without `std` has no list and frees everything at once. Where there is no memory for the
+  list, a step frees a long text or a long sequence of numbers at once too (`free_unlisted`).
+  Either these get a bound and a time, or a decision says which builds row R4 is about.
 - **The row.** A PR of its own moves R4, with this evidence, if it meets the row.
 
 ## Acceptance criteria
