@@ -118,6 +118,10 @@ more, with a type of its own for each bound local, and for what this does not se
 it follows which operations run beneath values that were moved away.
 `FirthPlacementTest.lean` has a program with each of the faults above, accepted by
 the type checker and refused by the check, and the four right bodies, accepted.
+The test asks the elaborator's checker. The kernel's (`KernelTyping.check`) was run
+by hand in review, on the 44 wrong programs that the test had then. It accepts all
+but two, which have no kernel type as they are written: one has type variables, and
+one uses a declared type.
 It has further wrong programs that reviews of the check found.
 
 The report says that the compiler could not confirm the word, as a word that is

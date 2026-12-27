@@ -14,6 +14,8 @@ known. The words that are used and not declared are
 ```
 : with (forall ρ ρ2; ρ f:[ ρ -- ρ2 ] g:[ ρ2 -- ρ2 ] -- ρ2 h:[ ρ2 -- ρ2 ]) swap dip ;
 : prep (forall ρ ρ2; ρ f:[ ρ x:Int -- ρ2 ] -- ρ g:[ ρ -- ρ2 ]) [ 7 ] swap compose ;
+: ap (forall ρ ρ2; ρ f:[ ρ -- ρ2 ] -- ρ2) call ;
+: tee (forall ρ ρ2; ρ f:[ ρ -- ρ2 ] -- ρ2 g:[ ρ -- ρ2 ]) locals { f } { f ap f } ;
 ```
 
 ### A returned quotation that a `locals` block has cut from its stack
@@ -46,23 +48,38 @@ The operation runs beneath a value that erasure moved off the stack, and its typ
 names a value below, which it does not take. It was met only in large random
 words.
 
-### Code after a call that never returns, in a `locals` block of a branch
+### A given quotation run beside one that a word returned
+
+```
+: w (forall ρ; ρ a:Int -- ρ a:Int) [ 1 prim + ] [ call [ ] tee ap ] call ;
+```
+
+The body is given a quotation and runs it, and runs the one that `tee` returned.
+Erasure keeps the two apart by moving a value of the stack aside, and what the body
+is given may reach that value. No local is needed. Way out: name the given
+quotation and run it with a word, `[ locals { f } { f ap [ ] tee ap } ]`. Where it
+runs first, `ap` in place of `call` is enough: `[ ap [ ] tee ap ]`.
+
+### Code after a call that never returns, in a quotation
 
 ```
 : stop (forall ρ ρ2; ρ -- ρ2) stop ;
-: w (forall ρ; ρ x:Int y:Int b:Int c:Int -- ρ r:Int s:Int t:Int) locals { b c }
-  { c true [ drop drop ] [ c locals { d } { stop drop drop } ] if b c } ;
+: v (forall ρ; ρ a:Int -- ρ r:Int) [ locals { x } { [ stop ] call x } ] call ;
+: w (forall ρ; ρ a:Int -- ρ) [ locals { x } { [ stop ] call } ] call ;
 ```
 
-What follows `stop` is never run, and in the branch itself it is not checked. In a
-`locals` block there it is, when nothing is known of the stack any more. Way out:
-leave out what follows.
+What follows such a call is never run. In a word, and in a branch, it is not
+checked. In a quotation it is, as a stack of which nothing is known may there be
+left by a quotation that was given, and that returns. In `w` it is the code by
+which the compiler drops `x`. Way out: leave out what follows, and drop a local
+that is not used before the call, `x drop [ stop ] call`.
 
 ### A word whose types are very large
 
 `[ 1 ] locals { q } { [ q q ] } locals { q } { [ q q ] }` and so on: each step
-doubles the type. The check stops after 10,000,000 visits to a part of a type.
-Way out: split the word.
+doubles the type. The check stops after 10,000,000 visits to a part of a type. A
+word that makes more than a thousand calls above some thousands of values needs as
+many, as each call reads the whole stack. Way out: split the word.
 
 ## Way
 

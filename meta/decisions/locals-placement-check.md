@@ -16,8 +16,9 @@ Proposed by the implementing agent. It is accepted when the coordinating session
 A local is a name for a value. Erasure turns its uses into moves on the stack, by
 a prediction of how deep each call reaches. A wrong prediction gives a program
 that still has a type where the values have one type, and a silent wrong answer.
-Five such faults were found in the eraser in three days
-(`todo.erased-locals-check`), each by a review and not by a test.
+Seven such faults are described in `todo.erased-locals-check`, in the compiler
+before 2026-12-26 and in three versions of its repair. Reviews and the work on
+their findings showed them, and not a test.
 
 ## Decision
 
@@ -65,9 +66,10 @@ and the repair found one more; all are planted in `FirthPlacementTest.lean`. A p
 ## Consequences
 
 - **Right programs are refused.** Of 65,855 random words that the compiler
-  accepted and got right, 30 are refused. Most run a quotation that fits only
-  the stack it was made on, after a `locals` block has named a value of that
-  stack. The kinds are in `todo.placement-check-refusals`. No word of `stdlib/`,
+  accepted and got right, 30 are refused. (This was counted before the check left
+  out what follows a call that never returns in a word's own body. The review
+  counted the same with it.) Most run a quotation that fits only the stack it was
+  made on, after a `locals` block has named a value of that stack. The kinds are in `todo.placement-check-refusals`. No word of `stdlib/`,
   `examples/` or the evaluation's references is refused.
 - **One word of the tests is now refused.** `locals { i } { 9 2 1 prim <
   [ [ drop ] prep-here ] [ [ locals { p q } { p q } ] ] if drop drop i }` in
@@ -76,14 +78,18 @@ and the repair found one more; all are planted in `FirthPlacementTest.lean`. A p
   `FirthPlacementTest.lean`, as a known refusal. Approving this record approves
   that change of an expected result.
 - **No kernel program changes**, so no proof pin does.
-- **Checking takes a little longer**: over the 207 files of the repository that
-  elaborate, 9.69 s in place of 9.30 s. The word that needs most takes 2,083 of
-  the 10,000,000 visits, and one made to need them all adds some four seconds.
+- **Checking takes a little longer.** Processor time, best of five, over the 207
+  files of the repository that elaborate, without and with the check: 9.30 s and
+  9.69 s in one run, 9.91 s and 9.54 s in another, so the difference is within what
+  such runs vary by. The slowest files, `json.firth` and `inventory.firth`, take
+  0.01 to 0.02 s more, and no file more than 0.03 s. The word that needs most takes
+  2,083 of the 10,000,000 visits. Words made to need them all took from 1.5 to 3.6 s
+  more, by the word and the run.
 
 ## Rejected
 
 - **A type for each local and nothing more**, the sketch in
-  `todo.erased-locals-check`. It misses two of the five faults, in which a value
+  `todo.erased-locals-check`. It misses two of the seven faults, in which a value
   is misplaced and no local is.
 - **Letting a refusal steer the search.** It would accept some of the words
   refused now, but choose other programs for words, and make the check a part of
