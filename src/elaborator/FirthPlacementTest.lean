@@ -200,6 +200,9 @@ private def cases : List Case := [
   { takes := "", leaves := "r:Int", body := "[ ] keep locals { h } { 7 [ locals { x } { h call x } ] call }"
     stack := [], answer := some [int 7]
     right := ["[ ] keep 7 swap@[@2 quote@[@2 [ call ] compose@[@2 call"], wrong := [] },
+  { takes := "", leaves := "r:Int", body := "[ [ ] ] call locals { h } { 7 [ locals { x } { h call x } ] call }"
+    stack := [], answer := some [int 7]
+    right := ["[ [ ] ] call 7 swap@[@3 quote@[@3 [ call ] compose@[@3 call"], wrong := [] },
   -- These reach nothing, though a word returned one of the quotations.
   { takes := "i:Int c:Bool", leaves := "r:Int s:Int"
     body := "locals { i c } { 5 c [ [ ] ] [ [ ] [ ] with ] if ap i }"
@@ -407,7 +410,6 @@ program beside it is passed. Do the same after a change to a rule.
 | `operation` | the values put aside are moved as one | `1 2 3 roll2@inc swap@inc ..` |
 | `operation` | what is left is put back above them | `.. dip@inc swap@inc` |
 | `quotation` | no value given is tied to a frame's row | `[ 1 + ] [ 5 swap@f swap@call ..` |
-| `quotation` | that is asked of every row (only of the body's own) | `[ 7 ] [ ] compose [ 1 + 7 ] swap@[@4 ..` |
 | `quotation` | a row of the body around goes to that body | `[ 1 + ] [ quote@[@3 [ 5 swap@f swap@call ..` |
 | `quotation` | a frame's row has no values | `[ 7 ] swap@[@2 quote@[@2 [ .. - ] compose@[@2 call` |
 | `readBranches` | `join` | `dup@d 19 < [ 1 2 roll2@if ] [ 3 4 roll2@if swap@if ] if` |
@@ -420,7 +422,10 @@ These let no wrong program through that is known, and stay for another reason.
 `unify` refuses a type that would hold itself: without that the check may not end.
 `leaveLevel` keeps a row that one frame left from being taken for the own row of
 the next, which would then not be looked at. `readClosure` asks of the values that a
-quotation takes with it what `quotation` asks of those that it is given.
+quotation takes with it what `quotation` asks of those that it is given. And
+`quotation` asks of every row whether a value given is tied to it, not only of the
+body's own: `[ 7 ] [ ] compose [ 1 + 7 ] ..` was passed where it did not, but is
+refused since `make` has each use of a value choose its type anew.
 -/
 
 /-! ## Damage -/
