@@ -43,9 +43,11 @@ microseconds at 2^20, 1,150 at 2^23 and 8,200 at 2^26. In the VM it was not time
 The production executor keeps a long sequence in blocks and frees what is let go of by and
 by (`dec.sequence-blocks`). `a_step_does_a_fixed_amount_of_work` in
 `src/runtime/vm/src/tests_chunks.rs` counts the bytes moved and the parts freed in the
-worst append, replacement and read up to 2^20 items, and rejects a VM whose sequences
-double and one that frees at once. `src/runtime/vm/examples/step_times` gives the times
-beside that, with five defects, and runs in CI on Linux.
+worst append, replacement and read up to 2^20 items. In the same file
+`filling_a_sequence_moves_a_leaf_at_a_time` rejects a VM whose sequences double, and
+`a_drop_frees_a_fixed_number_of_parts` one that frees at once.
+`src/runtime/vm/examples/step_times` gives the times beside that, with five defects, and
+runs in CI on Linux.
 
 Left:
 

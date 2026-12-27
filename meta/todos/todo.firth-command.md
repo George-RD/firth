@@ -200,12 +200,12 @@ by hand) and `firth test examples/programs/cases.json` unless named.
 - Met: a run that builds ever larger values ends at its memory limit with 70,
   or with 69 under `firth test` (`dec.run-memory-limit`, and for
   macOS `dec.run-memory-limit-macos`, with one gap, `todo.macos-uncharged-pages`).
-- Open: under `firth test` with a `ulimit`, a case with a very large stack can end
-  `firth` with status 1 and `INTERNAL PANIC: out of memory`, not 69 (a `Seq Int` of
-  20 MB at `ulimit -v 6000000`). An answer may have 64 MiB there whatever `firth` has
-  left, and the reference runs in the same process. On macOS, where the system does
-  not say what is free, 64 MiB and 12 bytes for each byte of the case's files are the most
-  that an answer may have (`largestAnswer`), and `firth test` does not ask the VM.
+- Open: under `firth test` with a `ulimit`, a case with a very large stack can end `firth`
+  with status 1 and `INTERNAL PANIC: out of memory`, not 69 (a `Seq Int` of 20 MB at
+  `ulimit -v 6000000`). An answer may have 64 MiB there whatever `firth` has left, and the
+  reference runs in the same process. On macOS, where the system does not say what is
+  free, without `--trace` 64 MiB and 12 bytes for each byte of the case's files are the
+  most that an answer may have (`largestAnswer`), and `firth test` does not ask the VM.
 - Open: `firth` should read an answer in memory near its own size, which makes the
   limits of an answer in `firth run` and `firth test` (a share of the memory, measured
   and not derived) unnecessary. `firth run` held 39 bytes for each
