@@ -442,11 +442,29 @@ private partial def deepening (span : Span) : KernelProgram → Option (Nat × K
           | _ => none
       | none => none
 
+/-- An operation, which leaves the values that `action` returns on top. Each use of
+one may choose anew for what is open in its type and not in the row at the bottom,
+and so may each use of a value that is found above that row. -/
+private def make (action : Check (List Term)) : Check Unit := do
+  let level := (← get).level
+  modify ({ · with level := level + 1 })
+  let made ← action
+  let (left, below) ← rowOf (← get).below
+  discard <| visit (term := below) fun
+    | .var id => lower level id
+    | _ => pure ()
+  let left ← left.reverse.mapM fun type => return match ← outside type with
+    | .held id => { type := .held id }
+    | _ => { type, generic := some level }
+  modify fun state => { state with level, below, values := state.values ++ left }
+  for type in made do push { type, generic := some level }
+
 /-- Runs `quotation` on the stack. -/
-private def run (quotation : Entry) : Check Unit := do
+private def run (quotation : Entry) : Check Unit := make do
   let after ← fresh
   unify (← quotation.once) (.quotation (← wholeStack) after)
   modify ({ · with values := [], below := after })
+  return []
 
 /-- An operation of the source at `span`, with what erasure put around it. `own`
 is the operation by itself. -/
@@ -513,18 +531,6 @@ where
     | .row (.mvar _) => .con "?" []
     | .snoc rest top => .snoc (stack rest) (term named top)
 
-/-- Pushes the values that `action` makes. Each use of one may choose anew for what
-is open in its type and in that of nothing else. -/
-private def make (action : Check (List Term)) : Check Unit := do
-  let level := (← get).level
-  modify ({ · with level := level + 1 })
-  let types ← action
-  discard <| visit (term := (← get).below) fun
-    | .var id => lower level id
-    | _ => pure ()
-  modify ({ · with level })
-  for type in types do push { type, generic := some level }
-
 /-- A call of a word or a primitive. -/
 private def apply (scheme : Scheme) : Check Unit := make do
   let into ← (scheme.rowVariables ++ scheme.typeVariables).mapM fun name => return (name, ← fresh)
@@ -569,13 +575,14 @@ private def atom : String → Check Unit
       let (quotation, kept) := (← value, ← value)
       run quotation
       push kept
-  | "if" => do
+  | "if" => make do
       take .ifThenElse
       let (onFalse, onTrue, condition) := (← value, ← value, ← value)
       unify (← condition.once) (.con "Bool" [])
       let (before, after) := (← wholeStack, ← fresh)
       for branch in [onTrue, onFalse] do unify (← branch.once) (.quotation before after)
       modify ({ · with values := [], below := after })
+      return []
   | name => refuse s!"no rule for {name}"
 
 /-! ## Locals -/
