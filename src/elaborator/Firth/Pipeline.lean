@@ -2,6 +2,7 @@ import elaborator.Firth.Parser
 import elaborator.Firth.Names
 import elaborator.Firth.Erasure
 import elaborator.Firth.StackEffect
+import elaborator.Firth.PlacementCheck
 import elaborator.Firth.Account
 import elaborator.Firth.Declarations
 import Std.Data.HashMap
@@ -46,6 +47,9 @@ inductive PipelineDiagnostic where
   | stackEffect (diagnostic : StackEffect.Diagnostic)
   /-- A `match` in `word` that the checker refused. -/
   | matched (word : String) (fault : MatchFault)
+  /-- `word` is accepted as it was erased, but it is not clear that its values
+  are where the source means them (`PlacementCheck.lean`). -/
+  | misplaced (word : String) (refusal : PlacementCheck.Refusal)
   /-- `word` was not type-checked: at `span` it calls `callee`, whose
   declared effect is not a type scheme, so there is nothing to check the
   call against. -/
@@ -241,11 +245,12 @@ def PipelineDiagnostic.span? : PipelineDiagnostic → Option Span
   | .erasure _ error => some (erasureSpan error)
   | .stackEffect diagnostic => some diagnostic.primary
   | .matched _ fault => some fault.primary
+  | .misplaced _ refusal => some refusal.span
   | .unchecked _ _ span => some span
   | .assumes _ _ _ inner => inner.span?
 
 /-- The stage that made a report, in the order the stages run: names and
-`locals` order, erasure, typing. -/
+`locals` order, erasure, typing, the places of the values. -/
 private def PipelineDiagnostic.stage : PipelineDiagnostic → Nat
   | .parse _ | .unchecked .. => 0
   | .erasure .. => 1
@@ -253,6 +258,7 @@ private def PipelineDiagnostic.stage : PipelineDiagnostic → Nat
   | .matched _ fault => match fault.reason with
       | .depth .. => 1
       | _ => 2
+  | .misplaced .. => 3
   | .assumes _ _ _ inner => inner.stage
 
 /-- The end of the `locals` block that binds the name at `span`, if one in
@@ -1926,7 +1932,7 @@ private def namedUnknownType (word : WordDefinition) (diagnostic : StackEffect.D
 
 /-- One word, stage by stage, as the whole-program pipeline would check it:
 the declared types, names, the `locals` order, source refinements (refused),
-erasure, the declared effect and typing. A word that calls a word whose effect is refused is
+erasure, the declared effect, typing and where the values lie. A word that calls a word whose effect is refused is
 skipped before erasure, unless its own effect is refused too. The other words are trusted to have their declared
 effects, whatever their bodies do, so an error in one word is never charged
 to another. `words` are all the file's words, resolved where they could be.
@@ -1999,6 +2005,10 @@ private def checkWord (config : PipelineConfig) (source : String)
         | _, none => stopped (first.getD diagnostic)
   | .ok found =>
       if let some fault := matchTooDeep word.matches_ erased.program then .refused [.matched word.name fault] else
+      -- Once, on the program that is kept: a refusal here is not an answer to
+      -- the search, which may not look for a program that this check passes.
+      if let some refusal := PlacementCheck.misplaced typing declared word.body erased.program word.effect.span then
+        .refused [.misplaced word.name refusal] else
       .checked
         { name := word.name
           scheme := declared

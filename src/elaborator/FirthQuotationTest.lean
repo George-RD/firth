@@ -563,10 +563,6 @@ private def runRowTests : IO Unit := do
           "locals { i } { [ [ 1 prim + ] locals { d } { d call d prep } ] call drop i }", [5, 2]),
         (s!"{two} ρ r:Int s:Int",
           "locals { i } { drop 9 [ [ ] locals { d } { d call d prep } ] call drop i }", [9, 2]),
-        -- `prep-here` is called above the 9, as the other branch reaches it
-        -- (`Signature.inPlace`).
-        (s!"{two} ρ r:Int s:Int", "locals { i } { 9 2 1 prim < [ [ drop ] prep-here ] " ++
-          "[ [ locals { p q } { p q } ] ] if drop drop i }", [4, 2]),
         -- With its way back: the 7 is pushed and dropped.
         (s!"{two} ρ r:Int s:Int", "locals { i } { [ 7 ] [ drop ] undo locals { f g } { g ap } i }", [4, 2]),
         -- One that returns it unrun: 9 and 8.

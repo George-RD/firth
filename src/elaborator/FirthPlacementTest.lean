@@ -163,6 +163,12 @@ private def cases : List Case := [
   { takes := "i:Int", leaves := "r:Int s:Int", body := "locals { i } { 5 [ [ ] [ ] with ] ap ap i }"
     stack := [int 4], answer := some [int 5, int 4]
     right := ["5 [ [ ] [ ] with ] ap ap swap@i"], wrong := [] },
+  -- Nor does it matter that a branch that stops has no stack to agree on.
+  { takes := "a:Int b:Int i:Int c:Bool", leaves := "r:Int s:Int t:Int"
+    body := "locals { i c } { c [ prim + stop ] [ ] if i }"
+    stack := [int 9223372036854775807, int 1, int (-5), .literal (.bool true)], answer := none
+    right := ["[ [@+ + ] dip@+ [@stop stop ] dip@stop ] [ ] if"]
+    wrong := [("[ + stop ] [ ] if", "it reaches local i")] },
   -- 2. The moves at the end of a branch take the local past the 1 and the 2, and
   -- leave those in their order.
   { takes := "d:Int", leaves := "r:Int s:Int t:Int", body := "locals { d } { d 19 prim < [ 1 2 ] [ 3 4 ] if d }"
@@ -220,6 +226,20 @@ private def cases : List Case := [
     stack := [int 50, int 7], answer := some [int 50, int 7]
     right := ["pick1@a 19 < [ ] [ ] if swap@a@2 swap@b"]
     wrong := [("pick1@a 19 < [ ] [ swap@if ] if swap@a@2 swap@b", "one local lies where another is taken")] },
+  -- A branch that never returns has no stack to agree on. One that leaves a stack
+  -- known by a quotation it was given has: where `f` leaves the 5, `d` is on top.
+  { takes := "x:Int y:Int z:Int", leaves := "r:Int s:Int t:Int u:Int"
+    body := "locals { x y z } { true [ z ] [ stop ] if x y z }"
+    stack := [int 1, int 2, int 3], answer := some [int 3, int 1, int 2, int 3]
+    right := ["true [ dup@z ] [ [@stop [@stop [@stop stop ] dip@stop ] dip@stop ] dip@stop ] if roll3@x roll3@y roll3@z@2"]
+    wrong := [] },
+  { takes := "", leaves := "r:Int s:Int"
+    body := "[ 5 ] 3 true [ locals { f d c } { c [ f call ] [ 7 ] if d } ] call"
+    stack := [], answer := some [int 5, int 3]
+    right := ["[ 5 ] 3 true [ [ swap@f swap@call [@call call ] dip@call ] " ++
+      "[ swap@{f} drop@{f} 7 swap@if ] if ] call"]
+    wrong := [("[ 5 ] 3 true [ [ swap@f swap@call [@call call ] dip@call ] " ++
+      "[ swap@{f} drop@{f} 7 ] if swap@d ] call", "it reaches local d")] },
   -- One branch leaves a stack of unknown depth, in both orders.
   { takes := "d:Int", leaves := "r:Int s:Int t:Int"
     body := "locals { d } { d 19 prim < [ 1 2 ] [ [ 5 ] [ [ 7 ] ] chain ap ] if d }"
@@ -287,7 +307,29 @@ private def runCase (types : List DeclaredType) (typing : Env) (dictionary : Dic
     | some refusal => unless refusal.reason.startsWith reason do
         fail s!"{text} was refused as `{refusal.reason}`, not `{reason}`"
 
+/-- The compiler makes the check. Both words here are right and refused: `q` fits
+only the stack that still has the 5, and in the second the two quotations agree
+only on one with the values of `a` and `i` below the 9. Then the ways out that
+the report gives. -/
+private def runCompilerTest : IO Unit := do
+  let refused := library ++ ": w (forall ρ; ρ -- ρ r:Int) 5 [ ] [ ] with locals { d q } { q call d } ;"
+  match elaborateWith config refused with
+  | .failure [.misplaced "w" { name := some "d", span, .. }] =>
+      let text := String.ofList (((refused.splitOn "\n").getLastD "").toList.drop (span.start.column - 1) |>.take 4)
+      unless text == "call" do fail s!"the report is at `{text}`, not at the `call`"
+  | result => fail s!"the word was not refused as misplaced: {repr result}"
+  match elaborateWith config (library ++ ": prep (forall ρ ρ2; ρ f:[ ρ x:Int -- ρ2 ] -- ρ g:[ ρ -- ρ2 ]) [ 7 ] swap compose ;\n" ++
+      ": w (forall ρ; ρ a:Int i:Int -- ρ a:Int i:Int) locals { i } " ++
+      "{ 9 2 1 prim < [ [ drop ] prep ] [ [ locals { p q } { p q } ] ] if drop drop i } ;") with
+  | .failure [.misplaced "w" { name := some "i", .. }] => pure ()
+  | result => fail s!"the word was not refused as misplaced: {repr result}"
+  for body in ["5 [ ] [ ] with call", "5 locals { d } { [ ] call d }"] do
+    match elaborateWith config s!"{library}: w (forall ρ; ρ -- ρ r:Int) {body} ;" with
+    | .success _ => pure ()
+    | result => fail s!"{body} was refused: {repr result}"
+
 def main : IO Unit := do
+  runCompilerTest
   let .success program := elaborateWith config library | fail "the library was refused"
   let generated := program.types.flatMap generatedWords
   let typing : Env := { config.typingEnv with

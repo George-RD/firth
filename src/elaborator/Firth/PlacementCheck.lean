@@ -22,7 +22,8 @@ rule here knows. The rules:
    them, the operation is typed on a row of its own. What lies below the values
    it takes has to be a bare row at the end (`bare`): an operation that reaches
    further would take a value of the caller's for one put aside.
-4. **Branches.** Both branches of an `if` leave the same stack, locals included.
+4. **Branches.** Both branches of an `if` leave the same stack, locals included,
+   unless one never returns (`returnsTo`): what that one takes is checked as ever.
 5. **Nothing left over.** Each item of the source has its code, and all code has
    its item.
 
@@ -89,19 +90,26 @@ structure State where
   /-- The item of the source being read, for the report. -/
   place : Span
 
+/-- Why a word is refused, at the item `span` of its source. `name` is the local
+that it is about, if it is about one. -/
 structure Refusal where
   span : Span
   reason : String
-  deriving Repr
+  name : Option String := none
+  deriving BEq, Repr
 
 abbrev Check := StateT State (Except Refusal)
 
-private def refuse (reason : String) : Check α := do
-  throw { span := (← get).place, reason }
+private def refuse (reason : String) (name : Option String := none) : Check α := do
+  throw { span := (← get).place, reason, name }
 
 private def binding (id : Nat) : Check Binding := do
   let some found := (← get).bindings[id]? | refuse "a local has no binding"
   pure found
+
+private def refuseReach (id : Nat) : Check α := do
+  let name := (← binding id).name.name
+  refuse s!"it reaches local {name}" name
 
 /-! ## Terms -/
 
@@ -153,7 +161,7 @@ private partial def unify (left right : Term) : Check Unit := do
   match left, right with
   | .held one, .held other => if one != other then refuse "one local lies where another is taken"
   -- An unknown type is the type of a value: were it a local's, no rule would see it.
-  | .held id, _ | _, .held id => refuse s!"it reaches local {(← binding id).name.name}"
+  | .held id, _ | _, .held id => refuseReach id
   | .var id, _ => stand id ((rightVariable.map .var).getD right)
   | _, .var id => stand id ((leftVariable.map .var).getD left)
   | .con one arguments, .con other others =>
@@ -233,7 +241,7 @@ private def popMany (count : Nat) : Check (List Entry) := (List.range count).map
 /-- The top value, which an operation of the source takes. -/
 private def value : Check Entry := do
   let entry ← pop
-  if let .held id := entry.type then refuse s!"it reaches local {(← binding id).name.name}"
+  if let .held id := entry.type then refuseReach id
   pure entry
 
 /-- The whole stack as a term. -/
@@ -550,7 +558,8 @@ private def use (id : Nat) (span : Span) : Check Unit := do
   let above ← popMany depth
   let found ← pop
   let binding ← binding id
-  unless found.type == .held id do refuse s!"the use of {binding.name.name} reads another place"
+  unless found.type == .held id do 
+    refuse s!"the use of {binding.name.name} reads another place" binding.name.name
   if copied then push found
   pushAll above
   push binding.entry
@@ -606,6 +615,14 @@ private partial def join (left right : List Entry × Term) : Check Unit := do
       let whole ← wholeStack
       unify whole other
       modify ({ · with values := [], below := whole })
+
+/-- Whether a branch entered at `level` returns. One that does leaves a stack that
+was there before it, with values above. A stack that nothing from before is known
+of can only be left by a call that never returns: there is none of its type. -/
+private def returnsTo (level : Nat) : Check Bool := do
+  match (← rowOf (← get).below).2 with
+  | .var id => return (← get).variables[id]!.level ≤ level
+  | _ => return true
 
 /-! ## The source and its code, side by side -/
 
@@ -692,19 +709,26 @@ mutual
         move moves (ordered := true)
         unify (← (← value).once) (.con "Bool" [])
         let start ← get
-        let runBranch (code : KernelProgram) (items : List Item) : Check (List Entry × Term) := do
-          modify ({ · with values := start.values, below := start.below })
+        -- What the branch leaves, unless it never returns.
+        let runBranch (code : KernelProgram) (items : List Item) : Check (Option (List Entry × Term)) := do
+          modify ({ · with values := start.values, below := start.below, level := start.level + 1 })
           within code do
             cleanup
             readItems scope items
             let some moves := (← get).code.mapM (moveDepth ·.atom) | refuse "erased code is left over"
-            move moves (ordered := true)
+            let returns ← returnsTo start.level
+            if returns then move moves (ordered := true)
             modify ({ · with code := [] })
-          return ((← get).values, (← get).below)
+            leaveLevel start.level
+            let state ← get
+            return if returns then some (state.values, state.below) else none
         let left ← runBranch onTrue branches.onTrue
         let right ← runBranch onFalse branches.onFalse
         modify ({ · with place := branches.span })
-        join left right
+        match left, right with
+        | some left, some right => join left right
+        | some (values, below), none => modify ({ · with values, below })
+        | none, _ => pure ()
         modify ({ · with code := rest })
     | _ =>
         readItem scope (.quotation branches.onTrue branches.trueSpan)

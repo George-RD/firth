@@ -443,7 +443,13 @@ private def runQuotationMessageTests : IO Unit := do
     (": a (forall ρ ρ1 ρ2; ρ x:Int g:[ ρ1 b:Bool x:Int -- ρ2 b:Bool y:Int ] -- ρ y:Int) apply ;",
       "firth.type.callback-changes-stack", "", "leaves the stack below those values to its caller"),
     (": a (forall ρ; ρ x:Int g:[ x:Int -- y:Int ] c:Bool -- ρ r:Int) locals { x g c } { [ 5 ] c [ 1 g call drop ] [ drop [ drop ] ] if call x prim + } ;",
-      "firth.elaboration.untracked-local", "", "declare its type in the stack effect")]
+      "firth.elaboration.untracked-local", "", "declare its type in the stack effect"),
+    -- A right word that the compiler cannot confirm it erased rightly. The
+    -- report says whose limit it is, and names the word and the local.
+    (": with (forall ρ ρ1; ρ f:[ ρ -- ρ1 ] g:[ ρ1 -- ρ1 ] -- ρ1 h:[ ρ1 -- ρ1 ]) swap dip ;\n: a (forall ρ; ρ -- ρ r:Int) 5 [ ] [ ] with locals { d q } { q call d } ;",
+      "firth.elaboration.misplaced-value",
+      "The compiler could not confirm that `a`, as compiled, keeps the local `d` in its place on the stack here, so it refuses `a` rather than risk a wrong result.",
+      "This is a limit of the compiler, not a mistake in the word.")]
   for (source, code, message, hint) in cases do
     match elaboratePipeline pipelineContext (prelude ++ source) agentConfig with
     | .failure (envelope :: _) =>
