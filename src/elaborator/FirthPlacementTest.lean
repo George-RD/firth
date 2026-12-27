@@ -100,6 +100,8 @@ private def library : String :=
   ": flip (forall ρ T U; ρ x:T y:U -- ρ y:U x:T) swap ;\n" ++
   ": stop (forall ρ ρ2; ρ -- ρ2) stop ;\n" ++
   ": with (forall ρ ρ2; ρ f:[ ρ -- ρ2 ] g:[ ρ2 -- ρ2 ] -- ρ2 h:[ ρ2 -- ρ2 ]) swap dip ;\n" ++
+  ": keep (forall ρ ρ2 ρ3; ρ f:[ ρ2 -- ρ3 ] -- ρ g:[ ρ2 -- ρ3 ]) ;\n" ++
+  ": tie (forall ρ ρ2 ρ3 ρ4; ρ f:[ ρ2 -- ρ3 ] g:[ ρ2 -- ρ4 ] -- ρ) drop drop ;\n" ++
   ": runner (forall ρ ρ2; ρ -- ρ h:[ ρ2 k:[ ρ2 -- ρ2 ] -- ρ2 ]) [ call ] ;\n"
 
 private structure Case where
@@ -107,6 +109,8 @@ private structure Case where
   binds : String := "ρ"
   takes : String
   leaves : String
+  /-- The row that its values are left on. -/
+  onto : String := "ρ"
   body : String
   stack : List Value
   /-- What the source means on `stack`: what it leaves, or `none` where a
@@ -173,6 +177,29 @@ private def cases : List Case := [
     right := []
     wrong := [("[ + stop ] [ ] swap@[@3 quote@[@3 swap@[@3 quote@[@3 compose@[@3 [ swap@f swap@g if ] compose@[@3 ap",
       "it reaches local i")] },
+  -- A quotation that runs again within its own run: `x` is 7 and then 5, and one
+  -- run may not find the other's. It leaves the 5 on the stack, or hands the
+  -- stack with it to a quotation that it was given.
+  { takes := "", leaves := "r:Int"
+    body := "[ locals { f x c } { c [ f call ] [ ] if x } ] locals { a } { [ [ stop ] 5 false a call drop ] 7 true a call }"
+    stack := [], answer := some [int 7]
+    right := []
+    wrong := [("[ [ drop@{x} call ] [ swap@{f} drop@{f} ] if dup@x ] dup@[@4 quote@[@4 " ++
+      "[ [ stop ] 5 false roll3@a call drop ] compose@[@4 7 true roll3@a@2 call swap@{x} drop@{x}",
+      "local x is in the type of a value from outside")] },
+  { takes := "", leaves := "r:Int"
+    body := "[ locals { f g c x } { c [ f call drop ] [ ] if x g call } ] " ++
+      "locals { a } { [ [ stop ] [ ] false 5 a call ] [ ] true 7 a call }"
+    stack := [], answer := some [int 7]
+    right := []
+    wrong := [("[ swap@c [ drop@{x} swap@f swap@call [@call call ] dip@call " ++
+      "[@drop drop ] dip@drop ] [ roll2@{f} drop@{f} swap@if ] if pick1@x swap@g call ] dup@[@4 quote@[@4 " ++
+      "[ [ stop ] [ ] false 5 roll4@a call ] compose@[@4 [ ] true 7 roll4@a@2 call swap@{x} drop@{x}",
+      "local x is in the type of a value from outside")] },
+  -- But one that a word returned may run with `x` below, where it fits any stack.
+  { takes := "", leaves := "r:Int", body := "[ ] keep locals { h } { 7 [ locals { x } { h call x } ] call }"
+    stack := [], answer := some [int 7]
+    right := ["[ ] keep 7 swap@[@2 quote@[@2 [ call ] compose@[@2 call"], wrong := [] },
   -- These reach nothing, though a word returned one of the quotations.
   { takes := "i:Int c:Bool", leaves := "r:Int s:Int"
     body := "locals { i c } { 5 c [ [ ] ] [ [ ] [ ] with ] if ap i }"
@@ -234,7 +261,78 @@ private def cases : List Case := [
     stack := [int 1], answer := some [int 1, int 5, int 7]
     right := ["[ 1 + ] [ 5 6 roll2@f call ] call"]
     wrong := [("[ 1 + ] [ 5 6 roll2@f swap@call [@call call ] dip@call ] call",
-      "values were put aside above other values")] },
+      "a value given to the quotation is tied")] },
+  -- So may one that is tied to it by a quotation from outside, which `h` is.
+  { takes := "a:Int", leaves := "r:Int s:Int"
+    body := "[ ] keep locals { h } { [ 1 prim + ] [ locals { f } { h call 5 f call } ] call }"
+    stack := [int 10], answer := some [int 10, int 6]
+    right := ["[ ] keep [ 1 + ] swap@[@3 quote@[@3 [ call 5 swap@f call ] compose@[@3 call"]
+    wrong := [("[ ] keep [ 1 + ] swap@[@3 quote@[@3 [ swap@call [@call call ] dip@call " ++
+      "5 swap@f swap@call@2 [@call@2 call ] dip@call@2 ] compose@[@3 call", "a value given to the quotation is tied")] },
+  { takes := "a:Int", leaves := "r:Int s:Int"
+    body := "[ ] keep locals { h } { [ 1 prim + ] [ locals { f } { 5 f h tie f call } ] call }"
+    stack := [int 10], answer := some [int 10, int 6]
+    right := []
+    wrong := [("[ ] keep [ 1 + ] swap@[@3 quote@[@3 [ 5 pick2@f roll2@h tie " ++
+      "swap@f@2 swap@call [@call call ] dip@call ] compose@[@3 call", "a value given to the quotation is tied")] },
+  { takes := "a:Int", leaves := "r:Int s:Int t:Int"
+    body := "[ 7 ] [ ] compose locals { h } { [ 1 prim + 7 ] [ locals { f } { true [ f ] [ h ] if drop 5 f call } ] call }"
+    stack := [int 10], answer := some [int 10, int 6, int 7]
+    right := []
+    wrong := [("[ 7 ] [ ] compose [ 1 + 7 ] swap@[@4 quote@[@4 [ true [ drop@[@4 dup@f ] [ ] if drop " ++
+      "5 swap@f@2 swap@call [@call call ] dip@call swap@call ] compose@[@4 call",
+      "a value given to the quotation is tied")] },
+  -- The same through a quotation that takes it along.
+  { takes := "a:Int", leaves := "r:Int s:Int"
+    body := "[ 1 prim + ] [ locals { f } { [ f call ] locals { q } { 5 q call } } ] call"
+    stack := [int 1], answer := some [int 1, int 6]
+    right := ["[ 1 + ] [ quote@[@3 [ call ] compose@[@3 5 swap@q call ] call"]
+    wrong := [("[ 1 + ] [ quote@[@3 [ call ] compose@[@3 5 swap@q swap@call@2 [@call@2 call ] dip@call@2 ] call",
+      "a value given to the quotation is tied")] },
+  { takes := "a:Int", leaves := "r:Int s:Int", body := "[ 1 prim + ] [ locals { f } { [ 5 f call ] call } ] call"
+    stack := [int 1], answer := some [int 1, int 6]
+    right := ["[ 1 + ] [ quote@[@3 [ 5 swap@f call ] compose@[@3 call ] call"]
+    wrong := [("[ 1 + ] [ quote@[@3 [ 5 swap@f swap@call [@call call ] dip@call ] compose@[@3 call ] call",
+      "a value given to the quotation is tied")] },
+  -- Or it may leave more than its type tells: a 7 or a 1 that belongs above the 5.
+  { takes := "h:[ ρ -- ρ ]", leaves := "r:Int s:Int"
+    body := "locals { h } { [ 7 ] [ locals { f } { h call 5 f call } ] call }"
+    stack := [.quotation .empty .many], answer := some [int 5, int 7]
+    right := []
+    wrong := [("[ 7 ] swap@[@2 quote@[@2 [ swap@call [@call call ] dip@call " ++
+      "5 swap@f swap@call@2 [@call@2 call ] dip@call@2 ] compose@[@2 call", "a value given to the quotation is tied")] },
+  { takes := "h:[ ρ -- ρ ]", leaves := "r:Int"
+    body := "locals { h } { [ 7 ] [ locals { f } { h call 5 f call prim - } ] call }"
+    stack := [.quotation .empty .many], answer := some [int (-2)]
+    right := []
+    wrong := [("[ 7 ] swap@[@2 quote@[@2 [ swap@call [@call call ] dip@call " ++
+      "5 swap@f swap@call@2 [@call@2 call ] dip@call@2 - ] compose@[@2 call", "values were put aside above other values")] },
+  { takes := "h:[ ρ -- ρ ]", leaves := "r:Int s:Int"
+    body := "locals { h } { [ 1 ] [ locals { f } { f h tie 5 f call } ] call }"
+    stack := [.quotation .empty .many], answer := some [int 5, int 1]
+    right := []
+    wrong := [("[ 1 ] swap@[@2 quote@[@2 [ pick1@f swap@h tie 5 swap@f@2 swap@call [@call call ] dip@call ] compose@[@2 call",
+      "a value given to the quotation is tied")] },
+  { takes := "a:Int", leaves := "r:Int s:Int t:Int"
+    body := "[ 7 ] [ ] compose locals { h } { [ 1 prim + ] [ locals { f } { 5 h call f call } ] call }"
+    stack := [int 10], answer := some [int 10, int 5, int 8]
+    right := []
+    wrong := ["roll2@call@2 roll2@call@2 [@call@2 [@call@2 call ] dip@call@2 ] dip@call@2",
+        "roll2@call@2 [@call@2 call ] dip@call@2",
+        "roll3@call@2 roll3@call@2 [@call@2 [@call@2 call ] dip@call@2 ] dip@call@2"].map fun framed =>
+      (s!"[ 7 ] [ ] compose [ 1 + ] swap@[@4 quote@[@4 [ 5 swap@h call roll2@f {framed} ] compose@[@4 call",
+        "a value given to the quotation is tied") },
+  -- What a quotation reaches does not count where the word is given it at the
+  -- caller's stack. At another nothing says what it means above the 5.
+  { takes := "h:[ ρ -- ρ ]", leaves := "r:Int", body := "locals { h } { 5 h call }"
+    stack := [int 1, increment], answer := some [int 2, int 5]
+    right := ["5 swap@h swap@call [@call call ] dip@call"], wrong := [] },
+  { binds := "ρ ρ2 ρ3", takes := "g:[ ρ -- ρ2 ] h:[ ρ2 -- ρ3 ]", leaves := "r:Int", onto := "ρ3"
+    body := "locals { g h } { g call 5 h call }"
+    stack := [.quotation (.cons (.lit (.int 10)) .empty) .many, increment], answer := some [int 10, int 6]
+    right := []
+    wrong := [("swap@g swap@call [@call call ] dip@call 5 swap@h swap@call@2 [@call@2 call ] dip@call@2",
+      "values were put aside above a stack that is not the caller's")] },
   -- 4. Both branches leave the locals where the code after them looks.
   { takes := "d:Int", leaves := "r:Int s:Int t:Int", body := "locals { d } { d 19 prim < [ 1 2 ] [ 3 4 ] if d }"
     stack := [int 50], answer := some [int 3, int 4, int 50]
@@ -298,17 +396,31 @@ program beside it is passed. Do the same after a change to a rule.
 | `use` | the local found is the one named | `9 dup@i - swap@i@2` |
 | `value` | an operation takes no local | `swap swap@i` |
 | `unify` | an unknown type is no local's (let it stand for one) | `[ swap ] call swap@i` |
+| `quotation` | `namesNoLocal` | `[ [ drop@{x} call ] .. ] if dup@x ] dup@[@4 ..` |
 | `unify` | one local is not another | `pick1@a 19 < [ ] [ swap@if ] if swap@a@2 swap@b` |
 | `move` | `ordered` | `dup@d 19 < [ 1 2 swap@if roll2@if ] ..` |
+| `unify` | `lower` | `[ 1 + ] [ 5 swap@f swap@call ..` |
+| `copyAbove` | the level | `[ 1 + ] [ quote@[@3 [ call ] compose@[@3 5 swap@q swap@call@2 ..` |
 | `operation` | `bare row` | `[ [ 10 20 30 [ + ] 0 ] [ call ] call ] call drop roll2@call@4 ..` |
+| `operation` | `bare below` | `[ 7 ] swap@[@2 quote@[@2 [ ..` |
+| `bare` | the row is the caller's | `swap@g swap@call [@call call ] dip@call 5 swap@h ..` |
 | `operation` | the values put aside are moved as one | `1 2 3 roll2@inc swap@inc ..` |
 | `operation` | what is left is put back above them | `.. dip@inc swap@inc` |
 | `quotation` | no value given is tied to a frame's row | `[ 1 + ] [ 5 swap@f swap@call ..` |
-| `quotation` | a frame's row has no values | `[ 1 + ] [ 5 6 roll2@f swap@call ..` |
+| `quotation` | that is asked of every row (only of the body's own) | `[ 7 ] [ ] compose [ 1 + 7 ] swap@[@4 ..` |
+| `quotation` | a row of the body around goes to that body | `[ 1 + ] [ quote@[@3 [ 5 swap@f swap@call ..` |
+| `quotation` | a frame's row has no values | `[ 7 ] swap@[@2 quote@[@2 [ .. - ] compose@[@2 call` |
 | `readBranches` | `join` | `dup@d 19 < [ 1 2 roll2@if ] [ 3 4 roll2@if swap@if ] if` |
 | `returnsTo` | the level (say no of every unknown row) | `[ 5 ] 3 true [ .. ] [ swap@{f} drop@{f} 7 ] if swap@d ..` |
 | `take` | the atom is that of the item | `1 2 +@- 3 +` |
 | `within` | no code is left | `1 2 - 3 + 1@+ +@+` |
+| `step` | the limit | the last word of `runCompilerTest` |
+
+These let no wrong program through that is known, and stay for another reason.
+`unify` refuses a type that would hold itself: without that the check may not end.
+`leaveLevel` keeps a row that one frame left from being taken for the own row of
+the next, which would then not be looked at. `readClosure` asks of the values that a
+quotation takes with it what `quotation` asks of those that it is given.
 -/
 
 /-! ## Damage -/
@@ -352,7 +464,7 @@ private partial def damaged : KernelProgram → List KernelProgram
 checker accepts though they do something else, all of which have to be refused,
 and what is wrong. -/
 private def runCase (types : List DeclaredType) (typing : Env) (dictionary : Dictionary) (one : Case) : IO (Nat × List String) := do
-  let source := s!"variant Shape \{ round flat }\n: t (forall {one.binds}; ρ {one.takes} -- ρ {one.leaves}) {one.body} ;"
+  let source := s!"variant Shape \{ round flat }\n: t (forall {one.binds}; ρ {one.takes} -- {one.onto} {one.leaves}) {one.body} ;"
   let .success file := parse source | fail s!"{source} was not parsed"
   let .ok [word] := resolveNames file.declarations (fun name => (typing.word name).isSome)
     | fail s!"the names of {source} were not resolved"
@@ -418,6 +530,11 @@ private def runCompilerTest : IO Unit := do
   | .failure [.misplaced "w" { name := some "i", .. }] => pure ()
   | .failure reports => fail s!"the word was refused otherwise: {repr reports}"
   | .success _ => fail "the word was not refused as misplaced"
+  match elaborateWith config (library ++ ": w (forall ρ; ρ -- ρ) " ++ String.join (List.replicate 2000 "[ ] ") ++
+      String.join (List.replicate 1000 "[ ] call ") ++ "stop ;") with
+  | .failure [.misplaced "w" { reason := "its types are too large to check", .. }] => pure ()
+  | .failure reports => fail s!"the word was refused otherwise: {(toString (repr reports)).take 1000}"
+  | .success _ => fail "the word was not refused as too large"
   for body in ["5 [ ] [ ] with call", "5 locals { d } { [ ] call d }"] do
     match elaborateWith config s!"{library}: w (forall ρ; ρ -- ρ r:Int) {body} ;" with
     | .success _ => pure ()

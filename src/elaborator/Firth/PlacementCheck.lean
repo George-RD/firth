@@ -15,22 +15,50 @@ prediction is refused whoever made it, and so is a form of erased code that no
 rule here knows. The rules:
 
 1. **Locals.** A use finds the type of its own binding, and an operation of the
-   source never takes, moves or changes a value of such a type.
+   source never takes, moves or changes a value of such a type. No value that a
+   quotation is given names in its type a local that the quotation binds
+   (`namesNoLocal`).
 2. **Order.** A move that erasure put in may take a value past a local, and
-   not past another value (`shuffle`).
+   not past another value (`move`).
 3. **Frames.** Where erasure puts values aside and runs an operation beneath
-   them, the operation is typed on a row of its own. What lies below the values
-   it takes has to be a bare row at the end (`bare`): an operation that reaches
-   further would take a value of the caller's for one put aside.
+   them, the operation is typed on a row of its own. Below the values that it
+   takes there has to be a bare row at the end, and one below those that it
+   leaves (`bare`): an operation that reaches further would take a value of the
+   caller's for one put aside, and one that leaves more would leave it on the
+   wrong side. No type of a value that the body is given may name these rows
+   (`quotation`).
 4. **Branches.** Both branches of an `if` leave the same stack, locals included,
    unless one never returns (`returnsTo`): what that one takes is checked as ever.
 5. **Nothing left over.** Each item of the source has its code, and all code has
    its item.
 
 It runs on a word that the type checker has accepted, so it says nothing of
-usages: that is the type checker's. What it finds is tested, not proved, and it
-holds for a program whose words all pass, as a word is taken to do what the
-source of the words it calls says.
+usages: that is the type checker's. It holds for a program whose words all pass,
+as a word is taken to do what the source of the words it calls says.
+
+## Why these rules should be enough
+
+This is an argument, with tests, and not a proof
+(`todo.placement-check-proof`). Take the locals' values off the stack of the
+erased word: what is left has to run as the source does.
+
+- Each item takes its own code, in order. So it is enough that every operation
+  finds the values that the source gives it, and that a use finds its local.
+- A use finds a value of the type `held id`. Each run of the quotation that binds
+  `id` makes one. That of another run could be found only if code from outside had
+  left it there, and the type of that code would name it.
+- An operation that has a type for every row does the same on every stack, and
+  leaves what lies below as it is. So it may run beneath the values put aside if
+  its type leaves the row open. For a quotation whose code is in the word, the
+  type tells all that the code does. For one that a body is given, it tells only
+  what the body knows of it: such a one may not be tied to the row. For one that
+  the word itself is given, `dec.quotation-parameter-rows` says what is meant.
+
+The weakest step is the last. A row may belong to a body around the frame and
+become known only later, as the stack of the word itself does. That this changes
+nothing rests on the type of each quotation being the most general one of its code
+at the moment of the frame. A first form of this check looked only at some of the
+rows, and passed wrong programs (`FirthPlacementTest`, rule 3).
 -/
 
 namespace Firth.Elaborator.PlacementCheck
@@ -84,9 +112,13 @@ structure State where
   level : Nat := 0
   variables : Array Variable := #[]
   bindings : Array Binding := #[]
-  /-- Rows below a frame that belong to the body around it, for the end of that
-  body (`quotation`). -/
+  /-- Rows that a frame ran on or left and that belong to the body around it, for
+  the end of that body (`quotation`). -/
   bodyRows : List Term := []
+  /-- The row that the word starts on. -/
+  caller : Term
+  /-- How much work has been done (`step`). -/
+  steps : Nat := 0
   /-- The item of the source being read, for the report. -/
   place : Span
 
@@ -113,6 +145,13 @@ private def refuseReach (id : Nat) : Check α := do
 
 /-! ## Terms -/
 
+/-- Counts a visit to a part of a type. A type can be as large as two to the length
+of the word, so the work is bounded, to a second or two. The words of this
+repository take some thousands of steps at most. -/
+private def step : Check Unit := do
+  modify fun state => { state with steps := state.steps + 1 }
+  if (← get).steps > 10000000 then refuse "its types are too large to check"
+
 private def fresh : Check Term := modifyGet fun state =>
   (.var state.variables.size, { state with variables := state.variables.push { level := state.level } })
 
@@ -130,33 +169,36 @@ private def outside (term : Term) : Check Term := (·.1) <$> lookup term
 private def assign (id : Nat) (value : Term) : Check Unit := modify fun state =>
   { state with variables := state.variables.modify id ({ · with value := some value }) }
 
-/-- Visits each variable of `term` once. -/
-private partial def visit (onVariable : Nat → Check Unit) (term : Term)
+/-- Visits the parts of `term`, what a variable stands for only once. -/
+private partial def visit (on : Term → Check Unit) (term : Term)
     (seen : Std.HashSet Nat := {}) : Check (Std.HashSet Nat) := do
+  step
   match term with
   | .var id =>
       if seen.contains id then pure seen else
-      onVariable id
+      on term
       match (← get).variables[id]!.value with
-      | some value => visit onVariable value (seen.insert id)
+      | some value => visit on value (seen.insert id)
       | none => pure (seen.insert id)
-  | .held _ => pure seen
-  | .con _ arguments => arguments.foldlM (fun seen argument => visit onVariable argument seen) seen
-  | .quotation first second | .snoc first second =>
-      visit onVariable second (← visit onVariable first seen)
+  | .held _ => on term; pure seen
+  | .con _ arguments => arguments.foldlM (fun seen argument => visit on argument seen) seen
+  | .quotation first second | .snoc first second => visit on second (← visit on first seen)
 
 private def lower (level id : Nat) : Check Unit := modify fun state =>
   { state with variables := state.variables.modify id fun one => { one with level := min one.level level } }
 
 private partial def unify (left right : Term) : Check Unit := do
+  step
   let (left, leftVariable) ← lookup left
   let (right, rightVariable) ← lookup right
   if leftVariable.isSome && leftVariable == rightVariable then return
   let stand (id : Nat) (value : Term) : Check Unit := do
     let level := (← get).variables[id]!.level
-    discard <| visit (fun other => do
-      if other == id then refuse "a type would hold itself"
-      lower level other) value
+    discard <| visit (term := value) fun
+      | .var other => do
+          if other == id then refuse "a type would hold itself"
+          lower level other
+      | _ => pure ()
     assign id value
   match left, right with
   | .held one, .held other => if one != other then refuse "one local lies where another is taken"
@@ -185,6 +227,7 @@ where
     | _, _ => pure ()
 
 private partial def copyAbove (level : Nat) (term : Term) : StateT (Std.HashMap Nat Term) Check Term := do
+  step
   match term with
   | .var id =>
       if let some copied := (← get)[id]? then return copied
@@ -307,8 +350,9 @@ private def move (moves : List Nat) (ordered : Bool) : Check Unit := do
 the rest belongs to the level around it. -/
 private def leaveLevel (level : Nat) : Check Unit := do
   let state ← get
-  let settle (generic : Option Nat) (term : Term) := visit (term := term) fun id => do
-    if generic.all ((← get).variables[id]!.level ≤ ·) then lower level id
+  let settle (generic : Option Nat) (term : Term) := visit (term := term) fun
+    | .var id => do if generic.all ((← get).variables[id]!.level ≤ ·) then lower level id
+    | _ => pure ()
   for entry in state.values do discard <| settle entry.generic entry.type
   discard <| settle none state.below
   modify ({ · with level })
@@ -318,6 +362,28 @@ private partial def rowOf (stack : Term) (above : List Term := []) : Check (List
   match ← outside stack with
   | .snoc rest top => rowOf rest (top :: above)
   | row => pure (above, row)
+
+/-- What lies below the values that an operation in a frame takes, and below those
+it leaves, has to be a row, of which nothing else is known: one of the frame's own,
+one of the body around it (`State.bodyRows`), or the caller's stack. A quotation
+that the word is given at that row is run beneath the body's own values, whatever
+it reaches: `dec.quotation-parameter-rows`, point 6. -/
+private def bare (row : Term) (level : Nat) : Check Unit := do
+  match row with
+  | .con .. => unless row == (← get).caller do refuse "values were put aside above a stack that is not the caller's"
+  | .var id => if (← get).variables[id]!.level ≤ level then
+      modify fun state => { state with bodyRows := row :: state.bodyRows }
+  | _ => refuse "it reaches the values below those put aside for it"
+
+/-- A value that a quotation is given, or takes with it, does not have in its type
+a local that the quotation binds: those are the bindings from `first` on. Such a
+value could leave the local of another run of the quotation for that of this one. -/
+private def namesNoLocal (first : Nat) (type : Term) : Check Unit :=
+  discard <| visit (term := type) fun
+    | .held id => do if id ≥ first then
+        let name := (← binding id).name.name
+        refuse s!"local {name} is in the type of a value from outside its quotation" name
+    | _ => pure ()
 
 /-- A quotation written in the source, or made by erasure, with the erased code
 `code`. `action` reads its body, on a row of its own. -/
@@ -331,31 +397,22 @@ private def quotation (code : KernelProgram) (action : Check Unit) : Check Entry
   let type := .quotation input (← wholeStack)
   -- A frame in the body may have run on a row that can be any stack. It cannot
   -- where a value that the body is given is tied to that row: the value may be a
-  -- quotation that reaches further. The code of other quotations is known here.
+  -- quotation that reaches further, or leaves more. The code of other quotations
+  -- is known here, or in the body around this one if the row belongs to that.
   let (given, _) ← rowOf input
+  for type in given do namesNoLocal outer.bindings.size type
   let mut outerRows := outer.bodyRows
   for one in (← get).bodyRows do
     match ← outside one with
-    | .con .. => pure ()
     | .var id =>
+        for type in given do
+          discard <| visit (term := type) fun other =>
+            if other == .var id then refuse "a value given to the quotation is tied to the stack below it" else pure ()
         if (← get).variables[id]!.level ≤ level then outerRows := .var id :: outerRows
-        else
-          for type in given do
-            discard <| visit (term := type) fun other =>
-              if other == id then refuse "a value given to the quotation is tied to the stack below it" else pure ()
-    | _ => refuse "values were put aside above other values"
+    | .snoc .. => refuse "values were put aside above other values"
+    | row => bare row level
   modify ({ · with level, values := outer.values, below := outer.below, bodyRows := outerRows })
   pure { type, generic := some level }
-
-/-- What lies below the values that an operation in a frame takes has to be a row,
-of which nothing else is known: one of the frame's own, one that the word binds,
-or one of the body around it (`State.bodyRows`). -/
-private def bare (row : Term) (level : Nat) : Check Unit := do
-  match row with
-  | .con .. => pure ()
-  | .var id => if (← get).variables[id]!.level ≤ level then
-      modify fun state => { state with bodyRows := row :: state.bodyRows }
-  | _ => refuse "it reaches the values below those put aside for it"
 
 /-- `count` quotations, each run beneath the top value: `[ [ code ] dip ] dip`. -/
 private def beneath (span : Span) : Nat → KernelProgram → Option (KernelProgram × KernelProgram)
@@ -430,13 +487,14 @@ private partial def operation (span : Span) (own : Check Unit) : Check Unit := d
     modify ({ · with values := left, below })
     let row ← outside row
     bare row state.level
+    bare below state.level
     leaveLevel state.level
     let (back, rest) := (rest.take left.length, rest.drop left.length)
     unless back.length == left.length && back.all (moveDepth ·.atom == some (count + left.length - 1)) do
       refuse "what it left was not put back above the values put aside"
     modify ({ · with values := state.values, below := state.below })
     unify row (← wholeStack)
-    unless below == row do modify ({ · with values := [], below })
+    modify ({ · with values := [], below })
     pushAll (left ++ aside)
     modify ({ · with code := rest })
 
@@ -455,34 +513,30 @@ where
     | .row (.mvar _) => .con "?" []
     | .snoc rest top => .snoc (stack rest) (term named top)
 
-/-- Whether a word of this effect leaves the values below its inputs as they are:
-its two rows are one, and no quotation that it takes or leaves runs on it. -/
-private partial def keepsRow (scheme : Scheme) : Bool :=
-  let (inputs, input) := StackEffect.stackValues scheme.input
-  let (outputs, output) := StackEffect.stackValues scheme.output
-  input == output && input.isSome && !(inputs ++ outputs).any (names input)
-where
-  names (row : Option StackEffect.Row) : AType → Bool
-    | .quotation input output _ => [input, output].any fun stack =>
-        let (values, own) := StackEffect.stackValues stack
-        own == row || values.any (names row)
-    | _ => false
+/-- Pushes the values that `action` makes. Each use of one may choose anew for what
+is open in its type and in that of nothing else. -/
+private def make (action : Check (List Term)) : Check Unit := do
+  let level := (← get).level
+  modify ({ · with level := level + 1 })
+  let types ← action
+  discard <| visit (term := (← get).below) fun
+    | .var id => lower level id
+    | _ => pure ()
+  modify ({ · with level })
+  for type in types do push { type, generic := some level }
 
 /-- A call of a word or a primitive. -/
-private def apply (scheme : Scheme) : Check Unit := do
+private def apply (scheme : Scheme) : Check Unit := make do
   let into ← (scheme.rowVariables ++ scheme.typeVariables).mapM fun name => return (name, ← fresh)
   let named (name : String) := (into.lookup name).getD (.con name [])
   let (inputs, row) := StackEffect.stackValues scheme.input
   let (outputs, after) := StackEffect.stackValues scheme.output
   for input in inputs.reverse do
     unify (term named input) (← (← value).once)
-  unless keepsRow scheme do
-    let bottom : Option StackEffect.Row → AStack
-      | some row => .row row
-      | none => .empty
-    unify (term.stack named (bottom row)) (← wholeStack)
-    modify ({ · with values := [], below := term.stack named (bottom after) })
-  for output in outputs do push { type := term named output }
+  let bottom (row : Option StackEffect.Row) : Term := term.stack named (row.elim .empty .row)
+  unify (bottom row) (← wholeStack)
+  modify ({ · with values := [], below := bottom after })
+  return outputs.map (term named)
 
 private def atom : String → Check Unit
   | "dup" => do
@@ -496,17 +550,17 @@ private def atom : String → Check Unit
       take .swap
       let (top, next) := (← value, ← value)
       pushAll [next, top]
-  | "quote" => do
+  | "quote" => make do
       take .quote
       let (top, row) := (← value, ← fresh)
-      push { type := .quotation row (.snoc row (← top.once)) }
-  | "compose" => do
+      return [.quotation row (.snoc row (← top.once))]
+  | "compose" => make do
       take .compose
       let (second, first) := (← value, ← value)
       let (before, between, after) := (← fresh, ← fresh, ← fresh)
       unify (← first.once) (.quotation before between)
       unify (← second.once) (.quotation between after)
-      push { type := .quotation before after }
+      return [.quotation before after]
   | "call" => do
       take .call
       run (← value)
@@ -690,6 +744,7 @@ mutual
     let code ← takeQuotation
     take .compose
     discard pop
+    let first := (← get).bindings.size
     push (← quotation code do
       let bound ← held.reverse.mapM fun (name, entry) => do
         let id ← bind name entry
@@ -697,6 +752,7 @@ mutual
         pure (name.name, id)
       readItems bound body
       cleanup)
+    for (_, entry) in held do namesNoLocal first entry.type
 
   /-- An `if` of two quotations that are written there: they run in place, on the
   stack as it is, or are two quotations of their own. -/
@@ -752,7 +808,8 @@ def misplaced (env : Env) (scheme : Scheme) (body : List Item) (program : Kernel
     within program (readItems env [] body)
     modify ({ · with place := span })
     unify (← wholeStack) (own scheme.output)
-  match check.run { code := program, below := own scheme.input, place := span } with
+  let caller := term.stack (.con · []) ((StackEffect.stackValues scheme.input).2.elim .empty .row)
+  match check.run { code := program, below := own scheme.input, caller, place := span } with
   | .ok _ => none
   | .error refusal => some refusal
 
