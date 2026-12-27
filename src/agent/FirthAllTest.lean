@@ -11,6 +11,7 @@ def main : IO Unit := do
   runSuite "firthAgentDiagnosticTest"
   runSuite "firthPipelineTest"
   runSuite "firthQuotationTest"
+  runSuite "firthPlacementTest"
   runSuite "firthGenericTest"
   runSuite "firthDataTest"
   runSuite "firthNamesTest"

@@ -1,0 +1,310 @@
+import elaborator.Firth.Pipeline
+import elaborator.Firth.PlacementCheck
+import agent.Firth.Agent.ElaborateAdapter
+
+/-! The check of where erased locals lie, on erased programs written by hand.
+
+Each case has the source of a word, what it does on one stack, worked out by
+hand, and erased programs for it: a right one, and wrong ones with the reason
+that the check has to give. The wrong ones show something only where nothing
+else would tell, so the test asserts of each that the type checker accepts it
+and that it does something else. Several are what the compiler once made. -/
+
+open Firth.Elaborator
+open Firth.Elaborator.StackEffect
+open Firth.Interpreter
+open Firth.Agent
+
+private def fail (message : String) : IO α := throw <| IO.userError message
+
+private def config : PipelineConfig :=
+  { erasureEnv := Elaborate.gammaErasure, typingEnv := Elaborate.gammaTyping }
+
+private def int (value : Int) : Value := .literal (.int value)
+
+/-- `[ 1 prim + ]`, as a value. -/
+private def increment : Value :=
+  .quotation (.cons (.lit (.int 1)) (.cons (.prim (.ofSurface "+")) .empty)) .many
+
+/-! ## Erased programs, written out
+
+An erased program is written as its atoms, `roll2` for `roll 2`. An atom has the
+place of the next item of the source that is written like it. One that erasure
+put in has the place of another item, given after `@`: `swap@i` is at the first
+`i`, `swap@i@2` at the second, `drop@{i}` where `i` is bound and `quote@[` at the
+first quotation. `[@i swap ]` is a quotation at `i`. -/
+
+/-- The items of a body in the order of the source, each by its text. -/
+private partial def places : List Item → List (String × Span) := List.flatMap fun
+  | .literal literal span => match dataLiteral literal.value with
+      | some (.int value) => [(toString value, span)]
+      | some (.bool value) => [(toString value, span)]
+      | _ => [("", span)]
+  | .word name span | .atom name span | .primitive name span => [(name, span)]
+  | .quotation body span => ("[", span) :: places body
+  | .locals names body _ => names.map (fun name => ("{" ++ name.name ++ "}", name.span)) ++ places body
+  | .matchOn .. => []
+
+private def atomOf (text : String) : Atom :=
+  let numbered (mark : String) := if text.startsWith mark then (text.drop mark.length).toNat? else none
+  match text, numbered "roll", numbered "pick", text.toInt? with
+  | _, some depth, _, _ => .roll depth
+  | _, _, some depth, _ => .pick depth
+  | _, _, _, some value => .lit (.int value)
+  | "true", _, _, _ => .lit (.bool true)
+  | "false", _, _, _ => .lit (.bool false)
+  | "dup", _, _, _ => .dup
+  | "drop", _, _, _ => .drop
+  | "swap", _, _, _ => .swap
+  | "quote", _, _, _ => .quote
+  | "compose", _, _, _ => .compose
+  | "call", _, _, _ => .call
+  | "dip", _, _, _ => .dip
+  | "if", _, _, _ => .ifThenElse
+  | _, _, _, _ => if ["+", "-", "<"].contains text then .prim (.ofSurface text) else .word text
+
+/-- Reads atoms up to a `]` or the end. `used` counts the items of each text that
+have their atom. -/
+private partial def readErased (items : List (String × Span)) (tokens : List String)
+    (used : List String) : Except String (KernelProgram × List String × List String) := do
+  let token :: rest := tokens | return ([], [], used)
+  if token == "]" then return ([], rest, used)
+  let (text, place, count, used) := match token.splitOn "@" with
+    | [text, place, count] => (text, place, count.toNat?.getD 1, used)
+    | [text, place] => (text, place, 1, used)
+    | _ => (token, token, used.count token + 1, token :: used)
+  let some span := (items.filter (·.1 == place))[count - 1]?.map (·.2)
+    | throw s!"the source has no {place} number {count}, for {token}"
+  let (atom, rest, used) ← if text == "[" then do
+      let (body, rest, used) ← readErased items rest used
+      pure (locatedQuotation span body, rest, used)
+    else pure (located span (atomOf text), rest, used)
+  let (program, rest, used) ← readErased items rest used
+  pure (atom :: program, rest, used)
+
+/-! ## The words -/
+
+private def library : String :=
+  "variant Shape { round flat }\n" ++
+  ": inc (forall ρ; ρ x:Int -- ρ y:Int) 1 prim + ;\n" ++
+  ": ap (forall ρ ρ2; ρ f:[ ρ -- ρ2 ] -- ρ2) call ;\n" ++
+  ": less (forall ρ ρ2; ρ f:[ ρ -- ρ2 z:Int ] -- ρ2) call drop ;\n" ++
+  ": chain (forall ρ ρ2 ρ3; ρ f:[ ρ -- ρ2 ] g:[ ρ2 -- ρ3 ] -- ρ3) swap dip call ;\n" ++
+  ": both (forall ρ; ρ f:[ ρ -- ρ ] g:[ ρ -- ρ ] -- ρ) locals { f g } { f call g call } ;\n" ++
+  ": stop (forall ρ ρ2; ρ -- ρ2) stop ;\n" ++
+  ": with (forall ρ ρ2; ρ f:[ ρ -- ρ2 ] g:[ ρ2 -- ρ2 ] -- ρ2 h:[ ρ2 -- ρ2 ]) swap dip ;\n" ++
+  ": runner (forall ρ ρ2; ρ -- ρ h:[ ρ2 k:[ ρ2 -- ρ2 ] -- ρ2 ]) [ call ] ;\n"
+
+private structure Case where
+  /-- The values of the word's effect. -/
+  takes : String
+  leaves : String
+  body : String
+  stack : List Value
+  /-- What the source means on `stack`: what it leaves, or `none` where a
+  primitive has to fault. -/
+  answer : Option (List Value)
+  right : List String
+  /-- Wrong programs, each with the start of the reason to refuse it. -/
+  wrong : List (String × String)
+
+private def cases : List Case := [
+  -- 1. A use finds its own binding: the 2 and not the 9.
+  { takes := "i:Int", leaves := "r:Int s:Int", body := "locals { i } { 9 [ 8 ] ap locals { a b } { i b } }"
+    stack := [int 2], answer := some [int 2, int 8]
+    right := ["9 [ 8 ] ap roll2@i swap@b roll2@{a} drop@{a}"]
+    wrong := [("9 [ 8 ] ap swap@i swap@b roll2@{a} drop@{a}", "the use of i reads another place")] },
+  { takes := "i:Int", leaves := "r:Int s:Int", body := "locals { i } { 9 i prim - i }"
+    stack := [int 2], answer := some [int 7, int 2]
+    right := ["9 pick1@i - swap@i@2"]
+    wrong := [("9 dup@i - swap@i@2", "the use of i reads another place")] },
+  { takes := "a:Int b:Int", leaves := "r:Int", body := "locals { a b } { [ a b prim - ] call }"
+    stack := [int 9, int 2], answer := some [int 7]
+    right := ["swap@[ quote@[ swap@[ quote@[ compose@[ [ swap@a swap@b - ] compose@[ call"]
+    wrong := [("swap@[ quote@[ swap@[ quote@[ compose@[ [ swap@a - ] compose@[ call",
+      "the use of b reads another place")] },
+  -- An operation takes no local: `swap`, a quotation for which any type will do,
+  -- a word that drops what its quotation leaves (the local for the 5), and a
+  -- quotation that a word returned.
+  { takes := "a:Int b:Int i:Int", leaves := "r:Int s:Int t:Int", body := "locals { i } { swap i }"
+    stack := [int 1, int 2, int 3], answer := some [int 2, int 1, int 3]
+    right := ["[@swap swap ] dip@swap"]
+    wrong := [("swap swap@i", "it reaches local i")] },
+  { takes := "a:Int b:Int i:Int", leaves := "r:Int s:Int t:Int", body := "locals { i } { [ swap ] call i }"
+    stack := [int 1, int 2, int 3], answer := some [int 2, int 1, int 3]
+    right := ["[ swap ] swap@call [@call call ] dip@call"]
+    wrong := [("[ swap ] call swap@i", "it reaches local i")] },
+  { takes := "a:Int b:Int i:Int", leaves := "r:Int s:Int", body := "locals { i } { [ ] less i }"
+    stack := [int 4, int 5, int 2], answer := some [int 4, int 2]
+    right := ["[ ] swap@less [@less less ] dip@less"]
+    wrong := [("[ ] less", "it reaches local i")] },
+  { takes := "a:Int i:Int", leaves := "r:Int s:Int", body := "locals { i } { [ 1 prim + ] runner call i }"
+    stack := [int 4, int 2], answer := some [int 5, int 2]
+    right := ["[ 1 + ] runner roll2@call [@call call ] dip@call"]
+    wrong := [("[ 1 + ] runner call", "it reaches local i")] },
+  -- What a quotation takes before it stops counts too, though the other one that
+  -- the `if` chooses from takes nothing: this one adds 1 to the largest `Int`.
+  { takes := "a:Int b:Int i:Int c:Bool", leaves := "r:Int s:Int t:Int"
+    body := "locals { i c } { c [ [ prim + stop ] ] [ [ ] ] if ap i }"
+    stack := [int 9223372036854775807, int 1, int (-5), .literal (.bool true)], answer := none
+    right := ["[ [ + stop ] ] [ [ ] ] if swap@ap [@ap ap ] dip@ap"]
+    wrong := [("[ [ + stop ] ] [ [ ] ] if ap", "it reaches local i")] },
+  { takes := "a:Int b:Int i:Int c:Bool", leaves := "r:Int s:Int t:Int"
+    body := "locals { i c } { c [ prim + stop ] [ ] locals { f g } { [ f g if ] } ap i }"
+    stack := [int 9223372036854775807, int 1, int (-5), .literal (.bool true)], answer := none
+    right := []
+    wrong := [("[ + stop ] [ ] swap@[@3 quote@[@3 swap@[@3 quote@[@3 compose@[@3 [ swap@f swap@g if ] compose@[@3 ap",
+      "it reaches local i")] },
+  -- These reach nothing, though a word returned one of the quotations.
+  { takes := "i:Int c:Bool", leaves := "r:Int s:Int"
+    body := "locals { i c } { 5 c [ [ ] ] [ [ ] [ ] with ] if ap i }"
+    stack := [int 4, .literal (.bool false)], answer := some [int 5, int 4]
+    right := ["5 swap@c [ [ ] ] [ [ ] [ ] with ] if ap swap@i"], wrong := [] },
+  { takes := "i:Int", leaves := "r:Int s:Int", body := "locals { i } { 5 [ [ ] [ ] with ] ap ap i }"
+    stack := [int 4], answer := some [int 5, int 4]
+    right := ["5 [ [ ] [ ] with ] ap ap swap@i"], wrong := [] },
+  -- 2. The moves at the end of a branch take the local past the 1 and the 2, and
+  -- leave those in their order.
+  { takes := "d:Int", leaves := "r:Int s:Int t:Int", body := "locals { d } { d 19 prim < [ 1 2 ] [ 3 4 ] if d }"
+    stack := [int 5], answer := some [int 1, int 2, int 5]
+    right := ["dup@d 19 < [ 1 2 roll2@if ] [ 3 4 roll2@if ] if", "dup@d 19 < [ 1 2 ] [ 3 4 ] if roll2@d@2"]
+    wrong := [("dup@d 19 < [ 1 2 swap@if roll2@if ] [ 3 4 roll2@if ] if",
+      "the values are left in another order")] },
+  -- 3. An operation beneath values that are put aside reaches only what is below
+  -- them. `both` runs `[ prim + 3 ]`, which takes the 8 put aside.
+  -- There is no right program to give: the type checker gives the copies of `q`
+  -- one type, and they run on two stacks.
+  { takes := "", leaves := "r:Int s:Int t:Int"
+    body := "[ 1 prim + ] locals { q } { [ [ 730 ] [ call ] call ] ap 7 q call 5 q [ [ prim + 3 ] [ call ] call ] both }"
+    stack := [], answer := some [int 730, int 14, int 3]
+    right := []
+    wrong := [("[ 1 + ] [ [ 730 ] [ call ] call ] swap@ap [@ap ap ] dip@ap 7 pick1@q roll2@call@3 " ++
+      "[@call@3 call ] dip@call@3 5 swap@q@2 [ [ + 3 ] [ call ] call ] " ++
+      "roll3@both [@both both ] dip@both swap@both",
+      "it reaches the values below those put aside for it")] },
+  -- No local is misread here. `call` runs `prim +` on 10 and 30 for 20 and 30.
+  { takes := "a:Int b:Int q:[ ρ x:Int -- ρ y:Int ]", leaves := "a:Int b:Int q:[ ρ x:Int -- ρ y:Int ] r:Int s:Int"
+    body := "[ [ 10 20 30 [ prim + ] 0 ] [ call ] call ] call drop call"
+    stack := [int 1, int 2, increment], answer := some [int 1, int 2, increment, int 10, int 50]
+    right := ["[ [ 10 20 30 [ + ] 0 ] [ call ] call ] call drop call"]
+    wrong := [("[ [ 10 20 30 [ + ] 0 ] [ call ] call ] call drop roll2@call@4 [@call@4 call ] dip@call@4 swap@call@4",
+      "it reaches the values below those put aside for it")] },
+  -- The values put aside, and what is left, go back in their order.
+  { takes := "", leaves := "r:Int s:Int t:Int", body := "1 2 3 inc", stack := [], answer := some [int 1, int 2, int 4]
+    right := ["1 2 3 inc", "1 2 3 roll2@inc roll2@inc [@inc [@inc inc ] dip@inc ] dip@inc roll2@inc"]
+    wrong := [
+      ("1 2 3 roll2@inc swap@inc [@inc [@inc inc ] dip@inc ] dip@inc roll2@inc", "values were not put aside as one"),
+      ("1 2 3 roll2@inc roll2@inc [@inc [@inc inc ] dip@inc ] dip@inc swap@inc", "what it left was not put back")] },
+  -- In a quotation, a value it is given may reach what lies below the 5.
+  { takes := "a:Int", leaves := "r:Int s:Int", body := "[ 1 prim + ] [ locals { f } { 5 f call } ] call"
+    stack := [int 1], answer := some [int 1, int 6]
+    right := ["[ 1 + ] [ 5 swap@f call ] call"]
+    wrong := [("[ 1 + ] [ 5 swap@f swap@call [@call call ] dip@call ] call", "a value given to the quotation is tied")] },
+  { takes := "a:Int", leaves := "r:Int s:Int"
+    body := "[ 1 prim + ] [ 2 prim + ] [ locals { f g } { f call 5 g call } ] call"
+    stack := [int 1], answer := some [int 2, int 7]
+    right := ["[ 1 + ] [ 2 + ] [ swap@f swap@call [@call call ] dip@call 5 swap@g call ] call"]
+    wrong := [("[ 1 + ] [ 2 + ] [ swap@f swap@call [@call call ] dip@call 5 swap@g " ++
+      "swap@call@2 [@call@2 call ] dip@call@2 ] call", "a value given to the quotation is tied")] },
+  { takes := "a:Int", leaves := "r:Int s:Int t:Int", body := "[ 1 prim + ] [ locals { f } { 5 6 f call } ] call"
+    stack := [int 1], answer := some [int 1, int 5, int 7]
+    right := ["[ 1 + ] [ 5 6 roll2@f call ] call"]
+    wrong := [("[ 1 + ] [ 5 6 roll2@f swap@call [@call call ] dip@call ] call",
+      "values were put aside above other values")] },
+  -- 4. Both branches leave the locals where the code after them looks.
+  { takes := "d:Int", leaves := "r:Int s:Int t:Int", body := "locals { d } { d 19 prim < [ 1 2 ] [ 3 4 ] if d }"
+    stack := [int 50], answer := some [int 3, int 4, int 50]
+    right := []
+    wrong := [("dup@d 19 < [ 1 2 roll2@if ] [ 3 4 roll2@if swap@if ] if", "it reaches local d")] },
+  { takes := "a:Int b:Int", leaves := "r:Int s:Int", body := "locals { a b } { a 19 prim < [ ] [ ] if a b }"
+    stack := [int 50, int 7], answer := some [int 50, int 7]
+    right := ["pick1@a 19 < [ ] [ ] if swap@a@2 swap@b"]
+    wrong := [("pick1@a 19 < [ ] [ swap@if ] if swap@a@2 swap@b", "one local lies where another is taken")] },
+  -- One branch leaves a stack of unknown depth, in both orders.
+  { takes := "d:Int", leaves := "r:Int s:Int t:Int"
+    body := "locals { d } { d 19 prim < [ 1 2 ] [ [ 5 ] [ [ 7 ] ] chain ap ] if d }"
+    stack := [int 50], answer := some [int 5, int 7, int 50]
+    right := ["dup@d 19 < [ 1 2 roll2@if ] [ [ 5 ] [ [ 7 ] ] roll2@chain [@chain chain ] dip@chain [@ap ap ] dip@ap ] if"]
+    wrong := [("dup@d 19 < [ 1 2 ] [ [ 5 ] [ [ 7 ] ] chain roll2@ap [@ap ap ] dip@ap ] if roll2@d@2",
+      "it reaches local d")] },
+  { takes := "d:Int", leaves := "r:Int s:Int t:Int"
+    body := "locals { d } { d 19 prim < [ [ 5 ] [ [ 7 ] ] chain ap ] [ 1 2 ] if d }"
+    stack := [int 5], answer := some [int 5, int 7, int 5]
+    right := ["dup@d 19 < [ [ 5 ] [ [ 7 ] ] roll2@chain [@chain chain ] dip@chain [@ap ap ] dip@ap ] [ 1 2 roll2@if ] if"]
+    wrong := [("dup@d 19 < [ [ 5 ] [ [ 7 ] ] chain roll2@ap [@ap ap ] dip@ap ] [ 1 2 ] if roll2@d@2",
+      "it reaches local d")] },
+  -- The same with the arms of a `match`, which means an `if`.
+  { takes := "d:Int", leaves := "r:Int s:Int t:Int"
+    body := "locals { d } { Shape.flat Shape match { round [ 1 2 ] flat [ [ 5 ] [ [ 7 ] ] chain ap ] } d }"
+    stack := [int 50], answer := some [int 5, int 7, int 50]
+    right := ["Shape.flat dup Shape#case 1 < [ drop 1 2 roll2@if ] " ++
+      "[ drop [ 5 ] [ [ 7 ] ] roll2@chain [@chain chain ] dip@chain [@ap ap ] dip@ap ] if"]
+    wrong := [("Shape.flat dup Shape#case 1 < [ drop 1 2 ] " ++
+      "[ drop [ 5 ] [ [ 7 ] ] chain roll2@ap [@ap ap ] dip@ap ] if roll2@d", "it reaches local d")] },
+  -- 5. Each item has its code, and all code its item.
+  { takes := "", leaves := "r:Int", body := "1 2 prim - 3 prim +", stack := [], answer := some [int 2]
+    right := ["1 2 - 3 +"]
+    wrong := [
+      ("1 2 +@- 3 +", "the erased code is not that of the item"),
+      ("1 2 -", "the item has no erased code"),
+      ("1 2 - 3 + 1@+ +@+", "erased code is left over")] }]
+
+private def runCase (types : List DeclaredType) (typing : Env) (dictionary : Dictionary) (one : Case) : IO Unit := do
+  let source := s!"variant Shape \{ round flat }\n: t (forall ρ; ρ {one.takes} -- ρ {one.leaves}) {one.body} ;"
+  let .success file := parse source | fail s!"{source} was not parsed"
+  let .ok [word] := resolveNames file.declarations (fun name => (typing.word name).isSome)
+    | fail s!"the names of {source} were not resolved"
+  let .ok (body, _) := writeMatches types word.body | fail s!"a match of {source} was not written out"
+  let .ok scheme := schemeIn typing word.effect | fail s!"{source} has no scheme"
+  let erased (text : String) : IO KernelProgram := do
+    match readErased (places body) (text.splitOn " ") [] with
+    | .ok (program, [], _) => pure program
+    | .ok (_, rest, _) => fail s!"{text}: {rest} is left"
+    | .error reason => fail s!"{text}: {reason}"
+  let means (program : KernelProgram) : Bool :=
+    match run (standardGamma []) dictionary defaultCosts 1000
+        { stack := one.stack.reverse, program := toProgram program } with
+    | .terminal config _ _ => one.answer == some config.stack.reverse
+    | .stuck .. => one.answer == none
+    | .outOfFuel .. => false
+  let typeChecks (text : String) (program : KernelProgram) : IO Unit :=
+    match StackEffect.check typing scheme program word.effect.span with
+    | .ok _ => pure ()
+    | .error diagnostic => fail s!"{text} is refused by the type checker: {diagnostic.code}"
+  let check (program : KernelProgram) :=
+    PlacementCheck.misplaced typing scheme body program word.effect.span
+  for text in one.right do
+    let program ← erased text
+    typeChecks text program
+    unless means program do fail s!"{text}, taken to be right, does not do what {one.body} means"
+    if let some refusal := check program then fail s!"{text}, which is right, was refused: {refusal.reason}"
+  for (text, reason) in one.wrong do
+    let program ← erased text
+    typeChecks text program
+    if means program then fail s!"{text}, taken to be wrong, does what {one.body} means"
+    match check program with
+    | none => fail s!"{text}, which is wrong for {one.body}, was passed"
+    | some refusal => unless refusal.reason.startsWith reason do
+        fail s!"{text} was refused as `{refusal.reason}`, not `{reason}`"
+
+def main : IO Unit := do
+  let .success program := elaborateWith config library | fail "the library was refused"
+  let generated := program.types.flatMap generatedWords
+  let typing : Env := { config.typingEnv with
+    word := fun name => match program.words.find? (·.name == name), generated.find? (·.name == name) with
+      | some word, _ => some word.scheme
+      | _, some word => (schemeOfEffect word.effect).toOption
+      | _, _ => none }
+  let dictionary : Dictionary := fun name =>
+    let body : Option Firth.Interpreter.Program := match name with
+      -- A `Shape` is the number of its case here.
+      | "Shape.flat" => some (.cons (.lit (.int 1)) .empty)
+      | "Shape#case" => some .empty
+      | _ => (program.words.find? (·.name == name)).map (toProgram ·.program)
+    body.map ({ type := { rowVariables := ["ρ"], input := .row "ρ", output := .row "ρ" }, body := · })
+  let mut failed := false
+  for one in cases do
+    try runCase program.types typing dictionary one
+    catch error => IO.eprintln error; failed := true
+  if failed then fail "placement: a case failed"
+  IO.println s!"placement: {(cases.map (·.wrong.length)).sum} wrong programs refused, {(cases.map (·.right.length)).sum} right ones passed"
