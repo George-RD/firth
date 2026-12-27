@@ -1,15 +1,17 @@
 ---
 id: dec.locals-placement-check
 nodes: [firth.language.surface, firth.toolchain.elaborator]
-status: proposed
+status: accepted
 related: [dec.quotation-parameter-rows, dec.quotation-in-locals, dec.if-in-place, dec.real-software-direction, dec.agent-development-rules]
 date: 2026-12-27
 ---
 # A word is refused unless its values are confirmed to lie where the source means them
 
-Proposed by the implementing agent. It is accepted when the coordinating session
-(https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K) approves it under
-`dec.real-software-direction`, after independent review.
+Proposed by the implementing agent. Accepted on 27 December 2026 by the
+coordinating session
+(https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K) under
+`dec.real-software-direction`, on condition that an independent reviewer
+approves the exact head that is merged.
 
 ## Context
 
