@@ -398,7 +398,7 @@ private partial def operation (span : Span) (own : Check Unit) : Check Unit := d
   if let some (position, deeper, rest) := deepening span code then
     let above ← popMany position
     let given ← value
-    push (← quotation deeper do 
+    push (← quotation deeper do
       push given
       operation span do
         take .call
@@ -558,7 +558,7 @@ private def use (id : Nat) (span : Span) : Check Unit := do
   let above ← popMany depth
   let found ← pop
   let binding ← binding id
-  unless found.type == .held id do 
+  unless found.type == .held id do
     refuse s!"the use of {binding.name.name} reads another place" binding.name.name
   if copied then push found
   pushAll above

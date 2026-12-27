@@ -22,6 +22,12 @@ private def config : PipelineConfig :=
 
 private def int (value : Int) : Value := .literal (.int value)
 
+private def text (text : String) : Value := .literal (.text text.toUTF8.toList)
+
+/-- The `World` once `written` is on standard output. -/
+private def world (written : String) : Value :=
+  .world { stdin := [], args := [], files := [], stdout := .ofBytes written.toUTF8.toList, stderr := .ofBytes [] }
+
 /-- `[ 1 prim + ]`, as a value. -/
 private def increment : Value :=
   .quotation (.cons (.lit (.int 1)) (.cons (.prim (.ofSurface "+")) .empty)) .many
@@ -61,7 +67,7 @@ private def atomOf (text : String) : Atom :=
   | "call", _, _, _ => .call
   | "dip", _, _, _ => .dip
   | "if", _, _, _ => .ifThenElse
-  | _, _, _, _ => if ["+", "-", "<"].contains text then .prim (.ofSurface text) else .word text
+  | _, _, _, _ => if ["+", "-", "<", "io.write-out"].contains text then .prim (.ofSurface text) else .word text
 
 /-- Reads atoms up to a `]` or the end. `used` counts the items of each text that
 have their atom. -/
@@ -91,12 +97,14 @@ private def library : String :=
   ": less (forall ρ ρ2; ρ f:[ ρ -- ρ2 z:Int ] -- ρ2) call drop ;\n" ++
   ": chain (forall ρ ρ2 ρ3; ρ f:[ ρ -- ρ2 ] g:[ ρ2 -- ρ3 ] -- ρ3) swap dip call ;\n" ++
   ": both (forall ρ; ρ f:[ ρ -- ρ ] g:[ ρ -- ρ ] -- ρ) locals { f g } { f call g call } ;\n" ++
+  ": flip (forall ρ T U; ρ x:T y:U -- ρ y:U x:T) swap ;\n" ++
   ": stop (forall ρ ρ2; ρ -- ρ2) stop ;\n" ++
   ": with (forall ρ ρ2; ρ f:[ ρ -- ρ2 ] g:[ ρ2 -- ρ2 ] -- ρ2 h:[ ρ2 -- ρ2 ]) swap dip ;\n" ++
   ": runner (forall ρ ρ2; ρ -- ρ h:[ ρ2 k:[ ρ2 -- ρ2 ] -- ρ2 ]) [ call ] ;\n"
 
 private structure Case where
-  /-- The values of the word's effect. -/
+  /-- What the word's effect binds, and its values. -/
+  binds : String := "ρ"
   takes : String
   leaves : String
   body : String
@@ -123,13 +131,23 @@ private def cases : List Case := [
     right := ["swap@[ quote@[ swap@[ quote@[ compose@[ [ swap@a swap@b - ] compose@[ call"]
     wrong := [("swap@[ quote@[ swap@[ quote@[ compose@[ [ swap@a - ] compose@[ call",
       "the use of b reads another place")] },
-  -- An operation takes no local: `swap`, a quotation for which any type will do,
+  -- The `World`, held by a local, moves to where it is used. This writes `b`.
+  { takes := "a:Text b:Text w:World^linear", leaves := "a:Text w:World^linear"
+    body := "locals { b w } { w b prim io.write-out }"
+    stack := [text "a", text "b", world ""], answer := some [text "a", world "b"]
+    right := ["swap@b io.write-out"]
+    wrong := [("roll2@b io.write-out", "the use of b reads another place")] },
+  -- An operation takes no local: `swap`, a generic word, a quotation for which any type will do,
   -- a word that drops what its quotation leaves (the local for the 5), and a
   -- quotation that a word returned.
   { takes := "a:Int b:Int i:Int", leaves := "r:Int s:Int t:Int", body := "locals { i } { swap i }"
     stack := [int 1, int 2, int 3], answer := some [int 2, int 1, int 3]
     right := ["[@swap swap ] dip@swap"]
     wrong := [("swap swap@i", "it reaches local i")] },
+  { binds := "ρ T", takes := "a:T b:T i:T", leaves := "r:T s:T t:T", body := "locals { i } { flip i }"
+    stack := [int 1, int 2, int 3], answer := some [int 2, int 1, int 3]
+    right := ["[@flip flip ] dip@flip"]
+    wrong := [("flip swap@i", "it reaches local i")] },
   { takes := "a:Int b:Int i:Int", leaves := "r:Int s:Int t:Int", body := "locals { i } { [ swap ] call i }"
     stack := [int 1, int 2, int 3], answer := some [int 2, int 1, int 3]
     right := ["[ swap ] swap@call [@call call ] dip@call"]
@@ -269,8 +287,72 @@ private def cases : List Case := [
       ("1 2 -", "the item has no erased code"),
       ("1 2 - 3 + 1@+ +@+", "erased code is left over")] }]
 
-private def runCase (types : List DeclaredType) (typing : Env) (dictionary : Dictionary) (one : Case) : IO Unit := do
-  let source := s!"variant Shape \{ round flat }\n: t (forall ρ; ρ {one.takes} -- ρ {one.leaves}) {one.body} ;"
+/-! ## Which case guards which rule
+
+The check has no switches, so this was found by hand on 2026-12-27: with the line
+named here taken out of `PlacementCheck.lean`, or made laxer as said, the wrong
+program beside it is passed. Do the same after a change to a rule.
+
+| in | line | program passed without it |
+|---|---|---|
+| `use` | the local found is the one named | `9 dup@i - swap@i@2` |
+| `value` | an operation takes no local | `swap swap@i` |
+| `unify` | an unknown type is no local's (let it stand for one) | `[ swap ] call swap@i` |
+| `unify` | one local is not another | `pick1@a 19 < [ ] [ swap@if ] if swap@a@2 swap@b` |
+| `move` | `ordered` | `dup@d 19 < [ 1 2 swap@if roll2@if ] ..` |
+| `operation` | `bare row` | `[ [ 10 20 30 [ + ] 0 ] [ call ] call ] call drop roll2@call@4 ..` |
+| `operation` | the values put aside are moved as one | `1 2 3 roll2@inc swap@inc ..` |
+| `operation` | what is left is put back above them | `.. dip@inc swap@inc` |
+| `quotation` | no value given is tied to a frame's row | `[ 1 + ] [ 5 swap@f swap@call ..` |
+| `quotation` | a frame's row has no values | `[ 1 + ] [ 5 6 roll2@f swap@call ..` |
+| `readBranches` | `join` | `dup@d 19 < [ 1 2 roll2@if ] [ 3 4 roll2@if swap@if ] if` |
+| `returnsTo` | the level (say no of every unknown row) | `[ 5 ] 3 true [ .. ] [ swap@{f} drop@{f} 7 ] if swap@d ..` |
+| `take` | the atom is that of the item | `1 2 +@- 3 +` |
+| `within` | no code is left | `1 2 - 3 + 1@+ +@+` |
+-/
+
+/-! ## Damage -/
+
+/-- Each way to do one of these to an erased program, or to a quotation in it: a
+move or copy from one place deeper or less deep, or left out, or made twice; two
+atoms exchanged; an operation run beneath one or two values that lay under up to
+two others, with up to two results brought back; and a frame taken off. -/
+private partial def damaged : KernelProgram → List KernelProgram
+  | [] => []
+  | one :: rest =>
+      let span := one.span
+      let roll : Nat → Atom | 0 => .dup | 1 => .swap | depth => .roll depth
+      let pick : Nat → Atom | 0 => .dup | depth => .pick depth
+      let elsewhere := (match one.atom with
+        | .swap => [roll 0, roll 2]
+        | .roll depth => [roll (depth - 1), roll (depth + 1)]
+        | .dup => [pick 1]
+        | .pick depth => [pick (depth - 1), pick (depth + 1)]
+        | _ => []).map fun atom => located span atom :: rest
+      let times := match one.atom with
+        | .swap | .roll _ | .dup | .pick _ | .drop | .dip => [rest, one :: one :: rest]
+        | _ => []
+      let exchanged := match rest with
+        | next :: rest => [next :: one :: rest]
+        | [] => []
+      let framed := match one.atom with
+        | .lit _ | .quotation _ => []
+        | _ => [1, 2].flatMap fun aside => [0, 1, 2].flatMap fun taken => [0, 1, 2].map fun left =>
+            let rolls (depth count : Nat) := (List.replicate count (focusProgram span depth)).flatten
+            rolls (taken + aside - 1) aside ++ dipWrap span aside [one] ++ rolls (aside + left - 1) left ++ rest
+      let unframed := match one, rest with
+        | { atom := .quotation _, children, .. }, { atom := .dip, .. } :: rest => [children ++ rest]
+        | _, _ => []
+      let inside := match one.atom with
+        | .quotation _ => (damaged one.children).map (locatedQuotation span · :: rest)
+        | _ => []
+      elsewhere ++ times ++ exchanged ++ framed ++ unframed ++ inside ++ (damaged rest).map (one :: ·)
+
+/-- Checks one case. Returns how many of the right programs' damaged ones the type
+checker accepts though they do something else, all of which have to be refused,
+and what is wrong. -/
+private def runCase (types : List DeclaredType) (typing : Env) (dictionary : Dictionary) (one : Case) : IO (Nat × List String) := do
+  let source := s!"variant Shape \{ round flat }\n: t (forall {one.binds}; ρ {one.takes} -- ρ {one.leaves}) {one.body} ;"
   let .success file := parse source | fail s!"{source} was not parsed"
   let .ok [word] := resolveNames file.declarations (fun name => (typing.word name).isSome)
     | fail s!"the names of {source} were not resolved"
@@ -287,25 +369,36 @@ private def runCase (types : List DeclaredType) (typing : Env) (dictionary : Dic
     | .terminal config _ _ => one.answer == some config.stack.reverse
     | .stuck .. => one.answer == none
     | .outOfFuel .. => false
+  let typed (program : KernelProgram) := StackEffect.check typing scheme program word.effect.span
   let typeChecks (text : String) (program : KernelProgram) : IO Unit :=
-    match StackEffect.check typing scheme program word.effect.span with
+    match typed program with
     | .ok _ => pure ()
     | .error diagnostic => fail s!"{text} is refused by the type checker: {diagnostic.code}"
   let check (program : KernelProgram) :=
     PlacementCheck.misplaced typing scheme body program word.effect.span
+  let mut wrong := 0
+  let mut faults : List String := []
   for text in one.right do
     let program ← erased text
     typeChecks text program
     unless means program do fail s!"{text}, taken to be right, does not do what {one.body} means"
-    if let some refusal := check program then fail s!"{text}, which is right, was refused: {refusal.reason}"
+    if let some refusal := check program then
+      faults := faults ++ [s!"{text}, which is right, was refused: {refusal.reason}"]
+    let mut passed := 0
+    for program in damaged program do
+      if (typed program).toOption.isSome && !means program then
+        wrong := wrong + 1
+        if (check program).isNone then passed := passed + 1
+    if passed > 0 then faults := faults ++ [s!"{text}, damaged so that it is wrong, was passed in {passed} ways"]
   for (text, reason) in one.wrong do
     let program ← erased text
     typeChecks text program
     if means program then fail s!"{text}, taken to be wrong, does what {one.body} means"
     match check program with
-    | none => fail s!"{text}, which is wrong for {one.body}, was passed"
+    | none => faults := faults ++ [s!"{text}, which is wrong for {one.body}, was passed"]
     | some refusal => unless refusal.reason.startsWith reason do
-        fail s!"{text} was refused as `{refusal.reason}`, not `{reason}`"
+        faults := faults ++ [s!"{text} was refused as `{refusal.reason}`, not `{reason}`"]
+  pure (wrong, faults)
 
 /-- The compiler makes the check. Both words here are right and refused: `q` fits
 only the stack that still has the 5, and in the second the two quotations agree
@@ -317,19 +410,20 @@ private def runCompilerTest : IO Unit := do
   | .failure [.misplaced "w" { name := some "d", span, .. }] =>
       let text := String.ofList (((refused.splitOn "\n").getLastD "").toList.drop (span.start.column - 1) |>.take 4)
       unless text == "call" do fail s!"the report is at `{text}`, not at the `call`"
-  | result => fail s!"the word was not refused as misplaced: {repr result}"
+  | .failure reports => fail s!"the word was refused otherwise: {repr reports}"
+  | .success _ => fail "the word was not refused as misplaced"
   match elaborateWith config (library ++ ": prep (forall ρ ρ2; ρ f:[ ρ x:Int -- ρ2 ] -- ρ g:[ ρ -- ρ2 ]) [ 7 ] swap compose ;\n" ++
       ": w (forall ρ; ρ a:Int i:Int -- ρ a:Int i:Int) locals { i } " ++
       "{ 9 2 1 prim < [ [ drop ] prep ] [ [ locals { p q } { p q } ] ] if drop drop i } ;") with
   | .failure [.misplaced "w" { name := some "i", .. }] => pure ()
-  | result => fail s!"the word was not refused as misplaced: {repr result}"
+  | .failure reports => fail s!"the word was refused otherwise: {repr reports}"
+  | .success _ => fail "the word was not refused as misplaced"
   for body in ["5 [ ] [ ] with call", "5 locals { d } { [ ] call d }"] do
     match elaborateWith config s!"{library}: w (forall ρ; ρ -- ρ r:Int) {body} ;" with
     | .success _ => pure ()
-    | result => fail s!"{body} was refused: {repr result}"
+    | .failure reports => fail s!"{body} was refused: {repr reports}"
 
 def main : IO Unit := do
-  runCompilerTest
   let .success program := elaborateWith config library | fail "the library was refused"
   let generated := program.types.flatMap generatedWords
   let typing : Env := { config.typingEnv with
@@ -344,9 +438,9 @@ def main : IO Unit := do
       | "Shape#case" => some .empty
       | _ => (program.words.find? (·.name == name)).map (toProgram ·.program)
     body.map ({ type := { rowVariables := ["ρ"], input := .row "ρ", output := .row "ρ" }, body := · })
-  let mut failed := false
-  for one in cases do
-    try runCase program.types typing dictionary one
-    catch error => IO.eprintln error; failed := true
-  if failed then fail "placement: a case failed"
-  IO.println s!"placement: {(cases.map (·.wrong.length)).sum} wrong programs refused, {(cases.map (·.right.length)).sum} right ones passed"
+  let results ← cases.mapM (runCase program.types typing dictionary)
+  let faults := results.flatMap (·.2)
+  unless faults.isEmpty do fail ("\n".intercalate faults)
+  let wrong := (results.map (·.1)).sum
+  runCompilerTest
+  IO.println s!"placement: {(cases.map (·.wrong.length)).sum} wrong programs refused, {(cases.map (·.right.length)).sum} right ones passed, {wrong} damaged ones refused"
