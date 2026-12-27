@@ -57,9 +57,9 @@ primitives after the check, and are not covered by it. Nor are words that the
 compiler makes only to try an edit for a report.
 
 It says what a word does if the words it calls do what their source says, so it
-holds for a program as a whole. It is checked and tested, not proved. A review of
-a first form of it found three wrong programs that it passed, and the repair one
-more; all are planted in `FirthPlacementTest.lean`. A proof is
+holds for a program as a whole. It is checked and tested, not proved. Two
+reviews of a first form of it found three ways in which it passed a wrong program,
+and the repair found one more; all are planted in `FirthPlacementTest.lean`. A proof is
 `todo.placement-check-proof`, and has to begin with the step that those broke.
 
 ## Consequences
@@ -77,7 +77,7 @@ more; all are planted in `FirthPlacementTest.lean`. A proof is
   that change of an expected result.
 - **No kernel program changes**, so no proof pin does.
 - **Checking takes a little longer**: over the 207 files of the repository that
-  elaborate, 10.89 s in place of 10.66 s. The word that needs most takes 2,083 of
+  elaborate, 9.69 s in place of 9.30 s. The word that needs most takes 2,083 of
   the 10,000,000 visits, and one made to need them all adds some four seconds.
 
 ## Rejected
