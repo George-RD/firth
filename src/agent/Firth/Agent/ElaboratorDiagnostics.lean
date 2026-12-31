@@ -186,7 +186,8 @@ private def bracketParams (error : Firth.Elaborator.ParseError) (report : Firth.
     let more := if report.open.length > 6 then s!"; and {report.open.length - 6} more" else ""
     s!"Close each open bracket first, innermost first. Open here: {"; ".intercalate shown}{more}."
   let where_ := match report.open with
-    | [] => "Remove a closing bracket that is not meant, or open the one it was to close."
+    | [] => "Remove a closing bracket that is not meant, or open the one it was to close." ++
+        if found == "}" then " If the word ends here, write its `;` first." else ""
     | one :: _ =>
         let closer := if one.role == .quotation then "]" else "}"
         s!"{openOnes} If it is the `{closer}` of the innermost that is missing, it belongs between there and here."
@@ -438,15 +439,6 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
         (s!"{error.actual.map (s!"`{·}`") |>.getD "A usage"} is written inside a type argument, but a usage belongs to a whole stack item.",
           "Write the usage once, after the item's whole type, as in `xs:Seq Int^linear`, or leave it out for `^many`.")
     | _ => fallback
-  let message := message ++ match error.more with
-    | 0 => ""
-    | 1 => " One more declaration of this file has a syntax error, not listed here."
-    | more => s!" {more} more declarations of this file have syntax errors, not listed here."
-  let hint := if error.unchecked.isEmpty then hint else
-    let names := (error.unchecked.take 8).map (s!"`{·}`")
-    let rest := if error.unchecked.length > 8 then s!" and {error.unchecked.length - 8} more" else ""
-    (if hint.isEmpty then "" else hint ++ " ") ++
-      s!"Not checked until this is read, because they call this word: {", ".intercalate names}{rest}."
   .mkObj ([("message", .str message), ("hint", .str hint)] ++ (error.word.map fun word => ("word", Json.str word)).toList)
 
 def parserEnvelope (context : EmissionContext)

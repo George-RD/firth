@@ -102,47 +102,62 @@ private def expectEffectShape (source : String) (rows : List String) (input outp
       if word.effect.span.start.offset >= word.effect.span.stop.offset then fail "worked example effect span" else pure ()
   | _ => fail "expected worked example effect"
 
-/-- One report for each declaration that does not parse, and none that only
-another one causes. -/
+/-- After an error in a body whose end is certain the next declaration is read,
+and after any other error none is. -/
 private def runRecoveryTests : IO Unit := do
+  -- The last error is where the parser stops: in a stack effect.
   expectErrors ": f ( -- r:Int ) [ 1 ;\n: g ( -- r:Int ) 1 } ;\n: h ( -- r:Int ) 1 ;\n: k ( -- r:Int 1 ;"
     [("firth.syntax.definition-ended-early", 1, 22), ("firth.syntax.invalid-item", 2, 20),
       ("firth.syntax.unexpected-eof", 4, 19)]
-  -- The `:` of a label starts no definition.
-  expectErrors ": f ( xs:Seq (Seq Int) -- ) [ ;\n: g ( ys:Seq (Seq Int) -- ) drop ;"
-    [("firth.syntax.definition-ended-early", 1, 31)]
-  -- One without its `;` ends where the next starts.
-  expectErrors ": f ( -- r:Int ) 1\n: g ( -- r:Int ) 2 ;" [("firth.syntax.invalid-item", 2, 1)]
-  -- Inside a vocabulary, whose `}` is not one of the last word's, and after it.
+  -- Inside a vocabulary, whose `}` comes straight after the last word's `;`, and after it.
   expectErrors "vocab v {\n  : f ( -- r:Int ) [ 1 ;\n  : g ( -- r:Int ) 1 ] ;\n}\n: h ( -- r:Int ) 1 ] ;"
     [("firth.syntax.definition-ended-early", 2, 24), ("firth.syntax.invalid-item", 3, 22),
       ("firth.syntax.invalid-item", 5, 20)]
-  -- Whether the `}` here is the vocabulary's is not known, so no report is about it.
+  -- Every declaration that may follow a word starts one.
+  for next in ["record Ab { x:Int }", "variant Ab { x y }", "use f;", "vocab v { }", "export f;", ": h ( -- r:Int ) 2 ;"] do
+    expectErrors s!": f ( -- r:Int ) 1 ] ;\n{next}\n: g ( -- r:Int ) 1 ] ;"
+      [("firth.syntax.invalid-item", 1, 20), ("firth.syntax.invalid-item", 3, 20)]
+  -- An `import` cannot follow one, nor can what has its place in no vocabulary.
+  for (before, next, after) in [("", "import \"x.firth\";", ""), ("vocab v { ", "vocab w { }", "}"), ("vocab v { ", "export f;", "}"),
+      -- No single `;`, or something between it and the next declaration.
+      ("", ";", ""), ("", "] ;", ""), ("", "2 ;", ""), ("", "}", ""), ("", "f ( -- r:Int ) 1 ;", ""), ("", "fn f ( -- r:Int ) 1 ;", ""),
+      ("", "record", ""), ("", ": ( -- r:Int ) 1 ;", "")] do
+    let source := s!"{before}: f ( -- r:Int ) 1 ] ;\n{next}\n: g ( -- r:Int ) 1 ] ;{after}"
+    expectErrors source [("firth.syntax.invalid-item", 1, before.length + 20)]
+  -- A word with no `;`, or with a part of another declaration before it.
+  for (body, next) in [("] ", ": g ( -- r:Int ) 2 ;"), ("] ", "record Ab { x:Int } : g ( -- r:Int ) 1 ;"), ("] ", "use v as w;"),
+      ("] ", "export f;"), ("] ", "variant Ab { x y } export f;"), ("] ", "g ( -- ) ;"), ("] vocab ; ", ": g ( -- r:Int ) 2 ;")] do
+    expectErrors s!": f ( -- r:Int ) 1 {body}\n{next}\n: h ( -- r:Int ) 1 ] ;" [("firth.syntax.invalid-item", 1, 20)]
+  -- The error of a file with vocabularies that do not close as they should.
   expectErrors "vocab v {\n  : f ( -- r:Int ) [ 1 ; ] }\n}\n: h ( -- r:Int ) 1 ] ;"
-    [("firth.syntax.definition-ended-early", 2, 24), ("firth.syntax.invalid-item", 4, 20)]
-  expectErrors "record Ab { x }\n: f ( -- r:Int ) 1 ] ;"
-    [("firth.syntax.field-without-type", 1, 13), ("firth.syntax.invalid-item", 2, 20)]
-  expectErrors "record Ab { x:Int };\n: f ( -- r:Int ) 1 } ;"
-    [("firth.syntax.invalid-declaration", 1, 20), ("firth.syntax.invalid-item", 2, 20)]
-  -- A name to be written otherwise everywhere is reported where it comes first.
+    [("firth.syntax.definition-ended-early", 2, 24)]
+  expectErrors "vocab v {\n  : f ( -- r:Int ) [ 1 ; }\n  : h ( -- r:Int ) 1 ;\n}"
+    [("firth.syntax.definition-ended-early", 2, 24)]
+  expectErrors "vocab v {\n  : f ( -- r:Int ) [ 1 ;\n: h ( -- r:Int ) 1 ] ;"
+    [("firth.syntax.definition-ended-early", 2, 24)]
+  -- What is no error of a body.
+  expectErrors "record Ab { x }\n: f ( -- r:Int ) 1 ] ;" [("firth.syntax.field-without-type", 1, 13)]
+  expectErrors "record Ab { x:Int };\n: f ( -- r:Int ) 1 } ;" [("firth.syntax.invalid-declaration", 1, 20)]
+  expectErrors "import x;\nimport \"y.firth\";\n: f ( -- r:Int ) 1 ] ;" [("firth.syntax.unexpected-token", 1, 8)]
+  expectErrors ": f ( -- r:Int ) 1 ;\nimport \"x.firth\";\nimport \"y.firth\";" [("firth.syntax.misplaced-import", 2, 1)]
+  expectErrors ": f ( -- r:Int ) 1\n: g ( -- r:Int ) 2 ;" [("firth.syntax.invalid-item", 2, 1)]
+  -- A name with a `_`: the words before it have their reports, and those after it none.
   expectErrors ": a_b ( -- r:Int ) 1 ;\n: f ( -- r:Int ) a_b ;\n: g ( -- r:Int ) c_d ;"
-    [("firth.syntax.underscore-in-name", 1, 3), ("firth.syntax.underscore-in-name", 3, 18)]
-  -- An import that does not parse puts no other out of place, and of those
-  -- out of place the first is reported.
-  expectErrors "import x;\nimport \"y.firth\";\n: f ( -- r:Int ) 1 ] ;"
-    [("firth.syntax.unexpected-token", 1, 8), ("firth.syntax.invalid-item", 3, 20)]
-  expectErrors ": f ( -- r:Int ) 1 ;\nimport \"x.firth\";\nimport \"y.firth\";"
-    [("firth.syntax.misplaced-import", 2, 1)]
-  -- The `:` of a label starts no definition with a space before it either,
-  -- and a word of the language that is used as a name starts no declaration.
+    [("firth.syntax.underscore-in-name", 1, 3)]
+  expectErrors ": f ( -- r:Int ) 1 ] ;\n: g ( -- r:Int ) c_d ;\n: h ( -- r:Int ) 1 ] ;"
+    [("firth.syntax.invalid-item", 1, 20), ("firth.syntax.underscore-in-name", 2, 18)]
+  -- A lexical error likewise. What is before it is no end of the file.
+  expectErrors ": f ( -- r:Int ) 1 ] ;\n: g ( -- r:Int ) 1 ] ;\n$ : h ( -- r:Int ) 1 ] ;"
+    [("firth.syntax.invalid-item", 1, 20), ("firth.syntax.invalid-item", 2, 20)]
+  -- The `:` of a label starts no definition, and a word of the language that
+  -- is used as a name starts no declaration.
   expectErrors ": f (xs : Seq (Seq Int) -- ys : Seq (Seq Int)) } ;\n: g (x:Int -- y:Int) 1 prim + } ;"
     [("firth.syntax.invalid-item", 1, 48), ("firth.syntax.invalid-item", 2, 31)]
-  expectErrors ": f (xs:Seq Text -- ys: :Seq (Seq Int)) xs ;\n: g (x:Int -- y:Int) 1 prim + } ;"
-    [("firth.syntax.expected-name", 1, 25), ("firth.syntax.invalid-item", 2, 31)]
-  expectErrors "record Box { a:Int^zz xs : Seq (Seq Int) }\n: g (x:Int -- y:Int) 1 prim + } ;"
-    [("firth.syntax.invalid-usage", 1, 20), ("firth.syntax.invalid-item", 2, 31)]
-  expectErrors ": f (n:Int -- y:Int)\n  dup locals { export n } {\n    export n prim +\n  };\n: g (x:Int -- y:Int) 1 prim + } ;"
-    [("firth.syntax.invalid-name", 2, 16), ("firth.syntax.invalid-item", 5, 31)]
+  for (source, error) in [
+      (": f (xs:Seq Text -- ys: :Seq (Seq Int)) xs ;", ("firth.syntax.expected-name", 1, 25)),
+      ("record Box { a:Int^zz xs : Seq (Seq Int) }", ("firth.syntax.invalid-usage", 1, 20)),
+      (": f (n:Int -- y:Int)\n  dup locals { export n } {\n    export n prim +\n  };", ("firth.syntax.invalid-name", 2, 16))] do
+    expectErrors (source ++ "\n: g (x:Int -- y:Int) 1 prim + } ;") [error]
   expectErrors ": f (n:Int -- y:Int) [\n   import 7 ] call;" [("firth.syntax.invalid-name", 2, 4)]
   -- What is compared is refused when an error is missing, is one too many or
   -- is a column off.
@@ -152,14 +167,7 @@ private def runRecoveryTests : IO Unit := do
       [first, ("firth.syntax.invalid-item", 2, 20), ("firth.syntax.invalid-item", 2, 20)]] do
     if (← (expectErrors two wrong).toBaseIO) matches .ok _ then
       fail s!"wrong errors were taken for those of {two}: {repr wrong}"
-  -- Twenty reports, and the last says how many more there are.
-  let many := "\n".intercalate ((List.range 25).map fun i => s!": f{i} ( -- r:Int ) 1 ] ;")
-  match parse many with
-  | .failure errors =>
-      expectEq errors.length 20 "the number of syntax errors reported"
-      expectEq (errors.map (·.more)) (List.replicate 19 0 ++ [5]) "how many more there are"
-  | .success _ => fail "twenty-five words with a `]` too many were accepted"
-  -- Whether the words that did parse can be checked: not when a type is unknown.
+  -- Whether the words that did parse can be checked: not after an error elsewhere.
   let known (source : String) : Bool := (parseEach source).file.isSome
   expectEq (known ": f ( -- r:Int ) 1 ] ;") true "a word that did not parse is still known"
   expectEq (known "record Ab { x }\n: f ( -- r:Int ) 1 ;") false "a type that did not parse is not"
@@ -225,20 +233,19 @@ private def runLongFileTest : IO Unit := do
   let took := (← IO.monoMsNow) - started
   expectEq file.declarations.length 8000 "the words of a long file"
   if took > 20000 then fail s!"a file of 8000 words took {took} ms to read"
-  -- Nor is the rest of the file read again at every word that is broken: with
-  -- a `;` inside a branch, and without the `)` of the stack effect.
+  -- Nor is the rest of the file read again at every declaration that is
+  -- broken: in the body, in the stack effect, and in types with a bracket.
   let words (close branch : String) := String.join ((List.range 1000).map fun i =>
-    s!": w{i} (forall ρ; ρ n:Int -- ρ r:Int{close}\n  locals \{ n }\n  \{ n 0 prim = [ 1 {branch}]\n    [ n 1 prim - w{i} ] if };\n")
-  for (source, code, line, column) in [(words ")" "; ", "firth.syntax.definition-ended-early", 3, 20),
-      (words "" "", "firth.syntax.unexpected-token", 5, 1)] do
+    s!": w{i} (forall ρ; ρ n:Int -- ρ r:Int{close}\n  locals \{ n }\n  \{ n 0 prim = [ 1 {branch}\n    [ n 1 prim - w{i} ] if };\n")
+  let many (line : Nat → String) := String.join ((List.range 2000).map line)
+  for (source, count) in [(words ")" "", 1000), (words "" "", 1), (many fun i => s!"variant Shape{i} \{ circle(Int) square(Int) none }\n", 1),
+      (many fun i => s!"variant Shape{i} \{ a(x:Int) b(x:Int) c(x:Int) }\n", 1),
+      (many fun i => s!"record Rec{i} \{ x:(Int) y:Int }\n", 1)] do
     let started ← IO.monoMsNow
     let errors := (parseEach source).errors
     let took := (← IO.monoMsNow) - started
-    expectEq (errors.length, (errors.getLast?.map (·.more)).getD 0) (20, 980) "the reports on 1000 broken words"
-    -- The first word without its `)` is reported at the end of the file.
-    let error := errors.find? (·.code == code)
-    expectEq (error.map fun error => (error.primary.start.line % 4, error.primary.start.column)) (some (line % 4, column)) "where they are"
-    if took > 10000 then fail s!"1000 broken words took {took} ms to read"
+    expectEq errors.length count "the reports on a long file of broken declarations"
+    if took > 10000 then fail s!"a long file of broken declarations took {took} ms to read"
 
 private def runFirstErrorTests : IO Unit := do
   -- The first error in the source is reported, lexical or not.
@@ -263,9 +270,7 @@ private def runFirstErrorTests : IO Unit := do
   -- An unterminated refinement is not blamed on a later definition's valid
   -- one: the nested reading stops at a `{` or `;` inside braces.
   expectSpanFailure ": f ( x:Int{positive x -- y:Int ) ;\n: g ( n:Int -- r:Int{positive r} ) ;" "firth.syntax.unterminated-refinement" 11 12
-  -- The `)` too many of the next definition is an error of its own.
-  expectErrors "vocab d { : f ( x:Int{ a -- y:Int ) ; }\n: g ( -- ) ) ;"
-    [("firth.syntax.unterminated-refinement", 1, 22), ("firth.syntax.parenthesis-in-body", 2, 12)]
+  expectSpanFailure "vocab d { : f ( x:Int{ a -- y:Int ) ; }\n: g ( -- ) ) ;" "firth.syntax.unterminated-refinement" 21 22
   -- The earliest start decides, not the earliest stop.
   expectSpanFailure ": f ( Seq Foo_bar -- ) @ ;" "firth.syntax.unnamed-stack-item" 6 17
   -- A lexical error that starts where a parse error does is the report: it
@@ -404,11 +409,9 @@ private def runTypeTreeTests : IO Unit := do
   -- tokens): the `(` and the missing `)` come before it, so they are
   -- reported, not the lexical error (`todo.lexical-error-hides-earlier-parse-error`).
   expectSpanFailure ": f ( a:Int ( -- n:Int ) drop $ ;" "firth.syntax.expected-name" 12 13
-  expectErrors ": f ( a:Int ( -- n:Int ) drop 0 ;\n: g ( -- n:Int ) 1 $ ;"
-    [("firth.syntax.expected-name", 1, 13), ("firth.syntax.invalid-token", 2, 20)]
+  expectSpanFailure ": f ( a:Int ( -- n:Int ) drop 0 ;\n: g ( -- n:Int ) 1 $ ;" "firth.syntax.expected-name" 12 13
   expectSpanFailure ": f ( a:Int ( b:Int ) -- @ ;" "firth.syntax.expected-name" 12 13
-  expectErrors ": f ( x:Seq (Seq Int -- n:Int ) drop 0 ;\n: g ( -- n:Int ) 1 $ ;"
-    [("firth.syntax.unexpected-token", 1, 22), ("firth.syntax.invalid-token", 2, 20)]
+  expectSpanFailure ": f ( x:Seq (Seq Int -- n:Int ) drop 0 ;\n: g ( -- n:Int ) 1 $ ;" "firth.syntax.unexpected-token" 21 23
   -- A refinement's braces are not type syntax: a parenthesis inside them
   -- does not open a group, so the effect still closes at its own `)`, and
   -- the reports after it are main's (the pipeline refuses the refinement

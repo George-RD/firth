@@ -185,14 +185,15 @@ private def closings (tokens : Array Token) (last : Nat) : List Closing := Id.ru
 
 /-- Where a `locals` body has another meaning if it ends before the token: at
 each use of a name that the body binds and that would mean something else after
-it, a word, by `hides`, or an outer local. A use inside a bracket counts at the
-outermost one inside that body. -/
+it, a word, by `hides`, or an outer local. A use inside brackets counts at the
+start of the item straight inside that body that has them: at the `locals` of
+a nested block, and at the type of a `match`. -/
 private def rebound (tokens : Array Token) (before : Array (List Open)) (hides : String → Bool) :
     Array Bool := Id.run do
   let mut bound : List String := []
   let mut twice : List String := []
   -- The names between braces that closed last, and for each body that is open
-  -- the place of its `{`, its names, and the last token straight inside it.
+  -- the place of its `{`, its names, and the start of the last item straight inside it.
   let mut names : List String := []
   let mut bodies : List (Nat × List String × Nat) := []
   let mut found := Array.replicate before.size false
@@ -205,9 +206,14 @@ private def rebound (tokens : Array Token) (before : Array (List Open)) (hides :
           names := text :: names
           if bound.contains text then twice := text :: twice else bound := text :: bound
     | ⟨.localsBody, _, start⟩ :: _ =>
-        bodies := match bodies with
-          | (last, bound, _) :: rest => if last == start then (start, bound, i) :: rest else (start, names, i) :: bodies
-          | [] => [(start, names, i)]
+        if (bodies.head?).all (·.1 != start) then bodies := (start, names, i) :: bodies
+        let opened := if text == "{" then ((before[i + 1]?).bind (·.head?)).map (·.role) else none
+        let item := match opened with
+          -- The `locals` before it starts the item.
+          | some .names | some .localsBody => none
+          | some .match => some (i - 2)
+          | _ => some i
+        if let (some item, (_, binds, _) :: rest) := (item, bodies) then bodies := (start, binds, item) :: rest
     | _ => pure ()
     if isName && !(inside.head?).any (·.role == .names) && (twice.contains text || (bound.contains text && hides text)) then
       if let some (_, _, place) := bodies.find? (·.2.1.contains text) then found := found.set! place true

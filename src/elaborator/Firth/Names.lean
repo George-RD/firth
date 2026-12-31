@@ -1,5 +1,4 @@
 import Std.Data.HashMap
-import Std.Data.HashSet
 import elaborator.Firth.Parser
 
 namespace Firth.Elaborator
@@ -307,10 +306,10 @@ def typeKeys (declarations : List Declaration) : List (String × Span) :=
   ((ownNames declarations).filter (·.kind != .word)).map fun name => (name.key, name.span)
 
 private def checkUnique (values : List (String × Span)) : Except ParseError Unit := do
-  let mut seen : Std.HashSet String := {}
+  let mut seen : List String := []
   for (name, span) in values do
     if seen.contains name then throw (nameError "firth.name.duplicate-canonical" name span)
-    seen := seen.insert name
+    seen := name :: seen
 
 private def expandAlias (uses : List UseDecl) (name : String) : String :=
   match name.splitOn "." with
@@ -592,14 +591,18 @@ private def badUse (vocabularies : List String) (hidden : List ImportedName) (ty
         else none
     | none => none
 
+/-- Resolves the names of a body where a word stands. -/
+abbrev BodyResolver := List Item → Except ParseError (List Item)
+
 /-- Every word in source order, its body resolved, or as written together with
-the first name in it that does not resolve. A bad `use` declaration ends the
+the first name in it that does not resolve, and what resolves another body in
+its place. A bad `use` declaration ends the
 walk: the words before it are returned with it, since the ones after it
 cannot be resolved as their author meant. -/
 private partial def resolveScope (keys vocabularies : List String) (hidden : List ImportedName)
     (types : TypeScope)
     (external : String → Bool) (scopeName : String) (uses : List UseDecl) :
-    List Declaration → List (WordDefinition × Option ParseError) × Option ParseError
+    List Declaration → List ((WordDefinition × Option ParseError) × BodyResolver) × Option ParseError
   | [] => ([], none)
   | .import _ :: rest | .export _ _ :: rest | .type _ :: rest =>
       resolveScope keys vocabularies hidden types external scopeName uses rest
@@ -611,13 +614,14 @@ private partial def resolveScope (keys vocabularies : List String) (hidden : Lis
       let name := qualified scopeName word.name
       -- The types of the stack effect come first: with one refused, the
       -- others are still named by their keys for the words that call this one.
+      let resolve : BodyResolver := resolveItems keys hidden types external scopeName uses []
       let this := match resolveEffectTypes types scopeName uses word.effect with
         | .error error => ({ word with name }, some error)
-        | .ok effect => match resolveItems keys hidden types external scopeName uses [] word.body with
+        | .ok effect => match resolve word.body with
             | .ok body => ({ word with name, effect, body }, none)
             | .error error => ({ word with name, effect }, some (withEffectNames word.effect error))
       let (tail, stop) := resolveScope keys vocabularies hidden types external scopeName uses rest
-      (this :: tail, stop)
+      ((this, resolve) :: tail, stop)
   | .vocabulary name body _ :: rest =>
       match resolveScope keys vocabularies hidden types external (qualified scopeName name) uses body with
       | (inside, some error) => (inside, some error)
@@ -790,16 +794,10 @@ def checkInputLocals (words : List WordDefinition) (written : List WordDefinitio
       throw { code := "firth.name.locals-order", primary := bound.span, cause := .validation,
               actual := some block.word, localsBlocks := blocks.map (·.2) }
 
-/-- Name resolution word by word. Duplicate canonical names are refused for
-the whole file. Otherwise each word comes back with its body resolved, or as
-written together with the first name in it that does not resolve, and a bad
-`use` declaration comes last, ending the words that could be resolved.
-Local names remain sugar; they must not be rewritten into dictionary calls.
-`external` names words the caller's environment defines outside the file; any
-other reference without a candidate is refused as `firth.name.unresolved`. -/
-def resolveEach (declarations : List Declaration) (external : String → Bool := fun _ => false)
+/-- `resolveEach`, with what resolves another body in the place of each word. -/
+def resolveBodies (declarations : List Declaration) (external : String → Bool := fun _ => false)
     (imported : List ImportedName := []) (importedTypes : List ImportedType := []) :
-    Except ParseError (List (WordDefinition × Option ParseError) × Option ParseError) := do
+    Except ParseError (List ((WordDefinition × Option ParseError) × BodyResolver) × Option ParseError) := do
   let words := collectWords declarations
   let vocabularies := collectVocabularies "" declarations
   checkUnique ((ownNames declarations).map fun name => (name.key, name.span))
@@ -819,7 +817,19 @@ def resolveEach (declarations : List Declaration) (external : String → Bool :=
   let (resolved, stop) := resolveScope (words.map (·.name) ++ exported.map (·.name))
     (ownVocabularies ++ importedVocabularies.filter (!ownVocabularies.contains ·)) hidden types external "" []
     declarations
-  pure (resolved.map fun (word, error) => (word, error.map withExports), stop.map withExports)
+  pure (resolved.map fun ((word, error), resolve) => ((word, error.map withExports), resolve), stop.map withExports)
+
+/-- Name resolution word by word. Duplicate canonical names are refused for
+the whole file. Otherwise each word comes back with its body resolved, or as
+written together with the first name in it that does not resolve, and a bad
+`use` declaration comes last, ending the words that could be resolved.
+Local names remain sugar; they must not be rewritten into dictionary calls.
+`external` names words the caller's environment defines outside the file; any
+other reference without a candidate is refused as `firth.name.unresolved`. -/
+def resolveEach (declarations : List Declaration) (external : String → Bool := fun _ => false)
+    (imported : List ImportedName := []) (importedTypes : List ImportedType := []) :
+    Except ParseError (List (WordDefinition × Option ParseError) × Option ParseError) :=
+  (resolveBodies declarations external imported importedTypes).map fun (words, stop) => (words.map (·.1), stop)
 
 /-- Each `export` name that is neither a word or type this file declares nor
 a type a file it imports exports (`firth.name.unresolved`), that is an
