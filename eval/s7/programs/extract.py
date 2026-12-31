@@ -99,18 +99,20 @@ def numbers(x) -> dict:
     return {word(k): v for k, v in x.items() if type(v) is int} if isinstance(x, dict) else {}
 
 
-def unquoted(x, said: str) -> list[str]:
-    """The rows of a tool's answer that do not repeat SAID, the input of the same call. A failed Edit quotes it after `String: `."""
+def unquoted(x, said: str, read: set[str] = frozenset()) -> list[str]:
+    """The rows of a tool's answer that do not repeat SAID, the input of the same call, or a whole row of READ, also
+    after the sign that a patch puts in front. A failed Edit quotes its input after `String: `."""
     rows = [row for t in strings(x) for row in re.sub("</?tool_use_error>", "", t).split("\n")]
-    return [row for row in rows if row.strip().removeprefix("String: ") not in said]
+    return [row for row in rows if row.strip().removeprefix("String: ") not in said and row not in read and (row[:1] not in (" ", "+", "-") or row[1:] not in read)]
 
 
 def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Path | None = None,
-         no_text: bool = False, show: bool = False, says: list[str] | None = None, heard: list | None = None) -> dict:
-    """SAYS and HEARD are for the run with the loop (`loop/`): the fixed texts of its hook, and a list that gets all that the harness said. There an author can
+         no_text: bool = False, show: bool = False, says: list[str] | None = None, heard: list | None = None, whole: list[str] = ()) -> dict:
+    """SAYS, HEARD and WHOLE are for the run with the loop (`loop/`): the fixed texts of its hook, a list that gets all that the harness said, and the
+    texts that are kept beside the extract, which no single call need hold. There an author can
     read only its prompt and what it or the loop has written, so every numbered row of a read is its own, and so is what it typed: in a call that
     was stopped, where a result quotes the call, and in the summary of a compaction."""
-    loop, typed = says is not None, {}
+    loop, typed, read = says is not None, {}, set()
     raw = log.read_bytes()
     # `check_log` opens a log by its folder and its agent's id.
     agent = log.stem.removeprefix("agent-")
@@ -136,7 +138,10 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
         content, kind = msg.get("content"), word(ev.get("type"))
         blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content if isinstance(content, list) else []
         if loop and "toolUseResult" in ev:
-            ev = {**ev, "toolUseResult": unquoted(ev["toolUseResult"], "\n".join(typed.get(b.get("tool_use_id"), "") for b in blocks if isinstance(b, dict)))}
+            # It can hold a copy of the file: rows that the author has typed or read, now or before, with their numbers or without.
+            read |= {r for b in blocks if isinstance(b, dict) and b.get("tool_use_id") in inside for t in strings(b.get("content")) for row in t.split("\n")
+                    if (m := re.match(r" *[0-9]+\t", row)) for r in (row, row[m.end():])}
+            ev = {**ev, "toolUseResult": unquoted(ev["toolUseResult"], "\n".join(typed.get(b.get("tool_use_id"), "") for b in blocks if isinstance(b, dict)), read)}
         # All that is not a block of a message, whatever its name, but for the harness's copy of the author's calls.
         theirs += [{k: v for k, v in ev.items() if k != "message" and (k != "wireToolInputs" or kind != "assistant")},
                    {k: v for k, v in msg.items() if k != "content"} if msg else ev.get("message"), content if not blocks else ""]
@@ -156,6 +161,7 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
                 name, inp = b.get("name"), b["input"] if isinstance(b.get("input"), dict) else {}
                 theirs.append({k: v for k, v in b.items() if k not in ("type", "input")})
                 typed[b.get("id")] = "\n".join(strings(b.get("input")))
+                read.update(typed[b.get("id")].split("\n"))
                 if not audit_subagent.allowed(name, inp, prompt, Path(own), 1, None):
                     kept.append({"call": calls, "tool": tool(name), "not allowed, input": digest(b.get("input"))})
                     if name == "Read" and (path := str(inp.get("file_path"))) in answers:
@@ -217,6 +223,7 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
             advice |= shown_advice(ev)
     if due:
         raise SystemExit(f"{len(due)} messages that the driver sent are not in the log")
+    ours += whole
     if heard is not None:
         heard += theirs
     if not no_text:

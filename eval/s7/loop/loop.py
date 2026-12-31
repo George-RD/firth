@@ -361,6 +361,15 @@ def private(sample: str, heard: list) -> tuple[list[tuple[str, str, str]], dict]
     return list({value: (kind, value, where) for kind, value, where in bad}.values()), dict(passed)  # each value once
 
 
+def hidden(x):
+    """X with the kind and the digest in place of each value that looks private."""
+    if isinstance(x, (dict, list)):
+        return {k: hidden(v) for k, v in x.items()} if isinstance(x, dict) else [hidden(v) for v in x]
+    for kind, value in sorted(extract.private(x), key=lambda v: -len(v[1])) if isinstance(x, str) else ():
+        x = x.replace(value, f"({kind}, SHA-256 {sha(value)[:12]})")
+    return x
+
+
 def masked(rows: list[tuple[str, str, str]]) -> str:
     """The values that wait for a ruling, by their form alone."""
     shape = lambda v: re.sub("[0-9]", "9", re.sub(r"[^\W\d_]", "x", v))[:60]
@@ -372,8 +381,15 @@ def seal_up(name: str, directory: Path) -> None:
         seal.put(HOME / "key", REPO, name, directory, RUN["branch"], float(os.environ.get("LOOP_WAIT", "4")))
 
 
+def tidy() -> None:
+    """Without what a push that was cut off had put there before its commit. A committed archive stays."""
+    need("git", "reset", "-q", "--hard", cwd=REPO)
+    need("git", "clean", "-qfx", cwd=REPO)
+
+
 def push(name: str | None = None) -> None:
     """All that a later session or the score needs, in an archive of its own. The names say no task."""
+    tidy()
     save(HOME / "started.json", list(load(HOME / "ids.json")))  # their names, in the order of their starts: the ids of the agents stay here
     with tempfile.TemporaryDirectory(dir=HOME) as d:
         for f in FILES:
@@ -768,17 +784,22 @@ def judge(sample: str, log: Path, state: Path, prompt: str, sent: str, others: d
         void.append(f"it got {len(told)} messages of the driver, or another text than the planned one")
     # What the harness showed it.
     known = {plain for source in [*others.values()] for plain in distinct(source)}
-    given = distinct(Path(prompt).read_text()) if Path(prompt).is_file() else set()
+    foreign = known - (distinct(Path(prompt).read_text()) if Path(prompt).is_file() else set())
+    typed = lambda n: {line for c in calls_of(events[:n - 1])[0].values() for v in programs.strings(c.get("input")) for line in distinct(v)}  # before line N
     items = [i for i in context_seen.scan(events, sample, sample)["injected"] if not compacted(events[i["line"] - 1])]
     for item in items:
         shown_ = {line for t in programs.strings(programs.of_the_harness(events[item["line"] - 1])) for line in distinct(t)}
-        own = {line for c in calls_of(events[:item["line"] - 1])[0].values() for v in programs.strings(c.get("input")) for line in distinct(v)}  # typed before it
-        if shown_ & (known - given - own):
+        if shown_ & foreign - typed(item["line"]):
             void.append(f"{item['kind']}: it shows the work of another author")
         elif item["kind"] in AVOIDED:
             void.append(f"{item['kind']}: it was shown {AVOIDED[item['kind']]}")
         if item.get("cross_sample"):
             counted["items that name another author"] += 1
+    for n, e in enumerate(events, 1):  # and in the result of a tool. A row of the author's own files has its number there, so it is no line of a program
+        for b in calls_of([e])[1].values():
+            rows = distinct(text_of(b))
+            if rows & foreign and rows & foreign - typed(n):
+                void.append("a tool's result: it shows the work of another author")
     rule = to_rule(events, prompt, calls, items)
     # How it ended.
     ending = said["rounds"][-1]["ending"] if said["rounds"] else "stopped"
@@ -805,12 +826,13 @@ def kept_of(sample: str, log: Path, got: dict, sent: str) -> list:
         shutil.copytree(tries, here / "tries")
     if got["program"] is not None:
         (here / "final.txt").write_text(got["program"])
+    whole = [str(t[k]) for t in map(load, sorted((here / "tries").glob("*.json"))) for k in ("program", "inputs")] + [got["program"] or ""]
     author_tools.AGENT_TYPE, author_tools.ALLOWED = AGENT, ALLOWED
     was = extract.audit_subagent.allowed
     extract.audit_subagent.allowed = lambda name, inp, *_: name == "SubagentHandback" or loop_hook.allowed(name, str(inp.get("file_path", "")), str(home))
     try:
         save(here / "extract.json", extract.make(log, str(home), str(CWD), home / "prompt.md", [sent], HOME / "allowed.tsv", False, True,
-                                                 [loop_hook.REFUSED, loop_hook.FAULT, loop_hook.BUSY, loop_hook.UNFINISHED], heard))
+                                                 [loop_hook.REFUSED, loop_hook.FAULT, loop_hook.BUSY, loop_hook.UNFINISHED], heard, whole))
     finally:
         extract.audit_subagent.allowed = was
     return heard
@@ -856,6 +878,7 @@ def ended(sample: str) -> None:
     out = {k: v for k, v in got.items() if k != "program"}
     out["status"] = "crash" if got["crash"] else "void" if got["void"] else "to rule" if got["rule"] else "kept"
     out.update(causes=[got["crash"]] if got["crash"] else got["void"], at=now())
+    out = hidden(out)
     out["program sha256"] = got["program"] is not None and sha(got["program"])
     try:
         heard = kept_of(sample, log, got, sent)
@@ -944,6 +967,8 @@ def go_on(reason: str) -> None:
     (HOME / "stopped").unlink(missing_ok=True)
     save(HOME / "given.json", [])
     push()
+    if gone := lost_in_a_row():
+        print(f"THREE LOSSES: this also accepts that {', '.join(gone)} were lost one after the other")
     print("go on: `ended` for each author whose notice came meanwhile, then `next`")
 
 
@@ -1024,6 +1049,7 @@ def score(built: Path | None) -> None:
         print(f"{r['sample']} is scored", flush=True)
     with tempfile.TemporaryDirectory(dir=HOME) as d:
         save(Path(d) / "scores.json", {"at": now(), "started": load(HOME / "scoring.json"), "tools": load(HOME / "tools.json"), "samples": out})
+        tidy()
         seal_up("end-2", Path(d))
         shutil.copy(Path(d) / "scores.json", HOME)  # `report` reads only what is pushed
     print(f"SCORED: {len(out)} programs. The scores are pushed")

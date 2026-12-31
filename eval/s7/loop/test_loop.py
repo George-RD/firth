@@ -372,6 +372,14 @@ def planted_logs() -> list:
     types = lambda a: a.write(OTHER)
     one("the work of another author, which it then types too", lambda a: (shows(a), types(a)), "work of another author")
     one("a line that it had typed before it was shown", lambda a: (types(a), shows(a)), counted="items that name another author")
+    # The same line in the result of a tool, outside the rows of the author's own file.
+    line = OTHER.split("\n")[0]
+    def beside(a):
+        a.read("prompt.md")
+        a.events[-1]["message"]["content"][0]["content"] += f"\nauthor mvp-099\n{line}"
+    one("the work of another author in a tool's result", beside, "work of another author")
+    one("a row of its own file that is another's line too", lambda a: (a.write(line.replace("only", "ONLY") + "\n"), a.edit("ONLY", "only"), a.read("program.firth")))
+    one("a failed Edit whose text is quoted", lambda a: a.call("Edit", file_path=f"{a.home}/program.firth", old_string=f"no such text\n{line}\nand more", new_string="x"))
     one("a second model in a turn", lambda a: a.says({"type": "text", "text": "x"}, None) or a.add("assistant", effort="medium", version="1", message={
         **a.events[-1]["message"], "usage": {"output_tokens": 7, "iterations": [{"type": "advisor_message", "model": "claude-opus-5-6"}]}}), "another model or a tool")
     # To be ruled on
@@ -419,8 +427,10 @@ def test_judge() -> None:
     # Planted bugs in the judgement: each must be noticed by these logs.
     source = (HERE / "loop.py").read_text()
     for old, new in (("if i not in results or error and said.startswith(NOT_RUN):", "if False:"),  # the review's: harmless calls void
-                     ('or e["agent"] == agent}', "}"),                      ("if shown_ & (known - given - own):", "if item.get('cross_sample'):"), ("if shown_ & (known - given - own):", "if False:"),
-                     ('calls_of(events[:item["line"] - 1])', "calls_of(events)"), ("if models - {model}:", "if False:"), ("    if told != [sent]:", "    if False:"), ('if counted["faults of the tools"]:', "if False:"),
+                     ('or e["agent"] == agent}', "}"),                      ('if shown_ & foreign - typed(item["line"]):', "if item.get('cross_sample'):"), ('if shown_ & foreign - typed(item["line"]):', "if False:"),
+                     ("if rows & foreign and rows & foreign - typed(n):", "if False:"), ("if rows & foreign and rows & foreign - typed(n):", "if rows & foreign:"),
+                     ("rows = distinct(text_of(b))", 'rows = distinct(re.sub(r"(?m)^ *[0-9]+\\t", "", text_of(b)))'),
+                     ('calls_of(events[:n - 1])', "calls_of(events)"), ("if models - {model}:", "if False:"), ("    if told != [sent]:", "    if False:"), ('if counted["faults of the tools"]:', "if False:"),
                      ("void += [f\"tools: {w}\"[:300] for w in tools_of(log)[1]]", "pass"), ('elif item["kind"] in AVOIDED:', "elif False:"),
                      ("return kind in KNOWN or", "return True or"), ('and c["copy"] == "wire"', ""), ('c["id"] in calls and', ""), ('item["entries"] == [] and', ""),
                      ("not compacted(e) and programs.tells", "programs.tells"), ('if said["other_source"]:', "if False:"), ("if not error or loop_hook.MARK not in said:", "if False:"),
@@ -568,14 +578,17 @@ class Session:
 
 def everything_harmless(a: Author) -> None:
     """What the pre-registration calls counted and no void, and what an author does while it repairs a program. All of it must come out as kept."""
-    a.write(WRONG)
+    said = "one line: the mark as the shelf's first book in the file writes it, a colon, a space"  # of its prompt, and in the harness's words too
+    a.attach("date", text=said)
+    a.write(f"\\ {said}\n{WRONG}")
     a.read()
     long = "one long line of words that the program does not have at all in this place"
     for old in (long, "prim text.concat"):
         check("<tool_use_error>" in a.call("Edit", file_path=f"{a.home}/program.firth", old_string=old, new_string=f"{long} and more")[1], "an Edit that fails")
     a.edit('" books  on "', '" books on "')
     a.edit("the byte 1, the count of its digits", "the byte 1, then the count of all its digits")  # a part of a line, which is then read without a run
-    a.read("program.firth")
+    text = a.read("program.firth")
+    a.events[-1]["toolUseResult"] = {"type": "text", "file": {"filePath": f"{a.home}/program.firth", "content": text, "numLines": 100}}
     a.edit("\\ A text whose order by bytes", "\\ A text whose order by its bytes")
     a.edit("\\ A text whose order by its bytes is the order of the marks: a number is the byte 1, then the count of all its digits and", "")
     a.edit("Shelf", "Rack", replace_all=True)
@@ -589,7 +602,9 @@ def everything_harmless(a: Author) -> None:
     a.attach("task_status", description="author mvp-099")
     a.says({"type": "tool_use", "id": "none", "name": "Glob", "input": {}})
     a.result("none", "<tool_use_error>Error: No such tool available: Glob</tool_use_error>", True)
+    old = (a.home / "inputs.json").read_text()
     a.write("\n", "inputs.json")
+    a.events[-1]["toolUseResult"] = {"type": "update", "originalFile": old, "structuredPatch": [{"oldStart": 1, "lines": [f"-{old}", "+"]}]}
     check("3 of 3" in a.read(), "after the repair")
     a.call("SubagentHandback", message=f"It is done. One call was stopped: {loop.loop_hook.REFUSED}")
 
@@ -699,14 +714,19 @@ def test_whole() -> None:
     # What the harness showed it is private: an id of this session, inside of a word too, and words that only the harness said.
     h, = d.start(1)
     h.attach("session_context", text="the account of nobody has the note: feed the grey cat at seven, file_0123456789abcdef0, /home/ann")
+    h.events[-1]["toolUseResult"] = {"file": {"content": "the owl of nobody counts nine blue lamps"}}  # beside the read of its prompt
     h.attach("weather_report", text="x", more=2)
     h.says({"type": "tool_use", "id": "none", "name": "Glob", "input": {}})
     h.result("none", "<tool_use_error>Error: No such tool available: Glob\nthe fox of nobody sleeps under seven stones</tool_use_error>", True)
     for text, forms in ((f"\\ x{h.agent[:8]}-{h.agent[8:]}y file_0123456789abcdef0", ("id of this session", "id, 22 characters, xxxx_9999999999xxxxxx9")),
                         ("\\ file_0123456789abcdef0x is in /home/ann.", ("id, 23 characters", "private path, 10 characters")),  # a character more than was shown
+                        ("\\ feed the grey", ("words that the harness said too, 26",)),
+                        ("\\ the owl of nobody counts nine blue lamps", ("words that the harness said too",)),
                         ("\\ the fox of nobody sleeps under seven stones", ("words that the harness said too",)),
                         ("\\ feed the grey cat at seven", ("words that the harness said too, 26 characters, xxxx xxx xxxx xxx xx xxxxx",))):
         h.write(f"{text}\n{GOOD}")
+        if text.endswith("the grey"):  # no call holds the six words, and the program does
+            h.edit("the grey\n", "the grey cat at seven\n")
         h.back()
         out = d.step("ended", h.home.name, fails="holds what looks private")
         check(all(x in out for x in forms) and "cat" not in out and h.agent not in out and "0123456789" not in out, out)
@@ -732,8 +752,11 @@ def test_whole() -> None:
     c.write(f"\\ sk-live-0123456789abcdef0123\n{GOOD}")
     c.says({"type": "tool_use", "id": "q", "name": "Bash", "input": {"command": "ls"}})
     c.result("q", "x")
+    c.cwd = "/home/ann/private"  # a cause of the void then holds a path
     c.back()
-    d.ended(c, fails="no author of this session is kept yet")
+    d.step("ended", c.home.name, fails="no author of this session is kept yet")
+    causes = json.loads((d.home / "kept" / c.home.name / "judged.json").read_text())["causes"]
+    check("(private path, SHA-256 " in str(causes) and "ann" not in str(causes) + (d.home / "notes.txt").read_text(), causes)
     check(sorted(p.name for p in (d.home / "kept" / c.home.name).iterdir()) == ["judged.json"], "the text of a void with a key is kept")
     write(d.home / "stopped", "x")
     d.step("next", fails="has not been ruled on")
@@ -822,6 +845,9 @@ def test_losses() -> None:
     a.back()
     d.ended(a)
     (a.home / "program.firth").unlink()  # the line now stands in `state/final` alone
+    # A push that was cut off before its commit.
+    write(d.home / "run/block-3.enc", "x")
+    git("add", "block-3.enc", cwd=d.home / "run")
     cut, still = d.start(2)
     cut.write(f"\\ sk-live-0123456789abcdef0123\n{GOOD}")
     cut.back()
@@ -848,13 +874,14 @@ def test_losses() -> None:
         check(f"attachment:{kind}: it shows the work of another author" in out, out)
     check("is not replaced: its task has lost 3" in out, out)
     d.step("next", fails="3 authors one after the other were lost")
-    d.step("go-on", "each loss was planted")
+    out = d.step("go-on", "each loss was planted")
+    check("THREE LOSSES" in out and still.home.name in out, "a stop that is ended unseen")
     # The next is void by a ruling. Neither a `go-on` before that nor the words of the ruling end the stop that follows.
     y, = d.start(1)
     y.attach("weather_report", text="x")
     y.back()
     d.ended(y, "to be ruled on")
-    d.step("go-on", "another stop")
+    check("THREE LOSSES" not in d.step("go-on", "another stop"), "a warning without a loss")
     d.step("rule", y.home.name, "void", f"went on: as before (after {still.home.name}, {other.home.name}, {y.home.name})")
     d.step("next", fails="3 authors one after the other were lost")
     x.says({"type": "text", "text": "API Error: 529 overloaded"}, None, isApiErrorMessage=True, error="overloaded")
@@ -865,6 +892,7 @@ def test_losses() -> None:
     check("DONE" in d.step("close", "--give-up", "the kit had to change"), "a run that is given up")
     d.cut_off("seal_up", "score", None)
     check(not (d.home / "scores.json").exists(), "scores that are not pushed can be reported")
+    write(d.home / "run/end-2.enc", "x")  # cut off there, before the commit
     write(TOP / "proc/7/comm", "firth-vm\n")
     (TOP / "proc/8").mkdir()  # a process that has just ended
     del os.environ["LOOP_SHARED"]
