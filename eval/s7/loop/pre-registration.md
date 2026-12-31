@@ -69,7 +69,7 @@ If the probe is shown an unknown item, no author starts before somebody has rule
 `mvp-001` to `mvp-060` in three rounds of the 20 tasks, each shuffled with the seed in `run.json`. Each round is a part, and a session of the driver does one. In each session authors work one at a time until one is kept, and then up to four. A
 replacement gets the next number.
 
-**The weekly limit, or a lost container.** What is kept is pushed after each author, so a new session goes on where the last one ended. After an error of the service a session starts nobody else. An author that was at work when its container was lost is a crash.
+**The weekly limit, or a lost container.** What is kept is pushed after each author, so a new session goes on where the last one ended. After an error of the service a session starts nobody else. An author that was at work when its container was lost is a crash, and so is one that still waited for a ruling on an item: the item can hold private text, so it is not pushed.
 
 ## Voids
 
@@ -109,7 +109,7 @@ status and files are right byte for byte in every case, visible and hidden.**
 
 ## What is reported
 
-By `loop.py report`: programs passed of 60 with the 95% interval from resampling the 20 tasks; the same with every void and crash counted as failed; the rate for each task and each shape, with the four allocation tasks; how many of the *first* programs that an author ran would have passed; programs right on the visible
+By `loop.py report`: programs passed of 60 with the 95% interval from resampling the 20 tasks; the same with every void and crash counted as failed; the rate for each task and each shape, with the four allocation tasks; how many of the *first* programs that an author ran would have passed (a reading that ended at an unusable `inputs.json` is no run); programs right on the visible
 cases and wrong on a hidden one; runs of the loop, and those on the author's own inputs; tokens; counted calls and items; the dates; how often scoring was started; every lost sample with its reason, every withheld one, and every ruling. The starts are those of the container that finished: earlier ones are added by hand.
 The results file adds by hand December's figures, the eight changes, whether #394 had merged, and that the set was chosen after its results were known.
 

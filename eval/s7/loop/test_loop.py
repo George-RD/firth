@@ -6,6 +6,7 @@
 1. The hook, run as Claude Code runs it, as a process for each call. 2. The judgement on planted logs, each with one fault, and with planted
 bugs in the judgement itself. 3. The whole path: archives, tools, prompts, authors, voids, a lost container, score and report."""
 import contextlib
+import io
 import json
 import os
 import re
@@ -133,7 +134,7 @@ os.environ |= {"LOOP_RUN": str(TOP / "run.json"), "LOOP_HOME": str(TOP / "unused
 import loop  # noqa: E402
 
 
-def world(name: str, samples=("mvp-001", "mvp-002"), **more):
+def world(name: str, samples=("mvp-001", "mvp-002", "mvp-003"), **more):
     top = TOP / name
     for s in samples:
         write(top / "authors" / s / "prompt.md", "the prompt\n")
@@ -263,6 +264,17 @@ def test_hook() -> None:
     refused(b, "Read", loop.loop_hook.FAULT, file_path=f"{B}/inputs.json")
     (B / "inputs.json").unlink()
     check([json.loads(x)["decision"] for x in (b.state / "log.jsonl").read_text().splitlines()][-5:] == ["fault"] * 5, "faults in the hook's log")
+    # Two tries that never came to the runner, then one that did; and a number with more digits than two bytes can count.
+    c = new("mvp-003", "a4")
+    c.read("prompt.md")
+    c.write("\0")
+    c.read()
+    c.write(GOOD)
+    for text in ("{", json.dumps({"args": ["f"], "files": [{"name": "f", "contents": f"A1{'0' * 65_536};c\nA{'9' * 65_536};b\nA7;a\n"}]})):
+        c.write(text, "inputs.json")
+        r = c.read()
+    check("A7: a" in r and r.index("A7: a") < r.index("A9999"), r[:600])
+    check([loop.ran(t) for t in tries(c)] == [False, False, True], "which tries came to the runner")
     lost = Author(A, TOP / "no-state", TOP / "cwd", TOP / "hook/logs", "a9")
     for tool, inp in (("Read", {"file_path": f"{A}/prompt.md"}), ("Bash", {"command": "ls"}), ("SubagentHandback", {})):
         check(lost.call(tool, **inp)[0] == 2, f"{tool} without a state is let through")
@@ -355,6 +367,10 @@ def planted_logs() -> list:
     one("AGENTS.md", lambda a: a.attach("instructions", files=["AGENTS.md"]), "AGENTS.md")
     one("the memory index", lambda a: a.attach("cowork_memory_context", text="x"), "memory notes")
     one("the work of another author", lambda a: a.attach("task_status", description="author mvp-099", output=OTHER[:100]), "work of another author")
+    shows = lambda a: a.attach("task_status", description="author mvp-099", output=OTHER.split("\n")[0])
+    types = lambda a: a.write(OTHER)
+    one("the work of another author, which it then types too", lambda a: (shows(a), types(a)), "work of another author")
+    one("a line that it had typed before it was shown", lambda a: (types(a), shows(a)), counted="items that name another author")
     one("a second model in a turn", lambda a: a.says({"type": "text", "text": "x"}, None) or a.add("assistant", effort="medium", version="1", message={
         **a.events[-1]["message"], "usage": {"output_tokens": 7, "iterations": [{"type": "advisor_message", "model": "claude-opus-5-6"}]}}), "another model or a tool")
     # To be ruled on
@@ -402,8 +418,8 @@ def test_judge() -> None:
     # Planted bugs in the judgement: each must be noticed by these logs.
     source = (HERE / "loop.py").read_text()
     for old, new in (("if i not in results or error and said.startswith(NOT_RUN):", "if False:"),  # the review's: harmless calls void
-                     ('or e["agent"] == agent}', "}"),                      ("if shown_ & (known - own):", "if item.get('cross_sample'):"), ("if shown_ & (known - own):", "if False:"),
-                     ("if models - {model}:", "if False:"), ("    if told != [sent]:", "    if False:"), ('if counted["faults of the tools"]:', "if False:"),
+                     ('or e["agent"] == agent}', "}"),                      ("if shown_ & (known - given - own):", "if item.get('cross_sample'):"), ("if shown_ & (known - given - own):", "if False:"),
+                     ('calls_of(events[:item["line"] - 1])', "calls_of(events)"), ("if models - {model}:", "if False:"), ("    if told != [sent]:", "    if False:"), ('if counted["faults of the tools"]:', "if False:"),
                      ("void += [f\"tools: {w}\"[:300] for w in tools_of(log)[1]]", "pass"), ('elif item["kind"] in AVOIDED:', "elif False:"),
                      ("return kind in KNOWN or", "return True or"), ('and c["copy"] == "wire"', ""), ('c["id"] in calls and', ""), ('item["entries"] == [] and', ""),
                      ("not compacted(e) and programs.tells", "programs.tells"), ('if said["other_source"]:', "if False:"), ("if not error or loop_hook.MARK not in said:", "if False:"),
@@ -560,7 +576,7 @@ def everything_harmless(a: Author) -> None:
     a.edit("the byte 1, the count of its digits", "the byte 1, then the count of all its digits")  # a part of a line, which is then read without a run
     a.read("program.firth")
     a.edit("\\ A text whose order by bytes", "\\ A text whose order by its bytes")
-    a.edit("\\ A text whose order by its bytes is the order of the marks: a number is the byte 1, then the count of all its digits in two bytes and", "")
+    a.edit("\\ A text whose order by its bytes is the order of the marks: a number is the byte 1, then the count of all its digits and", "")
     a.edit("Shelf", "Rack", replace_all=True)
     refused(a, "Write", file_path=str(a.home / "scratch.firth"), content=GOOD)
     a.call("Write", file_path=f"{a.home}/program.firth", content=GOOD)
@@ -578,7 +594,7 @@ def everything_harmless(a: Author) -> None:
 
 
 def test_whole() -> None:
-    """The path from the archives to the report: 6 authors of 2 tasks in 2 parts, with 1 void, 1 lost container, a ruling, a withheld one, and one private value that is none."""
+    """The path from the archives to the report: 6 authors of 2 tasks in 2 parts, with 1 void, 2 lost containers, a ruling, a withheld one, and one private value that is none."""
     d = Session("whole", ("shelflist", "shelfagain"), attempts=3, rounds_in_a_part=2)
     prompt = (d.top / "prompts/shelflist.md").read_text()
     check(prompt.count('<document path="') == 3 and "std:sequence.firth\">" not in prompt and "library's files" not in prompt.partition("# Documents")[2][:300], "the prompt holds more than the three documents")
@@ -729,7 +745,19 @@ def test_whole() -> None:
     e.read()  # no program at all
     e.back()
     d.ended(e)
+    y, = d.start(1)
+    y.write(GOOD)
+    y.attach("weather_report", text="x", more=3)
+    y.back()
+    d.ended(y, "to be ruled on")
+    d.container("fourth", "EARLIER", "ready:")
+    d.probed()
+    check(json.loads((d.home / "kept" / y.home.name / "judged.json").read_text())["status"] == "crash" and "mvp-009" in (d.home / "plan.tsv").read_text(), "an item that nobody can rule on any more")
     f, = d.start(1)
+    f.write(WRONG)
+    f.write("{", "inputs.json")
+    f.read()  # it never came to the runner, so the first program that ran is the next one
+    f.write("\n", "inputs.json")
     f.write(GOOD)
     f.read()
     f.write(f"\\ sk-live-0123456789abcdef0123 {f.agent}\n{GOOD}")
@@ -755,7 +783,7 @@ def test_whole() -> None:
     check("SCORED: 5 programs" in d.step("score", "--built", tools), "the score")
     d.step("score", fails="it is scored once")
     text = d.step("report")
-    for want in ("**Passed: 3 of 6 (50%)", "1 of these are withheld and counted as failed. As passed: 4 of 6 (67%)", "2 voids and crashes counted as failed: 3 of 8 (38%)", "an author ran would have passed: 2 of 5",
+    for want in ("**Passed: 3 of 6 (50%)", "1 of these are withheld and counted as failed. As passed: 4 of 6 (67%)", "3 voids and crashes counted as failed: 3 of 9 (33%)", "an author ran would have passed: 2 of 5",
                  "No program: 1.", "wrong on a hidden one: 1", "| mvp-005 |", "'passed': 15", "Compactions: {'in all': 1}", "'attachment:weather_report': 2", "mvp-002 is kept: it says what the prompt says",
                  "attachment:weather_report, shown to the probe, is known", "| list | 3 of 6 |", "| withheld | it is the note of somebody |"):
         check(want in text, f"{want} is not in the report: {text}")
@@ -767,16 +795,17 @@ def test_whole() -> None:
     one["agree"] = {"passed": 4, "disagreed": 1}
     write(d.home / "scores.json", data)
     check("On 1 passing programs" in d.step("report") and "counted as failed: 2 of 6" in d.step("report"), "a disagreement")
-    fresh = d.top / "again"  # another container cannot score it a second time either
-    fresh.mkdir()
-    d.container("again")
-    d.step("score", "--built", tools, fails="or it is scored already")
+    d.container("again")  # another container cannot score it a second time either: it gets the scores
+    check("SCORED: before" in d.step("score", "--built", tools) and d.step("report") == text, "the scores in another container")
 
 
 def test_losses() -> None:
     """One task whose authors are lost, each in another way, until the run is given up."""
     d = Session("losses", ("shelflist",), attempts=5, rounds_in_a_part=5)
+    for left in ("tree", "tools.new"):  # of a build that was cut off
+        write(d.top / "home" / left / "left", "x")
     d.container("home", "ready: 5 samples")
+    check(not list(d.home.glob("t*/left")), "a part of a build that was cut off is used")
     d.probed()
     a, = d.start(1)
     a.write(GOOD)
@@ -794,9 +823,12 @@ def test_losses() -> None:
     write(d.home / "looks.json", looks)
     d.ended(still, ": crash")
     other, x = d.start(2)
+    x.write(f"\\ a remark of an author that never runs its program\n{GOOD}")
+    other.attach("task_status", output="\\ a remark of an author that never runs its program")
     other.back()
     write(d.home / "state/bound" / other.agent, "mvp-001")
     out = d.ended(other, "the directory of another author")
+    check("it shows the work of another author" in out, out)
     check("is not replaced: its task has lost 3" in out, out)
     d.step("next", fails="3 authors one after the other were lost")
     d.step("go-on", "each loss was planted")
@@ -806,7 +838,22 @@ def test_losses() -> None:
     check("DONE" in d.step("close", "--give-up", "the kit had to change"), "a run that is given up")
     d.cut_off("seal_up", "score", None)
     check(not (d.home / "scores.json").exists(), "scores that are not pushed can be reported")
-    check("SCORED: 1 programs" in d.step("score"), "the score of a run that is given up")
+    write(TOP / "proc/7/comm", "firth-vm\n")
+    (TOP / "proc/8").mkdir()  # a process that has just ended
+    del os.environ["LOOP_SHARED"]
+    with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.suppress(SystemExit):
+        loop.alone(TOP / "proc")
+    os.environ["LOOP_SHARED"] = "1"
+    check("(1 of the tools)" in out.getvalue(), "another program of the tools is no reason to stop")
+    # A push that is refused, and then a step that is cut off after the push: the same scores, and no second scoring.
+    git("remote", "set-url", "origin", d.top / "nowhere", cwd=d.cwd)
+    check("mvp-001 is scored" in d.step("score", fails="is committed and NOT pushed"), "the scoring before the refused push")
+    git("remote", "set-url", "origin", d.top / "origin", cwd=d.cwd)
+    for _ in range(2):
+        out = d.step("score")
+        check("SCORED: before" in out and "is scored\n" not in out and git("ls-tree", "--name-only", "run", "end-2.enc", cwd=d.top / "origin"), out)
+        (d.home / "scores.json").unlink()
+    check("SCORED: before" in d.step("score"), "the score of a run that is given up")
     text = d.step("report")
     check("INCOMPLETE: 1 of 5" in text and "the run is given up: the kit had to change" in text and "counted as failed: 1 of 5" in text, text)
 

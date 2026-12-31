@@ -265,8 +265,10 @@ def place(r: dict) -> None:
 def build(built: Path | None) -> None:
     """`firth`, its VM and its library at the pinned commit, built once and tried. BUILT is a tree or an unpacked archive that has them."""
     if TOOLS.exists():
-        stop(f"{TOOLS} is there already")
-    tree = HOME / "tree"
+        return
+    tree, new = HOME / "tree", HOME / "tools.new"  # what a build that was cut off has left is made again
+    for d in (tree, new):
+        shutil.rmtree(d, ignore_errors=True)
     need("git", "fetch", "-q", "origin", RUN["tools"], cwd=CWD)
     tree.mkdir(parents=True)
     tar = subprocess.run(["git", "archive", RUN["tools"]], cwd=CWD, check=True, capture_output=True).stdout
@@ -275,15 +277,16 @@ def build(built: Path | None) -> None:
         need("lake", "build", "firth", cwd=tree)
         need("cargo", "build", "--release", "--locked", cwd=tree / "src/runtime/vm")
     for name in (".lake/build/bin/firth", "src/runtime/vm/target/release/firth-vm"):
-        (TOOLS / name).parent.mkdir(parents=True)
-        shutil.copy2((built or tree) / name, TOOLS / name)
-    shutil.copytree(tree / "stdlib", TOOLS / "stdlib")
-    chain = programs.Toolchain(TOOLS)
+        (new / name).parent.mkdir(parents=True)
+        shutil.copy2((built or tree) / name, new / name)
+    shutil.copytree(tree / "stdlib", new / "stdlib")
+    chain = programs.Toolchain(new)
     if loop_hook.LIMITED.encode() not in chain.vm.read_bytes():
         stop("the VM does not know the message of the machine's memory limit")
     programs.preflight("firth", chain)
     save(HOME / "tools.json", {"commit": RUN["tools"], "hashes": chain.hashes()})
     print("the tools run a known good program: " + ", ".join(f"{Path(k).name} {v[:12]}" for k, v in chain.hashes().items() if not k.startswith("stdlib")))
+    new.rename(TOOLS)
 
 
 def setup(built: Path | None) -> None:
@@ -392,7 +395,8 @@ def note(text: str) -> None:
 
 
 def resume() -> None:
-    """In a new container: what was pushed counts. Whoever had started and was not kept went with its container."""
+    """In a new container: what was pushed counts. Whoever had started and was not kept went with its container, and so
+    did the item that somebody was to rule on: it can hold private text, so it is not pushed."""
     if any(not load(KEPT / s / "judged.json") for s in load(HOME / "ids.json")):
         stop("this session has authors at work")
     with tempfile.TemporaryDirectory(dir=HOME) as d:
@@ -408,8 +412,8 @@ def resume() -> None:
     for r in plan():
         place(r)
     for s in load(HOME / "ids.json"):
-        if not (KEPT / s / "judged.json").is_file():
-            lose(s, "its container was lost while it was at work")
+        if status(s) in ("at work", "to rule"):
+            lose(s, f"its container was lost while it was {status(s)}")
     note("resumed in a new container")
     push()
     print("resumed: go on with the probe")
@@ -759,13 +763,12 @@ def judge(sample: str, log: Path, state: Path, prompt: str, sent: str, others: d
         void.append(f"it got {len(told)} messages of the driver, or another text than the planned one")
     # What the harness showed it.
     known = {plain for source in [*others.values()] for plain in distinct(source)}
-    own = distinct(Path(prompt).read_text()) if Path(prompt).is_file() else set()
-    for i in calls.values():
-        own |= {line for v in (i["input"].values() if isinstance(i.get("input"), dict) else ()) if isinstance(v, str) for line in distinct(v)}
+    given = distinct(Path(prompt).read_text()) if Path(prompt).is_file() else set()
     items = [i for i in context_seen.scan(events, sample, sample)["injected"] if not compacted(events[i["line"] - 1])]
     for item in items:
         shown_ = {line for t in programs.strings(programs.of_the_harness(events[item["line"] - 1])) for line in distinct(t)}
-        if shown_ & (known - own):
+        own = {line for c in calls_of(events[:item["line"] - 1])[0].values() for v in programs.strings(c.get("input")) for line in distinct(v)}  # typed before it
+        if shown_ & (known - given - own):
             void.append(f"{item['kind']}: it shows the work of another author")
         elif item["kind"] in AVOIDED:
             void.append(f"{item['kind']}: it was shown {AVOIDED[item['kind']]}")
@@ -836,6 +839,9 @@ def ended(sample: str) -> None:
         if s != sample:
             for f in (STATE / "tries" / s).glob("*.json"):
                 others[f"{s}/{f.stem}"] = load(f)["program"]
+            for f in (STATE / "final" / f"{s}.firth", SAMPLES / s / "program.firth"):  # perhaps never run
+                if f.is_file():
+                    others[f"{s}/{f.name}"] = f.read_text(errors="replace")
     got = judge(sample, log, STATE, str(home / "prompt.md"), sent, others, RUN["model"], RUN["effort"])
     if got["open"]:
         if still < STILL:
@@ -951,13 +957,20 @@ def close(give_up: str | None) -> None:
 
 # The score
 
-def alone() -> None:
-    busy = [p.name for p in Path("/proc").iterdir() if p.name.isdigit() and int(p.name) != os.getpid()
-            and (n := (p / "comm")).exists() and re.match(r"firth|lake|lean|cargo|rustc", n.read_text(errors="replace"))]
+def alone(proc: Path = Path("/proc")) -> None:
+    busy = []
+    for p in proc.iterdir():
+        with contextlib.suppress(OSError):  # no process, or one that ended meanwhile
+            busy += re.findall(r"\A(?:firth|lake|lean|cargo|rustc)", (p / "comm").read_text(errors="replace"))
     if busy and not os.environ.get("LOOP_SHARED"):
         stop(f"other programs run here ({len(busy)} of the tools), and scoring is to have the machine alone")
     if loop_hook.free() < loop_hook.FREE:
         stop("less than 4 GiB of memory is free")
+
+
+def ran(one: dict) -> bool:
+    """Whether a try came to the runner. The hook keeps one whose files it cannot use as well, with these words."""
+    return not str(one["result"]).startswith(("inputs.json cannot be used:", "program.firth holds a zero byte."))
 
 
 def score(built: Path | None) -> None:
@@ -966,19 +979,22 @@ def score(built: Path | None) -> None:
     HOME.mkdir(parents=True, exist_ok=True)
     if (HOME / "scores.json").exists():
         stop("the run is scored, and it is scored once")
-    save(HOME / "scoring.json", [*load(HOME / "scoring.json", []), now()])
-    if not (HOME / "opened").is_dir():
-        if not REPO.exists():
-            need("git", "fetch", "-q", "origin", RUN["branch"], cwd=CWD)
-            need("git", "worktree", "add", "-q", "--detach", REPO, "FETCH_HEAD", cwd=CWD)
-        with tempfile.TemporaryDirectory(dir=HOME) as d:
-            if seal.unpack(HOME / "key", REPO, "HEAD", Path(d) / "x")[-1] != "end-1":
-                stop("the last archive is not `end-1`: the run is not over, or it is scored already")
-            (Path(d) / "x").rename(HOME / "opened")
+    if not REPO.exists():
+        need("git", "fetch", "-q", "origin", RUN["branch"], cwd=CWD)
+        need("git", "worktree", "add", "-q", "--detach", REPO, "FETCH_HEAD", cwd=CWD)
     run, tasks = HOME / "opened", HOME / "whole"
+    shutil.rmtree(run, ignore_errors=True)
+    last = seal.unpack(HOME / "key", REPO, "HEAD", run)[-1]
+    if last not in ("end-1", "end-2"):
+        stop("the last archive is not `end-1`: the run is not over")
     whole_set(tasks)
-    if not TOOLS.exists():
-        build(built)
+    if last == "end-2":  # it is scored, and what came after was cut off or refused
+        need("git", "push", "-q", "origin", f"HEAD:refs/heads/{RUN['branch']}", cwd=REPO)
+        shutil.copy(run / "scores.json", HOME)
+        print("SCORED: before, and once. Those scores are pushed, and `report` can read them")
+        return
+    save(HOME / "scoring.json", [*load(HOME / "scoring.json", []), now()])
+    build(built)
     chain, out = programs.Toolchain(TOOLS), {}
     programs.preflight("firth", chain)
     for r in plan(run):
@@ -987,7 +1003,7 @@ def score(built: Path | None) -> None:
             continue
         cases = [(c, n == programs.VISIBLE) for n in (programs.VISIBLE, programs.HIDDEN) for c in programs.load_cases(tasks / r["task"] / n)]
         source = (here / "final.txt").read_text() if (here / "final.txt").is_file() else None
-        first = load(here / "tries/001.json").get("program")
+        first = next((t["program"] for t in map(load, sorted((here / "tries").glob("*.json"))) if ran(t)), None)
         one = {}
         for which, text in (("last", source), ("first", first)):
             if which == "first" and text == source:

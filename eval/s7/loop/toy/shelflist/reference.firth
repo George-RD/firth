@@ -77,8 +77,8 @@ record Books { shelves:Map Text Shelf count:Int problems:Text place:Int }
       some { shelf } [ shelf shelf Shelf.titles " / " prim text.concat title prim text.concat Shelf.set-titles ] }
     map.put };
 
-\ A text whose order by bytes is the order of the marks: a number is the byte 1, the count of its digits in two bytes and
-\ the digits without the zeros in front, and a letter is itself.
+\ A text whose order by bytes is the order of the marks: a number is the byte 1, the count of its digits and
+\ the digits, both without zeros in front, and a letter is itself. In front of the count is a byte with the count's own length.
 : key-from
   (forall ρ; ρ mark:Text i:Int key:Text -- ρ key:Text)
   locals { mark i key }
@@ -86,8 +86,9 @@ record Books { shelves:Map Text Shelf count:Int problems:Text place:Int }
     [ mark i prim text.at digit?
       [ mark i digits-end locals { end }
         { mark mark i end zeros-end end prim text.slice locals { digits }
-          { mark end key { 1 } digits prim text.len 256 prim div prim seq.push
-            digits prim text.len 256 prim mod prim seq.push prim text.from-bytes prim text.concat digits prim text.concat key-from } } ]
+          { digits prim text.len decimal.show locals { count }
+            { mark end key { 1 } count prim text.len prim seq.push prim text.from-bytes prim text.concat
+              count prim text.concat digits prim text.concat key-from } } } ]
       [ mark i 1 prim + key mark i i 1 prim + prim text.slice prim text.concat key-from ] if ]
     [ key ] if };
 
