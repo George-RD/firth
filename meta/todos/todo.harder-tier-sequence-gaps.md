@@ -88,6 +88,24 @@ the above again (no records, no bitwise operations, no fill or slice, no
   overwrites stale slots.
 - `use` is a keyword, so it cannot name a word (`cache-sim`).
 
+Writing about 20 larger programs in December 2026 met the bits again. `6 3 prim and` is
+refused with `firth.type.primitive-input-mismatch`, since `prim and` and `prim or` take
+Booleans alone. So the union of many small sets of small integers goes element by element:
+
+```firth
+import "std:sequence.firth";
+: union ( a:Seq Int b:Seq Int -- c:Seq Int )
+  [ locals { all x }
+    { all [ x prim = ] seq.any? [ all ] [ all x prim seq.push ] if } ] seq.fold;
+```
+
+which takes time in the product of the two lengths, where one operation on two `Int`s would
+do for up to 64 members. Primitives for this change `Γ`, so they need an accepted decision
+and the theorems proved again in the same PR (rule 7 of `AGENTS.md`). The decision says how a
+negative `Int` is read and what a shift by less than 0 or more than 63 does. A set of small
+integers in the library, kept in a `Seq Int`, would need neither, and should be measured
+beside it.
+
 ## Acceptance criteria
 
 - For each gap, either a primitive or library word with a stated stack
