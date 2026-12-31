@@ -186,8 +186,8 @@ showed any of them catching a real error. Measured and proved stay separate
 suggestion: it is the realistic balance of cost and ability, and few people use
 Haiku for real work. Haiku 4.5, the secondary check of how learnable the language is
 for a small model, has not been run on either harder set. In October only Haiku 5.5
-could be run, and its comparison was incomplete. In December it was left out for its
-cost (`dec.r8-trial-readings`, point F). The check stays open in
+could be run, and its comparison was incomplete. In December Haiku 4.5 was left out
+for its cost (`dec.r8-trial-readings`, point F). The check stays open in
 `todo.s7-real-software-tier`. DeepSeek v4.1 Flash, the cheap non-Anthropic model, was
 run in October and passed 0 of 48 in Firth and 48 of 48 in Python within two
 attempts. In December it could not be reached without new credentials.
