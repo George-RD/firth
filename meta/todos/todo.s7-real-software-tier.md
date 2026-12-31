@@ -101,6 +101,28 @@ records, I/O or a library, and their task sets were shaped by a
   and the addition for the scored run settle it.
 - S7 and the MVP authoring row change status only in their own PRs (rule 1).
 
+## Progress
+
+The trial ran from 27 to 31 December 2026 with `claude-sonnet-5-5` and is
+reported in `eval/s7/programs/results-2026-12-31.md`. Within two rounds 44 or 43
+of 60 programs passed in Firth and 30 of 60 in Python, on the first answer 29
+and 27. The stated answer is "Yes, for programs of this kind". The lead rests on
+one slip of the Python programs, and the report says so beside the answer.
+
+Done, with the evidence in that report and in `pre-registration.md`: the set and
+the pool, the checks of the cases, the pre-registration, the protocol, the rule
+for a repaired runner, the report with its list of what the checker caught, and
+todos for the 13 gaps that the authors of the Firth references met (section 11
+there). Neither language was at the ceiling.
+
+Left, so this stays open:
+
+- Haiku 4.5 was not run, for its cost.
+- Authors could not run the checker, so nothing is known about the text of
+  `firth check` in an author's own hands. `todo.s7-further-set` asks for it.
+- The rows of S7, R8 and the MVP authoring change only in pull requests of their
+  own.
+
 ## Traceability
 
 `dec.real-software-direction` section 1 (R8) and section 9. Follows
