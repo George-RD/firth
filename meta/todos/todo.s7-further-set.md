@@ -15,6 +15,10 @@ With error text not compared, or without the marked cases, no difference was
 shown. The tasks were chosen so that Python fails some of the time, and Firth's
 authors wrote about 11 times the tokens.
 
+This is what keeps goal S7 open (`docs/roadmap.md`). The other scored trial of the
+same model, on 11 October 2026 and on an earlier Firth, showed no lead: parity at
+the ceiling within two rounds, and Python materially higher on the first answer.
+
 ## Acceptance criteria
 
 - A further set of whole programs, written and pinned before any of its trials,
@@ -30,7 +34,8 @@ authors wrote about 11 times the tokens.
   and how equal effort is measured.
 - Tasks, samples and the rule of comparison are fixed beforehand. The first
   answer, the final one and the tokens stand in one table.
-- The report says beside its answer whether the lead of 31 December held.
+- The report says beside its answer whether the lead of 31 December held, and gives
+  the results of all scored trials of the same model together.
 
 ## Traceability
 
