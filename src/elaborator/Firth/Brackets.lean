@@ -183,13 +183,47 @@ private def closings (tokens : Array Token) (last : Nat) : List Closing := Id.ru
     i := one.stop
   return found.reverse
 
+/-- For each of `tokens` that `before` covers, whether it uses a name that the
+`locals` body around it binds and that would mean something else after that
+body: a word, by `hides`, or an outer local. -/
+private def rebound (tokens : Array Token) (before : Array (List Open)) (hides : String → Bool) :
+    Array Bool := Id.run do
+  let mut bound : List String := []
+  let mut twice : List String := []
+  -- The names between braces that closed last, and those of each body, by the
+  -- place of its `{`.
+  let mut names : List String := []
+  let mut bodies : List (Nat × List String) := []
+  let mut found := #[]
+  for (inside, i) in before.toList.zipIdx do
+    let text := textAt tokens i
+    let isName := (tokens[i]?).any (·.kind matches .identifier _)
+    let mut uses := false
+    match inside with
+    | ⟨.names, _, _⟩ :: _ =>
+        if isName then
+          names := text :: names
+          if bound.contains text then twice := text :: twice else bound := text :: bound
+    | ⟨.localsBody, _, start⟩ :: _ =>
+        -- The bodies that have closed are dropped.
+        bodies := bodies.dropWhile (·.1 > start)
+        if (bodies.head?).all (·.1 != start) then bodies := (start, names) :: bodies
+        if isName && (bodies.head?).any (·.2.contains text) then uses := twice.contains text || hides text
+    | _ => pure ()
+    if text == "locals" then names := []
+    found := found.push uses
+  return found
+
 /-- The single changes to try, none of them after the token at `stop`, where
 the brackets stop making sense. `before` are the brackets open before each token.
 Changes that give the same text are one: a `}` more beside others is put before
 them all. So are those that differ only in where a `locals` body ends
-inside the brackets around it, which means the same: it ends last. -/
-private def edits (tokens : Array Token) (before : Array (List Open)) (stop : Nat) : List Edit := Id.run do
+inside the brackets around it: it ends last. Where that has another meaning, by
+`rebound`, it is tried there too. -/
+private def edits (tokens : Array Token) (before : Array (List Open)) (stop : Nat) (hides : String → Bool) :
+    List Edit := Id.run do
   let mut found : List Edit := []
+  let rebound := rebound tokens before hides
   for gap in [1:stop + 1] do
     let some («open» :: _) := before[gap]? | continue
     let previous := textAt tokens (gap - 1)
@@ -200,7 +234,8 @@ private def edits (tokens : Array Token) (before : Array (List Open)) (stop : Na
       -- Both quotations of an `if` are nearly always written before it.
       if !(previous == "if" && gap > 1 && textAt tokens (gap - 2) == "]") && «open».index > 0 &&
           textAt tokens («open».index - 1) == "]" then found := add "] if" ["]", "if"] :: found
-    else if previous != "}" && («open».role != .localsBody || isCloser next || next == ";" || gap == tokens.size) then
+    else if previous != "}" && («open».role != .localsBody || isCloser next || next == ";" || gap == tokens.size ||
+        (rebound[gap]?).getD false) then
       found := add "}" ["}"] :: found
   -- The bracket after the last may be the one that belongs before it.
   let written := (closings tokens (stop + 2)).toArray
@@ -232,8 +267,8 @@ def Edit.apply (edit : Edit) (tokens : Array Token) : Array Token :=
 
 /-- The single changes after which every bracket of `tokens` closes, and what
 is left of `budget`, which counts the brackets read. None when it is not
-enough. -/
-def closingEdits (tokens : Array Token) (budget : Nat) : Option (List Edit × Nat) := Id.run do
+enough. `hides` is whether a local of that name hides a word. -/
+def closingEdits (tokens : Array Token) (budget : Nat) (hides : String → Bool := fun _ => false) : Option (List Edit × Nat) := Id.run do
   let (before, wrong) := openBefore tokens
   if !wrong || tokens.size > budget then return none
   let mut left := budget - tokens.size
@@ -252,7 +287,7 @@ def closingEdits (tokens : Array Token) (budget : Nat) : Option (List Edit × Na
     dues := dues.push (if text == "[" then "]" :: due else if text == "{" then "}" :: due
       else if isCloser text then due.tail else due)
   let mut found : List Edit := []
-  for edit in edits tokens before (before.size - 1) do
+  for edit in edits tokens before (before.size - 1) hides do
     let mut stack := (dues[edit.start]?).getD []
     let mut closes := true
     for text in edit.new do

@@ -59,6 +59,9 @@ says that others fit too; else it says that more than one fits and gives none.
 When none fits, or the work limit (`bracketLimit`) does not allow all of them to
 be tried, it only names what is open and where the missing one belongs.
 
+Changes that differ only in where a `locals` body ends, with the same meaning,
+count as one. Where a local hides a word or an outer local they do not.
+
 Not covered: two mistakes in one word, and a bracket mistake beside a type error
 of the same word, get no suggestion. A `] if` is tried only after two quotations.
 A miscounted bracket of a stack effect, a list of names, a type, a sequence or a

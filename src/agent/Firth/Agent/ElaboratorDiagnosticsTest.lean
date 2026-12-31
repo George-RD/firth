@@ -312,6 +312,15 @@ def runBracketTests : IO Unit := do
     ("vocab v {\n  : same (forall ρ; ρ n:Int -- ρ r:Int)\n    locals { n } { n ;\n}", [
       ⟨"firth.syntax.definition-ended-early", 3, 22, "the `{` of a `locals` body at line 3, column 18 is still open.",
         "Likely one `}` is missing after `n`, at line 3, column 21: write `}` there. With that, `v.same` type-checks."⟩]),
+    -- After the body `n` is the word, so where the body ends matters: `main`
+    -- of 2 is 5 with the `}` before the second `n`, and 4 with it before `;`.
+    (": n (forall ρ; ρ -- ρ r:Int) 3 ;\n: main (forall ρ; ρ n:Int -- ρ r:Int) locals { n } { n n prim + ;", [
+      ⟨"firth.syntax.definition-ended-early", 2, 65, "the `{` of a `locals` body at line 2, column 52 is still open.",
+        "More than one single change of a closing bracket would make `main` type-check, so none is suggested."⟩]),
+    -- The same of an outer local.
+    (": main (forall ρ; ρ a:Int n:Int -- ρ r:Int) locals { a n } { a locals { n } { n n prim + } ;", [
+      ⟨"firth.syntax.definition-ended-early", 1, 92, "the `{` of a `locals` body at line 1, column 60 is still open.",
+        "More than one single change of a closing bracket would make `main` type-check, so none is suggested."⟩]),
     -- The lines of a `locals` body in the column of its `{`.
     (": zero (forall ρ; ρ n:Int -- ρ r:Int)\n  locals { n }\n  { n 0 prim =\n  [ 1 ]\n  [ n ] if ;", [
       ⟨"firth.syntax.definition-ended-early", 5, 12, "the `{` of a `locals` body at line 3, column 3 is still open.",

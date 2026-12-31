@@ -1777,7 +1777,8 @@ type-checks with. `accepts` says whether it does with the body it is given and
 what is left of the work it may do, or none when that was not enough. Without
 it, or when `work` does not suffice for every change, none is suggested. -/
 def BrokenWord.explained (word : BrokenWord) (work : Nat := 0)
-    (accepts : Option (List Item → Nat → Option (Bool × Nat)) := none) : Option ParseError := do
+    (accepts : Option (List Item → Nat → Option (Bool × Nat)) := none)
+    (hides : String → Bool := fun _ => false) : Option ParseError := do
   let error ← word.error.map fun error => { error with word := some word.name }
   if !["firth.syntax.invalid-item", "firth.syntax.malformed-match", "firth.syntax.definition-ended-early",
       "firth.syntax.unexpected-eof"].contains error.code then some error else
@@ -1805,7 +1806,7 @@ def BrokenWord.explained (word : BrokenWord) (work : Nat := 0)
     let ended := tokens.push { kind := .symbol ";", span := (tokens.back?.map (·.span)).getD error.primary }
     report (Brackets.unended tokens ((check ended work).any (·.1))) else
   if accepts.isNone then report .untried else
-  let some (edits, left) := Brackets.closingEdits tokens work | report .untried
+  let some (edits, left) := Brackets.closingEdits tokens work hides | report .untried
   let rec accepted (left : Nat) (found : List Brackets.Edit) : List Brackets.Edit → Option (List Brackets.Edit)
     | [] => some found.reverse
     | edit :: rest => do

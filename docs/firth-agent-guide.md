@@ -693,9 +693,9 @@ of a vocabulary or a word's name, and after a text that is not a token, only
 syntax errors are reported until it is mended. At most 20 syntax errors are
 reported in one file, and the last says how many more there are.
 When the brackets of a word do not close, the report names the open bracket,
-with its line and column. Where the word can be checked, each single change of a
-closing bracket is tried, and the hint gives one as likely when the word
-type-checks with it and with no other. If it does with several, the hint gives
+with its line and column. Where the word can be checked, single changes of a
+closing bracket are tried, and the hint gives one as likely when it is the only
+one tried with which the word type-checks. If it does with several, the hint gives
 the one that fits the indentation of the lines best and says that there are
 others, or, when the lines do not tell, says that more than one fits and gives
 none. A likely change is still a guess at what you meant. Two mistakes in one

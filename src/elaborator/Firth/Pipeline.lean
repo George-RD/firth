@@ -2259,7 +2259,10 @@ def elaborateWith (config : PipelineConfig) (source : String) : ElaborationResul
             | .checked word => pure ((growingCalls (word :: checked)).length ≤ growing.length, left)
             | _ => pure (false, left)
           let work := bracketLimit / (max 1 (min maxSyntaxReports reading.words.length))
-          let shown := reading.errors fun broken => (broken.explained work (some (accepts broken))).map fun error =>
+          -- The names a local can hide: the last parts of the words' names.
+          let hides := (declared.map (·.name) ++ config.imported.words.map (·.name)).map fun name =>
+            ((name.splitOn ".").getLast?).getD name
+          let shown := reading.errors fun broken => (broken.explained work (some (accepts broken)) hides.contains).map fun error =>
             { error with unchecked := if broken.effectRead then [] else
                 (resolved.zip outcomes).filterMap fun ((word, _), outcome) => match outcome with
                   | .skipped callee _ => if callee == broken.name then some word.name else none
