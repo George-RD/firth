@@ -683,9 +683,20 @@ reads the shape of every call, did not stop before that call), the hint ends
 by saying so ("That edit was
 checked assuming `f`, which has an error of its own, keeps its stack
 effect."), and `message_params.edit_assumes` lists those words.
-A syntax error, a duplicate name or a `use` that names no vocabulary in the
+A definition with a syntax error is reported once, at its first one, and the
+checker goes on with the next definition. A word whose stack effect could be
+read keeps it, so its callers are checked. If it could not, the word's report
+lists the callers that were not checked. When the syntax error is in a type, an
+`import`, a `use`, the head of a vocabulary or a word's name, and after a text
+that is not a token, only syntax errors are reported until it is mended. At
+most 20 syntax errors are reported in one file, and the last says how many more
+there are. When the brackets of a word do not close, the report names the open
+bracket, with its line and column, and if one change of the closing brackets
+stands out, the hint gives it as likely and says whether the word is accepted
+with it. It is a guess from the shape and the indentation of the word.
+A duplicate name or a `use` that names no vocabulary in the
 file or reuses an alias ends that file there: the words before a bad `use` are still reported.
-An imported file that ends this way is reported under its own path, and each
+An imported file with such an error is reported under its own path, and each
 file that imports it gets `firth.name.import-failed`.
 Each diagnostic in one response has its own payload identifier.
 
