@@ -10,7 +10,8 @@ the need was found.
 
 Closed on 31 December 2026 as superseded, with one criterion **not met**: Haiku 4.5
 as a secondary check has not been run on a harder set. `todo.s7-real-software-tier`
-has that criterion in the same words and stays open for it.
+has that criterion in the same words and stays open for it. This file said that it
+closes with that todo. It closes earlier, since its only unmet criterion is held there.
 
 The others are met. Each scored set had a calibration pool apart from it. The set of
 11 October 2026 was at the ceiling in Python, and is kept and reported as it stands.

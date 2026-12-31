@@ -22,6 +22,9 @@ programs (`eval/s7/programs/results-2026-12-31.md`):
 - S7 is judged as written in its own row of `docs/roadmap.md`. This todo closes the
   baseline and not that goal, whose further work is `todo.s7-further-set`.
 
+This file said that it closes with the new todo. It closes earlier, since that one
+stays open for criteria that are not in this file.
+
 # S7 baseline: the same tasks in Firth and Python
 
 Full S7 needs the same tasks in a mainstream language as the baseline

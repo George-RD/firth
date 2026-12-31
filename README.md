@@ -172,7 +172,7 @@ standard streams, arguments and whole files.
 **What does not yet.** There is no network access, package manager, language server or
 release to install. A condition on a value in a stack effect is refused, not checked.
 Linux is tested in full, and macOS in part, by a job that blocks nothing. The
-[roadmap](docs/roadmap.md) has the status of each goal; several are still open.
+[roadmap](docs/roadmap.md) has the status of each goal; most are still open.
 
 **Whether models write it well.** One model can write whole programs in it, but not
 cheaply, and no lead over Python is shown for ordinary work. In the
@@ -190,18 +190,23 @@ this kind, and no difference is shown at the first answer. The limits of that le
 
 - The tasks were chosen so that Python sometimes fails. In 15 of its 30 failures the only
   mistake was a byte that is not UTF-8, printed as an escape in an error message. With
-  error text not compared, no difference is shown.
+  error text not compared, no difference is shown within two rounds. On the first
+  answer, counted that way, Python is well ahead, 44 against 30, though that count was
+  not planned beforehand.
 - It comes from second tries: Firth's authors got 27, each after a refusal by the checker,
   and Python's 4. The trial does not show that the checker made the difference.
 - Firth's authors wrote about 11 times as many output tokens.
 - Haiku 4.5, a smaller model, was left out for its cost, which favours Firth. In earlier
-  runs it passed 0 to 17 of 20 small tasks in Firth, and all 20 in Python.
+  runs it passed 0 to 17 of 20 small tasks in Firth, after feedback, and all 20 in
+  Python.
 
 In the [trial of 11 October 2026](eval/s7/harder/runs/2026-10-11-scored/results.md), with
-six smaller tasks and an earlier Firth, Sonnet 5.5 showed no lead: 35 of 48 against
-Python's 46 at the first answer, and 44 against 48 after feedback. DeepSeek v4.1 Flash got
-none of 48 right in Firth, and all 48 in Python after feedback. The goal is a materially
-higher pass rate in Firth than in Python, and it is still open.
+six smaller tasks and an earlier Firth, no model showed a lead in Firth. By its rule
+Sonnet 5.5 was materially better in Python at the first answer, 46 of 48 against 35, and
+level within two rounds, 48 against 44, with both near the ceiling. DeepSeek v4.1 Flash
+was materially better in Python on both counts: 43 of 48 at first and all 48 after
+feedback, against none in Firth. The goal is a materially higher pass rate in Firth than
+in Python, and it is still open.
 [Status](docs/status.md#how-well-models-write-it) has the details.
 
 ## Contributing

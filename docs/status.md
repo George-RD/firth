@@ -306,6 +306,6 @@ full results are in the eval README.
   of the tools other than calc. It does not test what only Linux has either: `ulimit -v`,
   access control lists of its kind, and files of another owner. An argument after `--`
   that is not UTF-8, or holds U+FFFD, is refused on macOS (`todo.real-host-limits`).
-- Several goals are open, among them S2 (sustained differential fuzzing), S3 (live
+- Most goals are open, among them S2 (sustained differential fuzzing), S3 (live
   patching), S6 (a third-party VM) and S7 (measured machine authorship against a
   mainstream-language baseline). The [roadmap](roadmap.md) has the status of all.

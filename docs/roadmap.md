@@ -143,8 +143,9 @@ requires its own accepted decision and metatheory checks, not a silent patch.
 ## S7 baseline and eval subjects
 
 Added 30 September 2026 following the maintainer's suggestions, and rewritten on 31
-December 2026, when its plan had been carried out but for a run of Haiku 4.5. The
-rows above have the status of each goal. Nothing here changes one.
+December 2026, when its plan had been carried out but for run 14 and a run of Haiku
+4.5 on harder tasks. The rows above have the status of each goal. Nothing here
+changes one.
 
 **Is Firth worth reaching for?** That is the question: does Firth beat Python for
 agent-written code that a host runs without anyone reading it? The S7 criterion
@@ -177,7 +178,9 @@ showed any of them catching a real error. Measured and proved stay separate
   for programs of this kind". The kind is narrow: the tasks were chosen so that
   Python sometimes fails, and in 15 of the 30 Python programs that failed the only
   mistake was one slip in error text. With error text not compared no difference is
-  shown.
+  shown within two rounds, and on the first answer it is 30 in Firth and 44 in
+  Python, which the same rule would call materially higher in Python (not planned
+  beforehand).
 
 **Subject models.** Sonnet 5.5 is the primary subject, following the maintainer's
 suggestion: it is the realistic balance of cost and ability, and few people use
@@ -191,7 +194,10 @@ attempts. In December it could not be reached without new credentials.
 
 **What comes next.** A set whose tasks are not chosen for a weakness of Python
 (`todo.s7-further-set`), and a valid run in which authors check and run their own
-programs (`todo.mvp-agent-authoring`, `todo.s7-author-enforced-allowlist`).
+programs (`todo.mvp-agent-authoring`, `todo.s7-author-enforced-allowlist`). Run 14
+was to ask again whether Haiku passes more of the small tasks when it can run the
+checker. Its pre-registration (`eval/s7/runs/2026-09-30-blocked-serial/`) was not
+made final, and no result of it is recorded.
 
 ## Completion discipline
 
