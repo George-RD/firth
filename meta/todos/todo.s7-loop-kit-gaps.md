@@ -23,4 +23,10 @@ created: 2026-12-31
 - Where `eval/s7/loop/pre-registration.md` names what is not searched for the name of a
   language, a later one also names a compaction's summary and the harness's copy beside
   a result (`toolUseResult`). `todo.s7-tool-result-text` has the search itself.
+- `item` can show the whole of an item. It cuts one after 6,000 characters and says so,
+  and nobody may rule that such an item is harmless before the rest was seen.
+- The totals of `report` for tokens, runs, counted calls and items name whom they cover.
+  They leave out the authors that were withheld, void or crashed, whose verdicts hold
+  the same counts where there are any. The rates do not use them. Until then the text
+  on the results says so and adds the others.
 - Each has a planted case in `eval/s7/loop/test_loop.py`.
