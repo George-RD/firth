@@ -52,16 +52,19 @@ class InNoCommit(unittest.TestCase):
                              "commit", "-q", "-m", "one"]):
                 (root / "source").write_text("one")
                 subprocess.run(["git", *command], cwd=root, check=True)
-            into = root / "out"
-            into.mkdir()
-            (into / "firth.tar.gz").write_text("")
-            self.assertEqual(in_no_commit(root, into), "")
-            self.assertEqual(in_no_commit(root, root.parent / "elsewhere"), "?? out/firth.tar.gz\n")
+            archive = root / "out/firth.tar.gz"
+            archive.parent.mkdir()
+            archive.write_text("")
+            self.assertEqual(in_no_commit(root, archive, root.parent / "elsewhere"), "")
+            self.assertEqual(in_no_commit(root), "?? out/firth.tar.gz\n")
             (root / "source").write_text("two")
-            self.assertIn(" M source", in_no_commit(root, into))
+            self.assertIn(" M source", in_no_commit(root, archive))
             (root / "source").write_text("one")
-            (root / "build.rs").write_text("")
-            self.assertIn("?? build.rs", in_no_commit(root, into))
+            # Beside the archive too, for somebody who writes it into the VM's directory.
+            for place in ("build.rs", "out/build.rs"):
+                (root / place).write_text("")
+                self.assertEqual(in_no_commit(root, archive), f"?? {place}\n")
+                (root / place).unlink()
 
 
 if __name__ == "__main__":

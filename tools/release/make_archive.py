@@ -234,10 +234,11 @@ An archive fetched with `curl` is not marked so.
 """
 
 
-def in_no_commit(root, into):
-    """What git finds in `root` that is in no commit, but for the archives in `into`. An
-    untracked file counts too: Cargo runs a `build.rs` that nobody added."""
-    kept = [f":(exclude){into.relative_to(root)}"] if into.is_relative_to(root) and into != root else []
+def in_no_commit(root, *written):
+    """What git finds in `root` that is in no commit, but for the files `written`, which an
+    earlier run may have left. An untracked file counts too: Cargo runs a `build.rs` that
+    nobody added."""
+    kept = [f":(exclude,literal){path.relative_to(root)}" for path in written if path.is_relative_to(root)]
     return output("git", "status", "--porcelain", "--untracked-files=all", "--", ".", *kept, cwd=root)
 
 
@@ -247,7 +248,9 @@ def main():
     if platform.machine() != ("arm64" if MAC else "x86_64"):
         sys.exit("archives are made only for Linux on x86-64 and macOS on arm64")
     into = Path(sys.argv[1]).resolve()
-    if found := in_no_commit(ROOT, into):
+    name = f"firth-{'macos' if MAC else 'linux'}-{platform.machine()}"
+    archive, checksum = into / f"{name}.tar.gz", into / f"{name}.tar.gz.sha256"
+    if found := in_no_commit(ROOT, archive, checksum):
         sys.exit("this checkout has files or changes that are in no commit, so an archive could not say what it "
                  f"was built from:\n{found}")
     commit = output("git", "rev-parse", "HEAD").strip()
@@ -258,7 +261,6 @@ def main():
     vm.unlink(missing_ok=True)
     subprocess.run(["cargo", "build", "--release", "--locked", "--target-dir", VM / "target"], cwd=VM, check=True)
 
-    name = f"firth-{'macos' if MAC else 'linux'}-{platform.machine()}"
     into.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as scratch:
         stage = Path(scratch) / name
@@ -279,7 +281,6 @@ def main():
 
         # The same commit and binaries give the same bytes.
         when = int(output("git", "show", "-s", "--format=%ct", commit))
-        archive = into / f"{name}.tar.gz"
         with open(archive, "wb") as raw, gzip.GzipFile("", "wb", 9, raw, when) as packed, \
                 tarfile.open(fileobj=packed, mode="w") as tar:
             for path in sorted(stage.rglob("*")):
@@ -291,7 +292,7 @@ def main():
                         tar.addfile(member, data)
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     # The form that `shasum -a 256 -c` and `sha256sum -c` read.
-    (into / f"{name}.tar.gz.sha256").write_text(f"{digest}  {name}.tar.gz\n")
+    checksum.write_text(f"{digest}  {name}.tar.gz\n")
     print(f"{archive}: {archive.stat().st_size} bytes, sha256 {digest}, commit {commit}\n{facts['needs']}")
 
 
