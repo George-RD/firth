@@ -334,6 +334,14 @@ def runBracketTests : IO Unit := do
     (": main (forall ρ; ρ n:Int -- ρ r:Int)\n  dup 0 prim =\n  [ drop 1 ]\n  [ 1 prim =\n    [ 2 ]\n    [ 3 ] if\n  10 prim + ;", [
       ⟨"firth.syntax.definition-ended-early", 7, 13, "the `[` at line 4, column 3 is still open.",
         "Likely one `] if` is missing among the closing brackets that start at line 6, column 9: write them as `] if ] if`. With that, `main` type-checks. It does with other single changes too; this one fits the indentation of the lines best."⟩]),
+    -- Indented, but no line tells which: the `] if` may go after the `if` or
+    -- before the `;`, and the same with a line that is deeper for no reason.
+    (": main (forall ρ; ρ n:Int -- ρ r:Int)\n  dup 0 prim =\n    [ drop 1 ]\n    [ 1 prim = [ 2 ] [ 3 ] if 10 prim + 20 prim + ;", [
+      ⟨"firth.syntax.definition-ended-early", 4, 51, "the `[` at line 4, column 5 is still open.",
+        "More than one single change of a closing bracket would make `main` type-check, so none is suggested."⟩]),
+    (": main (forall ρ; ρ n:Int -- ρ r:Int)\n  dup 0 prim = [ drop 1 ] [\n  1 prim = [ 2 ] [ 3 ] if\n    10 prim + ;", [
+      ⟨"firth.syntax.definition-ended-early", 4, 15, "the `[` at line 2, column 27 is still open.",
+        "More than one single change of a closing bracket would make `main` type-check, so none is suggested."⟩]),
     -- Refused for the instances it would need, which only the calls of the
     -- word with its body show.
     (": deeper (forall ρ T; ρ a:T n:Int -- ρ r:Int)\n  locals { a n }\n  { n 0 prim = [ 0 ] [ prim seq.empty a prim seq.push n 1 prim - deeper ] if;", [

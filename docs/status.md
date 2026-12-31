@@ -62,8 +62,8 @@ What works, and where to check it:
   can, a hint states an edit the checker has applied and rechecked. After
   a syntax error it goes on with the next definition, but where a `record` or
   `variant` declaration, an import or a word's name could not be read it reports
-  syntax errors only. A
-  word that calls one with an invalid signature is reported as unchecked
+  syntax errors only. A word that calls one with an invalid signature is reported
+  as unchecked
   ([the guide's section on diagnostics](firth-agent-guide.md#6-deterministic-diagnostics)).
 - **Example programs.** `firth test examples/programs/cases.json` runs 397 cases
   of the small programs, including sort, sieve, gcd, Fibonacci and factorial:
