@@ -234,25 +234,37 @@ An archive fetched with `curl` is not marked so.
 """
 
 
+def in_no_commit(root, into):
+    """What git finds in `root` that is in no commit, but for the archives in `into`. An
+    untracked file counts too: Cargo runs a `build.rs` that nobody added."""
+    kept = [f":(exclude){into.relative_to(root)}"] if into.is_relative_to(root) and into != root else []
+    return output("git", "status", "--porcelain", "--untracked-files=all", "--", ".", *kept, cwd=root)
+
+
 def main():
     if len(sys.argv) != 2 or sys.argv[1].startswith("-"):
         sys.exit(__doc__)
     if platform.machine() != ("arm64" if MAC else "x86_64"):
         sys.exit("archives are made only for Linux on x86-64 and macOS on arm64")
-    if output("git", "status", "--porcelain", "--untracked-files=no"):
-        sys.exit("this checkout has changes that are in no commit, so an archive could not say what it was built from")
+    into = Path(sys.argv[1]).resolve()
+    if found := in_no_commit(ROOT, into):
+        sys.exit("this checkout has files or changes that are in no commit, so an archive could not say what it "
+                 f"was built from:\n{found}")
     commit = output("git", "rev-parse", "HEAD").strip()
     subprocess.run(["lake", "build", "firth"], cwd=ROOT, check=True)
-    subprocess.run(["cargo", "build", "--release", "--locked"], cwd=VM, check=True)
+    # The place is given, since a setting of Cargo's can move it, and an older VM there goes
+    # first, so that none but the one built now is packed.
+    vm = VM / "target/release/firth-vm"
+    vm.unlink(missing_ok=True)
+    subprocess.run(["cargo", "build", "--release", "--locked", "--target-dir", VM / "target"], cwd=VM, check=True)
 
     name = f"firth-{'macos' if MAC else 'linux'}-{platform.machine()}"
-    into = Path(sys.argv[1])
     into.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as scratch:
         stage = Path(scratch) / name
         copy_from_commit(commit, stage)
         place_binary(ROOT / ".lake/build/bin/firth", stage / "bin/firth")
-        place_binary(VM / "target/release/firth-vm", stage / "bin/firth-vm")
+        place_binary(vm, stage / "bin/firth-vm")
         (stage / "lib/firth/commit").write_text(commit + "\n")
         gmp = add_licences(stage / "licences")
         facts = dict(

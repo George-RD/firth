@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Checks how `tools/release/make_archive.py` reads what a binary needs, on text written
-by hand in the form of `objdump -p` and `otool -L`."""
+by hand in the form of `objdump -p` and `otool -L`, and that it finds what is in no
+commit."""
 
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
-from make_archive import needs  # noqa: E402
+from make_archive import in_no_commit, needs  # noqa: E402
 
 LINUX = """
 Dynamic Section:
@@ -38,6 +41,27 @@ class Needs(unittest.TestCase):
         for mac in (False, True):
             with self.assertRaises(SystemExit):
                 needs("firth: file format not recognised\n", mac)
+
+
+class InNoCommit(unittest.TestCase):
+    def test_only_the_archives_may_be_untracked(self):
+        with tempfile.TemporaryDirectory() as made:
+            root = Path(made).resolve()
+            for command in (["init", "-q"], ["add", "."],
+                            ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false",
+                             "commit", "-q", "-m", "one"]):
+                (root / "source").write_text("one")
+                subprocess.run(["git", *command], cwd=root, check=True)
+            into = root / "out"
+            into.mkdir()
+            (into / "firth.tar.gz").write_text("")
+            self.assertEqual(in_no_commit(root, into), "")
+            self.assertEqual(in_no_commit(root, root.parent / "elsewhere"), "?? out/firth.tar.gz\n")
+            (root / "source").write_text("two")
+            self.assertIn(" M source", in_no_commit(root, into))
+            (root / "source").write_text("one")
+            (root / "build.rs").write_text("")
+            self.assertIn("?? build.rs", in_no_commit(root, into))
 
 
 if __name__ == "__main__":
