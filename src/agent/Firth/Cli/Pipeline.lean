@@ -597,7 +597,7 @@ limits, to `memory` MiB where that is given: a program may
 wait for its input as long as it likes. If `firth` is killed, the VM is too.
 The program's arguments go through a file, since Lean starts a process with
 strings, and an argument is any bytes (`argumentBytes`).
-`rebuild` says how to build a VM that fits this compiler. -/
+`rebuild` is a sentence that says how to get a VM that fits this compiler. -/
 private def execProgram (vm : String) (program : String ⊕ (String × ByteArray)) (fuel memory : Option Nat)
     (args : List ByteArray) (rebuild : String) : IO UInt32 := do
   let given := match program with
@@ -627,7 +627,7 @@ private def execProgram (vm : String) (program : String ⊕ (String × ByteArray
   catch _ => pure ()
   match status with
   | 123 => toolError s!"firth-vm ({vm}) did not start as it should: `{vm} exec` must say how it is used and end with status 64, and it ended in another way. Run that to see what it says"
-  | 124 => toolError s!"firth-vm ({vm}) cannot run programs: it has no `exec` command, so it is an older build or not a firth-vm. Build it with {rebuild}"
+  | 124 => toolError s!"firth-vm ({vm}) cannot run programs: it has no `exec` command, so it is an older build or not a firth-vm. {rebuild}"
   | 125 =>
       try IO.FS.removeDirAll dir catch _ => pure ()
       toolError "firth-vm: the shell could not open the files for the program or start a process"
@@ -646,7 +646,7 @@ def runProgram (vm : String) (compiled : Json) (fuel memory : Option Nat) (args 
   -- `firth` has already checked what these two report, so they mean that this
   -- VM does not fit this compiler. The VM has said what it refused.
   if status == 64 || status == 65 then
-    toolError s!"firth-vm ({vm}) refused the image `firth` made for it; it may be an older build. Build it with {rebuild}"
+    toolError s!"firth-vm ({vm}) refused the image `firth` made for it; it may be an older build. {rebuild}"
   pure status
 
 /-- Runs the program file at `path`, which the VM reads itself, so that what it
@@ -1257,7 +1257,7 @@ def outputAt (path : System.FilePath) : IO Output := do
 /-- Makes the file that is to replace the one at `old`, with `firth-vm
 write-replacement`: Lean can neither read a file's permissions nor set those of
 an open file. Returns what the VM said, which is empty unless the new file has
-fewer permissions than the old one. `rebuild` says how to build a VM that has
+fewer permissions than the old one. `rebuild` is a sentence that says how to get a VM that has
 the command. -/
 def writeReplacement (vm rebuild : String) (path old : System.FilePath) (bytes : ByteArray) : IO String := do
   let child ← IO.Process.spawn { cmd := vm, args := #["write-replacement", path.toString, old.toString],
@@ -1273,7 +1273,7 @@ def writeReplacement (vm rebuild : String) (path old : System.FilePath) (bytes :
   | 0 =>
       if let .error error := sent then throw error
       return said.trimAscii.toString
-  | 2 => throw <| IO.userError s!"firth-vm ({vm}) has no `write-replacement` command, so it is an older build or not a firth-vm. Build it with {rebuild}"
+  | 2 => throw <| IO.userError s!"firth-vm ({vm}) has no `write-replacement` command, so it is an older build or not a firth-vm. {rebuild}"
   | _ => throw <| IO.userError s!"firth-vm: {said.trimAscii}"
 
 /-- Writes a whole program file at `path`, or leaves what is there: the bytes go

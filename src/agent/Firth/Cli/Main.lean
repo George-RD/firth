@@ -17,7 +17,7 @@ namespace Firth.Cli
 open Lean
 open Firth.Cli.Compare
 open Firth.Cli.Pipeline
-open Firth.Agent.Sources (Home home checkout)
+open Firth.Agent.Sources (Home home)
 
 def version : String := "0.1.0"
 
@@ -353,12 +353,15 @@ def parseMemory (text : Option String) : CliM (Option Nat) := do
 
 /-! ## Finding the VM -/
 
-/-- How to build the `firth-vm` that fits this `firth`, for a message. -/
-def vmBuildCommand : IO String := do
-  let elsewhere := "`cargo build --release --locked` in the checkout's src/runtime/vm"
-  let some root ← checkout | pure "`cargo build --release --locked` in src/runtime/vm of a checkout of the same version"
-  let vmDir := root / "src" / "runtime" / "vm"
-  pure (if ← vmDir.isDir then s!"`(cd {vmDir} && cargo build --release --locked)`" else elsewhere)
+/-- How to get the `firth-vm` that fits this `firth`, as a sentence for a message. -/
+def fittingVm : IO String := do
+  match ← home with
+  | .installed top =>
+      pure s!"Use the one that came with this firth, {top / "bin" / "firth-vm"}: leave out --vm and unset FIRTH_VM"
+  | .checkout root =>
+      let vmDir := root / "src" / "runtime" / "vm"
+      pure (if ← vmDir.isDir then s!"Build it with `(cd {vmDir} && cargo build --release --locked)`"
+        else "Build it with `cargo build --release --locked` in the checkout's src/runtime/vm")
 
 /-- The `firth-vm` to run: `--vm`, else `FIRTH_VM`, else the one beside an
 installed `firth`, or in a checkout the release build, else the debug build.
@@ -380,7 +383,7 @@ def findVm (explicit : Option String) : IO String := do
       for profile in ["release", "debug"] do
         let candidate := root / "src" / "runtime" / "vm" / "target" / profile / "firth-vm"
         if ← candidate.pathExists then return candidate.toString
-      throw <| IO.userError s!"no firth-vm found. Build it with {← vmBuildCommand}, or name one with --vm or FIRTH_VM"
+      throw <| IO.userError s!"no firth-vm found. {← fittingVm}, or name one with --vm or FIRTH_VM"
   | .installed top =>
       let beside := top / "bin" / "firth-vm"
       if (← beside.pathExists) && !(← beside.isDir) then return beside.toString
@@ -390,7 +393,7 @@ def findVm (explicit : Option String) : IO String := do
 `tools/release/make_archive.py` wrote. A checkout has none, since what was built
 there can be older or newer than its commit. -/
 def builtFrom : IO (Option String) := do
-  let .installed top ← home | return none
+  let .ok (.installed top) ← home.toBaseIO | return none
   match ← (IO.FS.readFile (Home.libraryDir top / "commit")).toBaseIO with
   | .ok text => pure (some text.trimAscii.toString)
   | .error _ => pure none
@@ -648,7 +651,7 @@ def build (options : Options) : CliM UInt32 := do
   let (name, image) ← tool (programImage compiled)
   let bytes := programFile name image
   let replace (path old : System.FilePath) (bytes : ByteArray) : IO String := do
-    writeReplacement (← findVm options.vm) (← vmBuildCommand) path old bytes
+    writeReplacement (← findVm options.vm) (← fittingVm) path old bytes
   match ← (writeProgramFile output found bytes replace).toBaseIO with
   | .ok said => if !said.isEmpty then warn (printableLine s!"firth: {output}: {said}")
   | .error error => stop exitToolFailure s!"cannot write {output}: {error}"
@@ -667,7 +670,7 @@ private def runImage (options : Options) (file : String) : CliM UInt32 := do
     | .ok args => pure args
     | .error error => stop exitUsage error
   let vm ← tool (findVm options.vm)
-  match ← tool (runBuilt vm file (options.fuel.map fun _ => fuel) memory args (← vmBuildCommand)) with
+  match ← tool (runBuilt vm file (options.fuel.map fun _ => fuel) memory args (← fittingVm)) with
   | some status => return status
   | none => stop exitRefused s!"{file} was not run: firth-vm ({vm}) refused it"
 
@@ -722,7 +725,7 @@ def run (options : Options) : CliM UInt32 := do
       warn (refusalText loaded elaboration (some compiled))
       return exitRefused
     let vm ← tool (findVm options.vm)
-    return ← tool (runProgram vm compiled (options.fuel.map fun _ => fuel) memory args (← vmBuildCommand))
+    return ← tool (runProgram vm compiled (options.fuel.map fun _ => fuel) memory args (← fittingVm))
   if options.args.isSome then
     stop exitUsage s!"arguments after `--` are for a program, which takes the World; `{entry}` does not, and takes its input from --stack"
   let stack ← startingStack elaboration word (options.stack.getD "[]")

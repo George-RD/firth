@@ -22,7 +22,8 @@ SYSTEM = ["sh", "mktemp", "mkfifo", "rm"]
 # 3 * 1250 = 3750, and a fifth of that more is 4500.
 SUM, TOTAL = "net = 3 * 1250\nnet + net / 5\n", "4500\n"
 LICENCES = ["LICENSE", "licences/README.md", "licences/GPL-3.0.txt", "licences/libuv.txt", "licences/mimalloc.txt",
-            "licences/lean/LICENSE", "licences/lean/LICENSES", "licences/rust/COPYRIGHT-library.html"]
+            "licences/lean/LICENSE", "licences/lean/LICENSES", "licences/rust/COPYRIGHT-library.html",
+            "licences/rust/Unicode-3.0.txt"]
 
 
 def problems(top, scratch):

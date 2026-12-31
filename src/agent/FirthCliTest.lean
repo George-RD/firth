@@ -2323,7 +2323,8 @@ private def installed (counter : IO.Ref Nat) : IO Unit := do
   let away ← IO.FS.realPath away
   let expect := expectShell counter away
   let top := s!"{away}/a prefix"
-  IO.FS.writeFile (away / "total.firth") "import \"std:decimal.firth\";\n: main (w:World^linear -- w:World^linear)\n  6 7 prim * decimal.show \"\\n\" prim text.concat prim io.write-out;\n"
+  let writeTotal : IO Unit := IO.FS.writeFile (away / "total.firth") "import \"std:decimal.firth\";\n: main (w:World^linear -- w:World^linear)\n  6 7 prim * decimal.show \"\\n\" prim text.concat prim io.write-out;\n"
+  writeTotal
   IO.FS.writeFile (away / "total.cases.json") "{\"schema\":\"firth.cases.v1\",\"source\":\"total.firth\",\"cases\":[{\"name\":\"total\",\"entry\":\"main\",\"world\":{},\"expect_world\":{\"stdout\":\"42\\n\"}}]}"
   let made ← shell away "mkdir -p \"$2/a prefix/bin\" \"$2/a prefix/lib/firth\" \"$2/links\" && cp \"$1\" \"$2/a prefix/bin/firth\" && ln -s '../a prefix/bin/firth' \"$2/links/firth\""
   expectThat counter "installed: the prefix" (made.status == 0) made.stderr
@@ -2358,11 +2359,20 @@ private def installed (counter : IO.Ref Nat) : IO Unit := do
   let built ← shell away (within (there ++ " build total.firth && rm total.firth && " ++ there ++ " run total.image"))
   expectThat counter "installed: build, and run what was built"
     (built.status == 0 && built.stdout.endsWith "\n42\n" && built.stderr == "") s!"{built.status} {built.stdout}{built.stderr}"
-  -- The place decides, so a prefix takes nothing from a checkout around it.
-  let inside ← shell away (within "mkdir -p tree/stdlib tree/src/runtime/vm/target/release tree/out/bin && cp \"$3\" tree/src/runtime/vm/target/release/ && cp \"$1\" tree/out/bin/firth && printf ': main (w:World^linear -- w:World^linear) ;\\n' > empty.firth && tree/out/bin/firth run empty.firth")
+  -- An older VM that was named: the one that fits lies beside `firth`.
+  let older ← shell away (within ("printf '#!/bin/sh\\nexit 2\\n' > older; chmod +x older; " ++ there ++ " run total.image --vm ./older"))
+  expectThat counter "installed: an older VM, and the one to use"
+    (older.status == 69 && older.stdout == "" && (older.stderr.splitOn s!". Use the one that came with this firth, {top}/bin/firth-vm: leave out --vm and unset FIRTH_VM\n").length == 2)
+    s!"{older.status} {older.stdout}{older.stderr}"
+  -- The place decides, so a prefix takes nothing from a checkout around it, here one
+  -- whose root is where that of a checkout's own `firth` would be, four directories up.
+  let inside ← shell away (within "mkdir -p tree/src/runtime/vm/target/release tree/out/firth/bin && cp -R \"$OLDPWD/stdlib\" tree/stdlib && cp \"$3\" tree/src/runtime/vm/target/release/firth-vm && cp \"$1\" tree/out/firth/bin/firth && printf ': main (w:World^linear -- w:World^linear) ;\\n' > empty.firth && tree/out/firth/bin/firth run empty.firth")
   expectThat counter "installed: nothing is taken from a checkout around it"
-    (inside.status == 69 && inside.stderr.startsWith s!"firth: no firth-vm found: there is none at {away}/tree/out/bin/firth-vm, ")
+    (inside.status == 69 && inside.stderr.startsWith s!"firth: no firth-vm found: there is none at {away}/tree/out/firth/bin/firth-vm, ")
     s!"{inside.status} {inside.stdout}{inside.stderr}"
+  writeTotal
+  expect "installed: nor is the library" (within "tree/out/firth/bin/firth check total.firth") 69 ""
+    s!"firth: total.firth: `std:decimal.firth` is imported, but there is no standard library at {away}/tree/out/firth/lib/firth/stdlib, where this toolchain's own should be\n"
   finally IO.FS.removeDirAll away
 
 /-- `Compare.classify` on real observations and on perturbed ones. -/

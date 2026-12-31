@@ -28,7 +28,7 @@ itself (`installed` in `src/agent/FirthCliTest.lean`).
   `firth --version` says 0.1.0 whatever the commit; a release needs a rule for the number.
 - **Licences, for the maintainer to decide.** Lean links GMP
   statically into `firth`, and GMP is under the LGPL 3 (or the GPL 2). Section 8 of the
-  PRD says that nothing GPL is linked. The archive has the texts, a notice, where GMP's
+  PRD says that nothing GPL is linked. The archive has the texts, a notice for GMP, where GMP's
   source is and how to link another GMP. Whether a link to gmplib.org is enough, or GMP's
   source should lie beside the release, is a question for somebody who knows the law.
   The same section promises MIT or Apache-2.0 for the standard library and the runtime,

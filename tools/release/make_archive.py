@@ -121,7 +121,8 @@ def add_licences(licences):
     for source, place in [(lean / "LICENSE", "lean/LICENSE"), (lean / "LICENSES", "lean/LICENSES"),
                           (rust / "COPYRIGHT-library.html", "rust/COPYRIGHT-library.html"),
                           (rust / "licenses/MIT.txt", "rust/MIT.txt"),
-                          (rust / "licenses/Apache-2.0.txt", "rust/Apache-2.0.txt")]:
+                          (rust / "licenses/Apache-2.0.txt", "rust/Apache-2.0.txt"),
+                          (rust / "licenses/Unicode-3.0.txt", "rust/Unicode-3.0.txt")]:
         (licences / place).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, licences / place)
     packages = json.loads(output("cargo", "metadata", "--locked", "--format-version", "1", cwd=VM))["packages"]
@@ -156,9 +157,9 @@ lawyer's opinion.
 | What | Licence | Text |
 | --- | --- | --- |
 | Lean 4 (runtime, library and the parts of the compiler that Firth uses) | Apache-2.0 | `lean/LICENSE` |
-| libc++, libc++abi and libunwind, of LLVM | Apache-2.0 with the LLVM exception | `lean/LICENSES` |
+| {llvm} | Apache-2.0 with the LLVM exception | `lean/LICENSES` |
 | GMP {gmp} | LGPL-3.0 or later (or GPL-2.0 or later) | `lean/LICENSES`, `GPL-3.0.txt` |
-| libuv | MIT, and others for parts | `libuv.txt` |
+| libuv | MIT; BSD-2-Clause for tree.h; ISC for inet.c | `libuv.txt` |
 | mimalloc | MIT | `mimalloc.txt` |
 
 `lean/LICENSES` also names software that comes with Lean and is not in this archive.
@@ -167,7 +168,7 @@ lawyer's opinion.
 
 | What | Licence | Text |
 | --- | --- | --- |
-| Rust's standard library | MIT or Apache-2.0, and others for parts | `rust/` |
+| Rust's standard library | MIT or Apache-2.0; Unicode-3.0 for its Unicode tables; others for parts | `rust/` |
 | The crates it uses | in the directory of each | `rust/<crate>-<version>/` |
 
 ## GMP
@@ -210,7 +211,9 @@ looks for the other two beside itself. A link to `bin/firth` works.
 
 `docs/firth-agent-guide.md` describes the language and its library,
 `docs/getting-started.md` the command. Its section "Installation" is about building
-from source, which you do not need, and some of its links and examples are only in the
+from source, which you do not need. Where it says `stdlib/`, or the `stdlib` directory of
+the checkout, that is `lib/firth/stdlib` here, and the VM is `bin/firth-vm`. Some of its
+links and examples are only in the
 [repository]({url}/tree/{commit}). `examples/` has short programs (`io/`) and
 command-line tools with their specifications and tests (`tools/`).
 
@@ -234,6 +237,8 @@ An archive fetched with `curl` is not marked so.
 def main():
     if len(sys.argv) != 2 or sys.argv[1].startswith("-"):
         sys.exit(__doc__)
+    if platform.machine() != ("arm64" if MAC else "x86_64"):
+        sys.exit("archives are made only for Linux on x86-64 and macOS on arm64")
     if output("git", "status", "--porcelain", "--untracked-files=no"):
         sys.exit("this checkout has changes that are in no commit, so an archive could not say what it was built from")
     commit = output("git", "rev-parse", "HEAD").strip()
@@ -253,6 +258,8 @@ def main():
         facts = dict(
             system="macOS on arm64" if MAC else "Linux on x86-64", commit=commit, short=commit[:12],
             url="https://github.com/George-RD/firth", gmp=gmp, quarantine=QUARANTINE if MAC else "",
+            llvm="libc++, of LLVM (its headers; the library itself is the system's)" if MAC else
+                 "libc++, libc++abi and libunwind, of LLVM",
             lean=(ROOT / "lean-toolchain").read_text().strip().split(":v")[-1],
             needs=system_needed([stage / "bin/firth", stage / "bin/firth-vm"]))
         (stage / "README.md").write_text(README.format(**facts))
