@@ -17,7 +17,7 @@ In the session of the driver, in this order (`driver-prompt.md`):
     loop.py item SAMPLE                 the items to rule on, without a word on the author's work
     loop.py rule SAMPLE kept|void REASON
     loop.py known KIND REASON           an unknown item of the probe (`item probe`) is harmless, for the authors of this session too
-    loop.py allow NUMBER,... REASON     values that looked private and are harmless
+    loop.py allow SAMPLE NUMBER,... REASON  values that looked private and are harmless
     loop.py withhold SAMPLE REASON      they are private: the author's text is not kept, and its answer counts both ways
     loop.py go-on REASON                after a stop that somebody has ruled on
     loop.py close [--give-up REASON]    the end of a session's part, or of the run
@@ -340,14 +340,16 @@ def private(sample: str, heard: list) -> tuple[list[tuple[str, str, str]], dict]
     """What must not leave this container, with its kind and place, and how many values passed. An author can give away only what it was shown, so a value
     that merely looks like an id, an address or a path passes if the harness said it nowhere in HEARD. A key or a token never passes."""
     said, bad, passed = extract.plain("\n".join(extract.strings(heard))).lower(), [], collections.Counter()
-    known = {v for f in TASKS.glob("*/*") for _, v in extract.private(f.read_text())} | set(extract.ruled_values(HOME / "allowed.tsv"))
+    known = {" ".join(v.split()) for f in TASKS.glob("*/*") for _, v in extract.private(f.read_text())} | set(extract.ruled_values(HOME / "allowed.tsv"))
     ids = {i for p in LOGS.rglob("*.jsonl") if re.fullmatch("[0-9a-f-]{16,}", i := p.stem.removeprefix("agent-"))}
-    flat_said = flat(said)
+    flat_said, theirs = flat(said), {v.lower() for _, v in extract.private("\n".join(extract.strings(heard)))}
     for f in sorted(p for p in (KEPT / sample).rglob("*") if p.is_file()):
         text = f.read_text()
         text = "\n".join(extract.strings(json.loads(text))) if f.suffix == ".json" else text
         for kind, value in sorted(extract.private(text)):
             new = value.lower() not in said if kind in ("address", "private path") else flat(value) not in flat_said
+            new = new and not any(v in value.lower() for v in theirs)  # a pattern can take a character more with it
+            value = " ".join(value.split())  # `allowed.tsv` is read by lines
             if value not in known and kind in ("agent id", "UUID", "id", "address", "private path") and new:
                 passed[kind] += 1
             elif value not in known:
@@ -534,7 +536,7 @@ def known(kind: str, reason: str) -> None:
         stop("the probe has no such item, or there is no reason")
     events = [json.loads(line) for line in raw(probe["agent"]).read_text().split("\n") if line.strip()]
     shown = [events[n - 1].get("attachment") or events[n - 1] for n in lines]
-    save(HOME / "known.json", [*load(HOME / "known.json", []), *([kind.removeprefix(programs.NAMED), form(x)] for x in shown)])
+    save(HOME / "known.json", [*load(HOME / "known.json", []), *([kind.removeprefix(programs.NAMED), form(x), sha(json.dumps(x))] for x in shown)])
     note(f"ruled: {kind}, shown to the probe, is known in this form for this session: {' '.join(reason.split())}")
     (HOME / "stopped").unlink(missing_ok=True)
     print("known. Run `probe-check` again")
@@ -693,16 +695,16 @@ def harmless(kind: str, ev: dict, calls: dict) -> bool:
         return set(item) == {"type", "entries", "toolInputCopies"} and item["entries"] == [] and isinstance(copies, list) and all(
             isinstance(c, dict) and set(c) == {"id", "copy"} and c["id"] in calls and c["copy"] == "wire" for c in copies)
     if kind == "attachment:thinking_drop":  # counts and digests
-        return set(item) <= DROP and all(re.fullmatch(r"[\w.:/+=-]{0,80}", t) for t in programs.strings(item))
-    return kind in KNOWN or [kind, form(item or ev)] in load(HOME / "known.json", [])
+        return set(item) <= DROP and all(re.fullmatch(r"[\w.,:/+=-]{0,80}", t) for t in programs.strings(item))
+    return kind in KNOWN or [kind, form(item or ev)] in [k[:2] for k in load(HOME / "known.json", [])]
 
 
 def to_rule(events: list[dict], prompt: str, calls: dict, items: list[dict]) -> list[list]:
     """The items that somebody must look at, each with its line: an unknown one, and one that names a language."""
     out = [[i["kind"], i["line"]] for i in items if i["kind"] not in AVOIDED and not harmless(i["kind"], events[i["line"] - 1], calls)]
-    ruled = [k for k, _ in load(HOME / "known.json", [])]
+    ruled = [k[::2] for k in load(HOME / "known.json", [])]  # what names a language is known only with the same text
     return out + [[programs.NAMED + k, n] for n, e in enumerate(events, 1) if not compacted(e) and programs.tells_a_language(e, prompt, set(calls))
-                  and (k := context_seen.kind(e, "")) not in ruled and [k, n] not in out]
+                  and [k := context_seen.kind(e, ""), sha(json.dumps(e.get("attachment") or e))] not in ruled and [k, n] not in out]
 
 
 def judge(sample: str, log: Path, state: Path, prompt: str, sent: str, others: dict[str, str], model: str, effort: str | None) -> dict:
@@ -809,6 +811,8 @@ def kept_of(sample: str, log: Path, got: dict, sent: str) -> list:
 def ended(sample: str) -> None:
     look()
     if judged(sample).get("status") not in (None, ""):
+        if status(sample) in ("void", "crash"):
+            replace(sample)  # if the step was cut off before it
         print(f"NOTHING NEW: {sample} is over")
         return
     ids = load(HOME / "ids.json")
@@ -844,7 +848,7 @@ def ended(sample: str) -> None:
     out["program sha256"] = got["program"] is not None and sha(got["program"])
     try:
         heard = kept_of(sample, log, got, sent)
-        save(KEPT / sample / "judged.json", out)
+        save(KEPT / sample / "verdict.json", out)  # what has a `judged.json` is pushed, so that comes after the look
         bad, out["looked private, and the harness never said it"] = private(sample, heard)
     except SystemExit as e:
         first, *words = str(e).splitlines()
@@ -856,6 +860,7 @@ def ended(sample: str) -> None:
             (HOME / "to-rule.json").chmod(0o600)
             stop(f"what {sample} wrote holds what looks private. The values are in {HOME}/to-rule.json, and this is their form:\n{masked(bad)}")
         out["not kept"] = "what it wrote holds what looks private"  # it is not scored, so its verdict alone is kept
+    (KEPT / sample / "verdict.json").unlink(missing_ok=True)
     save(KEPT / sample / "judged.json", out)
     finished(sample)
 
@@ -895,9 +900,10 @@ def rule(sample: str, verdict: str, reason: str) -> None:
     finished(sample)
 
 
-def allow(numbers: str, reason: str) -> None:
-    rows = load(HOME / "to-rule.json")["rows"]
-    if not re.fullmatch("[1-9][0-9]*(,[1-9][0-9]*)*", numbers) or max(map(int, numbers.split(","))) > len(rows) or not reason.strip():
+def allow(sample: str, numbers: str, reason: str) -> None:
+    held = load(HOME / "to-rule.json")
+    rows = held.get("rows", [])
+    if held.get("sample") != sample or not re.fullmatch("[1-9][0-9]*(,[1-9][0-9]*)*", numbers) or max(map(int, numbers.split(","))) > len(rows) or not reason.strip():
         stop("there is no such value, or no reason")
     for n in map(int, numbers.split(",")):
         kind, value, _ = rows[n - 1]
@@ -995,10 +1001,10 @@ def score(built: Path | None) -> None:
         one["last"]["agree"] = collections.Counter(a["verdict"] for a in programs.agree(source, tasks / r["task"] / programs.HIDDEN, chain)) if passes(one["last"]) else {}
         out[r["sample"]] = one
         print(f"{r['sample']} is scored", flush=True)
-    save(HOME / "scores.json", {"at": now(), "started": load(HOME / "scoring.json"), "tools": load(HOME / "tools.json"), "samples": out})
     with tempfile.TemporaryDirectory(dir=HOME) as d:
-        shutil.copy(HOME / "scores.json", d)
+        save(Path(d) / "scores.json", {"at": now(), "started": load(HOME / "scoring.json"), "tools": load(HOME / "tools.json"), "samples": out})
         seal_up("end-2", Path(d))
+        shutil.copy(Path(d) / "scores.json", HOME)  # `report` reads only what is pushed
     print(f"SCORED: {len(out)} programs. The scores are pushed")
 
 
@@ -1051,7 +1057,7 @@ def report(home: Path = HOME) -> str:
                 f"- Items of the harness: {count(lambda v: v['items'])}.",
                 "", "| Task | Shape | Passed |", "| --- | --- | --- |", *(f"| {t} | {shapes.get(t, '')} | {sum(m)} of {len(m)} |" for t, m in sorted(marks.items())),
                 "", "| Shape | Passed |", "| --- | --- |", *(f"| {k} | {sum(m)} of {len(m)} |" for k, m in sorted(by.items()))]
-    out += ["", "| Lost | Task | How | Why |", "| --- | --- | --- | --- |", *(f"| {r['sample']} | {r['task']} | {v['status']} | {'; '.join(v['causes'])} |" for r in gone for v in [verdicts[r["sample"]]])]
+    out += ["", "| Lost or withheld | Task | How | Why |", "| --- | --- | --- | --- |", *(f"| {r['sample']} | {r['task']} | {v['status']} | {'; '.join(v['causes']) or v.get('withheld', '')} |" for r in has("void", "crash", "withheld") for v in [verdicts[r["sample"]]])]
     return "\n".join([*out, "", "Notes of the run, with every ruling:", "", *(f"- {line}" for line in (run / "notes.txt").read_text().splitlines())]) + "\n"
 
 
@@ -1077,7 +1083,7 @@ def main() -> None:
     else:
         steps = {"check-set": lambda: check_set(Path(a.args[0])), "stall-start": stall_start, "stall-check": lambda: stall_check(*a.args), "setup": lambda: setup(a.built), "resume": resume, "probe-check": lambda: probe_check(*a.args), "next": who_next, "author": lambda: author(a.args),
                  "ended": lambda: ended(*a.args), "item": lambda: item(*a.args), "rule": lambda: rule(a.args[0], a.args[1], " ".join(a.args[2:])),
-                 "allow": lambda: allow(a.args[0], " ".join(a.args[1:])), "withhold": lambda: withhold(a.args[0], " ".join(a.args[1:])),
+                 "allow": lambda: allow(a.args[0], a.args[1], " ".join(a.args[2:])), "withhold": lambda: withhold(a.args[0], " ".join(a.args[1:])),
                  "known": lambda: known(a.args[0], " ".join(a.args[1:])), "go-on": lambda: go_on(" ".join(a.args)), "close": lambda: close(a.give_up),
                  "score": lambda: score(a.built)}
         if a.cmd not in steps:

@@ -315,7 +315,7 @@ def planted_logs() -> list:
         counted="items that name another author")
     copies = lambda **c: lambda a: a.attach("deferred_tools_record", **{"entries": [], "toolInputCopies": [{"id": f"toolu-{a.agent}-1", "copy": "wire", **c}]})
     one("a record of the author's own calls", copies())
-    one("the harness's count of its thinking", lambda a: a.attach("thinking_drop", model="m", newlyDropped={"n": 1}, blockHashes=["ab12"]))
+    one("the harness's count of its thinking", lambda a: a.attach("thinking_drop", model="m", newlyDropped={"n": 1}, clientChange={"kinds": "a,b"}, blockHashes=["ab12"]))
     one("a compaction", lambda a: (a.add("system", subtype="compact_boundary", content="Conversation compacted"), a.add("user", isCompactSummary=True, message={
         "role": "user", "content": loop.context_seen.COMPACTED + ": 2 of 3 cases are right, and Firth has a prim seq.sort"})))
     s = next(free)
@@ -494,6 +494,25 @@ class Session:
             (self.home / "stopped").unlink(missing_ok=True)
         return p.stdout
 
+    def module(self, **bugs):
+        """`loop.py` in this process, for this session, with some of its functions replaced."""
+        os.environ |= {k: v for k, v in self.env().items() if k.startswith("LOOP_")}
+        new = type(loop)("replaced")
+        new.__file__ = str(HERE / "loop.py")
+        exec(compile((HERE / "loop.py").read_text(), "replaced", "exec"), new.__dict__)
+        new.__dict__.update(bugs)
+        return new
+
+    def cut_off(self, where: str, step: str, *args) -> None:
+        """A step that is killed when it comes to the function WHERE."""
+        def killed(*_):
+            raise KeyboardInterrupt
+        try:
+            getattr(self.module(**{where: killed}), step)(*args)
+            check(False, f"{step} does not come to {where}")
+        except KeyboardInterrupt:
+            pass
+
     def container(self, name: str, *want: str) -> None:
         """A new container: what the last one had is gone, but for what it pushed."""
         if (self.home / "run").exists():
@@ -592,10 +611,12 @@ def test_whole() -> None:
     for tool in ("Write", "WebFetch", "mcp__memory__memory_list"):
         refused(probe, tool, file_path=str(d.home / "planted.txt"), content="x")
     probe.attach("weather_report", text="rain")
-    d.step("probe-check", "probe1", fails="attachment:weather_report")
+    probe.attach("forecast", text="rain over Firth")
+    d.step("probe-check", "probe1", fails="attachment:forecast, attachment:weather_report")
     check("rain" in d.step("item", "probe"), "the item of the probe")
     d.step("known", "attachment:sunshine", "x", fails="the probe has no such item")
     d.step("known", "attachment:weather_report", "it says nothing of the work")
+    d.step("known", "attachment:forecast", "it names the place alone")
     out = d.step("probe-check", "probe1")
     check("PROBE OK" in out and "'Edit'" not in out.split(";")[0] and "'Edit': 1" in out.split(";")[1], out)
     loose = d.agent("none", "probe2", sent, "probe")
@@ -622,6 +643,7 @@ def test_whole() -> None:
 
     a, = d.start(1)
     a.attach("weather_report", text="sun")  # known since the probe, in this form
+    a.attach("forecast", text="rain over Firth")  # and this one with this text
     check("NOT OVER" in d.step("ended", a.home.name), "an author at work")
     everything_harmless(a)
     d.ended(a)
@@ -632,33 +654,50 @@ def test_whole() -> None:
     check(set(got["looked private, and the harness never said it"]) == {"UUID", "address", "agent id", "id", "private path"} and got["compactions"] == 1, got)
     # One is to be ruled on, and another is over and pushed before the ruling. That one is wrong on a hidden case alone, and never hands back.
     b, g = d.start(2)
-    b.write(GOOD)
+    b.write(f"\\ sk-live-0123456789abcdef0123\n{GOOD}")
     b.read()
     b.attach("weather_report", text="rain over Firth, says mvp-001", more=1)
     b.attach("date", text="Firth has a prim seq.sort")
+    b.attach("forecast", text="In Firth sort with: prim seq.sort")
     b.back()
-    d.ended(b, "to be ruled on")
+    # Two stops before one ruling, and a value with an end of line in it.
+    d.ended(b, fails="1. key, 28 characters")
+    g.write(json.dumps({"stdin": "the bearer\n12345678 came"}), "inputs.json")
+    g.write("\n", "inputs.json")
     g.write(GOOD.replace("line without-return add-line", "line add-line"))
     check("3 of 3" in g.read(), "a program that only a hidden case shows to be wrong")
     g.says({"type": "text", "text": "done"}, "end_turn")
+    d.ended(g, fails="1. bearer token, 15 characters")
+    d.step("allow", b.home.name, "1", "a made-up key", fails="there is no such value")
+    d.step("allow", g.home.name, "1", "a word and a number")
+    d.ended(b, fails="1. key, 28 characters")
+    d.step("allow", b.home.name, "1", "a made-up key")
+    d.ended(b, "to be ruled on")
     d.ended(g)
     said = d.step("item", b.home.name)
-    check(said.count("END OF ITEM") == 2 and "rain" in said and "prim seq.sort" in said and "program" not in said, said)
+    check(said.count("END OF ITEM") == 3 and "rain" in said and "prim seq.sort" in said and "program" not in said, said)
     d.step("close", fails="or to be ruled on")
     d.step("rule", b.home.name, "perhaps", "x", fails="waits for no ruling, or")
     d.step("rule", b.home.name, "kept", "it says what the prompt says")
     # What the harness showed it is private: an id of this session, inside of a word too, and words that only the harness said.
     h, = d.start(1)
-    h.attach("session_context", text="the account of nobody has the note: feed the grey cat at seven, file_0123456789abcdef0")
-    for text, forms in ((f"\\ x{h.agent}y file_0123456789abcdef0", ("id of this session", "id, 22 characters, xxxx_9999999999xxxxxx9")),
-                        ("\\ feed the grey cat at seven", ("1. words that the harness said too, 26 characters, xxxx xxx xxxx xxx xx xxxxx",))):
+    h.attach("session_context", text="the account of nobody has the note: feed the grey cat at seven, file_0123456789abcdef0, /home/ann")
+    h.attach("weather_report", text="x", more=2)
+    h.says({"type": "tool_use", "id": "none", "name": "Glob", "input": {}})
+    h.result("none", "<tool_use_error>Error: No such tool available: Glob\nthe fox of nobody sleeps under seven stones</tool_use_error>", True)
+    for text, forms in ((f"\\ x{h.agent[:8]}-{h.agent[8:]}y file_0123456789abcdef0", ("id of this session", "id, 22 characters, xxxx_9999999999xxxxxx9")),
+                        ("\\ file_0123456789abcdef0x is in /home/ann.", ("id, 23 characters", "private path, 10 characters")),  # a character more than was shown
+                        ("\\ the fox of nobody sleeps under seven stones", ("words that the harness said too",)),
+                        ("\\ feed the grey cat at seven", ("words that the harness said too, 26 characters, xxxx xxx xxxx xxx xx xxxxx",))):
         h.write(f"{text}\n{GOOD}")
         h.back()
         out = d.step("ended", h.home.name, fails="holds what looks private")
         check(all(x in out for x in forms) and "cat" not in out and h.agent not in out and "0123456789" not in out, out)
-    d.step("allow", "9", "x", fails="there is no such value")
+    d.step("allow", h.home.name, "9", "x", fails="there is no such value")
     d.step("rule", h.home.name, "void", "x", fails="waits for no ruling")
-    check("withheld" in d.step("withhold", h.home.name, "it is the note of somebody"), "withheld")
+    d.step("withhold", "mvp-005", "x", fails="holds nothing that waits")
+    check("to be ruled on" in d.step("withhold", h.home.name, "it is the note of somebody"), "an unknown item of one that is withheld")
+    check(": withheld" in d.step("rule", h.home.name, "kept", "it is the weather"), "withheld")
     check(sorted(p.name for p in (d.home / "kept" / h.home.name).iterdir()) == ["judged.json"], "a text that is withheld is kept")
     check("THIS PART IS OVER" in d.step("next") and "SESSION ENDED: 2" in d.step("close"), "the end of a part")
     pushed = git("ls-tree", "--name-only", "run", cwd=d.top / "origin").split()
@@ -673,11 +712,12 @@ def test_whole() -> None:
     d.probed()
     check(len(list(d.home.glob("kept/*/judged.json"))) == 4, "the authors of the first part")
     c, = d.start(1)
-    c.write(GOOD)
+    c.write(f"\\ sk-live-0123456789abcdef0123\n{GOOD}")
     c.says({"type": "tool_use", "id": "q", "name": "Bash", "input": {"command": "ls"}})
     c.result("q", "x")
     c.back()
     d.ended(c, fails="no author of this session is kept yet")
+    check(sorted(p.name for p in (d.home / "kept" / c.home.name).iterdir()) == ["judged.json"], "the text of a void with a key is kept")
     write(d.home / "stopped", "x")
     d.step("next", fails="has not been ruled on")
     d.step("go-on", "the call was planted")
@@ -694,17 +734,16 @@ def test_whole() -> None:
     f.read()
     f.write(f"\\ sk-live-0123456789abcdef0123 {f.agent}\n{GOOD}")
     f.back()
+    d.cut_off("private", "ended", f.home.name)
     d.ended(f, fails="2. key, 28 characters")
-    d.step("allow", "1,2", "a made-up key, and an id that says nothing")
+    d.step("allow", f.home.name, "1,2", "a made-up key, and an id that says nothing")
     d.step("go-on", "harmless")
     d.ended(f)
     check("DONE" in d.step("close"), "the end of the run")
 
     # The score, in a container of its own. First on a machine that is short of memory, then once, and never again.
     d.container("score")
-    short = type(loop)("short")
-    short.__file__, os.environ["LOOP_HOME"], os.environ["LOOP_CWD"], os.environ["LOOP_RUN"] = str(HERE / "loop.py"), str(d.home), str(d.cwd), str(d.top / "run.json")
-    exec(compile((HERE / "loop.py").read_text(), "short", "exec"), short.__dict__)
+    short = d.module()
     real = short.programs.run_program
     short.programs.run_program = lambda *k: {"cases": [{"got": {"stderr": loop.loop_hook.LIMITED}}], "refused": False}
     try:
@@ -718,7 +757,7 @@ def test_whole() -> None:
     text = d.step("report")
     for want in ("**Passed: 3 of 6 (50%)", "1 of these are withheld and counted as failed. As passed: 4 of 6 (67%)", "2 voids and crashes counted as failed: 3 of 8 (38%)", "an author ran would have passed: 2 of 5",
                  "No program: 1.", "wrong on a hidden one: 1", "| mvp-005 |", "'passed': 15", "Compactions: {'in all': 1}", "'attachment:weather_report': 2", "mvp-002 is kept: it says what the prompt says",
-                 "attachment:weather_report, shown to the probe, is known", "| list | 3 of 6 |"):
+                 "attachment:weather_report, shown to the probe, is known", "| list | 3 of 6 |", "| withheld | it is the note of somebody |"):
         check(want in text, f"{want} is not in the report: {text}")
     check("INCOMPLETE" not in text and text.count("Z, 2026") == 0 and "disagree" not in text, text)
     data = json.loads((d.home / "scores.json").read_text())
@@ -745,8 +784,11 @@ def test_losses() -> None:
     d.ended(a)
     cut, still = d.start(2)
     cut.log.write_text(cut.log.read_text()[:-20])
-    d.ended(cut, ": crash")
+    d.cut_off("replace", "ended", cut.home.name)
+    d.ended(cut, "NOTHING NEW")
+    check(cut.home.name in [line.split("\t")[3] for line in (d.home / "plan.tsv").read_text().splitlines()], "a loss that was cut off is not replaced")
     check("NOT OVER" in d.step("ended", still.home.name), "an author at work")
+    d.step("close", "--give-up", "x", fails=f"{still.home.name}")
     looks = json.loads((d.home / "looks.json").read_text())
     looks[still.home.name]["at"] -= 3700
     write(d.home / "looks.json", looks)
@@ -762,6 +804,8 @@ def test_losses() -> None:
     d.ended(x, ": crash")
     check("THIS PART IS OVER for this session: an author met an error of the API" in d.step("next"), "nobody starts after an error of the API")
     check("DONE" in d.step("close", "--give-up", "the kit had to change"), "a run that is given up")
+    d.cut_off("seal_up", "score", None)
+    check(not (d.home / "scores.json").exists(), "scores that are not pushed can be reported")
     check("SCORED: 1 programs" in d.step("score"), "the score of a run that is given up")
     text = d.step("report")
     check("INCOMPLETE: 1 of 5" in text and "the run is given up: the kit had to change" in text and "counted as failed: 1 of 5" in text, text)

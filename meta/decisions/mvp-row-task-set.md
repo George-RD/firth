@@ -42,7 +42,7 @@ any author of the run had started.
 7. **One model:** `claude-sonnet-5-5` at medium effort, 60 authors, three for each task. A second run with Haiku 5.5 was planned and is dropped before any author: at this size it
    would double a cost of about 8 million output tokens and add nothing that the row asks.
 8. **Three readings of the row** (rule 2). (a) Its "retained transcripts" are the extracts of `dec.r8-kept-logs`, for the reason given there: a raw log holds private text. They hold every call of the
-   author's and every program that it ran with its result, and name the model and the date. (b) Reading `result.txt` takes the place of `./try`, the loop that the README defines for this row. It does the same: it checks and runs
+   author's (of a stopped one the tool and a digest of its input) and every program that it ran with its result, and name the model and the date. (b) Reading `result.txt` takes the place of `./try`, the loop that the README defines for this row. It does the same: it checks and runs
    the program on the visible cases or the author's own input, as often as the author likes. What isolation there is: every program runs in the sandbox of `isolate.py`, and the author has three tools and a hook that
    stops every other call and file. What there is not: a sandbox around the author, which the README describes as enforced. The hidden cases are kept from it by refused calls. (c) No rate in Python is taken, though the README has one beside Firth's: the row does not ask for it.
 9. `mvp_tasks.py` stays as it is, a regression set and the set of the earlier runs. `eval/s7/README.md` no longer calls it the set for the row.

@@ -1,4 +1,4 @@
-You score a finished run. Run the commands as they stand and change nothing. Run nothing else while they work, and start no agent. If a command fails or prints a line that starts with `STOP`, give its output and end, with two exceptions: after `STOP: SCORE AGAIN`, and after a `ToolchainError` or `NotStarted`, run `score` once more. It scores everything again. If that fails too, end. Never print the key.
+You score a finished run. Run the commands as they stand and change nothing. Run nothing else while they work, and start no agent. If a command fails or prints a line that starts with `STOP`, give its output and end, with three exceptions: after `STOP: SCORE AGAIN`, after a `ToolchainError` or `NotStarted`, and if its time runs out, run `score` once more. It scores everything again. If that fails too, end. Never print the key.
 
 ```bash
 bash -euo pipefail <<'BLOCK'
