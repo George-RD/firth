@@ -1,13 +1,26 @@
 ---
 node: firth.toolchain.agent
-status: open
+status: done
 created: 2026-09-30
 ---
 
 Replaced on 15 December 2026 by `todo.s7-real-software-tier`
 (`dec.real-software-direction`). This file is kept as the record of where
-the need was found. The work and its acceptance criteria are in the new
-todo, and this one closes with it.
+the need was found.
+
+Closed on 31 December 2026, since its own criteria are met by the trial of whole
+programs (`eval/s7/programs/results-2026-12-31.md`):
+
+- The set: 20 tasks harder than the MVP tier, written before any trial, given in both
+  languages to `claude-sonnet-5-5`.
+- The measures: 29 of 60 in Firth and 27 of 60 in Python on the first answer, 44 or
+  43 and 30 within two rounds, with three samples for each task and language and the
+  rule fixed beforehand. What is kept of each transcript is an extract
+  (`dec.r8-kept-logs`), in archives on branches that are not merged.
+- The list of guarantees, and what the runs showed each to catch: section 4 there.
+- The stated answer: "Yes, for programs of this kind", with its limits beside it.
+- S7 is judged as written in its own row of `docs/roadmap.md`. This todo closes the
+  baseline and not that goal, whose further work is `todo.s7-further-set`.
 
 # S7 baseline: the same tasks in Firth and Python
 

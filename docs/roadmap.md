@@ -142,51 +142,56 @@ requires its own accepted decision and metatheory checks, not a silent patch.
 
 ## S7 baseline and eval subjects
 
-Added 30 September 2026 following the maintainer's suggestions. This is planned work,
-not a status change: no goal above moves because of it.
+Added 30 September 2026 following the maintainer's suggestions, and rewritten on 31
+December 2026, when its plan had been carried out but for a run of Haiku 4.5. The
+rows above have the status of each goal. Nothing here changes one.
 
-Note of 15 December 2026: the tiers run so far are frozen as a
-record (`dec.real-software-direction` section 9). The next measurement is
-row R8, on programs of the R6 kind (`todo.s7-real-software-tier`). The rest
-of this section is kept as written.
+**Is Firth worth reaching for?** That is the question: does Firth beat Python for
+agent-written code that a host runs without anyone reading it? The S7 criterion
+stays as written: a materially higher pass rate in Firth on equivalent tasks. The
+weaker result, correct on the first or second try about as often as in Python while
+Firth also proves things Python cannot, is reported too, but it does not meet S7
+and is not called a pass. Each comparison gives a model the same tasks in both
+languages and measures correct on the first attempt and correct within two. It
+lists the guarantees Firth adds (checked types, stack effects, linear ownership and
+declared effects, a measured cost per run, and a proved cost bound only where a
+Lean proof is written for one, as for the allocator) and says whether the runs
+showed any of them catching a real error. Measured and proved stay separate
+(`AGENTS.md` rule 8). A loss is a useful result.
 
-**Is Firth worth reaching for?** Runs 1 to 4 scored Python on the same
-tasks, and it was at the ceiling each time for both Sonnet and Haiku (22 of
-22, 9 of 9 on each of three attempts, 20 of 20; `eval/s7/README.md`). Runs 5
-to 13 compare Firth with Firth. A result at the ceiling cannot show a
-difference in either direction, so it is not a usable baseline for the
-harder tasks. The S7 criterion stays as
-written: a materially higher pass rate in Firth on equivalent tasks. The
-weaker result, correct on the first or second try about as often as in
-Python while Firth also proves things Python cannot, is reported too, but it
-does not meet S7 and is not called a pass. So the baseline gives a model the
-same harder tasks in both languages and measures correct on the first
-attempt and correct within two. It then lists the guarantees Firth adds
-(checked types, stack effects, linear ownership and declared effects, a
-measured cost per run, and a proved cost bound only where a Lean proof is
-written for one, as for the allocator) and
-says whether the runs showed any of them catching a real error. Measured
-and proved stay separate (`AGENTS.md` rule 8). The question
-it answers is whether Firth beats Python for agent-written code that a host
-runs without anyone reading it. If Firth loses badly, that is the most
-useful result the eval could give us. Tracked in `todo.s7-python-baseline`.
+**What has been measured.**
 
-**Subject models.** Sonnet 5.5 is planned as the primary subject, following
-the maintainer's suggestion: it is the realistic balance of cost and ability, and few people use Haiku for real
-work. Haiku 4.5 stays as a secondary check of how learnable the language is
-for a small model. A cheap non-Anthropic model (the maintainer named
-DeepSeek Flash) is an option only if it can be reached without new
-credentials.
+- *Runs 1 to 4* (`eval/s7/README.md`) scored Python on the same small tasks, and it
+  was at the ceiling each time for both Sonnet and Haiku (22 of 22, 9 of 9 on each
+  of three attempts, 20 of 20). A result at the ceiling cannot show a difference in
+  either direction. Runs 5 to 13 compare Firth with Firth.
+- *The harder tier*, six tasks, was scored on 11 October 2026
+  (`eval/s7/harder/runs/2026-10-11-scored/results.md`). Sonnet 5.5 was materially
+  better in Python on the first attempt (46 of 48 against 35), and within two
+  attempts it was parity at the ceiling (48 against 44).
+- *The trial of whole programs* of 27 to 31 December 2026
+  (`eval/s7/programs/results-2026-12-31.md`) was the first with neither language at
+  the ceiling. Sonnet 5.5 passed 44 or 43 of 60 programs in Firth and 30 of 60 in
+  Python within two rounds, by its rule materially higher in Firth. On the first
+  answer it was 29 and 27, no difference shown. The answer fixed for that is "Yes,
+  for programs of this kind". The kind is narrow: the tasks were chosen so that
+  Python sometimes fails, and in 15 of the 30 Python programs that failed the only
+  mistake was one slip in error text. With error text not compared no difference is
+  shown.
 
-**Harder tasks first.** Sonnet scores 19 to 20 of 20 on the current MVP
-tasks, and Python scored 20 of 20 for both Sonnet and Haiku (run-4 table,
-`eval/s7/README.md`). Neither the
-baseline nor a Sonnet-primary run can show a difference at that ceiling, so
-both need a harder task tier written before any trial
-(`todo.s7-harder-task-tier`).
+**Subject models.** Sonnet 5.5 is the primary subject, following the maintainer's
+suggestion: it is the realistic balance of cost and ability, and few people use
+Haiku for real work. Haiku 4.5, the secondary check of how learnable the language is
+for a small model, has not been run on either harder set. In October only Haiku 5.5
+could be run, and its comparison was incomplete. In December it was left out for its
+cost (`dec.r8-trial-readings`, point F). The check stays open in
+`todo.s7-real-software-tier`. DeepSeek v4.1 Flash, the cheap non-Anthropic model, was
+run in October and passed 0 of 48 in Firth and 48 of 48 in Python within two
+attempts. In December it could not be reached without new credentials.
 
-**Order.** After the current run 14 (the Haiku check-tool A/B, PR #200) has
-finished. Nothing here changes what run 14 measures.
+**What comes next.** A set whose tasks are not chosen for a weakness of Python
+(`todo.s7-further-set`), and a valid run in which authors check and run their own
+programs (`todo.mvp-agent-authoring`, `todo.s7-author-enforced-allowlist`).
 
 ## Completion discipline
 

@@ -1,13 +1,24 @@
 ---
 node: firth.toolchain.agent
-status: open
+status: done
 created: 2026-09-30
 ---
 
 Replaced on 15 December 2026 by `todo.s7-real-software-tier`
 (`dec.real-software-direction`). This file is kept as the record of where
-the need was found. The work and its acceptance criteria are in the new
-todo, and this one closes with it.
+the need was found.
+
+Closed on 31 December 2026 as superseded, with one criterion **not met**: Haiku 4.5
+as a secondary check has not been run on a harder set. `todo.s7-real-software-tier`
+has that criterion in the same words and stays open for it.
+
+The others are met. Each scored set had a calibration pool apart from it. The set of
+11 October 2026 was at the ceiling in Python, and is kept and reported as it stands.
+The further set, of 27 to 31 December 2026
+(`eval/s7/programs/results-2026-12-31.md`), is at the ceiling in neither language,
+and `docs/status.md` reports the two together. Sonnet 5.5 was confirmed as the primary
+subject, and DeepSeek v4.1 Flash was run in October. The points under "Before any
+scored run" are criteria of the new todo, which records them as done.
 
 # A harder S7 task tier, and more eval subject models
 
