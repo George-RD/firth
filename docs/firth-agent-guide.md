@@ -687,10 +687,15 @@ A definition with a syntax error is reported at its first one, and the
 checker goes on with the next definition. A word whose stack effect could be
 read keeps it, so its callers are checked; a wrong type in that effect has a
 report of its own. If it could not be read, the word's report lists the callers
-that were not checked, or they get `firth.type.unchecked-word`. When the syntax
-error is in a `record` or `variant` declaration, an `import`, a `use`, the head
-of a vocabulary or a word's name, and after a text that is not a token, only
-syntax errors are reported until it is mended. At most 20 syntax errors are
+that were not checked, or they get `firth.type.unchecked-word`. Only syntax
+errors are reported, and no other word is checked, while it is not known what
+the file declares: when the error is in a `record` or `variant` declaration, an
+`import`, a `use`, the head of a vocabulary or a word's name; when other text
+stands where a declaration should start, as the rest of a body after its `;`, or
+a definition without its `:`; when it is not clear where a vocabulary ends, or
+one is inside another; and when a text is not a token. A name with a `_` is
+reported once, and the other words that use it are checked after it is renamed.
+At most 20 syntax errors are
 reported in one file, and the last says how many more there are.
 When the brackets of a word do not close, the report names the open bracket,
 with its line and column. Where the word can be checked, single changes of a
@@ -699,8 +704,10 @@ one tried with which the word type-checks. If it does with several, the hint giv
 the one that fits the indentation of the lines best and says that there are
 others, or, when the lines do not tell, says that more than one fits and gives
 none. A likely change is still a guess at what you meant. Two mistakes in one
-word, or a bracket mistake beside a type error, get no change, only the open
-brackets; so does a word too large to try them all.
+word, or a bracket mistake beside a type error, usually get no change, only the
+open brackets. But when one change happens to make such a word type-check, the
+hint gives that one, which may not be what you meant. A word too large to try
+all changes on gets none.
 A duplicate name or a `use` that names no vocabulary in the
 file or reuses an alias ends that file there: the words before a bad `use` are still reported.
 An imported file with such an error is reported under its own path, and each

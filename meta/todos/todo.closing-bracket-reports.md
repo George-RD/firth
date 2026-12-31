@@ -44,9 +44,9 @@ and `todo.line-only-report-places` are about the order and the place of reports.
 
 The parser goes on with the next declaration (`parseEach`,
 `src/elaborator/Firth/Parser.lean`). A word that did not parse keeps its
-declared stack effect, so its callers are checked. Where a `record` or `variant`
-declaration, an import, a `use`, a vocabulary's head or a word's name could not
-be read, and after a text that is not a token, only syntax errors are reported.
+declared stack effect, so its callers are checked. Where the error
+leaves it open what the file declares, only syntax errors are reported; section 6
+of `docs/firth-agent-guide.md` lists those cases.
 A caller of a word whose stack effect was not read is named in that word's
 report, or has `firth.type.unchecked-word`.
 
@@ -63,7 +63,8 @@ Changes that differ only in where a `locals` body ends, with the same meaning,
 count as one. Where a local hides a word or an outer local they do not.
 
 Not covered: two mistakes in one word, and a bracket mistake beside a type error
-of the same word, get no suggestion. A `] if` is tried only after two quotations.
+of the same word, usually get no suggestion. When a single change happens to make
+the word type-check, the hint gives that one, which may not be what was meant. A `] if` is tried only after two quotations.
 A miscounted bracket of a stack effect, a list of names, a type, a sequence or a
 vocabulary has the report of that place. `todo.match-arm-brackets` is about the
 bracket that ends an arm.

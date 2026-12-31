@@ -164,6 +164,8 @@ private def runRecoveryTests : IO Unit := do
   expectEq (known ": f ( -- r:Int ) 1 ] ;") true "a word that did not parse is still known"
   expectEq (known "record Ab { x }\n: f ( -- r:Int ) 1 ;") false "a type that did not parse is not"
   expectEq (known ": 1f ( -- r:Int ) 1 ;") false "nor is a word whose name is none"
+  for source in ["use ;", "import x;", "fn f ( -- r:Int ) 1 ;", "drop ;", "vocab v { vocab w { } }"] do
+    expectEq (known (source ++ "\n: g ( -- r:Int ) 1 ;")) false s!"what a file declares after {source}"
 
 /-- A word with a closing bracket of every kind and place. -/
 private def bracketed : String := ": blend
@@ -223,6 +225,20 @@ private def runLongFileTest : IO Unit := do
   let took := (← IO.monoMsNow) - started
   expectEq file.declarations.length 8000 "the words of a long file"
   if took > 20000 then fail s!"a file of 8000 words took {took} ms to read"
+  -- Nor is the rest of the file read again at every word that is broken: with
+  -- a `;` inside a branch, and without the `)` of the stack effect.
+  let words (close branch : String) := String.join ((List.range 1000).map fun i =>
+    s!": w{i} (forall ρ; ρ n:Int -- ρ r:Int{close}\n  locals \{ n }\n  \{ n 0 prim = [ 1 {branch}]\n    [ n 1 prim - w{i} ] if };\n")
+  for (source, code, line, column) in [(words ")" "; ", "firth.syntax.definition-ended-early", 3, 20),
+      (words "" "", "firth.syntax.unexpected-token", 5, 1)] do
+    let started ← IO.monoMsNow
+    let errors := (parseEach source).errors
+    let took := (← IO.monoMsNow) - started
+    expectEq (errors.length, (errors.getLast?.map (·.more)).getD 0) (20, 980) "the reports on 1000 broken words"
+    -- The first word without its `)` is reported at the end of the file.
+    let error := errors.find? (·.code == code)
+    expectEq (error.map fun error => (error.primary.start.line % 4, error.primary.start.column)) (some (line % 4, column)) "where they are"
+    if took > 10000 then fail s!"1000 broken words took {took} ms to read"
 
 private def runFirstErrorTests : IO Unit := do
   -- The first error in the source is reported, lexical or not.

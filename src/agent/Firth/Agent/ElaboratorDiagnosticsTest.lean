@@ -317,6 +317,11 @@ def runBracketTests : IO Unit := do
     (": n (forall ρ; ρ -- ρ r:Int) 3 ;\n: main (forall ρ; ρ n:Int -- ρ r:Int) locals { n } { n n prim + ;", [
       ⟨"firth.syntax.definition-ended-early", 2, 65, "the `{` of a `locals` body at line 2, column 52 is still open.",
         "More than one single change of a closing bracket would make `main` type-check, so none is suggested."⟩]),
+    -- Used in a branch: of 3, `next` is 4 with the `}` before the `;`, and 3
+    -- with it after `last`, where `n` is the outer one.
+    (": next (forall ρ; ρ n:Int -- ρ r:Int)\n  locals { n }\n  { n 1 prim + n 9 prim = locals { n last }\n    { last [ 0 ] [ n ] if };", [
+      ⟨"firth.syntax.definition-ended-early", 4, 28, "the `{` of a `locals` body at line 3, column 3 is still open.",
+        "More than one single change of a closing bracket would make `next` type-check, so none is suggested."⟩]),
     -- The same of an outer local.
     (": main (forall ρ; ρ a:Int n:Int -- ρ r:Int) locals { a n } { a locals { n } { n n prim + } ;", [
       ⟨"firth.syntax.definition-ended-early", 1, 92, "the `{` of a `locals` body at line 1, column 60 is still open.",
@@ -342,6 +347,15 @@ def runBracketTests : IO Unit := do
     (": main (forall ρ; ρ n:Int -- ρ r:Int)\n  dup 0 prim = [ drop 1 ] [\n  1 prim = [ 2 ] [ 3 ] if\n    10 prim + ;", [
       ⟨"firth.syntax.definition-ended-early", 4, 15, "the `[` at line 2, column 27 is still open.",
         "More than one single change of a closing bracket would make `main` type-check, so none is suggested."⟩]),
+    -- The last line is deeper than the branch above it, which closed, so it
+    -- belongs inside the second one.
+    (": main (forall ρ; ρ n:Int -- ρ r:Int)\n  dup 0 prim =\n  [ drop 1 ]\n  [ 1 prim = [ 2 ] [ 3 ] if\n    10 prim + ;", [
+      ⟨"firth.syntax.definition-ended-early", 5, 15, "the `[` at line 4, column 3 is still open.",
+        "Likely one `] if` is missing after `+`, at line 5, column 14: write `] if` there."⟩]),
+    -- The last line is not as deep as the line of the open `[`, so it comes after it.
+    (": main (forall ρ; ρ n:Int -- ρ r:Int)\n  dup 0 prim =\n    [ drop 1 ]\n    [ 1 prim = [ 2 ] [ 3 ] if\n  10 prim + ;", [
+      ⟨"firth.syntax.definition-ended-early", 5, 13, "the `[` at line 4, column 5 is still open.",
+        "Likely one `] if` is missing among the closing brackets that start at line 4, column 26: write them as `] if ] if`."⟩]),
     -- Refused for the instances it would need, which only the calls of the
     -- word with its body show.
     (": deeper (forall ρ T; ρ a:T n:Int -- ρ r:Int)\n  locals { a n }\n  { n 0 prim = [ 0 ] [ prim seq.empty a prim seq.push n 1 prim - deeper ] if;", [
@@ -359,6 +373,53 @@ def runBracketTests : IO Unit := do
       ⟨"firth.type.unknown-type", 1, 8, "Foo", ""⟩,
       ⟨"firth.syntax.invalid-item", 1, 24, "`]` closes nothing: every bracket that `f` opened is closed before it.",
         "Remove a closing bracket that is not meant, or open the one it was to close."⟩]),
+    -- A type that is refused keeps the words from being checked, and leaves
+    -- their syntax errors.
+    ("record Aa { x:Foo }\n: f (-- r:Int) 1 ] ;", [
+      ⟨"firth.type.unknown-type", 1, 15, "Foo", ""⟩, ⟨"firth.syntax.invalid-item", 2, 18, "`]` closes nothing", ""⟩]),
+    -- A word without its `;` in a vocabulary: the `;` in its stack effect is
+    -- not the one, and the other words are checked.
+    ("vocab m {\n  : a (forall ρ; ρ x:Int -- ρ y:Int) 1 prim +\n  : b (forall ρ; ρ x:Int -- ρ y:Int) dup ;\n  : c (forall ρ; ρ x:Int -- ρ y:Int) [ 1 ;\n}\n: main ( -- r:Int) true ;", [
+      ⟨"firth.syntax.invalid-item", 3, 3, "no `;` has ended `m.a`", "End the word with `;` after `+`, at line 2, column 46. With that, `m.a` type-checks."⟩,
+      ⟨"firth.type.declared-effect-mismatch", 3, 7, "`m.b` declares", ""⟩,
+      ⟨"firth.syntax.definition-ended-early", 4, 42, "the `[` at line 4, column 38 is still open.", ""⟩,
+      ⟨"firth.type.declared-effect-mismatch", 6, 8, "`main` declares", ""⟩]),
+    ("vocab m {\n  : b (forall ρ; ρ x:Int -- ρ y:Int) dup ;\n  : c (forall ρ; ρ x:Int -- ρ y:Int) 1 prim +\n}\n: main ( -- r:Int) true ;", [
+      ⟨"firth.type.declared-effect-mismatch", 2, 7, "`m.b` declares", ""⟩,
+      ⟨"firth.syntax.invalid-item", 4, 1, "`}` closes nothing", "End the word with `;` after `+`, at line 3, column 46. With that, `m.c` type-checks."⟩,
+      ⟨"firth.type.declared-effect-mismatch", 5, 8, "`main` declares", ""⟩]),
+    ("vocab m {\n  : a (forall ρ; ρ x -- ρ y:Int) 1 prim +\n  : b (forall ρ; ρ x:Int -- ρ y:Int) dup ;\n}\n: main ( -- r:Int) true ;", [
+      ⟨"firth.syntax.unexpected-token", 2, 22, "expected `:`", ""⟩,
+      ⟨"firth.type.declared-effect-mismatch", 3, 7, "`m.b` declares", ""⟩,
+      ⟨"firth.type.declared-effect-mismatch", 5, 8, "`main` declares", ""⟩]),
+    -- A name cut by a space: who calls the whole name has no mistake.
+    (": sum list (forall ρ; ρ xs:Seq Int -- ρ n:Int)\n  0 [ prim + ] fold ;\n: main ( -- r:Int) { 1 2 3 } sum-list ;\n: twice ( -- r:Int) { 1 2 3 } sum-list 2 prim * ;", [
+      ⟨"firth.syntax.unexpected-token", 1, 7, "Unexpected `list`, expected `(`.", ""⟩]),
+    -- One with no stack effect at all has its name.
+    (": f 1 prim + ;\n: h (n:Int -- r:Int) f ;\n: g (-- r:Int) true ;", [
+      ⟨"firth.syntax.unexpected-token", 1, 5, "Unexpected `1`, expected `(`.", "because they call this word: `h`."⟩,
+      ⟨"firth.type.declared-effect-mismatch", 3, 5, "`g` declares", ""⟩]),
+    -- A definition whose head is wrong, after a word that is broken itself.
+    (": f (forall ρ; ρ x:Int -- ρ y:Int) 1 ] prim + ;\ncounts-from (forall ρ; ρ x:Int -- ρ y:Int) 1 prim + ;\n: main ( -- r:Int) 1 counts-from f ;", [
+      ⟨"firth.syntax.invalid-item", 1, 38, "`]` closes nothing", ""⟩, ⟨"firth.syntax.invalid-declaration", 2, 1, "", ""⟩]),
+    ("vocab v {\n  : f (n:Int -- r:Int) [ 1 ;\n  fn g (n:Int -- r:Int) 1 prim + ;\n}", [
+      ⟨"firth.syntax.definition-ended-early", 2, 28, "is still open", ""⟩,
+      ⟨"firth.syntax.invalid-declaration", 3, 3, "`fn` does not start a declaration.", ""⟩]),
+    -- The rest of a word after a `;` too early is no such definition.
+    (": f (n:Int -- r:Int)\n0 prim = [ 1 ;\n] [ 2 ] if ;", [
+      ⟨"firth.syntax.definition-ended-early", 2, 14, "is still open", ""⟩]),
+    (": f (n:Int -- r:Int)\n0 prim = [ 1 ;\ndrop 2 ] [ 2 ] if ;", [
+      ⟨"firth.syntax.definition-ended-early", 2, 14, "is still open", ""⟩]),
+    -- A mistyped first import and a mistyped vocabulary.
+    ("Import \"std:option.firth\";\nimport \"std:text.firth\";\n: f ( -- r:Int) 1 ;", [
+      ⟨"firth.syntax.invalid-declaration", 1, 1, "", ""⟩]),
+    ("vocabulary geo {\n  : f ( -- r:Int) 1 ;\n  : k ( -- r:Int) 2 ;\n}", [
+      ⟨"firth.syntax.invalid-declaration", 1, 1, "", ""⟩]),
+    -- One report for a mistake inside or at the end of a stack effect, and
+    -- where the input ends inside a vocabulary's word.
+    (": f (a:Seq My_type -- r:Int) drop 1 ;", [⟨"firth.syntax.underscore-in-name", 1, 12, "`My_type`", ""⟩]),
+    (": main ( -- r:Int)", [⟨"firth.syntax.unexpected-eof", 1, 19, "expected `;`", ""⟩]),
+    ("vocab v {\n  : f ( -- r:Int) 1 ;\n  : g ( -- r:Int)", [⟨"firth.syntax.unexpected-eof", 3, 18, "expected `;`", ""⟩]),
     -- A type that is none in a stack effect leaves the other words checked.
     (": f (n:Int^banana -- r:Int) 1;\n: h (-- r:Int) true;", [
       ⟨"firth.syntax.invalid-usage", 1, 12, "", ""⟩, ⟨"firth.type.declared-effect-mismatch", 2, 5, "`h` declares", ""⟩]),
@@ -434,6 +495,28 @@ def runBracketTests : IO Unit := do
           ((encode report).splitOn "Open here").length < 2 then
           fail s!"brackets: a very large word: {(encode report).take 600}"
     | reports => fail s!"brackets: {reports.length} reports on a very large word"
+  -- The work allowed is shared: one of these words may be tried with every
+  -- change, and none of eight.
+  let nested (name : String) (count : Nat) (closers : Nat) := s!": {name} (forall ρ; ρ n:Int -- ρ r:Int)\nlocals \{ n } \{ " ++
+    String.join ((List.range count).map fun i => s!"n {i} prim = [ {i} ] [ ") ++ "0 " ++
+    String.join (List.replicate closers "] if ") ++ "};\n"
+  let tried (source : String) : List Bool := (reportsOf source).map fun report =>
+    ((encode report).splitOn "single change").length > 1
+  if tried (nested "a" 25 24) != [true] then fail "brackets: one long word was not tried"
+  if tried (String.join ((List.range 8).map fun i => nested s!"a{i}" 25 24)) != List.replicate 8 false then
+    fail "brackets: eight long words were each given the work of one"
+  -- What one try costs is counted: wide stack effects took 20 s here, and wide
+  -- types too.
+  let items := " ".intercalate ((List.range 60).map fun i => s!"a{i}:Int")
+  let effects := String.join ((List.range 300).map fun i => s!": g{i} ({items} -- {items}) 1 prim + ;\n")
+  let fields := " ".intercalate ((List.range 20).map fun i => s!"a{i}:Int")
+  let types := String.join ((List.range 300).map fun i => s!"record Wide{i} \{ {fields} }\n")
+  for source in [effects, types] do
+    let started ← IO.monoMsNow
+    let count := (reportsOf (source ++ nested "last" 40 39)).filter fun report => ((encode report).splitOn "Open here").length > 1
+    if count.length != 1 then fail s!"brackets: {count.length} reports of an open bracket in a wide file"
+    let took := (← IO.monoMsNow) - started
+    if took > 10000 then fail s!"brackets: a wide file took {took} ms"
   -- With the change its hint gives, the word is accepted.
   match elaboratePipeline pipelineContext (sum "} ] if }") agentConfig with
   | .success _ => pure ()

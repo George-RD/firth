@@ -60,9 +60,9 @@ What works, and where to check it:
 - **Diagnostics.** The checker reports the first error in each word it
   checks, not just the first in the program, and names the word. Where it
   can, a hint states an edit the checker has applied and rechecked. After
-  a syntax error it goes on with the next definition, but where a `record` or
-  `variant` declaration, an import or a word's name could not be read it reports
-  syntax errors only. A word that calls one with an invalid signature is reported
+  a syntax error it goes on with the next definition, but where that leaves it
+  open what the file declares it reports syntax errors only; the section linked
+  below lists when. A word that calls one with an invalid signature is reported
   as unchecked
   ([the guide's section on diagnostics](firth-agent-guide.md#6-deterministic-diagnostics)).
 - **Example programs.** `firth test examples/programs/cases.json` runs 397 cases

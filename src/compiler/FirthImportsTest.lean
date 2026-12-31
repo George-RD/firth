@@ -494,6 +494,22 @@ def main : IO Unit := do
   reject "cycle" a [b]
     [("firth.name.import-cycle", "b.firth", ["a.firth", "b.firth", "a.firth"]),
      ("firth.name.import-failed", "a.firth", ["b.firth"])]
+  -- The syntax errors of a file stand beside those of its imports.
+  let bad := "\n: f ( -- r:Int ) 1 ] ;"
+  reject "a missing import and a bad word" (src "main.firth" ("import \"none.firth\";" ++ bad)) []
+    [("firth.name.import-not-found", "main.firth", ["none.firth"]), ("firth.syntax.invalid-item", "main.firth", [])]
+  reject "an import with errors and a bad word" (src "main.firth" ("import \"bad.firth\";" ++ bad)) [src "bad.firth" bad]
+    [("firth.syntax.invalid-item", "bad.firth", []), ("firth.name.import-failed", "main.firth", ["bad.firth"]),
+     ("firth.syntax.invalid-item", "main.firth", [])]
+  reject "a name of an import and a bad word" (src "main.firth" ("import \"lib.firth\";\n: double ( -- ) ;" ++ bad)) [lib]
+    [("firth.name.duplicate-canonical", "main.firth", ["lib.firth"]), ("firth.syntax.invalid-item", "main.firth", [])]
+  -- A local that hides an imported word: `main` of 2 is 5 with the `}` before
+  -- the second `n`, and 4 with it before the `;`.
+  let masked := src "main.firth" "import \"n.firth\";\n: main (forall ρ; ρ n:Int -- ρ r:Int) locals { n } { n n prim + ;"
+  match program masked [src "n.firth" "export n;\n: n (forall ρ; ρ -- ρ r:Int) 3 ;"] with
+  | .error [(_, .parse { brackets := some { outcome := .several, .. }, .. })] => pure ()
+  | .error diagnostics => fail s!"a local that hides an imported word: {repr diagnostics}"
+  | .ok _ => fail "a word without its `}` was accepted"
   libraryNames
   privateNames
   -- `import` opens the file; `export` stays out of vocabularies.
