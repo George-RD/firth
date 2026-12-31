@@ -447,7 +447,8 @@ def replace(sample: str) -> None:
 
 
 def lose(sample: str, cause: str) -> None:
-    """A crash with nothing of the author's work to keep."""
+    """A crash with nothing of the author's work to keep, also not what a step that was cut off had put there."""
+    shutil.rmtree(KEPT / sample, ignore_errors=True)
     save(KEPT / sample / "judged.json", {"status": "crash", "causes": [cause], "at": now()})
     replace(sample)
 
@@ -934,7 +935,7 @@ def withhold(sample: str, reason: str) -> None:
 def go_on(reason: str) -> None:
     if not reason.strip():
         stop("no reason is given")
-    last = [s for s in load(HOME / "ids.json") if judged(s)]
+    last = [s for s in load(HOME / "ids.json") if judged(s) and not judged(s).get("api")]  # as `next` counts the losses
     note(f"went on: {' '.join(reason.split())}" + (f" (after {last[-1]})" if last else ""))
     (HOME / "stopped").unlink(missing_ok=True)
     save(HOME / "given.json", [])

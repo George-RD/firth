@@ -133,7 +133,7 @@ December's authors in Firth wrote 140,742 output tokens on average, in 16 minute
 ## Pins
 
 `run.json` has them: model, seed, plan, the commit of the language, the archives with their SHA-256, the digests of the specifications and prompts, and of the three files of the authors' commit. `loop.py` stops if one differs. The driver's prompt has four values to fill in: `@SCRIPTS@`, the merged commit that holds
-this file; `@AUTHORS@`, the commit of the authors' session (`claude/mvp-loop-authors`); `@BRANCH@`, the branch in `run.json`; and `@KEY@`, one fresh key for the run, the same in every session and in the scoring prompt. The scoring prompt has the first and the last. Both prompts are published with the run, without the key. `test_loop.py` has the planted calls, logs and bugs.
+this file; `@AUTHORS@`, the commit of the authors' session (`claude/mvp-loop-authors`); `@BRANCH@`, the branch in `run.json`; and `@KEY@`, one fresh key for the run, the same in every session and in the scoring prompt. The scoring prompt has the first and the last. Each prompt as it is sent also has a step that hands the key over encrypted, so none holds it, and the prompts are published as they were sent. `test_loop.py` has the planted calls, logs and bugs.
 
 ## Departures
 
