@@ -1,0 +1,92 @@
+# Makes the archives with which Firth runs where there is neither Lean nor Rust, and
+# tries them on machines that did not build them. It is started by hand and only keeps
+# the archives with the run: it makes no release and no tag.
+name: Archives (by hand)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: firth-archive-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  make:
+    name: Make on ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Ubuntu there is a runner for, since what is built with one glibc
+        # may need it or a newer one. The archive's README has the version that it needs.
+        runner: [ubuntu-22.04, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install pinned Lean toolchain
+        uses: leanprover/lean-action@50fcf42d2e460296f1a34b402e990d1b24f8b596
+        with:
+          auto-config: 'false'
+          build: 'false'
+          test: 'false'
+          lint: 'false'
+          use-mathlib-cache: 'false'
+          use-github-cache: 'false'
+      - name: Build and make the archive
+        run: |
+          python3 tools/release/make_archive.py "$RUNNER_TEMP/archive" | tee "$RUNNER_TEMP/made.log"
+          tail -n 2 "$RUNNER_TEMP/made.log" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the archive and its SHA-256
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: firth-${{ runner.os }}
+          path: ${{ runner.temp }}/archive
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
+  try:
+    # On new machines: no Lean is installed there, and no checkout but for the script
+    # that tries the archive. The script leaves the Rust and Python of the runner out of
+    # the PATH that firth gets.
+    name: Try on ${{ matrix.runner }}
+    needs: make
+    # One system whose archive could not be made does not keep the other from being tried.
+    if: success() || failure()
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            os: Linux
+          - runner: ubuntu-24.04
+            os: Linux
+          - runner: macos-15
+            os: macOS
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/release
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: firth-${{ matrix.os }}
+          path: ${{ runner.temp }}/archive
+      - name: Check, run, test and build with the archive alone
+        run: |
+          if command -v lean || command -v lake; then
+            echo "this machine has Lean, so it cannot show that none is needed" >&2
+            exit 1
+          fi
+          python3 tools/release/check_archive.py "$RUNNER_TEMP"/archive/firth-*.tar.gz

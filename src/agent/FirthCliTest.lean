@@ -2315,6 +2315,56 @@ private def commands (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "unknown command" ["make", "x.firth"] 64 (stdout := some "")
   let _ ← expectRun counter "unknown option" ["check", "--stack", "[]", "x.firth"] 64 (stdout := some "")
 
+/-- `firth` where `tools/release/make_archive.py` puts it, away from a checkout: what
+comes with it is found beside it, and what is missing is named. -/
+private def installed (counter : IO.Ref Nat) : IO Unit := do
+  let away ← IO.FS.createTempDir
+  try
+  let away ← IO.FS.realPath away
+  let expect := expectShell counter away
+  let top := s!"{away}/a prefix"
+  IO.FS.writeFile (away / "total.firth") "import \"std:decimal.firth\";\n: main (w:World^linear -- w:World^linear)\n  6 7 prim * decimal.show \"\\n\" prim text.concat prim io.write-out;\n"
+  IO.FS.writeFile (away / "total.cases.json") "{\"schema\":\"firth.cases.v1\",\"source\":\"total.firth\",\"cases\":[{\"name\":\"total\",\"entry\":\"main\",\"world\":{},\"expect_world\":{\"stdout\":\"42\\n\"}}]}"
+  let made ← shell away "mkdir -p \"$2/a prefix/bin\" \"$2/a prefix/lib/firth\" \"$2/links\" && cp \"$1\" \"$2/a prefix/bin/firth\" && ln -s '../a prefix/bin/firth' \"$2/links/firth\""
+  expectThat counter "installed: the prefix" (made.status == 0) made.stderr
+  -- In a line of its own, so that the FIRTH_VM of whoever runs the tests has no part.
+  let within (script : String) := "unset FIRTH_VM; cd \"$2\"; " ++ script
+  let there := "\"$2/a prefix/bin/firth\""
+  -- Nothing beside it yet. Each part is asked for at its own place and nowhere else.
+  expect "installed: without its library" (within (there ++ " check total.firth")) 69 ""
+    s!"firth: total.firth: `std:decimal.firth` is imported, but there is no standard library at {top}/lib/firth/stdlib, where this toolchain's own should be\n"
+  let copied ← shell away "cp -R stdlib \"$2/a prefix/lib/firth/stdlib\""
+  expectThat counter "installed: the library" (copied.status == 0) copied.stderr
+  let noVm := s!"firth: no firth-vm found: there is none at {top}/bin/firth-vm, where the one that came with this firth should be. Put it back there, or name one with --vm or FIRTH_VM\n"
+  let checked ← shell away (within (there ++ " check total.firth"))
+  expectThat counter "installed: check needs no VM"
+    (checked.status == 0 && checked.stdout.startsWith "total.firth: ok (" && checked.stderr == "") s!"{checked.status} {checked.stdout}{checked.stderr}"
+  expect "installed: run without its VM" (within (there ++ " run total.firth")) 69 "" noVm
+  expect "installed: test without its VM" (within (there ++ " test total.cases.json")) 69 "" noVm
+  expect "installed: a directory is no VM" (within ("mkdir \"$2/a prefix/bin/firth-vm\"; " ++ there ++ " run total.firth; status=$?; rmdir \"$2/a prefix/bin/firth-vm\"; exit $status")) 69 "" noVm
+  expect "installed: no commit is claimed without a record of it" (within (there ++ " --version")) 0
+    "firth 0.1.0 (language 0.1, Gamma 0.15, target 0.1)\n" ""
+  let copied ← shell away "cp \"$3\" \"$2/a prefix/bin/firth-vm\" && printf 'abc123\\n' > \"$2/a prefix/lib/firth/commit\""
+  expectThat counter "installed: the VM and the commit" (copied.status == 0) copied.stderr
+  expect "installed: the commit" (within (there ++ " --version")) 0
+    "firth 0.1.0 (language 0.1, Gamma 0.15, target 0.1, commit abc123)\n" ""
+  -- All of it, by the path, by a link, by `PATH`, and by a link found through `PATH`.
+  for (how, command) in [("its path", there), ("a link", "links/firth"),
+      ("PATH", "PATH=\"$2/a prefix/bin:$PATH\" firth"), ("a link in PATH", "PATH=\"$2/links:$PATH\" firth")] do
+    expect s!"installed: run by {how}" (within (command ++ " run total.firth")) 0 "42\n" ""
+  let tested ← shell away (within (there ++ " test total.cases.json"))
+  expectThat counter "installed: test"
+    (tested.status == 0 && tested.stdout.endsWith "\n1 case: 1 passed, 0 failed, 0 disagreed, 0 tool failures\n") s!"{tested.status} {tested.stdout}{tested.stderr}"
+  let built ← shell away (within (there ++ " build total.firth && rm total.firth && " ++ there ++ " run total.image"))
+  expectThat counter "installed: build, and run what was built"
+    (built.status == 0 && built.stdout.endsWith "\n42\n" && built.stderr == "") s!"{built.status} {built.stdout}{built.stderr}"
+  -- The place decides, so a prefix takes nothing from a checkout around it.
+  let inside ← shell away (within "mkdir -p tree/stdlib tree/src/runtime/vm/target/release tree/out/bin && cp \"$3\" tree/src/runtime/vm/target/release/ && cp \"$1\" tree/out/bin/firth && printf ': main (w:World^linear -- w:World^linear) ;\\n' > empty.firth && tree/out/bin/firth run empty.firth")
+  expectThat counter "installed: nothing is taken from a checkout around it"
+    (inside.status == 69 && inside.stderr.startsWith s!"firth: no firth-vm found: there is none at {away}/tree/out/bin/firth-vm, ")
+    s!"{inside.status} {inside.stdout}{inside.stderr}"
+  finally IO.FS.removeDirAll away
+
 /-- `Compare.classify` on real observations and on perturbed ones. -/
 private def classification (counter : IO.Ref Nat) : IO Unit := do
   -- A fault after the trace limit: the costs cannot be compared, but the
@@ -3778,6 +3828,7 @@ def main (args : List String) : IO UInt32 := do
   programs counter
   builds counter
   standardLibrary counter
+  installed counter
   classification counter
   followups counter
   caseFormat counter

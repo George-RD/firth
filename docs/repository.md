@@ -48,6 +48,7 @@ of checks.
 | `eval/s7/` | The S7 authoring eval |
 | `docs/` | Getting started, the agent guide, the status and the roadmap |
 | `tools/loop/` | The older Python runner (`firth_run.py`) and the product checks |
+| `tools/release/` | Makes and tries the archive for a machine without Lean and Rust |
 | `spec/`, `specs/`, `files/` | Specifications and design material |
 | `cairn.blueprint`, `meta/` | Architecture and development provenance |
 | `archive/loop/` | Frozen autonomous-loop machinery, kept for reference |
