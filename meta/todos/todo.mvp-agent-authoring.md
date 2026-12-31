@@ -8,6 +8,20 @@ created: 2026-08-10
 
 > Reopened 2026-09-27 (dec.loop-freeze). The corpus is four three-line programs with unverified transcripts and no measured pass rate. The MVP gate remains a regression check, not authorship evidence. Acceptance is now in `docs/roadmap.md`, Goal status, MVP agent authoring.
 
+## Progress
+
+The trial of whole programs of 27 to 31 December 2026
+(`eval/s7/programs/results-2026-12-31.md`) was registered for rows R8 and S7. For this
+row it gives 20 tasks written before the trial, three fresh authors for each, kept
+extracts of the transcripts, and a rate of 29 of 60 on the first answer and 44 or 43
+of 60 after at most one message with the diagnostics. Its authors could not check or
+run a program.
+
+Left, so this stays open: a valid run in which each author checks and runs its own
+program as often as it likes, which is the diagnostics loop of this row
+(`eval/s7/README.md`, "The MVP task set"). Its rate is reported, however low.
+`todo.s7-author-enforced-allowlist` has what that run needs.
+
 ## Goal
 Discharge the MVP acceptance obligation with a machine-checked agent-facing language guide, minimal example applications, and a pinned gate proving that a code model can use only the guide and agent interface to build and run basic Firth applications.
 
