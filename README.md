@@ -5,8 +5,8 @@ a list of short words, each of which takes values from a stack and leaves values
 It is made for code that AI models write. Such code should be checked by a machine, not
 only read by a person. So every word says what it takes and leaves, the checker holds it
 to that, and a word can also carry a machine-checked proof of what it does and what it
-costs. Models do not yet write Firth as well as they write Python
-([State of it](#state-of-it)).
+costs. It is not shown that models write ordinary programs in it as well as they do in
+Python ([State of it](#state-of-it)).
 
 ## A first program
 
@@ -174,15 +174,40 @@ release to install. A condition on a value in a stack effect is refused, not che
 Linux is tested in full, and macOS in part, by a job that blocks nothing. The
 [roadmap](docs/roadmap.md) has the status of each goal; most are still open.
 
-**Whether models write it well.** Not yet as well as Python. In the scored
-[trial of 11 October 2026](eval/s7/harder/runs/2026-10-11-scored/results.md) eight
-authors for each language, all Sonnet 5.5, wrote the same six programs. At the first
-attempt 35 of 48 were right in Firth and 46 in Python; after one round of feedback, 44
-and 48. DeepSeek v4.1 Flash got none of 48 right in Firth in either round; in Python it
-got 43, then 48. Too few of Haiku 5.5's runs counted for a result (0 of 12, and 30 of
-30). The goal is a materially higher pass rate in Firth than in Python, and no model has
-shown one. Records, input and output, and most of the standard library came after that
-trial, and no scored trial has measured them yet.
+**Whether models write it well.** One model can write whole programs in it, but not
+cheaply, and no lead over Python is shown for ordinary work. In the
+[trial of whole programs](eval/s7/programs/results-2026-12-31.md) of 27 to 31 December
+2026 Sonnet 5.5 wrote the same 20 programs in each language, three times each. It could
+neither check nor run them, and got one more try if a visible case failed.
+
+| Passed, of 60 | Firth | Python |
+| --- | --- | --- |
+| At the first answer | 29 | 27 |
+| Within two rounds | 44 or 43 (one program is withheld and counted both ways) | 30 |
+
+By the rule fixed beforehand Firth is materially higher within two rounds, for programs of
+this kind, and no difference is shown at the first answer. The limits of that lead:
+
+- The tasks were chosen so that Python sometimes fails. In 15 of its 30 failures the only
+  mistake was a byte that is not UTF-8, printed as an escape in an error message. With
+  error text not compared, no difference is shown within two rounds. On the first
+  answer, counted that way, Python is well ahead, 44 against 30, though that count was
+  not planned beforehand.
+- It comes from second tries: Firth's authors got 27, each after a refusal by the checker,
+  and Python's 4. The trial does not show that the checker made the difference.
+- Firth's authors wrote about 11 times as many output tokens.
+- Haiku 4.5, a smaller model, was left out for its cost, which favours Firth. In earlier
+  runs it passed 0 to 17 of 20 small tasks in Firth, after feedback, and all 20 in
+  Python.
+
+In the [trial of 11 October 2026](eval/s7/harder/runs/2026-10-11-scored/results.md), with
+six smaller tasks and an earlier Firth, no model showed a lead in Firth. By its rule
+Sonnet 5.5 was materially better in Python at the first answer, 46 of 48 against 35, and
+level within two rounds, 48 against 44, with both near the ceiling. DeepSeek v4.1 Flash
+was materially better in Python on both counts: 43 of 48 at first and all 48 after
+feedback, against none in Firth. The goal is a materially higher pass rate in Firth than
+in Python, and it is still open.
+[Status](docs/status.md#how-well-models-write-it) has the details.
 
 ## Contributing
 

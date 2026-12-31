@@ -175,12 +175,59 @@ finite corpus is not a universal compiler proof.
 
 The S7 eval ([eval/s7/README.md](../eval/s7/README.md)) gives a model the docs
 and fixed tasks, then scores its answers against hidden tests. The same tasks in
-Python are the baseline. Every run below is from before Firth had records, input
-and output, and most of its standard library.
+Python are the baseline. Of the scored runs only the one of December 2026 measured
+Firth with records, input and output, and most of its standard library.
+
+### The trial of whole programs, 27 to 31 December 2026
+
+`claude-sonnet-5-5` wrote 20 programs in each language, three fresh authors for each
+task and language ([results](../eval/s7/programs/results-2026-12-31.md)). The programs
+read input, hold data and write output. For 15 of the 20 tasks the reference in Firth
+has over 500 lines. An author could neither check nor run its program. If its first
+answer failed a visible case, it saw the outcome and answered once more. "Passed" means
+that every visible and hidden case passed, not that the program is right.
+
+| Passed, of 60 | Firth | Python | By the rule fixed beforehand |
+| --- | --- | --- | --- |
+| First answer | 29 | 27 | no difference shown |
+| Within two rounds | 44 or 43 | 30 | Firth materially higher |
+| Within two rounds, error text not compared | 46 or 45 | 48 | no difference shown |
+| Within two rounds, without the cases marked for bytes, text mode and 64-bit limits | 44 or 43 | 47 | no difference shown |
+
+One Firth program is withheld and was not scored, so it is counted both ways. The
+report's answer to whether Firth is worth reaching for over Python, for code that a host
+runs unread, is "Yes, for programs of this kind". Its limits:
+
+- The tasks are about bytes and integers and were chosen so that Python sometimes
+  fails. They say nothing about ordinary work.
+- In 15 of the 30 Python programs that failed, the only mistake was a byte that is
+  not UTF-8, printed as an escape in an error message.
+- The lead comes from second tries. Firth's authors got 27, each after a refusal by the
+  checker. Python's got 4: 29 of its 30 failed programs had passed every visible
+  case at the first answer.
+- With error text not compared, the first answers are 30 in Firth and 44 in Python,
+  which the same rule would call materially higher in Python (not planned
+  beforehand).
+- With the withheld program as failed, leaving out any one of 11 tasks changes the
+  answer to "not shown" (not planned beforehand).
+- The runs do not show that the checker caused the lead. No rule of Firth would have
+  prevented a Python failure outright. Two readers, both models, judged that 26 of
+  the checker's 34 refusals caught no real error; 20 of these were a wrong count of closing
+  brackets.
+- An author wrote 140,742 output tokens on average in Firth and 12,632 in Python,
+  about 11 times as many.
+- Haiku 4.5 was left out, for its cost. That favours Firth in what is reported.
+
+Goal S7 is open in the [roadmap](roadmap.md). Still to be measured are tasks not
+chosen for a weakness of Python (`todo.s7-further-set`), and authors that check and
+run their own programs, which no completed run has offered
+(`todo.s7-author-enforced-allowlist`).
 
 ### The scored trial of 11 October 2026
 
-Six larger tasks, one round of feedback, and the comparison fixed before the run
+Six tasks, larger than those of the earlier runs but smaller than those of December,
+on a Firth without records or input and output. There was one round of feedback, and
+the comparison was fixed before the run
 ([results](../eval/s7/harder/runs/2026-10-11-scored/results.md)). The table counts
 tasks passed.
 
@@ -193,7 +240,7 @@ tasks passed.
 By the rule set beforehand, Python was materially better for Sonnet at the first
 attempt and for DeepSeek on both measures. Sonnet within two attempts counts as
 parity, because both languages were near the ceiling. Goal S7 asks for a
-materially higher pass rate in Firth, and no model showed one.
+materially higher pass rate in Firth, and in this trial no model showed one.
 
 ### The earlier runs, on 20 smaller tasks
 
@@ -226,9 +273,10 @@ Most authors given the checker made calls the protocol doesn't allow, such
 as extra pipes after the check command or reads of its saved output, and
 each of those voids the sample.
 
-So there were two gaps to close for models: Haiku could not yet write Firth
-reliably, and even Sonnet was slow. Each run's full results are in the
-eval README.
+So on these tasks Haiku could not write Firth reliably, and even Sonnet was slow.
+Haiku 4.5 has not been measured since. Sonnet 5.5 was still slow in December: its
+first answer took 11 minutes in Firth and 1 in Python, at the median. Each run's
+full results are in the eval README.
 
 ## Known gaps
 
