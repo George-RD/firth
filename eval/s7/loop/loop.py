@@ -374,7 +374,7 @@ def seal_up(name: str, directory: Path) -> None:
 
 def push(name: str | None = None) -> None:
     """All that a later session or the score needs, in an archive of its own. The names say no task."""
-    save(HOME / "started.json", sorted(load(HOME / "ids.json")))  # their names: the ids of the agents stay here
+    save(HOME / "started.json", list(load(HOME / "ids.json")))  # their names, in the order of their starts: the ids of the agents stay here
     with tempfile.TemporaryDirectory(dir=HOME) as d:
         for f in FILES:
             shutil.copy(HOME / f, Path(d) / f)
@@ -574,6 +574,12 @@ def check_set(pins: Path) -> None:
     print("CHECK-SET OK")
 
 
+def lost_in_a_row() -> list[str]:
+    """The last authors, if they were all lost. An error of the API does not count: it ends the session anyway."""
+    tail = [s for s in load(HOME / "ids.json") if judged(s) and not judged(s).get("api")][-LOST_IN_A_ROW:]
+    return tail if len(tail) == LOST_IN_A_ROW and {status(s) for s in tail} <= {"void", "crash"} else []
+
+
 def who_next() -> None:
     if (HOME / "stopped").is_file():
         stop("an earlier stop has not been ruled on: " + (HOME / "stopped").read_text().strip())
@@ -585,10 +591,8 @@ def who_next() -> None:
     save(HOME / "part.json", mine)
     here = [r for r in rows if r["part"] == mine["part"]]
     working = [r["sample"] for r in rows if status(r["sample"]) == "at work"]
-    order_ = [s for s in load(HOME / "ids.json") if judged(s) and not judged(s).get("api")]  # a limit of the service ends the session anyway
-    tail = [status(s) for s in order_[-LOST_IN_A_ROW:]]
-    if len(tail) == LOST_IN_A_ROW and set(tail) <= {"void", "crash"} and order_[-1] not in (HOME / "notes.txt").read_text():
-        stop(f"{LOST_IN_A_ROW} authors one after the other were lost, the last is {order_[-1]}")
+    if (gone := ", ".join(lost_in_a_row())) and not re.search(rf"^\S+ went on: .* \(after {gone}\)$", (HOME / "notes.txt").read_text(), re.M):
+        stop(f"{LOST_IN_A_ROW} authors one after the other were lost: {gone}")
     waiting = [r["sample"] for r in here if status(r["sample"]) == "waiting"]
     limited = any(judged(s).get("api") for s in load(HOME / "session.json", []))
     if limited:
@@ -842,7 +846,7 @@ def ended(sample: str) -> None:
                 others[f"{s}/{f.stem}"] = load(f)["program"]
             for f in (STATE / "final" / f"{s}.firth", SAMPLES / s / "program.firth"):  # perhaps never run
                 if f.is_file():
-                    others[f"{s}/{f.name}"] = f.read_text(errors="replace")
+                    others[f"{s}/{f.name}"] = f.read_bytes().decode(errors="replace")
     got = judge(sample, log, STATE, str(home / "prompt.md"), sent, others, RUN["model"], RUN["effort"])
     if got["open"]:
         if still < STILL:
@@ -935,8 +939,8 @@ def withhold(sample: str, reason: str) -> None:
 def go_on(reason: str) -> None:
     if not reason.strip():
         stop("no reason is given")
-    last = [s for s in load(HOME / "ids.json") if judged(s) and not judged(s).get("api")]  # as `next` counts the losses
-    note(f"went on: {' '.join(reason.split())}" + (f" (after {last[-1]})" if last else ""))
+    last = lost_in_a_row() or [s for s in load(HOME / "ids.json") if judged(s)][-1:]
+    note(f"went on: {' '.join(reason.split())} (after {', '.join(last) or 'nobody'})")  # `next` looks for this line
     (HOME / "stopped").unlink(missing_ok=True)
     save(HOME / "given.json", [])
     push()
@@ -950,7 +954,7 @@ def close(give_up: str | None) -> None:
     left = sum(status(r["sample"]) == "waiting" for r in rows)
     note(f"session of part {part} closed, {left} samples left")
     if give_up:
-        note(f"the run is given up: {give_up}")
+        note(f"the run is given up: {' '.join(give_up.split())}")
     push(None if left and not give_up else "end-1")
     print("\n".join(f"{r['sample']}\t{status(r['sample'])}\t{'; '.join(judged(r['sample']).get('causes', []))}" for r in rows if status(r["sample"]) != "waiting"))
     print(f"SESSION ENDED: {left} samples are left" if left and not give_up else "DONE: every sample is over, and the list is pushed")
@@ -1003,7 +1007,7 @@ def score(built: Path | None) -> None:
         if load(here / "judged.json").get("status") != "kept":
             continue
         cases = [(c, n == programs.VISIBLE) for n in (programs.VISIBLE, programs.HIDDEN) for c in programs.load_cases(tasks / r["task"] / n)]
-        source = (here / "final.txt").read_text() if (here / "final.txt").is_file() else None
+        source = (here / "final.txt").read_bytes().decode() if (here / "final.txt").is_file() else None
         first = next((t["program"] for t in map(load, sorted((here / "tries").glob("*.json"))) if ran(t)), None)
         one = {}
         for which, text in (("last", source), ("first", first)):

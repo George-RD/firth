@@ -22,6 +22,7 @@ TREE = Path(sys.argv[1]).resolve() if sys.argv[1:] else HERE.parents[2]
 TOY = HERE / "toy"
 TOP = Path(tempfile.mkdtemp(prefix="loop-test-", dir="/var/tmp"))
 GOOD = (TOY / "shelflist/reference.firth").read_text()
+LINES = ("\\ a remark up to the end of the line", "and no program\n" + GOOD)  # with CR between them all of it is the remark, with LF it is refused
 WRONG = GOOD.replace('" books on "', '" books  on "')
 MODEL = "claude-sonnet-5-5"
 checks = 0
@@ -670,7 +671,7 @@ def test_whole() -> None:
     check(set(got["looked private, and the harness never said it"]) == {"UUID", "address", "agent id", "id", "private path"} and got["compactions"] == 1, got)
     # One is to be ruled on, and another is over and pushed before the ruling. That one is wrong on a hidden case alone, and never hands back.
     b, g = d.start(2)
-    b.write(f"\\ sk-live-0123456789abcdef0123\n{GOOD}")
+    b.write("\\ sk-live-0123456789abcdef0123\n" + "\r".join(LINES))
     b.read()
     b.attach("weather_report", text="rain over Firth, says mvp-001", more=1)
     b.attach("date", text="Firth has a prim seq.sort")
@@ -749,8 +750,11 @@ def test_whole() -> None:
     y.write(GOOD)
     y.attach("weather_report", text="x", more=3)
     y.back()
+    order = list(reversed(json.loads((d.home / "ids.json").read_text()).items()))  # as if a replacement had started before others
+    write(d.home / "ids.json", dict(order))
     d.ended(y, "to be ruled on")
     d.container("fourth", "EARLIER", "ready:")
+    check(list(json.loads((d.home / "ids.json").read_text())) == [s for s, _ in order], "the order of the starts is lost with a container")
     d.probed()
     check(json.loads((d.home / "kept" / y.home.name / "judged.json").read_text())["status"] == "crash" and "mvp-009" in (d.home / "plan.tsv").read_text(), "an item that nobody can rule on any more")
     f, = d.start(1)
@@ -787,6 +791,7 @@ def test_whole() -> None:
                  "No program: 1.", "wrong on a hidden one: 1", "| mvp-005 |", "'passed': 15", "Compactions: {'in all': 1}", "'attachment:weather_report': 2", "mvp-002 is kept: it says what the prompt says",
                  "attachment:weather_report, shown to the probe, is known", "| list | 3 of 6 |", "| withheld | it is the note of somebody |"):
         check(want in text, f"{want} is not in the report: {text}")
+    check(json.loads((d.home / "scores.json").read_text())["samples"][b.home.name]["first"].get("same"), "a program with a CR is not its own first run")
     check("INCOMPLETE" not in text and text.count("Z, 2026") == 0 and "disagree" not in text, text)
     data = json.loads((d.home / "scores.json").read_text())
     one = data["samples"][a.home.name]["last"]
@@ -808,9 +813,15 @@ def test_losses() -> None:
     check(not list(d.home.glob("t*/left")), "a part of a build that was cut off is used")
     d.probed()
     a, = d.start(1)
-    a.write(GOOD)
+    a.write("\n".join(LINES))
+    check("refused your program" in a.read(), "the remark that ends at LF")
+    a.write("\r".join(LINES))
+    check("3 of 3 cases" in a.read(), "the remark that goes on after CR")
+    late = "\\ a line written after the last run,\rand handed back"
+    a.write(late + "\n" + "\r".join(LINES))
     a.back()
     d.ended(a)
+    (a.home / "program.firth").unlink()  # the line now stands in `state/final` alone
     cut, still = d.start(2)
     cut.write(f"\\ sk-live-0123456789abcdef0123\n{GOOD}")
     cut.back()
@@ -829,14 +840,26 @@ def test_losses() -> None:
     other, x = d.start(2)
     x.write(f"\\ a remark of an author that never runs its program\n{GOOD}")
     other.attach("task_status", output="\\ a remark of an author that never runs its program")
+    other.attach("date", text=late)
     other.back()
     write(d.home / "state/bound" / other.agent, "mvp-001")
     out = d.ended(other, "the directory of another author")
-    check("it shows the work of another author" in out, out)
+    for kind in ("task_status", "date"):  # of one at work, and of one that handed back
+        check(f"attachment:{kind}: it shows the work of another author" in out, out)
     check("is not replaced: its task has lost 3" in out, out)
+    d.step("next", fails="3 authors one after the other were lost")
+    d.step("go-on", "each loss was planted")
+    # The next is void by a ruling. Neither a `go-on` before that nor the words of the ruling end the stop that follows.
+    y, = d.start(1)
+    y.attach("weather_report", text="x")
+    y.back()
+    d.ended(y, "to be ruled on")
+    d.step("go-on", "another stop")
+    d.step("rule", y.home.name, "void", f"went on: as before (after {still.home.name}, {other.home.name}, {y.home.name})")
+    d.step("next", fails="3 authors one after the other were lost")
     x.says({"type": "text", "text": "API Error: 529 overloaded"}, None, isApiErrorMessage=True, error="overloaded")
     d.ended(x, ": crash")
-    d.step("next", fails="3 authors one after the other were lost")
+    d.step("next", fails=f"3 authors one after the other were lost: {still.home.name}, {other.home.name}, {y.home.name}")  # the error does not count
     d.step("go-on", "each loss was planted")
     check("THIS PART IS OVER for this session: an author met an error of the API" in d.step("next"), "nobody starts after an error of the API")
     check("DONE" in d.step("close", "--give-up", "the kit had to change"), "a run that is given up")
@@ -859,7 +882,7 @@ def test_losses() -> None:
         (d.home / "scores.json").unlink()
     check("SCORED: before" in d.step("score"), "the score of a run that is given up")
     text = d.step("report")
-    check("INCOMPLETE: 1 of 5" in text and "the run is given up: the kit had to change" in text and "counted as failed: 1 of 5" in text, text)
+    check("INCOMPLETE: 1 of 5" in text and "the run is given up: the kit had to change" in text and "counted as failed: 1 of 6" in text, text)
 
 
 if __name__ == "__main__":
