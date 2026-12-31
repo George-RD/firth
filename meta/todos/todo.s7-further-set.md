@@ -16,10 +16,10 @@ shown. The tasks were chosen so that Python fails some of the time, and Firth's
 authors wrote about 11 times the tokens.
 
 This is one of two things that keep goal S7 open (`docs/roadmap.md`): the lead is
-shown only on tasks chosen so, and the other scored trial of the same model, on 11 October 2026 and on an
-earlier Firth, showed none. There it was parity at the ceiling within two rounds, and
-Python materially higher on the first answer. The other is the row
-"MVP agent authoring", on which S7 builds.
+shown only on tasks chosen so, and the other scored trial of the same model, on 11
+October 2026 and on an earlier Firth, showed none. There it was parity at the ceiling
+within two rounds, and Python materially higher on the first answer. The other thing
+is the row "MVP agent authoring", on which S7 builds.
 
 In the criterion on effort below, equal effort is the design of this trial and no bar
 that S7 sets. Authors that check and run their own programs are more than that: they
