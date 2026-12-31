@@ -415,6 +415,11 @@ def runBracketTests : IO Unit := do
       ⟨"firth.syntax.invalid-declaration", 1, 1, "", ""⟩]),
     ("vocabulary geo {\n  : f ( -- r:Int) 1 ;\n  : k ( -- r:Int) 2 ;\n}", [
       ⟨"firth.syntax.invalid-declaration", 1, 1, "", ""⟩]),
+    -- A `;` or a `}` for the `:` of a definition, and one `:` too many.
+    (": f ( -- r:Int) g ;\n; g ( -- r:Int) 1 ;", [⟨"firth.syntax.invalid-declaration", 2, 1, "", ""⟩]),
+    ("vocab v {\n  : f ( -- r:Int) 1 ;\n  } g ( -- r:Int) 1 ;\n}", [
+      ⟨"firth.syntax.invalid-declaration", 3, 5, "", ""⟩]),
+    (": f\n  (forall ρ; : a:Int b:Int -- ρ r:Int)\n  drop ;", [⟨"firth.syntax.expected-name", 2, 14, "", ""⟩]),
     -- One report for a mistake inside or at the end of a stack effect, and
     -- where the input ends inside a vocabulary's word.
     (": f (a:Seq My_type -- r:Int) drop 1 ;", [⟨"firth.syntax.underscore-in-name", 1, 12, "`My_type`", ""⟩]),

@@ -1539,8 +1539,12 @@ private def startsDeclaration (tokens : Array Token) (i : Nat) : Bool :=
             -- One `:` too many.
             | some { kind := .symbol ":", .. }, some _ => name.front.isUpper
             | _, _ => false
+          -- `: a:Int`, in a stack effect, is a label after one `:` too many.
+          let labelled := match tokens[i + 1]?, tokens[i + 2]? with
+            | some name, some colon => isSymbol ":" colon && name.span.stop.offset == colon.span.start.offset
+            | _, _ => false
           -- One with no stack effect is one only where nothing else can be.
-          !label && (kind (i + 2) == some (.symbol "(") ||
+          !label && !labelled && (kind (i + 2) == some (.symbol "(") ||
             (!name.front.isUpper && (after ";" || atMargin)))
       | _ => false
   | some (.identifier word) =>
@@ -1669,14 +1673,13 @@ private partial def readDeclarations (p : Parser) (closing : Option String) (imp
   let goOn (at_ : Nat) (known : Bool) (state : ReadState) (importsOpen : Bool := false) :=
     if known then readDeclarations { p with index := at_ } closing importsOpen state
     else ([], { p with index := at_ }, none, { state with whole := false, lost := true })
-  -- An error in what is no word. `stray` is one in what starts no declaration:
-  -- a `{` it leaves open may be a vocabulary's.
+  -- An error in what is no word. After `stray` text, which starts no
+  -- declaration, a `}` may be that of a vocabulary whose head or end it was.
   let refuse (e : ParseError) (whole : Bool := false) (importsOpen : Bool := false) (stray : Bool := false) :=
     let next := nextStart ()
     let (at_, known) := resume e next
-    let count (c : String) := ((p.tokens.extract p.index next).filter (isSymbol c)).size
     goOn at_ known { loosely state (report (some e) next) with
-      whole := state.whole && whole, lost := state.lost || (stray && count "{" > count "}") } importsOpen
+      whole := state.whole && whole, lost := state.lost || stray } importsOpen
   -- A declaration, unless it has a name with a `_`. What it declares is then
   -- not known either.
   let accept (one : Declaration) (after : Parser) (importsOpen : Bool := false) :=
@@ -1807,7 +1810,8 @@ private partial def readDeclarations (p : Parser) (closing : Option String) (imp
       (if foreignKeywords.contains name then some name else none)) false importsOpen true
   -- `record Item { ... };`
   | .symbol ";" => refuse (err "firth.syntax.invalid-declaration" t.span .grammar none
-      (if p.index > 0 && (p.tokens[p.index - 1]?).any (isSymbol "}") then some ";" else none)) true importsOpen
+      (if p.index > 0 && (p.tokens[p.index - 1]?).any (isSymbol "}") then some ";" else none))
+      (kindAt (p.index + 1) == none || kindAt (p.index + 1) == some (.symbol "}") || nextStart () == p.index + 1) importsOpen
   -- The `}` of a vocabulary that is no longer known.
   | .symbol "}" => if state.lost then readDeclarations { p with index := nextStart () } none false state
       else refuse (err "firth.syntax.invalid-declaration" t.span .grammar)
