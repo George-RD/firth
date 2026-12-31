@@ -89,6 +89,8 @@ replacement gets the next number.
 
 **Rulings.** Cause 7 is ruled on for an item of an unknown kind and for one that names a language, by somebody who gets the output of `loop.py item` alone. It shows the lines of the item, with the task's name taken out, and nothing of the author's program, runs or results. The hidden cases are not run
 before the last author is over. Every ruling is recorded with its reason and reported.
+One place is not searched for the name of a language: text that the harness put into a tool's result outside of a reminder
+(`todo.s7-tool-result-text`). It is compared with the programs of the other authors, for cause 3.
 
 **What looks private.** Nothing is pushed that holds a key or a token, an id of the session, or six words in a row that the harness also said and the prompt and the hook did not. A value that looks like another id, an address or a path, such as a long number in a test, passes if the harness said it nowhere in that author's log, and is counted. What
 is stopped is ruled on. The coordinating session rules from the kind, the form and the file alone. What it cannot recognise from these as harmless is withheld. If it is harmless it is kept. **If it is private, the text is withheld: the sample stays an answer, nobody replaces it, and the run stays complete.** Its program is not scored by anyone, and the rate is given twice, with it as failed and as passed. **The lower one is the headline.**
