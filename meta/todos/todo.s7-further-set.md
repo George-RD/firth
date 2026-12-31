@@ -15,9 +15,11 @@ With error text not compared, or without the marked cases, no difference was
 shown. The tasks were chosen so that Python fails some of the time, and Firth's
 authors wrote about 11 times the tokens.
 
-This is what keeps goal S7 open (`docs/roadmap.md`). The other scored trial of the
-same model, on 11 October 2026 and on an earlier Firth, showed no lead: parity at
-the ceiling within two rounds, and Python materially higher on the first answer.
+Goal S7 stays open for this (`docs/roadmap.md`): the lead is shown only on tasks
+chosen so, and the other scored trial of the same model, on 11 October 2026 and on an
+earlier Firth, showed none. There it was parity at the ceiling within two rounds, and
+Python materially higher on the first answer. The PRD does not ask for equal effort.
+That criterion below is the design of this trial and no bar that S7 sets.
 
 ## Acceptance criteria
 
