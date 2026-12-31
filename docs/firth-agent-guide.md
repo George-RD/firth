@@ -683,17 +683,24 @@ reads the shape of every call, did not stop before that call), the hint ends
 by saying so ("That edit was
 checked assuming `f`, which has an error of its own, keeps its stack
 effect."), and `message_params.edit_assumes` lists those words.
-A definition with a syntax error is reported once, at its first one, and the
+A definition with a syntax error is reported at its first one, and the
 checker goes on with the next definition. A word whose stack effect could be
-read keeps it, so its callers are checked. If it could not, the word's report
-lists the callers that were not checked. When the syntax error is in a type, an
-`import`, a `use`, the head of a vocabulary or a word's name, and after a text
-that is not a token, only syntax errors are reported until it is mended. At
-most 20 syntax errors are reported in one file, and the last says how many more
-there are. When the brackets of a word do not close, the report names the open
-bracket, with its line and column, and if one change of the closing brackets
-stands out, the hint gives it as likely and says whether the word is accepted
-with it. It is a guess from the shape and the indentation of the word.
+read keeps it, so its callers are checked; a wrong type in that effect has a
+report of its own. If it could not be read, the word's report lists the callers
+that were not checked, or they get `firth.type.unchecked-word`. When the syntax
+error is in a `record` or `variant` declaration, an `import`, a `use`, the head
+of a vocabulary or a word's name, and after a text that is not a token, only
+syntax errors are reported until it is mended. At most 20 syntax errors are
+reported in one file, and the last says how many more there are.
+When the brackets of a word do not close, the report names the open bracket,
+with its line and column. Where the word can be checked, each single change of a
+closing bracket is tried, and the hint gives one as likely when the word
+type-checks with it and with no other. If it does with several, the hint gives
+the one that fits the indentation of the lines best and says that there are
+others, or, when the lines do not tell, says that more than one fits and gives
+none. A likely change is still a guess at what you meant. Two mistakes in one
+word, or a bracket mistake beside a type error, get no change, only the open
+brackets; so does a word too large to try them all.
 A duplicate name or a `use` that names no vocabulary in the
 file or reuses an alias ends that file there: the words before a bad `use` are still reported.
 An imported file with such an error is reported under its own path, and each

@@ -44,17 +44,27 @@ and `todo.line-only-report-places` are about the order and the place of reports.
 
 The parser goes on with the next declaration (`parseEach`,
 `src/elaborator/Firth/Parser.lean`). A word that did not parse keeps its
-declared stack effect, so its callers are checked. Where a type, an import, a
-`use`, a vocabulary's head or a word's name could not be read, and after a text
-that is not a token, only syntax errors are reported.
+declared stack effect, so its callers are checked. Where a `record` or `variant`
+declaration, an import, a `use`, a vocabulary's head or a word's name could not
+be read, and after a text that is not a token, only syntax errors are reported.
+A caller of a word whose stack effect was not read is named in that word's
+report, or has `firth.type.unchecked-word`.
 
-`src/elaborator/Firth/Brackets.lean` tries every single change of the closing
-brackets (up to three of a kind missing or too many, one in place of another,
-two in the wrong order), and weighs what is left against the shape of `if`,
-`match` and `locals` and the indentation. The hint gives a change only when one
-stands out, calls it likely, and says whether the word is accepted with it.
-Two mistakes in one word get no suggestion, only the list of what is open.
+`src/elaborator/Firth/Brackets.lean` finds every single change of a closing
+bracket (`}`, `]` or `] if` missing, too many, in place of another or swapped
+with the next) after which all of them close, and the word is type-checked with
+each. The hint calls one likely when the word type-checks with it alone. Of
+several, the indentation of a word that has any may choose one, and the hint
+says that others fit too; else it says that more than one fits and gives none.
+When none fits, or the work limit (`bracketLimit`) does not allow all of them to
+be tried, it only names what is open and where the missing one belongs.
+
+Not covered: two mistakes in one word, and a bracket mistake beside a type error
+of the same word, get no suggestion. A `] if` is tried only after two quotations.
+A miscounted bracket of a stack effect, a list of names, a type, a sequence or a
+vocabulary has the report of that place. `todo.match-arm-if` is about an `if`
+after an arm.
 
 The planted cases are in `runBracketTests`
-(`src/agent/Firth/Agent/ElaboratorDiagnosticsTest.lean`), and `runRecoveryTests`
-and `runRepairTests` (`src/elaborator/FirthParserTest.lean`).
+(`src/agent/Firth/Agent/ElaboratorDiagnosticsTest.lean`), and `runRecoveryTests`,
+`runRepairTests` and `runLongFileTest` (`src/elaborator/FirthParserTest.lean`).

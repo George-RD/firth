@@ -1558,6 +1558,17 @@ private def startsDeclaration (tokens : Array Token) (i : Nat) : Bool :=
       else shaped
   | _ => false
 
+/-- Whether a `}` that can end the vocabulary around a word comes after the
+token that ends at `place`: one straight after a `;` or another `}`. -/
+private def vocabularyEnds (tokens : Array Token) (place : Position) (i : Nat) : Bool :=
+  if h : i < tokens.size then
+    if tokens[i].kind == .identifier "vocab" then false
+    else if place.offset ≤ tokens[i].span.start.offset && isSymbol "}" tokens[i] && i > 0 &&
+        (tokens[i - 1]?).any (fun before => isSymbol ";" before || isSymbol "}" before) then true
+    else vocabularyEnds tokens place (i + 1)
+  else false
+termination_by tokens.size - i
+
 /-- The first declaration from token `i` on, or the end of the tokens. -/
 private def nextDeclaration (tokens : Array Token) (i : Nat) : Nat :=
   if i < tokens.size then
@@ -1653,6 +1664,12 @@ private partial def readDeclarations (p : Parser) (closing : Option String) (imp
     | none => andThen one (readDeclarations after closing importsOpen state)
   let keep (word : WordDefinition) (e : Option ParseError) (effectRead : Bool) (bodyAt : Option Nat)
       (next : Nat) :=
+    -- A bracket after an early `;` is not the word's when the vocabulary
+    -- around it needs it.
+    let e := e.map fun e => match e.closedBy with
+      | some ("}", span, .move) => if closing.isSome && !vocabularyEnds p.tokens span.stop p.index then
+          { e with closedBy := none } else e
+      | _ => e
     let (at_, known) := match e with
       | some e => resume e next
       | none => (next, true)

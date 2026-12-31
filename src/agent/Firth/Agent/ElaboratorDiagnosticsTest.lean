@@ -308,6 +308,10 @@ def runBracketTests : IO Unit := do
     (": up (forall ρ; ρ n:Int -- ρ r:Int)\n  locals { n } { n [ 1 prim + call };", [
       ⟨"firth.syntax.invalid-item", 2, 36, "`}` cannot close the `[` at line 2, column 20, which is still open.",
         "Likely one `]` is missing after `+`, at line 2, column 30: write `]` there. With that, `up` type-checks."⟩]),
+    -- The last word of a vocabulary: the `}` after its `;` is the vocabulary's.
+    ("vocab v {\n  : same (forall ρ; ρ n:Int -- ρ r:Int)\n    locals { n } { n ;\n}", [
+      ⟨"firth.syntax.definition-ended-early", 3, 22, "the `{` of a `locals` body at line 3, column 18 is still open.",
+        "Likely one `}` is missing after `n`, at line 3, column 21: write `}` there. With that, `v.same` type-checks."⟩]),
     -- The lines of a `locals` body in the column of its `{`.
     (": zero (forall ρ; ρ n:Int -- ρ r:Int)\n  locals { n }\n  { n 0 prim =\n  [ 1 ]\n  [ n ] if ;", [
       ⟨"firth.syntax.definition-ended-early", 5, 12, "the `{` of a `locals` body at line 3, column 3 is still open.",
