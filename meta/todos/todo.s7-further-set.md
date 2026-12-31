@@ -1,0 +1,39 @@
+---
+node: firth.toolchain.agent
+status: open
+created: 2026-12-31
+---
+
+## Goal
+
+Find out whether Firth's lead in the trial of whole programs holds when it does
+not rest on one slip. In that trial (`eval/s7/programs/results-2026-12-31.md`)
+15 of the 30 Python failures were only a byte that is not UTF-8, printed as an
+escape on standard error. No visible case showed the rule, and none showed the
+other slips, so 29 of the 30 authors never learned that their program was wrong.
+With error text not compared, or without the marked cases, no difference was
+shown. The tasks were chosen so that Python fails some of the time, and Firth's
+authors wrote about 11 times the tokens.
+
+## Acceptance criteria
+
+- A further set of whole programs, written and pinned before any of its trials,
+  whose tasks are not chosen for a weakness of Python. How they were chosen is
+  written down, and somebody who did not write them checks it.
+- For each task the visible cases show every rule of its page about bytes: bytes
+  that are not UTF-8 in the output and in each kind of error message, the bytes
+  that separate fields, and carriage returns.
+- Holes in the hidden cases are looked for with as many planted slips in Firth
+  as in Python.
+- Effort is equal, or authors in both languages can run their own programs on the
+  visible cases, with `firth check` for Firth. The pre-registration says which,
+  and how equal effort is measured.
+- Tasks, samples and the rule of comparison are fixed beforehand. The first
+  answer, the final one and the tokens stand in one table.
+- The report says beside its answer whether the lead of 31 December held.
+
+## Traceability
+
+`dec.real-software-direction` section 1 (R8). Follows
+`todo.s7-real-software-tier`. `todo.s7-author-enforced-allowlist` has what an
+author who may run the checker needs.

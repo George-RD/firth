@@ -32,7 +32,13 @@ docs solves small tasks in Firth and in Python, and hidden tests score both.
   `programs.py` builds prompts and feedback, runs answers in the sandbox in both
   languages and scores them, `audit.py` audits an author, `analyse.py` prints a
   run's tables and its stated answer, and `test_programs.py` checks all three
-  with planted programs, logs and results. It holds no task.
+  with planted programs, logs and results. The tasks are in encrypted archives
+  (`programs/keys.md`). The trial of 27 to 31 December 2026 is reported in
+  `programs/results-2026-12-31.md`: by the rule fixed beforehand "Yes, for
+  programs of this kind": 44 or 43 of 60 programs in Firth and 30 of 60 in Python
+  within two rounds, 29 and 27 on the first answer. The tasks are about bytes and
+  integers and were chosen so that Python sometimes fails, and the lead rests on
+  one slip, a byte that is not UTF-8 in an error message.
 - `harness.py repair` builds a second-round prompt showing each failing
   answer's result on the visible example only. Hidden tests are never shown.
 - `classify.py` labels why each failed task failed. Tasks that need a
