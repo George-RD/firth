@@ -29,6 +29,10 @@ which it leaves out and why.
 `decimal.parse` allows leading zeros. `inventory` does not, so `read.whole-number` in
 `examples/tools/inventory/reading.firth` looks for one first. Either the library has a
 parse that refuses them, or the comment of `decimal.parse` says how to.
+Larger programs, about 20, met the same with a field of digits alone: `"-7"` and
+`"0000000007"` are both numbers to `decimal.parse`, so a program that allows no sign, or at
+most so many digits, tests for that first. A parse for digits only, with the greatest number
+of digits given, would do both. (`todo.text-class-words` has the test and the padding.)
 
 `map.get` and `map.put` are proved and recorded (`src/proofs/Stdlib/Map.lean`): the
 map's lookup after insert, from the criterion about proofs. So are `text.lines` and

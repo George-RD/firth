@@ -18,8 +18,24 @@ two negatives.
 `checked.add`, `checked.sub`, `checked.negate`, `checked.mul`,
 `checked.quotient` and `checked.remainder`.
 
+Division that rounds to the nearest is missing as well (found while writing about 20 larger
+programs). 7 divided by 4 is 1 with `prim div` and with `checked.quotient`, and the nearest
+is 2. The usual way, to add half the divisor first, is wrong for a half below 0 and near the
+end of the range:
+
+```firth
+: nearest ( a:Int b:Int -- q:Int ) locals { a b } { a b 2 prim div prim + b prim div };
+```
+
+leaves -1 for -6 and 4, where rounding a half away from zero gives -2, and traps for
+9223372036854775807 and 4, whose result fits.
+
 ## Acceptance criteria
 
+- `std:checked.firth` has a quotient rounded to the nearest, a half away from zero, that
+  leaves `Option.none` when the result does not fit and for a divisor of 0. Its cases are
+  written by hand: every pair of signs, an exact half, just below and above one, an odd and
+  an even divisor, and both ends of the range as `a` and as `b`.
 - Done: the words are in the standard library with hand-written cases at both
   ends of the range, and `calc` imports them. A failure is `Option.none`, and so
   is a divisor of 0.
