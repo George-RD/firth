@@ -44,12 +44,16 @@ private def expectSpanFailure (source code : String) (start stop : Nat) : IO Uni
   | _ => fail s!"expected one span failure for {source}"
 
 /-- Every syntax error of a source, by code, line and column. -/
-private def expectErrors (source : String) (errors : List (String × Nat × Nat)) : IO Unit :=
+private def errorsOf (source : String) : List (String × Nat × Nat) :=
   match parse source with
-  | .success _ => fail s!"expected errors for {source}"
+  | .success _ => []
   | .failure found =>
-      let found := found.map fun error => (error.code, error.primary.start.line, error.primary.start.column)
-      expectEq found errors s!"errors for {source}: {repr found}"
+      found.map fun error => (error.code, error.primary.start.line, error.primary.start.column)
+
+private def expectErrors (source : String) (errors : List (String × Nat × Nat)) : IO Unit := do
+  if errors.isEmpty then fail s!"no errors are expected for {source}"
+  let found := errorsOf source
+  expectEq found errors s!"errors for {source}: {repr found}"
 
 /-- Code and byte offsets only, for sources whose columns are not offsets. -/
 private def expectOffsets (source code : String) (start stop : Nat) : IO Unit :=
@@ -129,6 +133,23 @@ private def runRecoveryTests : IO Unit := do
     [("firth.syntax.unexpected-token", 1, 8), ("firth.syntax.invalid-item", 3, 20)]
   expectErrors ": f ( -- r:Int ) 1 ;\nimport \"x.firth\";\nimport \"y.firth\";"
     [("firth.syntax.misplaced-import", 2, 1)]
+  -- The `:` of a label starts no definition with a space before it either,
+  -- and a word of the language that is used as a name starts no declaration.
+  expectErrors ": f (xs : Seq (Seq Int) -- ys : Seq (Seq Int)) } ;\n: g (x:Int -- y:Int) 1 prim + } ;"
+    [("firth.syntax.invalid-item", 1, 48), ("firth.syntax.invalid-item", 2, 31)]
+  expectErrors "record Box { a:Int^zz xs : Seq (Seq Int) }\n: g (x:Int -- y:Int) 1 prim + } ;"
+    [("firth.syntax.invalid-usage", 1, 20), ("firth.syntax.invalid-item", 2, 31)]
+  expectErrors ": f (n:Int -- y:Int)\n  dup locals { export n } {\n    export n prim +\n  };\n: g (x:Int -- y:Int) 1 prim + } ;"
+    [("firth.syntax.invalid-name", 2, 16), ("firth.syntax.invalid-item", 5, 31)]
+  expectErrors ": f (n:Int -- y:Int) [\n   import 7 ] call;" [("firth.syntax.invalid-name", 2, 4)]
+  -- What is compared is refused when an error is missing, is one too many or
+  -- is a column off.
+  let two := ": f ( -- r:Int ) [ 1 ;\n: g ( -- r:Int ) 1 } ;"
+  let first := ("firth.syntax.definition-ended-early", 1, 22)
+  for wrong in [[("firth.syntax.invalid-item", 2, 20)], [first], [first, ("firth.syntax.invalid-item", 2, 21)],
+      [first, ("firth.syntax.invalid-item", 2, 20), ("firth.syntax.invalid-item", 2, 20)]] do
+    if (← (expectErrors two wrong).toBaseIO) matches .ok _ then
+      fail s!"wrong errors were taken for those of {two}: {repr wrong}"
   -- Twenty reports, and the last says how many more there are.
   let many := "\n".intercalate ((List.range 25).map fun i => s!": f{i} ( -- r:Int ) 1 ] ;")
   match parse many with
@@ -157,37 +178,49 @@ private def bracketed : String := ": blend
         locals { own }
         { own xs i 1 prim + low high blend prim + } } ] if };"
 
-/-- Each closing bracket of `bracketed` left out, and each written twice: the
-change that is suggested has to give back the word as it was. -/
+/-- Each closing bracket of `bracketed` left out, written twice and exchanged:
+one of the changes that close every bracket gives back the word as it was. -/
 private def runRepairTests : IO Unit := do
   let chars := bracketed.toList
+  -- The tokens after `;`, or a bracket, that keeps the word from being read.
   let bodyOf (source : String) : IO (List TokenKind) := do
-    match (← success source).declarations with
-    | [.word _] => pure ()
-    | _ => fail "expected one word"
-    -- With a bracket too many before its `;` the body is kept as tokens.
-    match (parseEach ((source.dropEnd 1).toString ++ "];")).words with
-    | [word] => pure ((word.body.map (·.kind)).filter (· != .symbol ";") |>.dropLast)
-    | _ => throw (IO.userError "expected one word that does not parse")
-  let whole ← bodyOf bracketed
-  let mut right := 0
-  let mut silent := 0
+    match (parseEach source).words with
+    | [word] => pure (word.body.map (·.kind))
+    | _ => throw (IO.userError s!"expected one word that does not parse: {source}")
+  let _ ← success bracketed
+  let whole := (← bodyOf ((bracketed.dropEnd 1).toString ++ "];")).filter (· != .symbol ";") |>.dropLast
+  let restores (source : String) (whole : List TokenKind) : IO Bool := do
+    let tokens := match (parseEach source).words with
+      | [word] => word.body.toArray
+      | _ => #[]
+    let some (edits, _) := Brackets.closingEdits tokens 100000 | pure false
+    pure (edits.any fun edit => ((edit.apply tokens).toList.map (·.kind)).filter (· != .symbol ";") == whole)
+  let mut tried := 0
   for (c, i) in chars.zipIdx do
     if c != ']' && c != '}' then continue
     -- Not the braces round the names of a `locals`.
     if (chars.drop (i + 1)).dropWhile (·.isWhitespace) |>.head? |>.any (· == '{') then continue
-    for edited in [chars.take i ++ chars.drop (i + 1), chars.take i ++ [c, ' '] ++ chars.drop i] do
-      match (parseEach (String.ofList edited)).words with
-      | [word] =>
-          let tokens := word.body.toArray
-          let some (stop, still) := Brackets.stopOf tokens | fail s!"no bracket is wrong without the one at {i}"
-          match Brackets.repairs tokens stop still.isEmpty with
-          | [(_, repaired)] =>
-              if (repaired.toList.map (·.kind)).filter (· != .symbol ";") == whole then right := right + 1
-              else fail s!"the change suggested for the bracket at {i} is another: {String.ofList edited}"
-          | _ => silent := silent + 1
-      | _ => fail s!"expected one word that does not parse: {String.ofList edited}"
-  if silent > 2 then fail s!"no change stands out {silent} times, and {right} times the right one does"
+    let other := if c == ']' then '}' else ']'
+    for middle in [[], [c, ' ', c], [other]] do
+      let edited := String.ofList (chars.take i ++ middle ++ chars.drop (i + 1))
+      tried := tried + 1
+      if !(← restores edited whole) then fail s!"no change gives back the word: {edited}"
+      -- Nor does one give a word with another bracket: the comparison tells.
+      if ← restores edited (whole ++ [.symbol "]"]) then fail s!"a word with a bracket too many was taken for the right one: {edited}"
+  expectEq tried 33 "the brackets tried"
+  -- Without enough work allowed there is no answer, not a part of one.
+  if (Brackets.closingEdits ((← bodyOf ((bracketed.dropEnd 1).toString ++ "];")).toArray |>.map fun kind =>
+      { kind, span := ⟨⟨0, 1, 1⟩, ⟨1, 1, 2⟩⟩ }) 100).isSome then fail "a search was cut short and answered"
+
+/-- A file that parses is read in time in proportion to its length. Reading
+on to the end of the file at every word took over a minute for this one. -/
+private def runLongFileTest : IO Unit := do
+  let source := "\n".intercalate ((List.range 8000).map fun i => s!": w{i} (x:Int -- y:Int) 1 prim + ;")
+  let started ← IO.monoMsNow
+  let file ← success source
+  let took := (← IO.monoMsNow) - started
+  expectEq file.declarations.length 8000 "the words of a long file"
+  if took > 20000 then fail s!"a file of 8000 words took {took} ms to read"
 
 private def runFirstErrorTests : IO Unit := do
   -- The first error in the source is reported, lexical or not.
@@ -662,4 +695,5 @@ def runParserTests : IO Unit := do
 def main : IO Unit := do
   runParserTests
   runRecoveryTests
+  runLongFileTest
   runRepairTests

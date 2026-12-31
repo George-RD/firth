@@ -98,6 +98,8 @@ structure ParseError where
   one, or at the end of a word with a bracket open: which are open, and the
   likely repair (`Brackets.lean`). -/
   brackets : Option Brackets.Report := none
+  /-- For an error inside a word: the word. -/
+  word : Option String := none
   /-- For a word whose stack effect did not parse: the words that call it,
   which were not checked for that reason. -/
   unchecked : List String := []
@@ -206,6 +208,8 @@ structure MatchInfo where
 /-- A word whose definition did not parse. -/
 structure BrokenWord where
   name : String
+  /-- Where its definition starts. -/
+  start : Position
   /-- Its first error. None when that is a name with a `_` in it that an
   earlier report says to rename everywhere. -/
   error : Option ParseError
@@ -1515,28 +1519,59 @@ private def underscoreError (all : Array Token) (tokens : List Token) (reported 
     | _ => none
 
 /-- Whether a declaration starts at token `i`, for a reader that has lost its
-place. A `:` that touches the name before it belongs to a label of a stack
-effect or of a record, as in `xs:Seq (Seq Int)`. -/
+place. It may be inside a stack effect, a record or a body, so a `:` that
+belongs to a label (`xs:Seq (Seq Int)`, `xs : Seq (Seq Int)`) is none, nor is a
+word of the language that is used there as a name. -/
 private def startsDeclaration (tokens : Array Token) (i : Nat) : Bool :=
   let kind (i : Nat) : Option TokenKind := tokens[i]?.map (·.kind)
   let previous := if i == 0 then none else tokens[i - 1]?
   let startsLine := match previous, tokens[i]? with
     | some before, some token => before.span.stop.line < token.span.start.line
     | _, _ => true
-  let afterAnother := startsLine || previous.any fun before => isSymbol ";" before || isSymbol "}" before
-  let label := match previous, tokens[i]? with
-    | some { kind := .identifier _, span }, some token => span.stop.offset == token.span.start.offset
-    | _, _ => false
-  match kind i, kind (i + 1) with
-  | some (.symbol ":"), some (.identifier name) =>
-      -- One with no stack effect is one only where nothing else can be.
-      !label && (kind (i + 2) == some (.symbol "(") || (!name.front.isUpper &&
-        (previous.any (isSymbol ";") || (startsLine && (tokens[i]?).any (·.span.start.column == 1)))))
-  | some (.identifier "record"), some (.identifier name) | some (.identifier "variant"), some (.identifier name) =>
-      startsTypeDeclaration tokens i || (afterAnother && name.front.isUpper && !name.contains '.')
-  | some (.identifier name), next =>
-      ["import", "export", "use", "vocab"].contains name && afterAnother && next != some (.symbol ":")
-  | _, _ => false
+  let after (text : String) := previous.any (isSymbol text)
+  let atMargin := startsLine && (tokens[i]?).any (·.span.start.column == 1)
+  match kind i with
+  | some (.symbol ":") => match kind (i + 1) with
+      | some (.identifier name) =>
+          -- What follows the `:` of a label is a type.
+          let label := match previous, tokens[i]? with
+            | some { kind := .identifier _, span }, some token =>
+                span.stop.offset == token.span.start.offset || name.front.isUpper
+            | _, _ => false
+          -- One with no stack effect is one only where nothing else can be.
+          !label && (kind (i + 2) == some (.symbol "(") ||
+            (!name.front.isUpper && (after ";" || atMargin)))
+      | _ => false
+  | some (.identifier word) =>
+      let shaped := match word, kind (i + 1), kind (i + 2) with
+        | "import", some (.string _), _ => true
+        | "vocab", some (.identifier _), next => next == some (.symbol "{")
+        | "use", some (.identifier _), next => next == some (.symbol ";") || next == some (.identifier "as")
+        | "export", some (.identifier _), some (.identifier _) => true
+        | "export", some (.identifier _), next => next == some (.symbol ";")
+        | "record", some (.identifier name), _ | "variant", some (.identifier name), _ =>
+            startsTypeDeclaration tokens i ||
+              ((startsLine || after ";" || after "}") && name.front.isUpper && !name.contains '.')
+        | _, _, _ => false
+      if ["import", "vocab", "use", "export"].contains word then
+        (after ";" && kind (i + 1) != some (.symbol ":")) || (shaped && (after "}" || atMargin))
+      else shaped
+  | _ => false
+
+/-- The first declaration from token `i` on, or the end of the tokens. -/
+private def nextDeclaration (tokens : Array Token) (i : Nat) : Nat :=
+  if i < tokens.size then
+    if startsDeclaration tokens i then i else nextDeclaration tokens (i + 1)
+  else tokens.size
+termination_by tokens.size - i
+
+/-- The last declaration that starts before token `i`, or the first token. -/
+private def lastDeclaration (tokens : Array Token) : Nat → Nat
+  | 0 => 0
+  | i + 1 => if startsDeclaration tokens i then i else lastDeclaration tokens i
+
+/-- How many syntax errors of a file are reported. -/
+def maxSyntaxReports : Nat := 20
 
 /-- What has been read of a file. -/
 private structure ReadState where
@@ -1570,7 +1605,10 @@ private partial def readDeclarations (p : Parser) (closing : Option String) (imp
   -- a name with a `_` when that comes first.
   let report (e : Option ParseError) (stop : Nat) : Option ParseError :=
     let tokens := (p.tokens.extract p.index stop).toList
-    match underscoreError p.tokens tokens state.underscored, e with
+    -- Once as many are named as a file has reports, no other would be shown.
+    let named := if state.underscored.length ≥ maxSyntaxReports then none else
+      underscoreError p.tokens tokens state.underscored
+    match named, e with
     | some u, some e => if e.primary.start.offset < u.primary.start.offset then some e else some u
     | some u, none => some u
     | none, some e =>
@@ -1586,17 +1624,15 @@ private partial def readDeclarations (p : Parser) (closing : Option String) (imp
     { noted state e with loose := e.toList ++ state.loose }
   let andThen (one : Declaration) (rest : List Declaration × Parser × Option Span × ReadState) :=
     (one :: rest.1, rest.2)
-  let next := ((List.range (p.tokens.size - (p.index + 1))).map (· + (p.index + 1))).find? (startsDeclaration p.tokens)
-    |>.getD p.tokens.size
+  -- Only asked for after an error, as it may be far away.
+  let nextStart := fun (_ : Unit) => nextDeclaration p.tokens (p.index + 1)
   -- Where to go on after an error, and whether the vocabulary around it is
   -- still known. Its `}` is a single one after the word's `;`, or in place of it.
-  let resume (e : ParseError) : Nat × Bool := if closing.isNone then (next, true) else
-    let ends := ((List.range (next - p.index)).map (· + p.index)).filter fun i => (p.tokens[i]?).any (isSymbol ";")
-    match ends.getLast? with
-    | some last =>
-        if last + 1 == next then (next, true)
-        else if last + 2 == next && (p.tokens[last + 1]?).any (isSymbol "}") && e.closedBy.isNone then (last + 1, true)
-        else (next, false)
+  let resume (e : ParseError) (next : Nat) : Nat × Bool := if closing.isNone then (next, true) else
+    match (p.tokens.extract p.index next).toList.reverse.findIdx? (isSymbol ";") with
+    | some 0 => (next, true)
+    | some 1 => if (p.tokens[next - 1]?).any (isSymbol "}") && e.closedBy.isNone then (next - 1, true) else (next, false)
+    | some _ => (next, false)
     | none =>
         if !(p.tokens[next - 1]?).any (isSymbol "}") then (next, true)
         else if (Brackets.stopOf (p.tokens.extract p.index (next - 1))).any (·.2.isEmpty) then (next - 1, true)
@@ -1606,7 +1642,8 @@ private partial def readDeclarations (p : Parser) (closing : Option String) (imp
     else ([], { p with index := at_ }, none, { state with whole := false, lost := true })
   -- An error in what is no word.
   let refuse (e : ParseError) (whole : Bool := false) (importsOpen : Bool := false) :=
-    let (at_, known) := resume e
+    let next := nextStart ()
+    let (at_, known) := resume e next
     goOn at_ known { loosely state (report (some e) next) with whole := state.whole && whole } importsOpen
   -- A declaration, unless it has a name with a `_`. What it declares is then
   -- not known either.
@@ -1615,11 +1652,14 @@ private partial def readDeclarations (p : Parser) (closing : Option String) (imp
     | some e => readDeclarations after closing importsOpen { loosely state (some e) with whole := false }
     | none => andThen one (readDeclarations after closing importsOpen state)
   let keep (word : WordDefinition) (e : Option ParseError) (effectRead : Bool) (bodyAt : Option Nat)
-      (at_ : Nat) (known : Bool) :=
+      (next : Nat) :=
+    let (at_, known) := match e with
+      | some e => resume e next
+      | none => (next, true)
     let e := report e next
     let body := (bodyAt.map fun start => (p.tokens.extract start at_).toList).getD []
     let span := mkSpan t.span.start (((p.tokens[at_ - 1]?).map (·.span.stop)).getD word.span.stop)
-    andThen (.word { word with body := [], span, broken := some { name := word.name, error := e, effectRead, body } })
+    andThen (.word { word with body := [], span, broken := some { name := word.name, start := t.span.start, error := e, effectRead, body } })
       (goOn at_ known (noted state e))
   match t.kind with
   | .identifier "import" =>
@@ -1654,9 +1694,10 @@ private partial def readDeclarations (p : Parser) (closing : Option String) (imp
   | .identifier "vocab" =>
       if closing.isSome then
         let state := loosely state (some (err "firth.syntax.nested-vocabulary" t.span .validation))
-        ([], { p with index := next }, none, { state with whole := false, lost := true }) else
+        ([], { p with index := nextStart () }, none, { state with whole := false, lost := true }) else
       match parseName (bump p) false >>= fun (n, ns, p1) => takeSymbol p1 "{" |>.map (n, ns, ·) with
       | .error e =>
+          let next := nextStart ()
           readDeclarations { p with index := next } none false
             { loosely state (report (some e) next) with whole := false, lost := true }
       | .ok (n, ns, inside) =>
@@ -1670,31 +1711,28 @@ private partial def readDeclarations (p : Parser) (closing : Option String) (imp
           match current (bump p) with
           | some { kind := .identifier name, span } =>
               if !name.contains '_' then refuse e else
-              let (at_, known) := resume e
               let (effect, effectRead) := match parseStackEffect (bump (bump p)) with
                 | .ok (effect, _) => (effect, true)
                 | .error _ => (noEffect span, false)
-              keep { name, effect, body := [], span } (some e) effectRead none at_ known
+              keep { name, effect, body := [], span } (some e) effectRead none (nextStart ())
           | _ => refuse e
       | .ok (name, nameSpan, p1) =>
           match parseStackEffect p1 with
           | .error e =>
-              let (at_, known) := resume e
               keep { name, effect := noEffect nameSpan, body := [], span := nameSpan }
-                (some e) false none at_ known
+                (some e) false none (nextStart ())
           | .ok (effect, p2) =>
               match parseItems p2 ";" with
               | .error e =>
-                  let (at_, known) := resume e
                   keep { name, effect, body := [], span := effect.span } (some e) true
-                    (some p2.index) at_ known
+                    (some p2.index) (nextStart ())
               | .ok (body, after, close) =>
                   let word : WordDefinition := { name, effect, body, span := mkSpan t.span.start close.stop }
                   if ((p.tokens.extract p.index after.index).any fun token => match token.kind with
                       | .identifier written => written.contains '_'
                       | _ => false) then
                     let e := report none after.index
-                    andThen (.word { word with body := [], broken := some { name, error := e, effectRead := true } })
+                    andThen (.word { word with body := [], broken := some { name, start := t.span.start, error := e, effectRead := true } })
                       (readDeclarations after closing false (noted state e))
                   else andThen (.word word) (readDeclarations after closing false state)
   | .identifier "record" => match parseTypeDecl p t .record with
@@ -1709,7 +1747,7 @@ private partial def readDeclarations (p : Parser) (closing : Option String) (imp
   | .symbol ";" => refuse (err "firth.syntax.invalid-declaration" t.span .grammar none
       (if p.index > 0 && (p.tokens[p.index - 1]?).any (isSymbol "}") then some ";" else none)) true importsOpen
   -- The `}` of a vocabulary that is no longer known.
-  | .symbol "}" => if state.lost then readDeclarations { p with index := next } none false state
+  | .symbol "}" => if state.lost then readDeclarations { p with index := nextStart () } none false state
       else refuse (err "firth.syntax.invalid-declaration" t.span .grammar)
   | _ => refuse (err "firth.syntax.invalid-declaration" t.span .grammar)
 where
@@ -1717,13 +1755,13 @@ where
   noEffect (span : Span) : StackEffect := { rowBinders := [], rows := [], input := [], output := [], span }
 
 /-- The error of a word that did not parse. Where its brackets do not close, it
-says which are open and what the likely mistake is. Of changes that are as
-likely as each other, one is given only when it alone is accepted:
-`accepts` says whether the word is with the body it is given, where that is
-known. -/
-def BrokenWord.explained (word : BrokenWord) (accepts : List Item → Option Bool := fun _ => none) :
-    Option ParseError := do
-  let error ← word.error
+says which are open, and, of the single changes that close them, which the word
+type-checks with. `accepts` says whether it does with the body it is given and
+what is left of the work it may do, or none when that was not enough. Without
+it, or when `work` does not suffice for every change, none is suggested. -/
+def BrokenWord.explained (word : BrokenWord) (work : Nat := 0)
+    (accepts : Option (List Item → Nat → Option (Bool × Nat)) := none) : Option ParseError := do
+  let error ← word.error.map fun error => { error with word := some word.name }
   if !["firth.syntax.invalid-item", "firth.syntax.malformed-match", "firth.syntax.definition-ended-early",
       "firth.syntax.unexpected-eof"].contains error.code then some error else
   let tokens := word.body.toArray
@@ -1733,25 +1771,40 @@ def BrokenWord.explained (word : BrokenWord) (accepts : List Item → Option Boo
     | some token => token.span == error.primary
     | none => (tokens.back?).any (·.span.stop.offset ≤ error.primary.start.offset)
   if !same then some error else
-  let report : Brackets.Report := { word := word.name, «open» }
+  let report (outcome : Brackets.Outcome) : Option ParseError :=
+    some { error with brackets := some { word := word.name, «open», outcome } }
   -- A `;` before the last token ends the word early, which `closedBy` is about.
   let early := (tokens.toList.drop stop).dropLast.any (isSymbol ";")
-  if word.cut || early || error.closedBy.isSome then some { error with brackets := some report } else
-  let found := (Brackets.repairs tokens stop «open».isEmpty).filterMap fun (repair, edited) =>
-    match parseItems { tokens := edited, index := 0, eofPosition := error.primary.stop } ";" with
-    | .ok (body, after, _) => if (current after).isSome then none else some (repair, body)
-    | .error _ => none
-  let report := match found with
-    | [] => report
-    | [(repair, body)] => { report with repair := some repair, accepted := accepts body }
-    | several =>
-        match if several.length > 4 then [] else several.filter (accepts ·.2 == some true) with
-        | [(repair, _)] => { report with repair := some repair, accepted := some true }
-        | _ => { report with several := true }
-  some { error with brackets := some report }
-
-/-- How many syntax errors of a file are reported. -/
-def maxSyntaxReports : Nat := 20
+  if word.cut || early || error.closedBy.isSome then report .untried else
+  -- Whether the word type-checks with these tokens, and the work left.
+  let check (tokens : Array Token) (left : Nat) : Option (Bool × Nat) := do
+    let accepts ← accepts
+    -- Reading them is work too.
+    if left < tokens.size then none else
+    match parseItems { tokens, index := 0, eofPosition := error.primary.stop } ";" with
+    | .ok (body, after, _) => if (current after).isSome then pure (false, left - tokens.size) else accepts body (left - tokens.size)
+    | .error _ => pure (false, left - tokens.size)
+  if «open».isEmpty && stop == tokens.size then
+    let ended := tokens.push { kind := .symbol ";", span := (tokens.back?.map (·.span)).getD error.primary }
+    report (Brackets.unended tokens ((check ended work).any (·.1))) else
+  if accepts.isNone then report .untried else
+  let some (edits, left) := Brackets.closingEdits tokens work | report .untried
+  let rec accepted (left : Nat) (found : List Brackets.Edit) : List Brackets.Edit → Option (List Brackets.Edit)
+    | [] => some found.reverse
+    | edit :: rest => do
+        let (fits, left) ← check (edit.apply tokens) left
+        accepted left (if fits then edit :: found else found) rest
+  match accepted left [] edits with
+  | none => report .untried
+  | some [] => report .noneFits
+  | some [edit] => report (.likely (Brackets.repairOf tokens edit) true)
+  | some several =>
+      if !Brackets.indents tokens then report .several else
+      let faults := several.map fun edit => (edit, Brackets.layoutFaults tokens edit)
+      let least := ((faults.map (·.2)).min?).getD 0
+      match faults.filter (·.2 == least) with
+      | [(edit, _)] => report (.likely (Brackets.repairOf tokens edit) false)
+      | _ => report .several
 
 /-- What the parser read of a file, declaration by declaration. -/
 structure Reading where
@@ -1782,11 +1835,12 @@ def Reading.errors (reading : Reading) (explain : BrokenWord → Option ParseErr
     | last :: before => ({ last with more } :: before).reverse
     | [] => []
 
-private partial def brokenWords : List Declaration → List BrokenWord
+/-- The words that did not parse, each with the name it has in the file. -/
+private partial def brokenWords (scope : String := "") : List Declaration → List BrokenWord
   | [] => []
-  | .word word :: rest => word.broken.toList ++ brokenWords rest
-  | .vocabulary _ inside _ :: rest => brokenWords inside ++ brokenWords rest
-  | _ :: rest => brokenWords rest
+  | .word word :: rest => (word.broken.map fun one => { one with name := scope ++ one.name }).toList ++ brokenWords scope rest
+  | .vocabulary name inside _ :: rest => brokenWords (scope ++ name ++ ".") inside ++ brokenWords scope rest
+  | _ :: rest => brokenWords scope rest
 
 /-- Parses a file declaration by declaration. An error in one does not keep
 the parser from the next. -/
@@ -1807,11 +1861,10 @@ def parseEach (source : String) : Reading :=
       -- with a `_` wins the tie.
       let keep (error : ParseError) : Bool := error.code != "firth.syntax.unexpected-eof" &&
         (error.primary.start.offset < e.primary.start.offset || error.code == "firth.syntax.underscore-in-name")
-      let lastStart := (((List.range tokens.size).reverse.find? (startsDeclaration tokens)).bind
-        fun i => (tokens[i]?).map (·.span.start.offset)).getD 0
+      let lastStart := ((tokens[lastDeclaration tokens tokens.size]?).map (·.span.start.offset)).getD 0
       let last (error : ParseError) : Bool := error.primary.start.offset ≥ lastStart
       let loose := state.loose.filter keep
-      let words := (brokenWords declarations).filterMap fun word => match word.error with
+      let words := (brokenWords "" declarations).filterMap fun word => match word.error with
         | some error =>
             if !keep error then none else
             if !last error then some word else
@@ -1829,7 +1882,7 @@ def parseEach (source : String) : Reading :=
         { tokens := result.tokens.toArray, index := 0, eofPosition := result.endPosition } none true {}
       let scannedEnd := source.toList.foldl advance initial
       let sourceEnd := { scannedEnd with offset := source.toUTF8.size }
-      { loose := state.loose, words := brokenWords declarations
+      { loose := state.loose, words := brokenWords "" declarations
         file := if state.whole then some { declarations, span := mkSpan initial sourceEnd } else none }
 
 /-- Parses a file that has to parse as a whole. -/

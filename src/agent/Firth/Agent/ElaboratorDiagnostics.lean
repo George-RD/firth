@@ -157,26 +157,22 @@ private def bracketParams (error : Firth.Elaborator.ParseError) (report : Firth.
         else if error.actual.isNone then
           some s!"The source ends here, but no `;` has ended `{word}`, and {still}"
         else none
-  let listed (count : Nat) (closer : String) := if count == 1 then s!"one `{closer}`" else s!"{count} `{closer}`"
   let likely (repair : Firth.Elaborator.Brackets.Repair) : String :=
     let place := placeOf repair.start
     -- As it is written: `} };`.
     let run := (" ".intercalate repair.run).replace " ;" ";"
-    let after := if repair.after == "a literal" then repair.after else s!"`{repair.after}`"
     let such := s!"among the closing brackets that start at {place}"
     -- A very long run is no help to copy.
     let write := if repair.run.length > 40 then "." else s!": write them as `{run}`."
     match repair.change with
-    | .missing closer count =>
-        let verb := if count == 1 then "is" else "are"
-        if repair.written then s!"Likely {listed count closer} {verb} missing {such}{write}"
-        else s!"Likely {listed count closer} {verb} missing after {after}, at {place}: write `{run}` there."
-    | .surplus closer count =>
-        if repair.run.isEmpty then s!"Likely the `{closer}` at {place} is {if count == 1 then "one" else toString count} too many: remove it."
-        else s!"Likely there {if count == 1 then "is" else "are"} {listed count closer} too many {such}{write}"
+    | .missing closer =>
+        if repair.written then s!"Likely one `{closer}` is missing {such}{write}"
+        else s!"Likely one `{closer}` is missing after {quoted repair.after}, at {place}: write `{run}` there."
+    | .surplus closer =>
+        if repair.run.all (· == ";") then s!"Likely the `{closer}` at {place} is one too many: remove it."
+        else s!"Likely there is one `{closer}` too many {such}{write}"
     | .instead written meant => s!"Likely a `{written}` stands where a `{meant}` belongs {such}{write}"
     | .swapped first second => s!"Likely `{first}` and `{second}` are in the wrong order {such}{write}"
-  let done := if report.repair.any (·.run == [";"]) then "the definition ends" else "every bracket closes"
   let ends := if found == ";" then "A `;` in a word's body always ends the word. " else ""
   -- When the brackets after a `;` already close what it left open.
   let early := error.closedBy.map fun (closer, span, fix) =>
@@ -185,20 +181,25 @@ private def bracketParams (error : Firth.Elaborator.ParseError) (report : Firth.
     | .delete => s!"{closes}, so delete this `;` and keep the `;` that ends the word after that `{closer}`."
     | .move => s!"{closes}, but no `;` ends the word after it, so move this `;` to just after that `{closer}`."
     | .endAfterBody => s!"{closes}, and the body goes on after it with no `;` to end the word, so delete this `;` and end the word with `;` after its last item."
-  message.map fun message => (message, ends ++ if let some early := early then early else match report.repair with
-    | some repair => likely repair ++ match report.accepted with
-        | some true => s!" With that, `{word}` is accepted."
-        | some false => s!" With that {done}, but `{word}` is still refused, for another mistake or because this is not the place."
-        | none => s!" With that {done}."
-    | none =>
-        (if report.several then "More than one change would close every bracket, so none is suggested. " else "") ++
-        match report.open with
-        | [] => if found == ":" || error.actual.isNone then "End the word with `;`."
-            else "Remove a closing bracket that is not meant, or open the one it was to close."
-        | open_ =>
-            let shown := (open_.take 6).map fun one => s!"{openBracket one} at {placeOf one.span.start}"
-            let more := if open_.length > 6 then s!"; and {open_.length - 6} more" else ""
-            s!"Close each open bracket first, innermost first. Open here: {"; ".intercalate shown}{more}.")
+  let openOnes :=
+    let shown := (report.open.take 6).map fun one => s!"{openBracket one} at {placeOf one.span.start}"
+    let more := if report.open.length > 6 then s!"; and {report.open.length - 6} more" else ""
+    s!"Close each open bracket first, innermost first. Open here: {"; ".intercalate shown}{more}."
+  let where_ := match report.open with
+    | [] => "Remove a closing bracket that is not meant, or open the one it was to close."
+    | one :: _ =>
+        let closer := if one.role == .quotation then "]" else "}"
+        s!"{openOnes} If it is the `{closer}` of the innermost that is missing, it belongs between there and here."
+  message.map fun message => (message, ends ++ if let some early := early then early else match report.outcome with
+    | .unended after place checked => s!"End the word with `;` after {quoted after}, at {placeOf place}." ++
+        if checked then s!" With that, `{word}` type-checks." else ""
+    | .likely repair alone => likely repair ++ s!" With that, `{word}` type-checks." ++
+        if alone then "" else " It does with other single changes too; this one fits the indentation of the lines best."
+    | .several => s!"More than one single change of a closing bracket would make `{word}` type-check, so none is suggested. {where_}"
+    | .noneFits => s!"No single change of a closing bracket that was tried makes `{word}` type-check: there may be another mistake in it. {where_}"
+    | .untried => where_)
+where
+  quoted (item : String) : String := if item == "a literal" then item else s!"`{item}`"
 
 /-- A plain-language sentence and a repair hint for a syntax or name error. -/
 private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
@@ -446,7 +447,7 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
     let rest := if error.unchecked.length > 8 then s!" and {error.unchecked.length - 8} more" else ""
     (if hint.isEmpty then "" else hint ++ " ") ++
       s!"Not checked until this is read, because they call this word: {", ".intercalate names}{rest}."
-  .mkObj [("message", .str message), ("hint", .str hint)]
+  .mkObj ([("message", .str message), ("hint", .str hint)] ++ (error.word.map fun word => ("word", Json.str word)).toList)
 
 def parserEnvelope (context : EmissionContext)
     (error : Firth.Elaborator.ParseError) : Envelope :=
