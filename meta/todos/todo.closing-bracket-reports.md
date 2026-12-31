@@ -1,6 +1,6 @@
 ---
 node: firth.toolchain.elaborator
-status: open
+status: done
 created: 2026-12-31
 ---
 
@@ -39,3 +39,22 @@ go on the bracket.
 take away part of the cause. `todo.paren-in-body-diagnostic` has the hints that
 `definition-ended-early` gives now. `todo.lexical-error-hides-earlier-parse-error`
 and `todo.line-only-report-places` are about the order and the place of reports.
+
+## Resolution
+
+The parser goes on with the next declaration (`parseEach`,
+`src/elaborator/Firth/Parser.lean`). A word that did not parse keeps its
+declared stack effect, so its callers are checked. Where a type, an import, a
+`use`, a vocabulary's head or a word's name could not be read, and after a text
+that is not a token, only syntax errors are reported.
+
+`src/elaborator/Firth/Brackets.lean` tries every single change of the closing
+brackets (up to three of a kind missing or too many, one in place of another,
+two in the wrong order), and weighs what is left against the shape of `if`,
+`match` and `locals` and the indentation. The hint gives a change only when one
+stands out, calls it likely, and says whether the word is accepted with it.
+Two mistakes in one word get no suggestion, only the list of what is open.
+
+The planted cases are in `runBracketTests`
+(`src/agent/Firth/Agent/ElaboratorDiagnosticsTest.lean`), and `runRecoveryTests`
+and `runRepairTests` (`src/elaborator/FirthParserTest.lean`).
