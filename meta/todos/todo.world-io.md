@@ -66,6 +66,13 @@ One thing is left, from the second criterion, so this todo stays open:
   no words over `io.read-line`, `io.arg`, `io.read-file` and `io.write-file` that leave
   an `Option` or a `Result` where the primitive leaves a flag. Done is such words in
   `stdlib/`, each with cases written by hand for both outcomes.
+  One of them leaves all arguments as a `Seq Text`. Today every program with several has
+  the same loop of `prim io.arg`, which stops when the flag is false, as `json.firth` and
+  `count.firth` in `examples/tools` do, or reads one after the other and meets
+  `todo.world-under-value-hint`. With `io.arguments ( w:World^linear -- w:World^linear
+  arguments:Seq Text )` a program starts with `io.arguments locals { arguments }`. Its cases
+  have no argument, one that is empty and one that is not UTF-8. (Found again while writing
+  about 20 larger programs.)
 
 The others are met, looked at on 24 December 2026:
 

@@ -64,6 +64,21 @@ with the same five calls takes 22. The one word `skip` of
 `calc` on main, with its `line` named, takes 112,744 steps (6.1%) off the 52
 cases. The estimate above gives 80,824 for it.
 
+A program can also be written without such a word. The sum of a sequence, on 31 December 2026
+with the toolchain of `9c65acb` (the word `sum-from` is the loop of `seq.fold` with `prim +`
+in the place of `f call`):
+
+| | Steps an element | Time an element |
+| --- | --- | --- |
+| `xs 0 [ prim + ] seq.fold` | 30 | 0.46 µs |
+| `xs 0 0 sum-from` | 17 | 0.19 µs |
+
+Steps are from the least `--fuel` with which `firth run` ends at 100 and at 200 elements,
+times from the median of three runs over 2,000,000 on a shared machine, each less what
+`seq.range` takes. The erasure and the VM have changed since. No document says that a library
+word that takes a quotation costs more than a loop. An author of one of about 20 larger
+programs measured a factor of four on a program of their own and found no word about it.
+
 ## Options
 
 The kernel and `Γ` stay as they are in all of them.
@@ -158,3 +173,5 @@ Decide on it apart, once there is a program whose time matters.
   locals, one without, one that takes nothing, and a linear value, with the
   present form planted as a failure.
 - A decision says what is done about "own row".
+- `docs/firth-agent-guide.md` says what a word that takes a quotation costs beside a loop of
+  one's own, measured again on that day's toolchain, unless the two cost the same by then.

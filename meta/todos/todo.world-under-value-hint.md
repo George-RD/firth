@@ -47,8 +47,36 @@ The author of `csv` read the hint and found only the second.
 A primitive has the same report under `firth.type.primitive-input-mismatch`:
 `"a" 0 prim io.arg` in a word that takes the `World`.
 
+Naming both results at the end can hide this report. In
+
+```text
+  0 argument 1 argument locals { first second }
+  { first prim io.write-out first prim io.write-out second prim io.write-out };
+```
+
+`first` is the `World`, since the stack has the first text, the `World` and the second text.
+The only report is `firth.linearity.copy` at the second `first`: "The linear local `first`
+is used more than once". In
+
+```text
+  0 argument 1 argument locals { first second }
+  { second prim io.write-out
+    second "" prim text.eq [ ] [ first prim io.write-out ] if };
+```
+
+it is `firth.linearity.branch-usage`: the false branch uses `first` and the true branch
+does not. Neither report says that the second `argument` found a text where it needs the
+`World`, or that `first` holds the `World`. With `first prim io.write-out` in the true
+branch and nothing in the false one, or with each local used once, the report is the right
+one, at the second `argument`. This was found while writing about 20 larger programs, and
+checked on 31 December 2026 with a build of `9fbe82a`, whose compiler, library and VM are
+those of `899942a` on `main`.
+
 ## Acceptance criteria
 
+- The two programs above with `locals { first second }` are reported at the second
+  `argument`, or their report says that `first` holds the `World` and names the call that
+  left it there.
 - When the operation takes a `World` and the value in its place is of another
   type, with a `World` further down the stack, the hint says that the `World`
   is under that value, and names both ways to reach it: run the operation below
