@@ -38,7 +38,7 @@ own wording is satisfied, not a narrowed reading of it.
 | S5. Non-trivial program, verified to a spec, run in a cost bound | Met | Previously "met" by a program that adds 1, 2 and 1. Done is the M1 inventory allocator (or a program of the same weight): it iterates over a bounded collection using arithmetic and comparison, its stated properties (conservation, no over-allocation, the fulfilment policy) are checked by the toolchain, not only by tests, and it runs on the VM with results matching the reference interpreter inside a cost bound stated as a function of input size. "Checked by the toolchain" means Lean proofs, for every valid input, over the kernel program the elaborator emits, run by the reference interpreter and admitted as rechecked evidence bound to the word digests (`language-06b`); the cost bound is proved the same way (`language-06c`). The proofs also show that every value stays within the VM's i64 for every valid input. Two gaps are stated with any such claim: agreement of the compiler's lowering and the VM with the reference interpreter rests on differential testing, not a proof, and the Python host (JSON decoding and encoding, the ID encoding) is tested, not proved (the host gap was narrowed on 2 October 2026; see the end of this row). This definition was decided on 28 September 2026 (by the coordinator, on George's delegation). Until those proofs exist, the fixed independent corpus is the check and that gap is stated. Progress (27 September 2026, #121 and #123): all 53 contract cases pass: 30 run in `examples/inventory/allocator.firth` with the VM and the reference interpreter agreeing, and 23 are rejected by the host's input checks, as the spec assigns them. CI checked every run against the measured bound 165 + 202n + 163n(n−1)/2 kernel steps (lowered since, see the end of this row), taken over the costliest ID shape (the repeated-ID scan uses locals since `pick` and `roll`, #125). The partial to all-or-nothing policy change is demonstrated with changed-word and regression checks (#126). Proved since (28 September 2026, #137): `src/proofs/Inventory/Allocate.lean` proves in Lean, from the exported kernel program run by the reference interpreter, that `allocate-batch` returns the spec's result on every valid input, so the properties proved of that rule in `src/proofs/Inventory/Spec.lean` hold of its output, with every value in i64 and kernel cost at most that same bound (the constant is attained on an empty batch). The proof is recorded as evidence bound to the body digests of `allocate-batch` and the nine words it calls, the registry and the cost table, and all ten words are reported `contract_verified` (`src/proofs/records.json`). The recorded contract assumes only the host's ID encoding (four entries per request, each in [0, 65^8)) and, since 21 December 2026, fewer than 2^63 quantities, so that their count is an i64 now that the reference interpreter faults on the length of a longer sequence (`dec.int64-arithmetic`, approved under `dec.real-software-direction` section 7); it assumes nothing about the stock or the quantities' values, which the program checks itself. The two stated gaps remain: VM and compiler agreement rests on differential testing (`todo.compiler-vm-agreement-proof`), and the Python host is tested, not proved (`todo.inventory-host-proof`). Met on 28 September 2026 under `AGENTS.md` rule 1, with those two gaps filed as todos. Evidence: #137 (the proofs) and #141 (the digest-bound record). Host gap narrowed (2 October 2026, `todo.inventory-host-proof` done): `src/proofs/Inventory/Host.lean` proves the ID encoding injective on the spec's ID syntax, so the recorded `allocate_batch_host_contract` states the duplicate-ID result on ID strings, and proves results are attached to their requests' IDs in request order; the host runs those Lean definitions (`lake exe inventoryHost`). The remaining trusted host code: Python's JSON parsing and the shape, type, ID-syntax and i64 checks in `run_cases.host_check`, which the spec gives the host, and Python's transport of the input and of the VM's final stack to and from `inventoryHost` (`run_cases.lean_host`); the JSON glue in `HostMain.lean` (`strings`, `ints`, `answerJson`, the four-value stack match) and Lean's JSON parser and printer; and Lean's compilation of the proved definitions into `inventoryHost`. The Python parsing and checks are tested by the corpus, the spec's two host tests (malformed JSON, repeated members) and planted bugs (`tools/loop/test_inventory_host.py`), the glue and transport by the corpus runs and `examples/inventory/check_host.py`; none of it is proved. Compiler gap narrowed (2 October 2026, `todo.compiler-vm-agreement-proof` done): `compileWords_correct` (`src/compiler/Firth/LoweringSimulation.lean`) proves the compiler's lowering correct against a Lean target semantics, and `src/proofs/Inventory/Target.lean` carries both recorded contracts to it: given at least the proved step bound as fuel, the compiled image halts with the spec's result within the same kernel cost bound, unless it exceeds the 256-frame call-depth bound, the one exception since 21 December 2026, when the exception for the length of a sequence of 2^63 or more elements was removed with the contracts' length bound (`dec.int64-arithmetic`, `dec.real-software-direction` section 7). The records name that image and `run_cases.py` checks the VM runs it. The remaining trusted part, listed in `specs/tcb-boundary.toml`: the Rust VM, which is tested against the target semantics on every run, not proved, with the JSON emitter, the Rust decoder, the canonical code encodings and VM image admission between the theorem and a VM run. Trusted as they come, and not tested here on their own: Rust's compiler and standard library, which build the VM, and Lean's compiler, which builds the programs between the theorem and the VM, each with the linker, C compiler and run-time libraries it uses (`specs/tcb-boundary.toml`). Bound lowered (23 December 2026, #302, `c98bd22`): the branches of an `if` whose two quotations are written just before it no longer build closures (`dec.if-in-place`), and both contracts (`allocate_batch_contract`, `allocate_batch_host_contract`) are proved again for at most 89 + 101n + 130n(n−1)/2 kernel steps and the same kernel cost, in place of 165 + 202n + 163n(n−1)/2. For the spec's largest batch, 64 requests, that is 268,633 in place of 341,701 (`batchCost_eq` and `batchCost_64` in `src/proofs/Inventory/Allocate.lean`). CI holds every corpus run to this bound and checks, with `python3 tools/loop/check_cost_bound.py`, that `run_cases.cost_bound` equals the proved `batchCost`. |
 | S6. Third-party VM reimplementation | Open | Needs an outside party. Not a near-term goal. |
 | S7. Measured machine authorship | Open | See the next row. Full S7 also needs the same tasks in a mainstream language as the baseline, and a materially higher pass rate in Firth. The baseline is planned under "S7 baseline" below (`todo.s7-python-baseline`, `todo.s7-harder-task-tier`). |
-| MVP agent authoring | **Reopened** | Previously "met" by four three-line programs with unverified transcripts. Done is a fixed task set written before any trial (about 20 tasks, several at allocator weight), attempted by a fresh-context model given only the guide and the diagnostics loop, several attempts per task. A pass means check, run and expected outputs all agree. Report the pass rate with retained transcripts naming the model and date. A low rate is an acceptable result; an unmeasured one is not. |
+| MVP agent authoring | **Reopened** | Previously "met" by four three-line programs with unverified transcripts. Done is a fixed task set written before any trial (about 20 tasks, several at allocator weight), attempted by a fresh-context model given only the guide and the diagnostics loop, several attempts per task. A pass means check, run and expected outputs all agree. Report the pass rate with retained transcripts naming the model and date. A low rate is an acceptable result; an unmeasured one is not. Not met: the rate with the diagnostics loop is not measured. For this row the loop was defined on 28 September 2026, before any author of its tasks ran, as `./try`, which checks and runs a program on the visible example or on the author's own inputs, "as often as it likes" (`eval/s7/README.md`, "The MVP task set"). What is missing is a valid run in which each author checks and runs its own program so. No run has offered that. Runs 12 and 13 came nearest: some of their authors could run the checker as often as they liked, but not their programs, and both ended without a result (`todo.mvp-agent-authoring`, `todo.s7-author-enforced-allowlist`). Progress: rates have been measured with less than that loop, and two of them are given here. *The trial of whole programs*, 27 to 31 December 2026 (`eval/s7/programs/results-2026-12-31.md`), was registered for rows R8 and S7 and is used here afterwards. It has 20 tasks fixed beforehand, four of them allocations, and every reference in Firth has over 400 lines, where the allocator of row S5 has 115. Each task had three fresh authors, and extracts of the transcripts are kept. `claude-sonnet-5-5` passed 29 of 60 on the first answer and 44 or 43 of 60 within two rounds (one program is withheld and counted both ways). Its authors had the three documents of this row's prompt and also the source of the library, and could not check or run a program. An author whose first answer failed a visible case got one message and answered once more. That happened to 27 of the 60, each time because the checker refused the program, and the message held what `firth check` said. That cut-off bears on the rate: of the 16 scored programs that failed in the end the checker still refused 8, and the report says that three of these were one word or bracket from passing. *Run 11*, arm A, 29 September 2026 (`eval/s7/README.md`), is on the 20 smaller tasks made for this row, `eval/s7/mvp_tasks.py`, in the language of that day. With 20 attempts for each task and two rounds of feedback Haiku 4.5 passed 39 of 400 on the first answer and 154 of 400 in the end, and none of the 20 attempts each at `sort`, `allocate-batch` and `primes-up-to`. Its authors also saw `AGENTS.md`. |
 
 The MVP gate (`tools/loop/mvp_agent_gate.py`) stays as a regression check that
 the example corpus still builds and runs. It is not evidence for S5 or S7.
@@ -142,51 +142,62 @@ requires its own accepted decision and metatheory checks, not a silent patch.
 
 ## S7 baseline and eval subjects
 
-Added 30 September 2026 following the maintainer's suggestions. This is planned work,
-not a status change: no goal above moves because of it.
+Added 30 September 2026 following the maintainer's suggestions, and rewritten on 31
+December 2026, when its plan had been carried out but for run 14 and a run of Haiku
+4.5 on harder tasks. The rows above have the status of each goal. Nothing here
+changes one.
 
-Note of 15 December 2026: the tiers run so far are frozen as a
-record (`dec.real-software-direction` section 9). The next measurement is
-row R8, on programs of the R6 kind (`todo.s7-real-software-tier`). The rest
-of this section is kept as written.
+**Is Firth worth reaching for?** That is the question: does Firth beat Python for
+agent-written code that a host runs without anyone reading it? The S7 criterion
+stays as written: a materially higher pass rate in Firth on equivalent tasks. The
+weaker result, correct on the first or second try about as often as in Python while
+Firth also proves things Python cannot, is reported too, but it does not meet S7
+and is not called a pass. Each comparison gives a model the same tasks in both
+languages and measures correct on the first attempt and correct within two. It
+lists the guarantees Firth adds (checked types, stack effects, linear ownership and
+declared effects, a measured cost per run, and a proved cost bound only where a
+Lean proof is written for one, as for the allocator) and says whether the runs
+showed any of them catching a real error. Measured and proved stay separate
+(`AGENTS.md` rule 8). A loss is a useful result.
 
-**Is Firth worth reaching for?** Runs 1 to 4 scored Python on the same
-tasks, and it was at the ceiling each time for both Sonnet and Haiku (22 of
-22, 9 of 9 on each of three attempts, 20 of 20; `eval/s7/README.md`). Runs 5
-to 13 compare Firth with Firth. A result at the ceiling cannot show a
-difference in either direction, so it is not a usable baseline for the
-harder tasks. The S7 criterion stays as
-written: a materially higher pass rate in Firth on equivalent tasks. The
-weaker result, correct on the first or second try about as often as in
-Python while Firth also proves things Python cannot, is reported too, but it
-does not meet S7 and is not called a pass. So the baseline gives a model the
-same harder tasks in both languages and measures correct on the first
-attempt and correct within two. It then lists the guarantees Firth adds
-(checked types, stack effects, linear ownership and declared effects, a
-measured cost per run, and a proved cost bound only where a Lean proof is
-written for one, as for the allocator) and
-says whether the runs showed any of them catching a real error. Measured
-and proved stay separate (`AGENTS.md` rule 8). The question
-it answers is whether Firth beats Python for agent-written code that a host
-runs without anyone reading it. If Firth loses badly, that is the most
-useful result the eval could give us. Tracked in `todo.s7-python-baseline`.
+**What has been measured.**
 
-**Subject models.** Sonnet 5.5 is planned as the primary subject, following
-the maintainer's suggestion: it is the realistic balance of cost and ability, and few people use Haiku for real
-work. Haiku 4.5 stays as a secondary check of how learnable the language is
-for a small model. A cheap non-Anthropic model (the maintainer named
-DeepSeek Flash) is an option only if it can be reached without new
-credentials.
+- *Runs 1 to 4* (`eval/s7/README.md`) scored Python on the same small tasks, and it
+  was at the ceiling each time for both Sonnet and Haiku (22 of 22, 9 of 9 on each
+  of three attempts, 20 of 20). A result at the ceiling cannot show a difference in
+  either direction. Runs 5 to 13 compare Firth with Firth.
+- *The harder tier*, six tasks, was scored on 11 October 2026
+  (`eval/s7/harder/runs/2026-10-11-scored/results.md`). Sonnet 5.5 was materially
+  better in Python on the first attempt (46 of 48 against 35), and within two
+  attempts it was parity at the ceiling (48 against 44).
+- *The trial of whole programs* of 27 to 31 December 2026
+  (`eval/s7/programs/results-2026-12-31.md`) was the first with neither language at
+  the ceiling. Sonnet 5.5 passed 44 or 43 of 60 programs in Firth and 30 of 60 in
+  Python within two rounds, by its rule materially higher in Firth. On the first
+  answer it was 29 and 27, no difference shown. The answer fixed for that is "Yes,
+  for programs of this kind". The kind is narrow: the tasks were chosen so that
+  Python sometimes fails, and in 15 of the 30 Python programs that failed the only
+  mistake was one slip in error text. With error text not compared no difference is
+  shown within two rounds, and on the first answer it is 30 in Firth and 44 in
+  Python, which the same rule would call materially higher in Python (not planned
+  beforehand).
 
-**Harder tasks first.** Sonnet scores 19 to 20 of 20 on the current MVP
-tasks, and Python scored 20 of 20 for both Sonnet and Haiku (run-4 table,
-`eval/s7/README.md`). Neither the
-baseline nor a Sonnet-primary run can show a difference at that ceiling, so
-both need a harder task tier written before any trial
-(`todo.s7-harder-task-tier`).
+**Subject models.** Sonnet 5.5 is the primary subject, following the maintainer's
+suggestion: it is the realistic balance of cost and ability, and few people use
+Haiku for real work. Haiku 4.5, the secondary check of how learnable the language is
+for a small model, has not been run on either harder set. In October only Haiku 5.5
+could be run, and its comparison was incomplete. In December Haiku 4.5 was left out
+for its cost (`dec.r8-trial-readings`, point F). The check stays open in
+`todo.s7-real-software-tier`. DeepSeek v4.1 Flash, the cheap non-Anthropic model, was
+run in October and passed 0 of 48 in Firth and 48 of 48 in Python within two
+attempts. In December it could not be reached without new credentials.
 
-**Order.** After the current run 14 (the Haiku check-tool A/B, PR #200) has
-finished. Nothing here changes what run 14 measures.
+**What comes next.** A set whose tasks are not chosen for a weakness of Python
+(`todo.s7-further-set`), and a valid run in which authors check and run their own
+programs (`todo.mvp-agent-authoring`, `todo.s7-author-enforced-allowlist`). Run 14
+was to ask again whether Haiku passes more of the small tasks when it can run the
+checker. Its pre-registration (`eval/s7/runs/2026-09-30-blocked-serial/`) was not
+made final, and no result of it is recorded.
 
 ## Completion discipline
 
