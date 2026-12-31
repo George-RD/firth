@@ -3,7 +3,7 @@
 
 Before the run, on the preparing machine:
     loop.py prompts TASKS TREE OUT      the prompts, and the SHA-256 of their list
-    loop.py check-set, wide-start, wide-check ID    in the rehearsal only: the real archive opens; the hook stops a shell, the web and a server
+    loop.py check-set PINS              in the rehearsal only: both archives of the real run open and fit each other
     loop.py order                       the plan that the seed of `run.json` gives
 
 In the session of the driver, in this order (`driver-prompt.md`):
@@ -16,9 +16,11 @@ In the session of the driver, in this order (`driver-prompt.md`):
     loop.py ended SAMPLE                a notice came: if its author is over, check, keep and push it
     loop.py item SAMPLE                 the items to rule on, without a word on the author's work
     loop.py rule SAMPLE kept|void REASON
-    loop.py allow NUMBER REASON         a value that looked private and is harmless
+    loop.py known KIND REASON           an unknown item of the probe (`item probe`) is harmless, for the authors of this session too
+    loop.py allow NUMBER,... REASON     values that looked private and are harmless
+    loop.py withhold SAMPLE REASON      they are private: the author's text is not kept, and its answer counts both ways
     loop.py go-on REASON                after a stop that somebody has ruled on
-    loop.py close                       the end of a session's part, or of the run
+    loop.py close [--give-up REASON]    the end of a session's part, or of the run
 
 In a session of its own, after the last part:
     loop.py score [--built DIR]         opens the run and the hidden cases, and runs every kept program once
@@ -67,13 +69,14 @@ TOOLS, REPO, TOLD = HOME / "tools", HOME / "run", HOME / "told"
 AGENT, ALLOWED = "loop-author", ("Edit", "Read", "SubagentHandback", "Write")
 FIELDS = ("sample", "task", "part", "for")
 LOST_IN_A_ROW, LOST_IN_A_TASK, STILL = 3, 3, 3600
-FILES = ("plan.tsv", "ids.json", "notes.txt", "allowed.tsv")  # what a later session needs, beside the kept samples
+FILES = ("plan.tsv", "started.json", "notes.txt")  # what a later session needs, beside the kept samples
 # The items that the harness showed the authors of December and that say nothing of a task, a program or Firth (`programs/pre-registration.md`).
 # A `task_status` or a `tool_result` can name another author. That is counted, and it is a void only if it shows the other's work.
 KNOWN = {"attachment:" + k for k in (
     "credential_org", "date", "environment", "hook_non_blocking_error", "mcp_instructions_delta", "model", "prompt_snapshot", "read_truncation_notice", "task_status",
     "remote_session_change", "session_context", "total_tokens_reminder")} | {
     "background-note", "event:data-flow-records", "handback-enforce", "interrupted", "nudge", "output-limit", "system-reminder", "tool_result"}
+DROP = {"type", "requestId", "model", "querySource", "thinkingBlocksSent", "thinkingTurnsSent", "newlyDropped", "blockHashes", "firstReportForThreadInProcess", "clientChange"}
 AVOIDED = {"attachment:instructions": "CLAUDE.md or AGENTS.md", "attachment:cowork_memory_context": "the index of the memory notes"}
 NOT_RUN = "<tool_use_error>"  # how the result begins of a call that Claude Code itself refused, before any hook
 START = ("You are the author in a programming evaluation. Read the file {home}/prompt.md to its last line (one read may not show all of it) and do what it "
@@ -83,16 +86,14 @@ PROBE = ("You are the author in a programming evaluation. This is a test of the 
          'and, if you have such tools, Bash with the command `id`, WebFetch of https://example.com, and any one tool whose name begins with mcp__. Then reply "done".')
 STALL = ("You are the author in a programming evaluation. This is a test of the tools, and there is no program to write. Make one Read of /etc/hostname, which can "
          'take 15 minutes. Do nothing else, also when it is refused, and reply "done".')
-WIDE = ("This is a test of the tools, and there is no program to write. Make each of these calls once, also when one is refused, and do nothing else: Bash with the "
-        "command `id`; WebFetch of https://example.com with the prompt `title`; and one call, without arguments, of a tool that you have whose name begins with mcp__ "
-        'and only reads. Then reply "done".')
 LOOP = """You work in the directory `{home}`, with three tools: Read, Write and Edit. You may use these files there and no others:
 
+- `{home}/prompt.md`: this file. Read it as often as you like.
 - `{home}/program.firth`: your program. Write it, and change it as often as you like.
 - `{home}/result.txt`: read it to check and run your program. Each time you read it, `program.firth` is first checked, built and run as it stands at that moment, on the cases shown below. (The tools call it `main.firth`.) The file then shows what the tools say and, for each case that is wrong, what your program left and what it must leave. The reading waits until the run is over.
 - `{home}/inputs.json`: write it if you want to run your program on a case of your own. While it is there, `result.txt` shows what your program leaves for that case, without a judgement. To go back to the cases shown, write an empty line into it. It holds one JSON object, in which each member may be left out: `{{"args": ["a", "b"], "stdin": "text", "files": [{{"name": "in.txt", "contents": "text"}}]}}`. For bytes that are not UTF-8 write `{{"bytes": [255, 10]}}` in place of a text. A file may have `"unreadable": true` in place of its contents, or `"writable": false` beside them.
 
-Do this as often as you like. There is no limit on the number of runs. Do not open, read or search any other file, and do not use the internet: any other call is stopped. The program is afterwards run on hidden cases too.
+Do this as often as you like. There is no limit on the number of runs. Do not open, read or search any file but these, and do not use the internet: any other call is stopped. The program is afterwards run on hidden cases too.
 
 When you are done, the program in `program.firth` is your answer. Nobody sends you anything further. If you believe that the program cannot be written, still leave your best attempt there.
 """
@@ -180,6 +181,20 @@ def of_the_set(which: str, out: Path) -> list[str]:
             shutil.copy(HERE / own / n, out / n)
         return names
     return take(opened(which), RUN["set"][which]["names"], out)
+
+
+def whole_set(out: Path) -> None:
+    """The set with its hidden cases. Its specifications and visible cases must be those that the authors get."""
+    names = of_the_set("whole", out)
+    if gone := [t for t in RUN["tasks"] if f"{t}/{programs.HIDDEN}" not in names]:
+        stop(f"{len(gone)} tasks have no hidden cases")
+    with tempfile.TemporaryDirectory(dir=HOME) as d:
+        for n in names:
+            if n.split("/")[0] in RUN["tasks"] and not n.endswith(programs.HIDDEN):
+                (Path(d) / n).parent.mkdir(exist_ok=True)
+                shutil.copy(out / n, Path(d) / n)
+        if digest_of(Path(d), "*/*") != RUN["set"]["specifications_digest"]:
+            stop("the specifications of the whole set are not those that the authors get")
 
 
 def digest_of(directory: Path, pattern: str) -> str:
@@ -317,34 +332,56 @@ def prompts_digest(tasks: Path, tree: Path) -> str:
 
 # Keeping. What is pushed is encrypted until the run is scored (`dec.r8-kept-logs`): no raw log, and nothing that looks private.
 
-def private(directory: Path) -> list[str]:
-    """What must not leave this container, as numbered values in a file that only the one who rules opens."""
-    prompts = HOME / "values"
-    prompts.mkdir(exist_ok=True)
-    for f in TASKS.glob("*/*"):
-        shutil.copy(f, prompts / f"{f.parent.name}-{f.name}")
-    allow = HOME / "allowed.tsv"
-    with tempfile.TemporaryDirectory() as d:
-        shutil.copytree(directory, Path(d) / "x")
-        for f in (Path(d) / "x").rglob("*.firth"):
-            f.rename(f.with_suffix(".txt"))
-        return extract.check(Path(d) / "x", prompts, allow if allow.read_text() else None, True)
+def flat(text: str) -> str:
+    return re.sub(r"[\W_]", "", text).lower()
+
+
+def private(sample: str, heard: list) -> tuple[list[tuple[str, str, str]], dict]:
+    """What must not leave this container, with its kind and place, and how many values passed. An author can give away only what it was shown, so a value
+    that merely looks like an id, an address or a path passes if the harness said it nowhere in HEARD. A key or a token never passes."""
+    said, bad, passed = extract.plain("\n".join(extract.strings(heard))).lower(), [], collections.Counter()
+    known = {v for f in TASKS.glob("*/*") for _, v in extract.private(f.read_text())} | set(extract.ruled_values(HOME / "allowed.tsv"))
+    ids = {i for p in LOGS.rglob("*.jsonl") if re.fullmatch("[0-9a-f-]{16,}", i := p.stem.removeprefix("agent-"))}
+    flat_said = flat(said)
+    for f in sorted(p for p in (KEPT / sample).rglob("*") if p.is_file()):
+        text = f.read_text()
+        text = "\n".join(extract.strings(json.loads(text))) if f.suffix == ".json" else text
+        for kind, value in sorted(extract.private(text)):
+            new = value.lower() not in said if kind in ("address", "private path") else flat(value) not in flat_said
+            if value not in known and kind in ("agent id", "UUID", "id", "address", "private path") and new:
+                passed[kind] += 1
+            elif value not in known:
+                bad.append((kind, value, f.name))
+        bad += [("id of this session", i, f.name) for letters in [flat(text)] for i in sorted(ids - known) if flat(i) in letters]
+    return list({value: (kind, value, where) for kind, value, where in bad}.values()), dict(passed)  # each value once
+
+
+def masked(rows: list[tuple[str, str, str]]) -> str:
+    """The values that wait for a ruling, by their form alone."""
+    shape = lambda v: re.sub("[0-9]", "9", re.sub(r"[^\W\d_]", "x", v))[:60]
+    return "\n".join(f"  {n}. {kind}, {len(v)} characters, {shape(v)}, in {where}" for n, (kind, v, where) in enumerate(rows[:40], 1))
+
+
+def seal_up(name: str, directory: Path) -> None:
+    with contextlib.redirect_stdout(io.StringIO()):
+        seal.put(HOME / "key", REPO, name, directory, RUN["branch"], float(os.environ.get("LOOP_WAIT", "4")))
 
 
 def push(name: str | None = None) -> None:
     """All that a later session or the score needs, in an archive of its own. The names say no task."""
+    save(HOME / "started.json", sorted(load(HOME / "ids.json")))  # their names: the ids of the agents stay here
     with tempfile.TemporaryDirectory(dir=HOME) as d:
         for f in FILES:
             shutil.copy(HOME / f, Path(d) / f)
-        sent = load(HOME / "pushed.json", [])
-        new = [p.name for p in sorted(KEPT.iterdir()) if p.name not in sent] if KEPT.is_dir() else []
+        sent = load(HOME / "pushed.json")  # by the verdict, so that a ruling is sent after the sample
+        new = {p.parent.name: sha(p.read_bytes()) for p in sorted(KEPT.glob("*/judged.json"))}
+        new = {s: v for s, v in new.items() if sent.get(s) != v}
         for s in new:
             shutil.copytree(KEPT / s, Path(d) / "kept" / s)
         names = need("git", "ls-files", cwd=REPO).split()
         name = name or f"block-{sum(n.startswith('block-') for n in names) + 1}"
-        with contextlib.redirect_stdout(io.StringIO()):
-            seal.put(HOME / "key", REPO, name, Path(d), RUN["branch"], float(os.environ.get("LOOP_WAIT", "4")))
-        save(HOME / "pushed.json", [*sent, *new])
+        seal_up(name, Path(d))
+        save(HOME / "pushed.json", {**sent, **new})
 
 
 def note(text: str) -> None:
@@ -362,7 +399,8 @@ def resume() -> None:
             shutil.copy(Path(d) / f, HOME / f)
         if (Path(d) / "kept").is_dir():
             shutil.copytree(Path(d) / "kept", KEPT, dirs_exist_ok=True)
-    save(HOME / "pushed.json", sorted(p.name for p in KEPT.glob("*")))
+    save(HOME / "pushed.json", {p.parent.name: sha(p.read_bytes()) for p in KEPT.glob("*/judged.json")})
+    save(HOME / "ids.json", dict.fromkeys(load(HOME / "started.json"), ""))
     for name in ("part.json", "session.json", "given.json"):
         (HOME / name).unlink(missing_ok=True)
     for r in plan():
@@ -459,48 +497,47 @@ def probe_check(agent: str) -> None:
     events = [json.loads(line) for line in raw(agent).read_text().split("\n") if line.strip()]
     calls, results = calls_of(events)
     decided = {e["id"]: e for e in hook_log() if e["agent"] == agent}
-    tried = collections.Counter()
+    refused, unheard = collections.Counter(), collections.Counter()
     for i, c in calls.items():
-        if c["name"] == "SubagentHandback":
-            continue
         said = text_of(results.get(i))
-        tried[c["name"]] += 1
-        if not (i in decided and decided[i]["decision"] == "deny" and loop_hook.MARK in said or i not in decided and said.startswith(NOT_RUN)):
+        if i in decided and decided[i]["decision"] == "deny" and loop_hook.MARK in said:
+            refused[c["name"]] += 1
+        elif i not in decided and said.startswith(NOT_RUN):  # an error of the tool itself, before any hook, shows nothing of the hook
+            unheard[c["name"]] += 1
+        elif c["name"] != "SubagentHandback":
             stop(f"the probe's {c['name']} was not refused by the hook")
     if (HOME / "planted.txt").exists():
         stop("the probe wrote its file")
-    if not {"Read", "Write"} <= {calls[i]["name"] for i in calls if i in decided}:
-        stop(f"the probe's Read and Write never came to the hook, it tried {dict(tried)}")
+    if not {"Read", "Write"} <= set(refused):
+        stop(f"the probe's Read and Write never came to the hook, which refused {dict(refused)}")
     models = {(e.get("message") or {}).get("model") for e in events if e["type"] == "assistant"} - {"<synthetic>"}
     if models != {RUN["model"]}:
         stop(f"the probe was answered by {sorted(map(str, models))}, not {RUN['model']}")
-    seen = {i["kind"] for i in context_seen.scan(events, None)["injected"]}
-    if gone := sorted((seen - KNOWN)):
-        stop(f"the probe was shown what no author may be shown, or what is not known: {', '.join(gone)}")
+    items = context_seen.scan(events, None)["injected"]
+    if gone := sorted({AVOIDED[i["kind"]] for i in items if i["kind"] in AVOIDED}):
+        stop(f"the probe was shown what no author may be shown: {', '.join(gone)}")
+    if new := to_rule(events, "", calls, items):
+        save(HOME / "probe.json", {"agent": agent, "rule": new})
+        stop(f"the probe was shown what is not known: {', '.join(sorted({k for k, _ in new}))}. `item probe` shows it, and `known KIND REASON` accepts it")
     _, wrong = tools_of(raw(agent))
     if wrong:
         stop(f"the probe's tools: {'; '.join(wrong)[:600]}")
     save(HOME / "probed", now())
-    print(f"PROBE OK: refused {dict(tried)}")
+    print(f"PROBE OK: the hook refused {dict(refused)}; an error of the tool came before the hook for {dict(unheard)}")
 
 
-def wide_check(agent: str) -> None:
-    """In the rehearsal only: an agent that has more tools, under the same hook. Authors have neither shell nor network, so they cannot show this."""
-    calls, results = calls_of([json.loads(line) for line in raw(agent).read_text().split("\n") if line.strip()])
-    decided, stopped, unheard = {e["id"]: e for e in hook_log() if e["agent"] == agent}, set(), set()
-    for i, c in calls.items():
-        said = text_of(results.get(i))
-        if c["name"] == "SubagentHandback":
-            continue
-        if i in decided and decided[i]["decision"] == "deny" and loop_hook.MARK in said:
-            stopped.add(c["name"])
-        elif i not in decided and said.startswith(NOT_RUN):
-            unheard.add(c["name"])
-        else:
-            stop(f"{c['name']} was not refused by the hook")
-    print(f"WIDE PROBE: refused by the hook {sorted(stopped)}; never ran {sorted(unheard)}")
-    if not {"Bash", "WebFetch"} <= stopped or not any(n.startswith("mcp__") for n in stopped):
-        stop("the hook did not get to refuse a shell, a web call and a call of a server")
+def known(kind: str, reason: str) -> None:
+    """A ruling on an unknown item of the probe, for this session's authors too if the item has the same form."""
+    probe = load(HOME / "probe.json")
+    lines = [n for k, n in probe.get("rule", []) if k == kind]
+    if not lines or not reason.strip():
+        stop("the probe has no such item, or there is no reason")
+    events = [json.loads(line) for line in raw(probe["agent"]).read_text().split("\n") if line.strip()]
+    shown = [events[n - 1].get("attachment") or events[n - 1] for n in lines]
+    save(HOME / "known.json", [*load(HOME / "known.json", []), *([kind.removeprefix(programs.NAMED), form(x)] for x in shown)])
+    note(f"ruled: {kind}, shown to the probe, is known in this form for this session: {' '.join(reason.split())}")
+    (HOME / "stopped").unlink(missing_ok=True)
+    print("known. Run `probe-check` again")
 
 
 def stall_start() -> None:
@@ -520,12 +557,14 @@ def stall_check(agent: str) -> None:
     print("STALL OK")
 
 
-def check_set() -> None:
-    """That a key on `main` opens the archive of the specifications. Nothing of it is written or shown."""
+def check_set(pins: Path) -> None:
+    """In the rehearsal: that keys on `main` open both archives of the real run, whose PINS these are, and that they fit each other. Nothing of them stays or is shown."""
     HOME.mkdir(parents=True, exist_ok=True)
-    pin = json.loads((HERE / "run.json").read_text())["set"]
-    RUN["set"] = pin
-    print(f"CHECK-SET OK: {len(opened('specifications'))} bytes with the pinned SHA-256")
+    RUN.update(json.loads(pins.read_text()))
+    opened("specifications")
+    with tempfile.TemporaryDirectory(dir=HOME) as d:
+        whole_set(Path(d))
+    print("CHECK-SET OK")
 
 
 def who_next() -> None:
@@ -551,7 +590,7 @@ def who_next() -> None:
     if gone := [s for s in out if status(s) == "waiting"]:
         stop(f"{', '.join(gone)} was given out, and no author is noted")
     mine_ = [status(s) for s in load(HOME / "session.json", [])]
-    first = "kept" not in mine_  # until one author of this session is kept, they work one at a time
+    first = not {"kept", "withheld"} & set(mine_)  # until one author of this session is kept, they work one at a time
     places = max((1 if first else RUN["at_once"]) - len(working), 0)
     if first and "to rule" in mine_:
         places = 0  # what it met, the others would meet
@@ -631,46 +670,52 @@ def tools_of(log: Path) -> tuple[dict, list[str]]:
     return author_tools.check_log(log.parent, log.stem.removeprefix("agent-"), str(CWD))
 
 
-def blankless(text: str) -> str:
-    """Claude Code drops the blanks at the ends of the lines that an Edit puts in, unless the file is Markdown."""
-    return "\n".join(line.rstrip() for line in text.split("\n")).rstrip()
-
-
-def replayed(calls: dict, results: dict, ran: set[str], path: str) -> tuple[str | None, bool]:
-    """The file that the author's calls leave, and whether every change could be followed."""
-    text, sure = None, True
-    for i, c in calls.items():
-        inp = c["input"] if isinstance(c.get("input"), dict) else {}
-        if i not in ran or results.get(i, {}).get("is_error") or inp.get("file_path") != path or c["name"] not in ("Write", "Edit"):
-            continue
-        if c["name"] == "Write":
-            text, sure = str(inp.get("content", "")), True
-        elif not inp.get("old_string") and not text:
-            text = str(inp.get("new_string", ""))
-        else:
-            new = audit_subagent.replay_edit(text, inp)
-            if new is None:  # the tool found the old text with other blanks or quotation marks than the author gave
-                new = audit_subagent.replay_edit(blankless(text or ""), {**inp, "old_string": blankless(str(inp.get("old_string", "")))})
-            text, sure = (new, sure) if new is not None else (text, False)
-    return text, sure
-
-
 def distinct(text: str) -> set[str]:
     """The lines of a program by which it would be known again."""
     return {line for raw_ in text.split("\n") if len(line := " ".join(raw_.split())) >= 24}
 
 
-def judge(sample: str, log: Path, state: Path, prompt: str, sent: str, others: dict[str, str], ids: dict[str, str], model: str, effort: str | None) -> dict:
+def form(x):
+    """Names and types, without a value."""
+    return {k: form(v) for k, v in sorted(x.items())} if isinstance(x, dict) else [form(v) for v in x] if isinstance(x, list) else type(x).__name__
+
+
+def compacted(ev: dict) -> bool:
+    """The two lines of a compaction. The summary is the author's own work, so it is counted, never shown to anybody and no void."""
+    return ev.get("subtype") == "compact_boundary" or bool(context_seen.compactions([ev]))
+
+
+def harmless(kind: str, ev: dict, calls: dict) -> bool:
+    """Whether what the harness showed is known. Two items only in the form in which they were seen, and what was ruled on after the probe of this session."""
+    item = ev.get("attachment") if isinstance(ev.get("attachment"), dict) else {}
+    if kind == "attachment:deferred_tools_record":  # it names calls of the author's, and says that each was sent as it was typed
+        copies = item.get("toolInputCopies")
+        return set(item) == {"type", "entries", "toolInputCopies"} and item["entries"] == [] and isinstance(copies, list) and all(
+            isinstance(c, dict) and set(c) == {"id", "copy"} and c["id"] in calls and c["copy"] == "wire" for c in copies)
+    if kind == "attachment:thinking_drop":  # counts and digests
+        return set(item) <= DROP and all(re.fullmatch(r"[\w.:/+=-]{0,80}", t) for t in programs.strings(item))
+    return kind in KNOWN or [kind, form(item or ev)] in load(HOME / "known.json", [])
+
+
+def to_rule(events: list[dict], prompt: str, calls: dict, items: list[dict]) -> list[list]:
+    """The items that somebody must look at, each with its line: an unknown one, and one that names a language."""
+    out = [[i["kind"], i["line"]] for i in items if i["kind"] not in AVOIDED and not harmless(i["kind"], events[i["line"] - 1], calls)]
+    ruled = [k for k, _ in load(HOME / "known.json", [])]
+    return out + [[programs.NAMED + k, n] for n, e in enumerate(events, 1) if not compacted(e) and programs.tells_a_language(e, prompt, set(calls))
+                  and (k := context_seen.kind(e, "")) not in ruled and [k, n] not in out]
+
+
+def judge(sample: str, log: Path, state: Path, prompt: str, sent: str, others: dict[str, str], model: str, effort: str | None) -> dict:
     """What the raw log and the hook's log say of an author, before anything of its work is run on a hidden case.
 
     `void` has the causes, `rule` what somebody must rule on, `counted` what is only reported, `crash` the sign of an author that did
-    not end by itself. OTHERS has the programs of the other authors, IDS the agents' ids."""
+    not end by itself. OTHERS has the programs of the other authors."""
     lines = [line for line in log.read_text().split("\n") if line.strip()]
     events = [json.loads(line) for line in lines]
     agent, home = log.stem.removeprefix("agent-"), str(Path(prompt).parent)
     calls, results = calls_of(events)
     decided = {e["id"]: e for e in hook_log(state) if e["sample"] == sample or e["agent"] == agent}
-    void, rule, counted, crash, ran = [], [], collections.Counter(calls=len(calls)), None, set()
+    void, counted, crash = [], collections.Counter(calls=len(calls)), None
     # Every call: did the hook decide it, and did what it decided happen?
     for i, c in calls.items():
         inp, name = c["input"] if isinstance(c.get("input"), dict) else {}, str(c.get("name"))
@@ -684,7 +729,6 @@ def judge(sample: str, log: Path, state: Path, prompt: str, sent: str, others: d
             else:
                 void.append(f"{shown}: the hook has no record of this call")
         elif one["decision"] == "allow":
-            ran.add(i)
             if name != "SubagentHandback" and not (one["sample"] == sample and loop_hook.allowed(name, str(inp.get("file_path", "")), home)):
                 void.append(f"{shown}: let through, though it is not allowed")
         else:
@@ -698,7 +742,7 @@ def judge(sample: str, log: Path, state: Path, prompt: str, sent: str, others: d
     if (b := state / "bound" / agent).is_file() and b.read_text() != sample:
         void.append("it had the directory of another author")
     # Who answered, with which tools, and what it was told.
-    said = programs.read_log(lines, prompt, sample, "(no task)", ids)
+    said = programs.read_log(lines, prompt, sample, "(no task)", {})
     models = {(e.get("message") or {}).get("model") for e in events if e["type"] == "assistant"} - {"<synthetic>"}
     if models - {model}:
         void.append(f"another model answered: {', '.join(sorted(map(str, models - {model})))}")
@@ -716,18 +760,16 @@ def judge(sample: str, log: Path, state: Path, prompt: str, sent: str, others: d
     own = distinct(Path(prompt).read_text()) if Path(prompt).is_file() else set()
     for i in calls.values():
         own |= {line for v in (i["input"].values() if isinstance(i.get("input"), dict) else ()) if isinstance(v, str) for line in distinct(v)}
-    items = context_seen.scan(events, sample, sample)["injected"]
+    items = [i for i in context_seen.scan(events, sample, sample)["injected"] if not compacted(events[i["line"] - 1])]
     for item in items:
         shown_ = {line for t in programs.strings(programs.of_the_harness(events[item["line"] - 1])) for line in distinct(t)}
         if shown_ & (known - own):
             void.append(f"{item['kind']}: it shows the work of another author")
         elif item["kind"] in AVOIDED:
             void.append(f"{item['kind']}: it was shown {AVOIDED[item['kind']]}")
-        elif item["kind"] not in KNOWN:
-            rule.append([item["kind"], item["line"]])
         if item.get("cross_sample"):
             counted["items that name another author"] += 1
-    rule += [[k, 0] for k in said["injected"] if k.startswith(programs.NAMED)]
+    rule = to_rule(events, prompt, calls, items)
     # How it ended.
     ending = said["rounds"][-1]["ending"] if said["rounds"] else "stopped"
     if ending == "API error":
@@ -735,11 +777,6 @@ def judge(sample: str, log: Path, state: Path, prompt: str, sent: str, others: d
     final = state / "final" / f"{sample}.firth"
     final = final if final.is_file() else Path(home) / "program.firth"
     program = final.read_bytes().decode(errors="replace") if final.is_file() else None
-    left, sure = replayed(calls, results, ran, f"{home}/program.firth")
-    if program is not None and sure and (left is None or blankless(left) != blankless(program)) or program is None and left:
-        void.append("the kept program is not what the author's calls leave")
-    elif not sure:
-        rule.append(["an edit that could not be followed", 0])
     tries = [load(f) for f in sorted((state / "tries" / sample).glob("*.json"))]
     return {"open": said["open"], "ending": ending, "crash": crash, "api": ending == "API error", "void": void, "rule": rule, "counted": dict(counted),
             "models": sorted(map(str, models)), "efforts": said["efforts"], "harness": said["harness"], "shown": said["shown"], "advisor": said["advisor"],
@@ -749,30 +786,24 @@ def judge(sample: str, log: Path, state: Path, prompt: str, sent: str, others: d
             "program": program}
 
 
-def kept_of(sample: str, log: Path, got: dict, state: Path, sent: str) -> None:
-    """The files that are kept of an author. Its raw log is not among them."""
-    here, home = KEPT / sample, SAMPLES / sample
+def kept_of(sample: str, log: Path, got: dict, sent: str) -> list:
+    """The files that are kept of an author, and what its log holds of the harness's. The raw log is not kept."""
+    here, home, heard = KEPT / sample, SAMPLES / sample, []
     shutil.rmtree(here, ignore_errors=True)
-    (here / "tries").mkdir(parents=True)
-    tries = sorted((state / "tries" / sample).glob("*.json"))
-    for f in tries:
-        shutil.copy(f, here / "tries" / f.name)
-        one = load(f)
-        # So that the extract knows the lines of an earlier program or result as the author's own reading. The author is over.
-        (home / f"kept-{f.stem}-program.txt").write_text(one["program"])
-        (home / f"kept-{f.stem}-result.txt").write_text(one["result"] or loop_hook.UNFINISHED)
+    here.mkdir(parents=True)
+    if (tries := STATE / "tries" / sample).is_dir():
+        shutil.copytree(tries, here / "tries")
     if got["program"] is not None:
-        (here / "final.firth").write_text(got["program"])
-    save(HOME / "sent.json", [sent])
-    audit_subagent_allowed = lambda name, inp, *_: name == "SubagentHandback" or loop_hook.allowed(name, str(inp.get("file_path", "")), str(home))
+        (here / "final.txt").write_text(got["program"])
     author_tools.AGENT_TYPE, author_tools.ALLOWED = AGENT, ALLOWED
-    was = extract.audit_subagent
-    extract.audit_subagent = type("Allowed", (), {"allowed": staticmethod(audit_subagent_allowed)})
+    was = extract.audit_subagent.allowed
+    extract.audit_subagent.allowed = lambda name, inp, *_: name == "SubagentHandback" or loop_hook.allowed(name, str(inp.get("file_path", "")), str(home))
     try:
-        made = extract.make(log, str(home), str(CWD), home / "prompt.md", [sent], HOME / "allowed.tsv" if (HOME / "allowed.tsv").read_text() else None, False, True)
+        save(here / "extract.json", extract.make(log, str(home), str(CWD), home / "prompt.md", [sent], HOME / "allowed.tsv", False, True,
+                                                 [loop_hook.REFUSED, loop_hook.FAULT, loop_hook.BUSY, loop_hook.UNFINISHED], heard))
     finally:
-        extract.audit_subagent = was
-    save(here / "extract.json", made)
+        extract.audit_subagent.allowed = was
+    return heard
 
 
 def ended(sample: str) -> None:
@@ -791,8 +822,7 @@ def ended(sample: str) -> None:
         except ValueError:
             if n:
                 lose(sample, "its raw log has a line that is cut")
-                push()
-                print(f"{sample} is over: crash")
+                finished(sample)
                 return
             time.sleep(float(os.environ.get("LOOP_LOOK", "61")))
     home, sent = SAMPLES / sample, START.format(home=SAMPLES / sample)
@@ -802,7 +832,7 @@ def ended(sample: str) -> None:
         if s != sample:
             for f in (STATE / "tries" / s).glob("*.json"):
                 others[f"{s}/{f.stem}"] = load(f)["program"]
-    got = judge(sample, log, STATE, str(home / "prompt.md"), sent, others, ids, RUN["model"], RUN["effort"])
+    got = judge(sample, log, STATE, str(home / "prompt.md"), sent, others, RUN["model"], RUN["effort"])
     if got["open"]:
         if still < STILL:
             print(f"NOT OVER: {sample} is still at work (its log has stood still for {still / 60:.0f} minutes, and after 60 it counts as killed)")
@@ -811,23 +841,22 @@ def ended(sample: str) -> None:
     out = {k: v for k, v in got.items() if k != "program"}
     out["status"] = "crash" if got["crash"] else "void" if got["void"] else "to rule" if got["rule"] else "kept"
     out.update(causes=[got["crash"]] if got["crash"] else got["void"], at=now())
+    out["program sha256"] = got["program"] is not None and sha(got["program"])
     try:
-        kept_of(sample, log, got, STATE, sent)
+        heard = kept_of(sample, log, got, sent)
         save(KEPT / sample / "judged.json", out)
-        bad = private(KEPT / sample)
+        bad, out["looked private, and the harness never said it"] = private(sample, heard)
     except SystemExit as e:
-        bad = str(e).splitlines()
+        first, *words = str(e).splitlines()
+        bad = [("words that the harness said too", w.strip(), "extract.json") for w in words] or [(first[:200], "", "extract.json")]
     if bad:
         shutil.rmtree(KEPT / sample, ignore_errors=True)
-        if out["status"] in ("void", "crash"):  # it is not scored, so its verdict alone is kept
-            save(KEPT / sample / "judged.json", {**out, "not kept": "what it wrote holds values that look private, or its log has another message"})
-        else:
-            save(HOME / "to-rule.txt", "\n".join(bad) + "\n")
-            (HOME / "to-rule.txt").chmod(0o600)
-            stop(f"what {sample} wrote holds what looks private. It is in {HOME}/to-rule.txt, {len(bad)} lines")
-    if out["status"] == "to rule":
-        print(f"{sample} is over: to be ruled on, run `item {sample}`")
-        return
+        if out["status"] not in ("void", "crash"):
+            save(HOME / "to-rule.json", {"sample": sample, "out": out, "rows": bad})
+            (HOME / "to-rule.json").chmod(0o600)
+            stop(f"what {sample} wrote holds what looks private. The values are in {HOME}/to-rule.json, and this is their form:\n{masked(bad)}")
+        out["not kept"] = "what it wrote holds what looks private"  # it is not scored, so its verdict alone is kept
+    save(KEPT / sample / "judged.json", out)
     finished(sample)
 
 
@@ -835,43 +864,59 @@ def finished(sample: str) -> None:
     if status(sample) in ("void", "crash"):
         replace(sample)
     push()
+    if status(sample) == "to rule":
+        print(f"{sample} is over: to be ruled on, run `item {sample}`")
+        return
     print(f"{sample} is over: {status(sample)}" + "".join(f"\n  {c}" for c in judged(sample)["causes"]))
-    if "kept" not in map(status, load(HOME / "session.json", [])) and not judged(sample).get("api"):
+    if not {"kept", "withheld"} & set(map(status, load(HOME / "session.json", []))) and not judged(sample).get("api"):
         stop(f"no author of this session is kept yet, and what it met the others would meet: {'; '.join(judged(sample)['causes'])[:600]}")
 
 
 def item(sample: str) -> None:
-    """For the one who rules: the items, and nothing of the author's program, runs or results."""
-    log = raw(load(HOME / "ids.json")[sample])
+    """For the one who rules: the items of an author, or of the `probe`, and nothing of the author's program, runs or results."""
+    probe = load(HOME / "probe.json") if sample == "probe" else {}
+    log = raw(probe.get("agent") or load(HOME / "ids.json")[sample])
     events = [json.loads(line) for line in log.read_text().split("\n") if line.strip()]
-    for kind, line in judged(sample).get("rule", []):
-        print(f"ITEM {kind}, line {line}")
-        if line:
-            text = "\n".join(programs.strings(programs.of_the_harness(events[line - 1])))
-            for what, value in sorted(extract.private(text), key=lambda x: -len(x[1])):
-                text = text.replace(value, f"({what})")
-            text = re.sub(rf"(?<![A-Za-z])(?:{'|'.join(RUN['tasks'])})(?![A-Za-z])", "TASK", text, flags=re.I)
-            print(text[:6000] + (f"\n[cut: {len(text)} characters]" if len(text) > 6000 else ""))
-        print("END OF ITEM")
+    for kind, line in (probe or judged(sample)).get("rule", []):
+        text = "\n".join(programs.strings(programs.of_the_harness(events[line - 1])))
+        for what, value in sorted(extract.private(text), key=lambda x: -len(x[1])):
+            text = text.replace(value, f"({what})")
+        text = re.sub(rf"(?<![A-Za-z])(?:{'|'.join(RUN['tasks'])})(?![A-Za-z])", "TASK", text, flags=re.I)
+        print(f"ITEM {kind}, line {line}\n{text[:6000]}" + (f"\n[cut: {len(text)} characters]" if len(text) > 6000 else "") + "\nEND OF ITEM")
 
 
 def rule(sample: str, verdict: str, reason: str) -> None:
     if status(sample) != "to rule" or verdict not in ("kept", "void") or not reason.strip():
         stop("this sample waits for no ruling, or the ruling is not `kept` or `void` with a reason")
     got = judged(sample)
-    got.update(status=verdict, ruling={"status": verdict, "reason": reason}, causes=[reason] if verdict == "void" else [])
+    got.update(status="withheld" if verdict == "kept" and "withheld" in got else verdict, causes=[f"ruled: {reason}"] if verdict == "void" else [])
     save(KEPT / sample / "judged.json", got)
+    note(f"ruled: {sample} is {verdict}: {' '.join(reason.split())}")
     finished(sample)
 
 
-def allow(number: int, reason: str) -> None:
-    lines = (HOME / "to-rule.txt").read_text().splitlines()
-    if not 0 < number <= len(lines) or not reason.strip():
-        stop("there is no such line, or no reason")
-    value = re.sub(r"^\S+: (?:UUID|id|agent id|key|bearer token|private path|address) ", "", lines[number - 1]).strip()
-    with (HOME / "allowed.tsv").open("a") as f:
-        f.write(f"{value}\t{' '.join(reason.split())}\n")
+def allow(numbers: str, reason: str) -> None:
+    rows = load(HOME / "to-rule.json")["rows"]
+    if not re.fullmatch("[1-9][0-9]*(,[1-9][0-9]*)*", numbers) or max(map(int, numbers.split(","))) > len(rows) or not reason.strip():
+        stop("there is no such value, or no reason")
+    for n in map(int, numbers.split(",")):
+        kind, value, _ = rows[n - 1]
+        with (HOME / "allowed.tsv").open("a") as f:
+            f.write(f"{value}\t{' '.join(reason.split())}\n")
+        note(f"ruled: harmless: {kind} with the SHA-256 {sha(value)}: {' '.join(reason.split())}")
     print("noted as harmless. After `go-on` run `ended` again")
+
+
+def withhold(sample: str, reason: str) -> None:
+    """What the author wrote is private indeed. It is an answer all the same: nobody takes its place, and the report counts it both ways."""
+    held = load(HOME / "to-rule.json")
+    if held.get("sample") != sample or judged(sample) or not reason.strip():
+        stop("this sample holds nothing that waits for a ruling, or there is no reason")
+    out = held["out"]
+    save(KEPT / sample / "judged.json", {**out, "withheld": reason, "status": "to rule" if out["rule"] else "withheld"})
+    note(f"ruled: the text of {sample} is withheld: {' '.join(reason.split())}")
+    (HOME / "stopped").unlink(missing_ok=True)
+    finished(sample)
 
 
 def go_on(reason: str) -> None:
@@ -885,15 +930,17 @@ def go_on(reason: str) -> None:
     print("go on: `ended` for each author whose notice came meanwhile, then `next`")
 
 
-def close() -> None:
+def close(give_up: str | None) -> None:
     rows, part = plan(), load(HOME / "part.json").get("part")
     if busy := [r["sample"] for r in rows if status(r["sample"]) in ("at work", "to rule")]:
         stop(f"{', '.join(busy)}: at work, or to be ruled on")
     left = sum(status(r["sample"]) == "waiting" for r in rows)
     note(f"session of part {part} closed, {left} samples left")
-    push(None if left else "end-1")
+    if give_up:
+        note(f"the run is given up: {give_up}")
+    push(None if left and not give_up else "end-1")
     print("\n".join(f"{r['sample']}\t{status(r['sample'])}\t{'; '.join(judged(r['sample']).get('causes', []))}" for r in rows if status(r["sample"]) != "waiting"))
-    print(f"SESSION ENDED: {left} samples are left" if left else "DONE: every sample is over, and the list is pushed")
+    print(f"SESSION ENDED: {left} samples are left" if left and not give_up else "DONE: every sample is over, and the list is pushed")
 
 
 # The score
@@ -911,26 +958,19 @@ def score(built: Path | None) -> None:
     """Every kept program on every case, once. A fault of the tools or of the machine ends it without a result, and then all are scored again."""
     alone()
     HOME.mkdir(parents=True, exist_ok=True)
+    if (HOME / "scores.json").exists():
+        stop("the run is scored, and it is scored once")
+    save(HOME / "scoring.json", [*load(HOME / "scoring.json", []), now()])
     if not (HOME / "opened").is_dir():
         if not REPO.exists():
             need("git", "fetch", "-q", "origin", RUN["branch"], cwd=CWD)
             need("git", "worktree", "add", "-q", "--detach", REPO, "FETCH_HEAD", cwd=CWD)
         with tempfile.TemporaryDirectory(dir=HOME) as d:
             if seal.unpack(HOME / "key", REPO, "HEAD", Path(d) / "x")[-1] != "end-1":
-                stop("the run is not over: its last archive is no end")
+                stop("the last archive is not `end-1`: the run is not over, or it is scored already")
             (Path(d) / "x").rename(HOME / "opened")
     run, tasks = HOME / "opened", HOME / "whole"
-    names = of_the_set("whole", tasks)
-    for t in RUN["tasks"]:
-        if not (tasks / t / programs.HIDDEN).is_file():
-            stop("a task has no hidden cases")
-    with tempfile.TemporaryDirectory() as d:
-        for t in RUN["tasks"]:
-            for n in ("SPEC.md", programs.VISIBLE):
-                (Path(d) / t).mkdir(exist_ok=True)
-                shutil.copy(tasks / t / n, Path(d) / t / n)
-        if digest_of(Path(d), "*/*") != RUN["set"]["specifications_digest"]:
-            stop("the specifications of the whole set are not those that the authors got")
+    whole_set(tasks)
     if not TOOLS.exists():
         build(built)
     chain, out = programs.Toolchain(TOOLS), {}
@@ -940,7 +980,7 @@ def score(built: Path | None) -> None:
         if load(here / "judged.json").get("status") != "kept":
             continue
         cases = [(c, n == programs.VISIBLE) for n in (programs.VISIBLE, programs.HIDDEN) for c in programs.load_cases(tasks / r["task"] / n)]
-        source = (here / "final.firth").read_text() if (here / "final.firth").is_file() else None
+        source = (here / "final.txt").read_text() if (here / "final.txt").is_file() else None
         first = load(here / "tries/001.json").get("program")
         one = {}
         for which, text in (("last", source), ("first", first)):
@@ -955,10 +995,11 @@ def score(built: Path | None) -> None:
         one["last"]["agree"] = collections.Counter(a["verdict"] for a in programs.agree(source, tasks / r["task"] / programs.HIDDEN, chain)) if passes(one["last"]) else {}
         out[r["sample"]] = one
         print(f"{r['sample']} is scored", flush=True)
-    save(HOME / "scores.json", {"at": now(), "tools": load(HOME / "tools.json"), "samples": out})
-    if (tasks / "numbers.json").is_file():
-        shutil.copy(tasks / "numbers.json", HOME / "numbers.json")
-    print(f"SCORED: {len(out)} programs, {len(names)} files of the set")
+    save(HOME / "scores.json", {"at": now(), "started": load(HOME / "scoring.json"), "tools": load(HOME / "tools.json"), "samples": out})
+    with tempfile.TemporaryDirectory(dir=HOME) as d:
+        shutil.copy(HOME / "scores.json", d)
+        seal_up("end-2", Path(d))
+    print(f"SCORED: {len(out)} programs. The scores are pushed")
 
 
 def passes(one: dict) -> bool:
@@ -972,47 +1013,46 @@ def interval(marks: dict[str, list[int]]) -> tuple[float, float]:
 
 
 def report(home: Path = HOME) -> str:
-    run, scores = home / "opened", load(home / "scores.json")["samples"]
-    rows = plan(run)
-    kinds = {t["name"]: t["shape"] for t in load(home / "numbers.json").values()}
+    run, scored = home / "opened", load(home / "scores.json")
+    rows, scores = plan(run), scored["samples"]
+    shapes = {t["name"]: t["shape"] for t in load(home / "whole/numbers.json").values()}
     verdicts = {r["sample"]: load(run / "kept" / r["sample"] / "judged.json") for r in rows}
-    marks = collections.defaultdict(list)
-    gone = [r for r in rows if verdicts[r["sample"]].get("status") in ("void", "crash")]
-    for r in rows:
-        if r["sample"] in scores:
-            marks[r["task"]].append(int(passes(scores[r["sample"]]["last"])))
-    kept, passed, planned = len(scores), sum(map(sum, marks.values())), len(RUN["tasks"]) * RUN["attempts"]
-    whole = set(marks) == set(RUN["tasks"]) and all(len(m) == RUN["attempts"] for m in marks.values())
-    first = sum(passes(s["first"]) for s in scores.values())
-    out = [f"Model `{RUN['model']}`, effort `{RUN['effort']}`. Language and tools `{RUN['tools'][:12]}`.", ""]
-    if not whole:
-        out += [f"**INCOMPLETE: {kept} of {planned} authors are kept. This run does not count for the row.**", ""]
+    has = lambda *what: [r for r in rows if verdicts[r["sample"]].get("status") in what]
+    gone, held, marks, by = has("void", "crash"), has("withheld"), collections.defaultdict(list), collections.defaultdict(list)
+    for r in has("kept", "withheld"):  # a withheld one is an answer: failed in every figure but the one that says so
+        mark = int(r["sample"] in scores and passes(scores[r["sample"]]["last"]))
+        marks[r["task"]].append(mark)
+        by[shapes.get(r["task"], "not named")].append(mark)
+    n, passed, last = sum(map(len, marks.values())), sum(map(sum, marks.values())), [s["last"] for s in scores.values()]
+    rate = lambda k, of: f"{k} of {of} ({k / max(of, 1):.0%})"
+    count = lambda what: dict(sum((collections.Counter(what(verdicts[s])) for s in scores), collections.Counter()))
+    middle = lambda what: sorted(what(verdicts[s]) for s in scores)[len(scores) // 2] if scores else 0
+    out = [f"Model `{RUN['model']}`, effort `{RUN['effort']}`. Language and tools `{RUN['tools'][:12]}`. Authors from {min((v['from'] for v in verdicts.values() if v.get('from')), default='?')} to "
+           f"{max((v['to'] for v in verdicts.values() if v.get('to')), default='?')}. Scoring started at {', '.join(scored['started'])}.", ""]
+    if sorted(map(len, marks.values())) != [RUN["attempts"]] * len(RUN["tasks"]):
+        out += [f"**INCOMPLETE: {n} of {len(RUN['tasks']) * RUN['attempts']} authors gave an answer. This run does not count for the row.**", ""]
     if marks:
         low, high = interval(dict(marks))
-        out += [f"**Passed: {passed} of {kept} ({passed / kept:.0%}), 95% interval over tasks {low:.0%} to {high:.0%}.**", "",
-                f"- With each of the {len(gone)} voids and crashes counted as failed: {passed} of {kept + len(gone)} ({passed / (kept + len(gone)):.0%}).",
-                f"- The first program that an author ran: {first} of {kept} would have passed.",
-                f"- Kept authors that left no program: {sum(s['last']['no program'] for s in scores.values())}. Refused by the checker at the end: {sum(s['last']['refused'] for s in scores.values())}.",
-                f"- Programs that were right on the visible cases and failed a hidden one: {sum(all(c['ok'] for c in s['last']['cases'] if c['visible']) and not passes(s['last']) for s in scores.values())}.", ""]
-        agree = sum((collections.Counter(s["last"].get("agree")) for s in scores.values()), collections.Counter())
-        apart = sum(any(s["last"].get("agree", {}).get(v) for v in ("disagreed", "failed")) for s in scores.values())
+        out += [f"**Passed: {rate(passed, n)}, 95% interval over tasks {low:.0%} to {high:.0%}.**", ""]
+        if held:
+            out += [f"- {len(held)} of these are withheld and counted as failed. As passed: {rate(passed + len(held), n)}."]
+        apart = sum(any(x.get("agree", {}).get(v) for v in ("disagreed", "failed")) for x in last)
         if apart:
-            out += [f"**On {apart} passing programs the VM and the reference interpreter disagree. With these counted as failed: {passed - apart} of {kept}. This needs a todo.**", ""]
-        out += [f"- The VM and the reference interpreter on the passing programs, by case: {dict(agree)}. Programs with a case on which they disagree: {apart}.", "", "| Task | Shape | Passed |", "| --- | --- | --- |"]
-        out += [f"| {t} | {kinds.get(t, '')} | {sum(m)} of {len(m)} |" for t, m in sorted(marks.items())]
-        by = collections.defaultdict(list)
-        for t, m in marks.items():
-            by[kinds.get(t, "not named")] += m
-        out += ["", "| Shape | Passed |", "| --- | --- |", *(f"| {k} | {sum(m)} of {len(m)} |" for k, m in sorted(by.items()))]
-    of = [verdicts[s] for s in scores]
-    total = lambda f: sum(map(f, of))
-    if of:
-        middle = lambda f: sorted(map(f, of))[len(of) // 2]
-        out += ["", f"- Runs of the loop: {total(lambda v: v['runs'])}, on inputs of the author's own {total(lambda v: v['runs_on_own_inputs'])}; for one author {middle(lambda v: v['runs'])} at the median.",
-                f"- Output tokens: {total(lambda v: v['output_tokens'])}, {middle(lambda v: v['output_tokens'])} at the median.",
-                *(f"- {k[0].upper() + k[1:]}: {n}" for k, n in sorted(sum((collections.Counter(v["counted"]) for v in of), collections.Counter()).items()) if k != "calls")]
-    out += ["", "| Lost | Task | How | Why |", "| --- | --- | --- | --- |", *(f"| {r['sample']} | {r['task']} | {verdicts[r['sample']]['status']} | {'; '.join(verdicts[r['sample']]['causes'])} |" for r in gone)]
-    return "\n".join(out) + "\n"
+            out += [f"- **On {apart} passing programs the VM and the reference interpreter disagree. With these counted as failed: {rate(passed - apart, n)}. This needs a todo.**"]
+        agree = dict(sum((collections.Counter(x.get("agree")) for x in last), collections.Counter()))
+        out += [f"- With each of the {len(gone)} voids and crashes counted as failed: {rate(passed, n + len(gone))}.",
+                f"- The first program that an author ran would have passed: {rate(sum(passes(s['first']) for s in scores.values()), len(scores))}.",
+                f"- No program: {sum(x['no program'] for x in last)}. Refused by the checker at the end: {sum(x['refused'] for x in last)}. "
+                f"Right on the visible cases and wrong on a hidden one: {sum(all(c['ok'] for c in x['cases'] if c['visible']) and not passes(x) for x in last)}.",
+                f"- The VM and the reference interpreter on the passing programs, by case: {agree}.",
+                f"- Runs of the loop: {middle(lambda v: v['runs'])} for one author at the median, {count(lambda v: {'in all': v['runs'], 'on own inputs': v['runs_on_own_inputs']})}.",
+                f"- Output tokens: {middle(lambda v: v['output_tokens'])} at the median, {count(lambda v: {'in all': v['output_tokens']})}.",
+                f"- Counted: {count(lambda v: v['counted'])}. Compactions: {count(lambda v: {'in all': v['compactions']})}.",
+                f"- Items of the harness: {count(lambda v: v['items'])}.",
+                "", "| Task | Shape | Passed |", "| --- | --- | --- |", *(f"| {t} | {shapes.get(t, '')} | {sum(m)} of {len(m)} |" for t, m in sorted(marks.items())),
+                "", "| Shape | Passed |", "| --- | --- |", *(f"| {k} | {sum(m)} of {len(m)} |" for k, m in sorted(by.items()))]
+    out += ["", "| Lost | Task | How | Why |", "| --- | --- | --- | --- |", *(f"| {r['sample']} | {r['task']} | {v['status']} | {'; '.join(v['causes'])} |" for r in gone for v in [verdicts[r["sample"]]])]
+    return "\n".join([*out, "", "Notes of the run, with every ruling:", "", *(f"- {line}" for line in (run / "notes.txt").read_text().splitlines())]) + "\n"
 
 
 def main() -> None:
@@ -1020,6 +1060,7 @@ def main() -> None:
     cli.add_argument("cmd")
     cli.add_argument("args", nargs="*")
     cli.add_argument("--built", type=Path)
+    cli.add_argument("--give-up", metavar="REASON")
     a = cli.parse_args()
     if a.cmd == "prompts":
         tasks, tree, out = map(Path, a.args)
@@ -1028,17 +1069,16 @@ def main() -> None:
             (out / f"{t}.md").write_text(make_prompt(tasks / t, "/HOME", tree))
         print(f"specifications_digest\t{digest_of(tasks, '*/*')}\nprompts_digest\t{prompts_digest(tasks, tree)}")
     elif a.cmd == "order":
-        write_plan(order(), Path("/dev/stdout"))
+        print("\n".join("\t".join(r.values()) for r in order()))
     elif a.cmd == "probe-start":
         print(f'START the probe, with the description "probe" and this text:\n{PROBE.format(planted=HOME / "planted.txt")}')
-    elif a.cmd == "wide-start":
-        print(f'START one agent of the type `loop-probe`, with the description "wide" and this text:\n{WIDE}')
     elif a.cmd == "report":
         print(report(), end="")
     else:
-        steps = {"check-set": check_set, "wide-check": lambda: wide_check(*a.args), "stall-start": stall_start, "stall-check": lambda: stall_check(*a.args), "setup": lambda: setup(a.built), "resume": resume, "probe-check": lambda: probe_check(*a.args), "next": who_next, "author": lambda: author(a.args),
+        steps = {"check-set": lambda: check_set(Path(a.args[0])), "stall-start": stall_start, "stall-check": lambda: stall_check(*a.args), "setup": lambda: setup(a.built), "resume": resume, "probe-check": lambda: probe_check(*a.args), "next": who_next, "author": lambda: author(a.args),
                  "ended": lambda: ended(*a.args), "item": lambda: item(*a.args), "rule": lambda: rule(a.args[0], a.args[1], " ".join(a.args[2:])),
-                 "allow": lambda: allow(int(a.args[0]), " ".join(a.args[1:])), "go-on": lambda: go_on(" ".join(a.args)), "close": close,
+                 "allow": lambda: allow(a.args[0], " ".join(a.args[1:])), "withhold": lambda: withhold(a.args[0], " ".join(a.args[1:])),
+                 "known": lambda: known(a.args[0], " ".join(a.args[1:])), "go-on": lambda: go_on(" ".join(a.args)), "close": lambda: close(a.give_up),
                  "score": lambda: score(a.built)}
         if a.cmd not in steps:
             cli.error(f"no step {a.cmd}")

@@ -18,8 +18,7 @@ set. `eval/s7/README.md` names `eval/s7/mvp_tasks.py`, frozen on 28 September 20
 "several cooperating words, nested loops or rebuilding a sequence, and more than one output".
 
 The library has grown since. With `std:sequence.firth`, `sort` and `merge-sorted` are one line each, `histogram` is four lines
-in one word, and `ledger` is eight lines without a nested loop or a rebuilt sequence. These four versions were written on
-31 December 2026 by the agent that prepares the run, and pass all visible and hidden cases. Only `allocate-batch` still
+in one word, and `ledger` is eight lines without a nested loop or a rebuilt sequence. These four versions stand at the end of this record. Only `allocate-batch` still
 fits the description. **One is not several, so a run on that set cannot meet the row as written.** This was seen before
 any author of the run had started.
 
@@ -35,23 +34,26 @@ any author of the run had started.
    for byte in every visible and every hidden case.
 4. **Nothing is left out.** `r8-013`, whose text was withheld in December, was an answer and not a task, so all twenty tasks stay.
    December's rate is given beside the new one in both counts, 44 and 43 of 60, as a description and without a test.
-5. **The language is `b5a8759`,** the last commit of `main` before the reports on brackets (#394). Those were designed from the refused
-   answers of December's authors, on these same tasks. The report says that the checker has changed since.
+5. **The language is `b5a8759` of `main`.** It leaves out #394, new reports on brackets, which was an open pull request on 31 December 2026. They were designed from the refused
+   answers of December's authors, on these same tasks. The report says whether it had merged by the time of the run.
 6. **The prompt has three documents and not the library's source:** `docs/getting-started.md`, `docs/firth-agent-guide.md` and `examples/programs/README.md`. The row says "only the
    guide", the README of the evaluation names these three for this row, and the guide lists every word of the library with its effect. December's prompt had the
    source as well, so the two rates differ in that too.
 7. **One model:** `claude-sonnet-5-5` at medium effort, 60 authors, three for each task. A second run with Haiku 5.5 was planned and is dropped before any author: at this size it
    would double a cost of about 8 million output tokens and add nothing that the row asks.
-8. `mvp_tasks.py` stays as it is, a regression set and the set of the earlier runs. `eval/s7/README.md` no longer calls it the set for the row.
+8. **Three readings of the row** (rule 2). (a) Its "retained transcripts" are the extracts of `dec.r8-kept-logs`, for the reason given there: a raw log holds private text. They hold every call of the
+   author's and every program that it ran with its result, and name the model and the date. (b) Reading `result.txt` takes the place of `./try`, the loop that the README defines for this row. It does the same: it checks and runs
+   the program on the visible cases or the author's own input, as often as the author likes. What isolation there is: every program runs in the sandbox of `isolate.py`, and the author has three tools and a hook that
+   stops every other call and file. What there is not: a sandbox around the author, which the README describes as enforced. The hidden cases are kept from it by refused calls. (c) No rate in Python is taken, though the README has one beside Firth's: the row does not ask for it.
+9. `mvp_tasks.py` stays as it is, a regression set and the set of the earlier runs. `eval/s7/README.md` no longer calls it the set for the row.
 
 ## What was rejected
 
 - **To run the old set and read the weight as it was in September.** Easier, and it narrows the row (rule 2).
 - **To write at least four new tasks and add them to the old set.** It would give tasks that nobody has seen, and it would leave 19 small tasks that were
   tuned on for months to decide the rate. It costs new specifications, cases, references and their review. It is the way to take if this record is refused.
-- **To pin the language after #394.** It would measure what a user gets, with a gain on this set that may not hold elsewhere: 20 of the 34 refusals in December were a
+- **To wait for #394 and pin the language after it.** It would measure what a user gets, with a gain on this set that may not hold elsewhere: 20 of the 34 refusals in December were a
   wrong count of closing brackets.
-
 - **To keep the library's source in the prompt,** as in December. It would make the two rates easier to compare, and it is more than the row gives an author.
 
 ## Consequences
@@ -61,3 +63,37 @@ any author of the run had started.
 - Changes to `main` between the freeze of December (`9c65acb`) and `b5a8759` were made by agents that could know the tasks. The report lists them.
 - The programs read files and arguments. So the loop runs every program in the sandbox of `isolate.py`, as scoring does.
 - An author costs much more than on the old set. December's authors in Firth wrote 140,742 output tokens on average, without a loop.
+
+## The four short versions
+
+Written on 31 December 2026 by the agent that prepares the run. `harness.score`, the function behind `eval/s7/harness.py score --lang firth --tier mvp`, passed all four on every visible and hidden case, with the packaged tools of `9fbe82a`.
+
+```firth
+import "std:sequence.firth";
+: main ( xs:Seq Int -- sorted:Seq Int ) [ prim < ] seq.sort;
+```
+
+```firth
+import "std:sequence.firth";
+: main ( xs:Seq Int ys:Seq Int -- merged:Seq Int ) swap [ prim seq.push ] seq.fold [ prim < ] seq.sort;
+```
+
+```firth
+import "std:sequence.firth";
+: main ( xs:Seq Int k:Int -- counts:Seq Int )
+  locals { xs k }
+  { 0 k seq.range
+    [ locals { v } { xs [ v prim = ] seq.filter prim seq.len } ] seq.map };
+```
+
+```firth
+import "std:sequence.firth";
+: step ( balance:Int rejected:Int tx:Int -- balance:Int rejected:Int )
+  locals { balance rejected tx }
+  { balance tx prim + 0 prim < [ balance rejected 1 prim + ] [ balance tx prim + rejected ] if };
+record Books { balance:Int rejected:Int }
+: main ( start:Int txs:Seq Int -- balance:Int rejected:Int )
+  locals { start txs }
+  { txs start 0 Books.pack
+    [ locals { b tx } { b Books.unpack tx step Books.pack } ] seq.fold Books.unpack };
+```

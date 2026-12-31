@@ -23,7 +23,7 @@ first answer. Those authors could run nothing. They got one round of feedback, a
 - The rate of this run is likely to be higher than December's. It is not evidence of what caused a difference: the loop, the prompt and the language all differ. December's figures stand beside the new one as a description, and no difference is tested.
 - The tasks were chosen in December so that Python sometimes fails, and are not a sample of what people write.
 - Eight changes to the language, library or documents were merged between December's freeze (`9c65acb`) and `b5a8759`: #375, #380, #381, #383, #387, #388, #389 and #390. Those who made them could know the tasks.
-- `b5a8759` is the last commit before #394, which changed the checker's reports on brackets after a study of the refused answers of December. **The checker has changed since the commit that is measured.**
+- `b5a8759` leaves out #394, which changes the checker's reports on brackets after a study of the refused answers of December. It was an open pull request on 31 December 2026. The report says whether it had merged by the time of the run.
 - **The set is public.** Specifications, visible and hidden cases and references lie encrypted on branches of this repository, and since 31 December 2026 the keys are on `main`. Whoever has a shell or a network can read
   the hidden cases. The authors have neither: three tools, and a hook that stops every other call. The model's data ends before the set was written.
 
@@ -40,6 +40,9 @@ The author starts with one message, `START` in `loop.py`, and gets no other.
 | `CLAUDE.md` with `AGENTS.md`, the repository's skills | not in the authors' commit. An author that is shown `AGENTS.md` all the same is a void |
 | the index of the memory notes | the probe stops the run if it is there. An author that is shown it is a void |
 | date, model, environment, identifiers, reminders of the harness | named and counted for each author, as in December |
+| `deferred_tools_record` and `thinking_drop`, records of the harness about its own work | known only in the form in which they were seen: no entries, the ids of the author's own calls and the word `wire`; or counts and digests, without a sentence. The first was ruled harmless in the rehearsal |
+| the summary of a compaction | the model's own words on its own work: counted, no void, and shown to nobody |
+| something from the driver's own context | an author starts with the driver's one text and not with its conversation. Two items can carry more: a note on what started the agent, known only with its one fixed wording, and a line on another agent, see below. Any other wording is an unknown item. So the driver is told to say nothing of tasks or results, and an author's hand-back, which can name its task, stays with the driver |
 | a line that names another author, such as the end of its task | counted. A void only if it shows a line of the other's program |
 | any other kind of item | somebody rules on it, see "Voids" |
 
@@ -49,14 +52,17 @@ The author starts with one message, `START` in `loop.py`, and gets no other.
 
 - **Loop.** When an author reads `result.txt`, the hook first checks, builds and runs `program.firth` as it stands, with December's runner (`programs.run_program`), and then lets the reading go on. Each reading runs again. Nothing is taken from an earlier run, and
   `result.txt` says "not finished" while one is going on. The file shows what the tools say, and output, error output, status and files as the prompt shows them, cut with a mark at 20,000 characters.
-- **Own inputs.** `inputs.json` holds one case: arguments, standard input, files. At most 100 files, 100 arguments and 1 MiB. A name that would leave the directory is refused. No judgement is shown for such a case.
+- **Own inputs.** `inputs.json` holds one case: arguments, standard input, files. At most 100 files, 900 files and directories, 100 arguments and 1 MiB. A name that would leave the directory is refused. No judgement is shown for such a case.
 - **Allowlist.** Read of the prompt, the program, the result and the inputs, Write and Edit of the program and the inputs, all in the author's own directory, and the hand-back. Every other call is stopped and the author is told so.
 - **What a program can reach.** Each run is in the sandbox of `isolate.py`, as in December: its own user, no network, no file of the evaluation, 60 seconds, 1 GiB of data for each process, 256 processes, 16 MiB for a file. The processes of a run end with it.
 
 **Hiding is done by refused calls,** not by a sandbox around the author. The README's plan for `mvp_tasks.py` asked for such a sandbox, and for a rate in Python beside Firth's. Here there is no rate in Python: the row does not ask for one.
 
 **Checked before the first author of each session,** by `loop.py`: the three files of the authors' commit are the pinned ones; planted calls, a web call and a call of a server among them, are refused by the hook as a process; a known good program comes out right (these three also before
-every later start); a live agent of the authors' type makes planted calls that must be refused; and the call of another, whose hook never answers, must be blocked.
+every later start); a live agent of the authors' type makes planted calls that must be refused; and the call of another, whose hook never answers, must be blocked. In the first rehearsal, on 31 December, a live agent with more tools also tried a shell, a web call
+and a call of a server under this hook, and each was refused. Authors do not have such tools.
+
+If the probe is shown an unknown item, no author starts before somebody has ruled on it by the criterion of void 7. The ruling holds for this session's authors, for an item with the same names of fields and types. It is recorded with its reason and reported.
 
 ## Order
 
@@ -67,29 +73,35 @@ replacement gets the next number.
 
 ## Voids
 
-`loop.py ended` compares the author's raw log with the hook's log. A sample is a void only if:
+`loop.py ended` compares the author's raw log with the hook's log. A sample is a void only for one of seven causes:
 
 1. a call ran that the hook did not decide, or that is not allowed, or a stopped call ran all the same;
 2. another model or effort answered, the agent had other tools than Read, Write, Edit and the hand-back, or the server's advisor took part;
 3. it was shown `AGENTS.md`, the memory index or a line of another author's program, or it got another message than the planned one;
 4. it crashed: its last turn is an error of the service, its log has a line that is cut at two looks a minute apart, its turn is open and its log did not grow for 60 minutes, or its container was lost;
 5. a fault of the tools reached it. The hook says so itself, only after a run has failed that is no fault of the program: a known good program fails too, the machine's memory is short at three tries, or the run is not over after 14 minutes;
-6. the kept program is not what its writes and edits leave.
+6. it had the directory of another author, or the hook's log has a call that its own log has not;
+7. **the only ruling on content:** an item that the harness showed it says something of the task, a program, a result or how to write Firth that the prompt does not say.
 
-**Counted and no void:** a stopped call, a call that the harness refused before any hook (a tool that does not exist, an input that a tool does not take), a second reading during a run, a line that only names another author. Edits are compared without the blanks at the ends of lines, which the tool drops.
+**Counted and no void:** a stopped call, a call that the harness refused before any hook (a tool that does not exist, an input that a tool does not take), an Edit that fails, a second reading during a run, a line that only names another author, a compaction.
 
 **No void either:** an author that stops early, runs out of output or context, or does not hand back. `program.firth` as it stands is its answer. Without one it has failed.
 
-**Rulings.** An item of an unknown kind, one that names Firth, or an edit that the script cannot follow, is ruled on by somebody who gets the output of `loop.py item` alone. It shows the item, with the task's name taken out, and nothing of the author's program, runs or results. The hidden cases are not run
-before the last author is over. The reason is kept.
+**Rulings.** Cause 7 is ruled on for an item of an unknown kind and for one that names a language, by somebody who gets the output of `loop.py item` alone. It shows the lines of the item, with the task's name taken out, and nothing of the author's program, runs or results. The hidden cases are not run
+before the last author is over. Every ruling is recorded with its reason and reported.
+
+**What looks private.** Nothing is pushed that holds a key or a token, an id of the session, or six words in a row that the harness also said and the prompt and the hook did not. A value that looks like another id, an address or a path, such as a long number in a test, passes if the harness said it nowhere in that author's log, and is counted. What
+is stopped is ruled on. If it is harmless it is kept. **If it is private, the text is withheld: the sample stays an answer, nobody replaces it, and the run stays complete.** Its program is not scored by anyone, and the rate is given twice, with it as failed and as passed. **The lower one is the headline.**
 
 A void or crash is replaced. After the third loss in one task it is not, and the run is incomplete. After three losses one after the other nobody starts until the cause is known.
+
+A run can be given up, with a reason (`close --give-up`). It is then scored and reported as incomplete.
 
 **Any change of the kit after the first author is a new run,** with new authors for all tasks. Every run is reported, complete or not. If a second one follows an incomplete one, its rate stands beside the other and never replaces it.
 
 ## Scoring
 
-Once, after the last author is over and pushed, in a session where nothing else runs (`scoring-prompt.template.md`). Only then are the hidden cases unpacked. **A program passes if the checker accepts it, it runs, and output, error output, exit
+Once, after the last author is over and pushed, or the run is given up, in a session where nothing else runs (`scoring-prompt.template.md`). Only then are the hidden cases unpacked. **A program passes if the checker accepts it, it runs, and output, error output, exit
 status and files are right byte for byte in every case, visible and hidden.**
 
 - A `ToolchainError`, or a run that meets the machine's own memory limit, gives no result for any program: all are scored again. If a second scoring fails too, the cause is found and written down first. A program that passes its own limit of 1 GiB has failed.
@@ -98,10 +110,10 @@ status and files are right byte for byte in every case, visible and hidden.**
 ## What is reported
 
 By `loop.py report`: programs passed of 60 with the 95% interval from resampling the 20 tasks; the same with every void and crash counted as failed; the rate for each task and each shape, with the four allocation tasks; how many of the *first* programs that an author ran would have passed; programs right on the visible
-cases and wrong on a hidden one; runs of the loop, and those on the author's own inputs; tokens; counted calls and items; every lost sample with its reason. Beside it December's figures.
+cases and wrong on a hidden one; runs of the loop, and those on the author's own inputs; tokens; counted calls and items; the dates; how often scoring was started; every lost sample with its reason, and every ruling. Beside it December's figures.
 
-**Kept and published** after the run is scored, under `dec.r8-kept-logs`: an extract of each author's calls with their inputs, every program that it ran with its result, the last program, the judgement, exact model and date. Raw logs hold identifiers and private text. They are neither archived nor published, and an
-extract that holds what looks private is not pushed before somebody has ruled on it. Until then what is pushed is encrypted.
+**Kept and published** after the run is scored, under `dec.r8-kept-logs`: an extract of each author's calls with their inputs, every program that it ran with its result, the last program, the judgement, exact model and date. Raw logs hold identifiers and private text. They are neither archived nor published. What is pushed is encrypted until then.
+Before the key or anything else is published, the strict scan of December (`extract.py check`), which lets no such value pass, runs once over all of it, and a fresh agent reads the free text once for private content.
 
 ## What the result means for the row
 
@@ -119,8 +131,8 @@ December's authors in Firth wrote 140,742 output tokens on average, in 16 minute
 
 ## Pins
 
-`run.json` has them: model, seed, plan, the commit of the language, the archives with their SHA-256, the digests of the specifications and prompts, and of the three files of the authors' commit. `loop.py` stops if one differs. The commits of the scripts and of the authors' session stand in the driver's prompt, which is
-published with the run. `test_loop.py` has the planted calls, logs and bugs.
+`run.json` has them: model, seed, plan, the commit of the language, the archives with their SHA-256, the digests of the specifications and prompts, and of the three files of the authors' commit. `loop.py` stops if one differs. The driver's prompt has four values to fill in: `@SCRIPTS@`, the merged commit that holds
+this file; `@AUTHORS@`, the commit of the authors' session (`claude/mvp-loop-authors`); `@BRANCH@`, the branch in `run.json`; and `@KEY@`, a fresh key. The scoring prompt has the first and the last. Both prompts are published with the run, without the key. `test_loop.py` has the planted calls, logs and bugs.
 
 ## Departures
 

@@ -54,7 +54,7 @@ S7 = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(S7), str(S7 / "harder"), str(S7 / "programs")]
 import audit_subagent  # noqa: E402
 import author_tools  # noqa: E402
-from context_seen import OURS, TAIL  # noqa: E402
+from context_seen import COMPACTED, OURS, TAIL  # noqa: E402
 from programs import model_name, plain, shown_advice, strings  # noqa: E402
 
 CHECKERS = ("audit_subagent.py", "context_seen.py", "harness.py", "isolate.py", "harder/author_tools.py",
@@ -63,7 +63,7 @@ FRAME = ("The coordinator sent a message while you were working:\n", TAIL)
 TOOLS = ("Agent", "Bash", "Edit", "Glob", "Grep", "Monitor", "NotebookEdit", "Read", "SendMessage", "Skill", "StructuredOutput",
          "SubagentHandback", "Task", "TaskStop", "ToolSearch", "WebFetch", "WebSearch", "Write")
 INPUTS = {"Read": ("file_path", "offset", "limit"), "Write": ("file_path", "content"), "SubagentHandback": ("message",),
-          "Edit": ("file_path", "old_string", "new_string")}
+          "Edit": ("file_path", "old_string", "new_string", "replace_all")}
 TEXTS = ("content", "message", "old_string", "new_string")  # the inputs that are the author's own words
 RUN = 6  # words in a row
 THOUGHT = ("thinking", "signature", "data")  # of a thinking block the author's own, or what the harness makes of it. No other field of it is
@@ -77,7 +77,7 @@ def digest(x) -> dict:
 
 def word(x):
     """A value of the harness's, if it has the form of a word."""
-    return x if x is None or type(x) is int or isinstance(x, str) and re.fullmatch(r"[\w.:-]{1,48}", x, re.A) else "(not a word)"
+    return x if x is None or type(x) in (int, bool) or isinstance(x, str) and re.fullmatch(r"[\w.:-]{1,48}", x, re.A) else "(not a word)"
 
 
 def tool(name) -> str:
@@ -99,8 +99,18 @@ def numbers(x) -> dict:
     return {word(k): v for k, v in x.items() if type(v) is int} if isinstance(x, dict) else {}
 
 
+def unquoted(x, said: str) -> list[str]:
+    """The rows of a tool's answer that do not repeat SAID, the input of the same call. A failed Edit quotes it after `String: `."""
+    rows = [row for t in strings(x) for row in re.sub("</?tool_use_error>", "", t).split("\n")]
+    return [row for row in rows if row.strip().removeprefix("String: ") not in said]
+
+
 def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Path | None = None,
-         no_text: bool = False, show: bool = False) -> dict:
+         no_text: bool = False, show: bool = False, says: list[str] | None = None, heard: list | None = None) -> dict:
+    """SAYS and HEARD are for the run with the loop (`loop/`): the fixed texts of its hook, and a list that gets all that the harness said. There an author can
+    read only its prompt and what it or the loop has written, so every numbered row of a read is its own, and so is what it typed: in a call that
+    was stopped, where a result quotes the call, and in the summary of a compaction."""
+    loop, typed = says is not None, {}
     raw = log.read_bytes()
     # `check_log` opens a log by its folder and its agent's id.
     agent = log.stem.removeprefix("agent-")
@@ -120,8 +130,13 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
     for n, ev in enumerate((json.loads(line) for line in raw.decode().split("\n") if line.strip()), 1):
         ev = ev if isinstance(ev, dict) else {"type": "(no object)"}
         msg = ev["message"] if isinstance(ev.get("message"), dict) else {}
+        if loop and str(msg.get("content")).startswith(COMPACTED):
+            leave("compaction", ev)
+            ev, msg = {k: v for k, v in ev.items() if k != "message"}, {}
         content, kind = msg.get("content"), word(ev.get("type"))
         blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content if isinstance(content, list) else []
+        if loop and "toolUseResult" in ev:
+            ev = {**ev, "toolUseResult": unquoted(ev["toolUseResult"], "\n".join(typed.get(b.get("tool_use_id"), "") for b in blocks if isinstance(b, dict)))}
         # All that is not a block of a message, whatever its name, but for the harness's copy of the author's calls.
         theirs += [{k: v for k, v in ev.items() if k != "message" and (k != "wireToolInputs" or kind != "assistant")},
                    {k: v for k, v in msg.items() if k != "content"} if msg else ev.get("message"), content if not blocks else ""]
@@ -140,17 +155,16 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
                 calls += 1
                 name, inp = b.get("name"), b["input"] if isinstance(b.get("input"), dict) else {}
                 theirs.append({k: v for k, v in b.items() if k not in ("type", "input")})
+                typed[b.get("id")] = "\n".join(strings(b.get("input")))
                 if not audit_subagent.allowed(name, inp, prompt, Path(own), 1, None):
                     kept.append({"call": calls, "tool": tool(name), "not allowed, input": digest(b.get("input"))})
                     if name == "Read" and (path := str(inp.get("file_path"))) in answers:
                         back[b.get("id")] = answers[path]
-                    theirs.append(b.get("input"))
+                    theirs.append("" if loop else b.get("input"))
                     continue
                 theirs.append({k: v for k, v in inp.items() if k not in INPUTS[name] or k not in (*TEXTS, "file_path") and word(v) != v})
                 if name == "Read" and posixpath.normpath(str(inp["file_path"])).startswith(own + "/"):
                     inside[b.get("id")] = calls
-                if name == "Edit":  # only the authors of the run with the loop have it (`loop/`)
-                    own_lines.update(str(inp.get("new_string")).split("\n"))
                 if name == "Write":
                     own_lines.update(str(inp.get("content")).split("\n"))
                     written[b.get("id")] = WROTE.format(inp["file_path"])
@@ -161,7 +175,7 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
             elif kind == "user" and b.get("type") == "tool_result" and b.get("tool_use_id") in inside:
                 got = b.get("content")
                 got = [got] if isinstance(got, str) else strings([x.get("text", "") if isinstance(x, dict) else x for x in got or []])
-                is_own = lambda row: (m := re.match(r" *[0-9]+\t", row)) and row[m.end():] in own_lines
+                is_own = lambda row: (m := re.match(r" *[0-9]+\t", row)) and (loop or row[m.end():] in own_lines)
                 rows = [row for t in got for row in t.split("\n")]
                 text = "\n".join(filter(is_own, rows))
                 ours.append(re.sub(r"^ *[0-9]+\t", "", text, flags=re.M))
@@ -187,6 +201,8 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
                     wrote = back[b["tool_use_id"]]
                     mine = lambda row: (m := re.fullmatch(r" *([0-9]{1,9})\t(.*)", row)) and 0 < int(m[1]) <= len(wrote) and wrote[int(m[1]) - 1] == m[2]
                     theirs.append({**b, "content": "\n".join(row for row in b["content"].split("\n") if not mine(row))})
+                elif loop and b.get("tool_use_id") in typed:
+                    theirs.append({**b, "content": unquoted(b.get("content"), typed[b["tool_use_id"]])})
                 else:
                     theirs.append(b)
         if kind == "assistant":
@@ -201,8 +217,10 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
             advice |= shown_advice(ev)
     if due:
         raise SystemExit(f"{len(due)} messages that the driver sent are not in the log")
+    if heard is not None:
+        heard += theirs
     if not no_text:
-        known = runs(prompt.read_text()) | runs(sent) | (runs(ruled_values(ruled)) if ruled else set())
+        known = runs(says or []) | runs(prompt.read_text()) | runs(sent) | (runs(ruled_values(ruled)) if ruled else set())
         if both := sorted((runs(ours) & runs(theirs)) - known):
             raise SystemExit("the author's words also stand in what the harness showed it, and not in the prompt:\n"
                              + "".join(f"  {' '.join(b) if show else digest(' '.join(b))['sha256']}\n" for b in both))

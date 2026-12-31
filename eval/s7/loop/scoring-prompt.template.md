@@ -14,14 +14,14 @@ BLOCK
 In the background, with a timeout of 7200000 ms, since it builds the tools and runs about 120 programs:
 
 ```bash
-@LOOP@ score
+python3 /root/loop-scripts/eval/s7/loop/loop.py score
 ```
 
 It must end with a line that starts with `SCORED:`. Then:
 
 ```bash
-@LOOP@ report
+python3 /root/loop-scripts/eval/s7/loop/loop.py report
 sha256sum /root/loop/scores.json
 ```
 
-Give the output of both word for word, and how often `score` was run. Copy `/root/loop/scores.json` to the place that you are told.
+Give the output of both word for word, and how often `score` was run. `score` has pushed `scores.json`, encrypted, to the branch of the run.

@@ -41,7 +41,7 @@ UNFINISHED = "The run did not come to an end, so there is no result. Read this f
 LONGEST = 20_000  # characters of a result, as in the trial of whole programs
 LIMITED = "7/8 of the memory that was free"  # what the VM says at the machine's limit, and not at the program's
 FREE = 4 * 2**20  # KiB that must be free before a run
-FILES, NAME, ARGS, ARG, INPUT = 100, 200, 100, 65_536, 2**20  # the most that inputs.json may hold: files, bytes of a name, arguments, bytes of one, bytes in all
+FILES, NAME, ARGS, ARG, INPUT, NODES = 100, 200, 100, 65_536, 2**20, 900  # the most that inputs.json may hold: files, bytes of a name, arguments, bytes of one, bytes in all, files with their directories
 
 
 class Refused(Exception):
@@ -126,6 +126,8 @@ def own_case(text: str) -> dict:
         names.append(name)
     if len(set(names)) < len(names) or any(b.startswith(a + b"/") for a in names for b in names):
         raise Refused("two files have one name, or one is the directory of another")
+    if len({n[:i] for n in names for i in range(1, len(n) + 1) if n[i:i + 1] in (b"", b"/")}) > NODES:
+        raise Refused(f"the files and their directories are more than {NODES}")
     return {"name": "your own case", "world": {"stdin": "", "args": [], "files": [], **given}, "want": {"stdout": "", "stderr": "", "status": 0, "files": []}}
 
 

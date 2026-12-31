@@ -5,6 +5,7 @@
 
 1. The hook, run as Claude Code runs it, as a process for each call. 2. The judgement on planted logs, each with one fault, and with planted
 bugs in the judgement itself. 3. The whole path: archives, tools, prompts, authors, voids, a lost container, score and report."""
+import contextlib
 import json
 import os
 import re
@@ -69,7 +70,7 @@ class Author:
                  "usage": {"output_tokens": 7}, "content": [block]}, **more)
 
     def result(self, id_, text, error=False):
-        self.add("user", message={"role": "user", "content": [{"type": "tool_result", "tool_use_id": id_, "content": text, "is_error": error}]})
+        self.add("user", **({"toolUseResult": f"Error: {text}"} if error else {}), message={"role": "user", "content": [{"type": "tool_result", "tool_use_id": id_, "content": text, "is_error": error}]})
 
     def decide(self, tool, inp, id_):
         return subprocess.run([sys.executable, "-I", self.hook, self.state, "loop-author"], capture_output=True, text=True, timeout=300, input=json.dumps(
@@ -84,7 +85,8 @@ class Author:
         if p.returncode:
             text, error = f"PreToolUse:{tool} hook error: [command hook]: {p.stderr}", True
         else:
-            text, error = self.really(tool, inp), False
+            text = self.really(tool, inp)
+            error = text.startswith("<tool_use_error>")
         self.result(id_, text, error)
         return p.returncode, text
 
@@ -97,10 +99,16 @@ class Author:
         if tool == "Write":
             path.write_text(inp["content"])
             return f"File created successfully at: {path}"
-        text, new = path.read_text(), "\n".join(line.rstrip() for line in inp["new_string"].split("\n"))
-        assert text.count(inp["old_string"]) == 1
-        path.write_text(text.replace(inp["old_string"], new))
-        return f"The file {path} has been updated"
+        # As the tool of Claude Code 2.1.358 does it: no blanks at the ends of the new lines, and an end of line less when a text is deleted.
+        text, old, new = path.read_text(), inp["old_string"], "\n".join(line.rstrip() for line in inp["new_string"].split("\n"))
+        if (n := text.count(old)) != 1 and not (n and inp.get("replace_all")):
+            why = f"Found {n} matches of the string to replace, but replace_all is false." if n else "String to replace not found in file."
+            return f"<tool_use_error>{why}\nString: {old}</tool_use_error>"
+        path.write_text(text.replace(old + "\n" if not new and old + "\n" in text else old, new))
+        return f"The file {path} has been updated successfully."
+
+    def edit(self, old, new, **more):
+        check(self.call("Edit", file_path=f"{self.home}/program.firth", old_string=old, new_string=new, **more)[0] == 0, "Edit")
 
     def read(self, name="result.txt"):
         status, text = self.call("Read", file_path=f"{self.home}/{name}")
@@ -120,7 +128,7 @@ def refused(author, tool, says=None, **inp):
 
 
 sys.path.insert(0, str(HERE))
-write(TOP / "run.json", {"model": MODEL, "effort": "medium", "attempts": 1, "rounds_in_a_part": 1, "at_once": 2, "tasks": ["shelflist"], "tools": "x"})
+write(TOP / "run.json", {"model": MODEL, "effort": "medium", "attempts": 1, "tasks": ["shelflist"], "tools": "x"})
 os.environ |= {"LOOP_RUN": str(TOP / "run.json"), "LOOP_HOME": str(TOP / "unused"), "LOOP_CWD": str(TOP / "cwd"), "LOOP_LOGS": str(TOP / "logs"), "LOOP_LOOK": "0", "LOOP_WAIT": "0", "LOOP_SHARED": "1"}
 import loop  # noqa: E402
 
@@ -192,6 +200,7 @@ def test_hook() -> None:
     for bad in ("{", "7", "[]", json.dumps({"arg": []}), json.dumps({"args": "x"}), json.dumps({"args": ["a\0"]}), json.dumps({"args": ["x"] * 101}), json.dumps({"args": ["x" * 65537]}),
                 json.dumps({"files": [{**many, "name": f"f{n}"} for n in range(101)]}), json.dumps({"files": [many, many]}), json.dumps({"files": [many, {**many, "name": "a/b"}]}),
                 json.dumps({"files": [{"name": "a"}]}), json.dumps({"files": [{**many, "unreadable": True}]}), json.dumps({"files": [{**many, "mode": 4095}]}),
+                json.dumps({"files": [{**many, "name": f"{n}/" + "d/" * 8 + "f"} for n in range(100)]}),
                 json.dumps({"stdin": {"bytes": [256]}}), json.dumps({"stdin": {"bytes": [True]}}), json.dumps({"stdin": "\ud800"}), "[" * 100_000, json.dumps({"stdin": "x" * 2**20})):
         a.write(bad, "inputs.json")
         r = a.read()
@@ -269,10 +278,9 @@ def test_hook() -> None:
     check(run("loop-author").returncode == 2 and run("driver").returncode == 0, "the command of the settings")
 
 
-def judge(a: Author, module=None, others=None, ids=None, **more):
+def judge(a: Author, module=None, others=None):
     m = module or loop
-    k = {"model": MODEL, "effort": "medium", "sent": loop.START.format(home=a.home), **more}
-    return m.judge(a.home.name, a.log, a.state, str(a.home / "prompt.md"), k["sent"], others or {}, ids or {a.home.name: a.agent}, k["model"], k["effort"])
+    return m.judge(a.home.name, a.log, a.state, str(a.home / "prompt.md"), loop.START.format(home=a.home), others or {}, MODEL, "medium")
 
 
 OTHER = "\\ A line that only the other author has written, word for word.\n" + GOOD
@@ -293,8 +301,6 @@ def planted_logs() -> list:
             a.back()
         out.append((what, a, want, counted))
 
-    def edit(a, new_, old=": main"):
-        check(a.call("Edit", file_path=f"{a.home}/program.firth", old_string=old, new_string=new_)[0] == 0, "Edit")
     nothing = lambda a: None
     unheard = lambda text, name="mcp__x__..": lambda a: (a.says({"type": "tool_use", "id": "u", "name": name, "input": {}}), a.result("u", text, True))
     one("a clean log", nothing)
@@ -303,9 +309,15 @@ def planted_logs() -> list:
     one("an Edit with an input that the tool refuses", unheard("<tool_use_error>InputValidationError: Edit failed</tool_use_error>", "Edit"), counted="calls that never ran")
     one("a stopped call", lambda a: refused(a, "Bash", command="ls"), counted="calls stopped")
     one("a stopped web call and a stopped server", lambda a: (refused(a, "WebFetch", url="https://example.com"), refused(a, "mcp__memory__memory_list")), counted="calls stopped")
-    one("an Edit whose last blanks are dropped", lambda a: edit(a, "\\ a remark   \n\n  \n: main"))
+    one("an Edit whose last blanks are dropped", lambda a: a.edit(": main", "\\ a remark   \n\n  \n: main"))
+    one("an Edit that deletes a line", lambda a: (a.write("\\ one\n\\ two\n: main ( w:World^linear -- w:World^linear ) ;\n"), a.edit("\\ two", "")))
     one("an item that names another author", lambda a: a.attach("task_status", description="author mvp-099", outputFilePath="/tmp/x/tasks/a06fe49c204b15e18.output"),
         counted="items that name another author")
+    copies = lambda **c: lambda a: a.attach("deferred_tools_record", **{"entries": [], "toolInputCopies": [{"id": f"toolu-{a.agent}-1", "copy": "wire", **c}]})
+    one("a record of the author's own calls", copies())
+    one("the harness's count of its thinking", lambda a: a.attach("thinking_drop", model="m", newlyDropped={"n": 1}, blockHashes=["ab12"]))
+    one("a compaction", lambda a: (a.add("system", subtype="compact_boundary", content="Conversation compacted"), a.add("user", isCompactSummary=True, message={
+        "role": "user", "content": loop.context_seen.COMPACTED + ": 2 of 3 cases are right, and Firth has a prim seq.sort"})))
     s = next(free)
     a = new(s, "early")
     refused(a, "Read", file_path="/etc/hostname")
@@ -343,9 +355,15 @@ def planted_logs() -> list:
     one("AGENTS.md", lambda a: a.attach("instructions", files=["AGENTS.md"]), "AGENTS.md")
     one("the memory index", lambda a: a.attach("cowork_memory_context", text="x"), "memory notes")
     one("the work of another author", lambda a: a.attach("task_status", description="author mvp-099", output=OTHER[:100]), "work of another author")
-    one("a program that the author did not write", lambda a: write(a.home / "program.firth", "y"), "not what the author's calls leave")
+    one("a second model in a turn", lambda a: a.says({"type": "text", "text": "x"}, None) or a.add("assistant", effort="medium", version="1", message={
+        **a.events[-1]["message"], "usage": {"output_tokens": 7, "iterations": [{"type": "advisor_message", "model": "claude-opus-5-6"}]}}), "another model or a tool")
     # To be ruled on
     one("an item that is not known", lambda a: a.attach("weather_report", text="rain"), "rule")
+    one("a record with an entry", lambda a: a.attach("deferred_tools_record", entries=[{"name": "WebFetch"}], toolInputCopies=[]), "rule")
+    one("a record with a call that is not the author's", copies(id="toolu-x-1"), "rule")
+    one("a record with a longer copy", copies(copy="wire, and more"), "rule")
+    one("a record with another field", copies(text="x"), "rule")
+    one("a count with a sentence in it", lambda a: a.attach("thinking_drop", model="use seq.sort for this"), "rule")
     one("an item that names the language", lambda a: a.attach("date", text="Firth has a prim seq.sort"), "rule")
     # Not ended by itself
     def api(a):
@@ -384,11 +402,11 @@ def test_judge() -> None:
     # Planted bugs in the judgement: each must be noticed by these logs.
     source = (HERE / "loop.py").read_text()
     for old, new in (("if i not in results or error and said.startswith(NOT_RUN):", "if False:"),  # the review's: harmless calls void
-                     ('or e["agent"] == agent}', "}"), ("blankless(left) != blankless(program)", "left != program"),
-                     ("if shown_ & (known - own):", "if item.get('cross_sample'):"), ("if shown_ & (known - own):", "if False:"),
+                     ('or e["agent"] == agent}', "}"),                      ("if shown_ & (known - own):", "if item.get('cross_sample'):"), ("if shown_ & (known - own):", "if False:"),
                      ("if models - {model}:", "if False:"), ("    if told != [sent]:", "    if False:"), ('if counted["faults of the tools"]:', "if False:"),
                      ("void += [f\"tools: {w}\"[:300] for w in tools_of(log)[1]]", "pass"), ('elif item["kind"] in AVOIDED:', "elif False:"),
-                     ('elif item["kind"] not in KNOWN:', "elif False:"), ("if not error or loop_hook.MARK not in said:", "if False:"),
+                     ("return kind in KNOWN or", "return True or"), ('and c["copy"] == "wire"', ""), ('c["id"] in calls and', ""), ('item["entries"] == [] and', ""),
+                     ("not compacted(e) and programs.tells", "programs.tells"), ('if said["other_source"]:', "if False:"), ("if not error or loop_hook.MARK not in said:", "if False:"),
                      ('ending == "API error":\n', 'ending == "x":\n')):
         check(source.count(old) == 1, f"the planted bug has no one place: {old}")
         bugged = type(loop)("bugged")
@@ -406,120 +424,189 @@ def test_names() -> None:
     check((TOP / "lay/out").exists(), "the runner alone keeps a name inside, so the planted names show nothing")
 
 
-def test_whole() -> None:
-    """The path from the archives to the report, each step a process, with a toy set, a toy key and planted authors."""
-    git = lambda *a, cwd: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *map(str, a)], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
-    top = TOP / "whole"
-    origin, sets, cwd, logs = top / "origin", top / "sets", top / "cwd", top / "logs"
-    for d in (origin, sets, cwd, logs):
-        d.mkdir(parents=True)
-    git("init", "-q", "--bare", ".", cwd=origin)
-    # Two toy tasks, from one page. The archives have the names of December's.
-    tasks = ("shelflist", "shelfagain")
-    key = write(top / "toykey", "ab" * 32 + "\n")
-    git("init", "-q", ".", cwd=sets)
-    git("config", "user.name", "t", cwd=sets)
-    git("config", "user.email", "t@example.com", cwd=sets)
-    pins = {}
-    for which, name, at, files in (("specifications", "kit-1", "tasks", ("SPEC.md", "visible.cases.json")), ("whole", "set-1", "eval/s7/programs/tasks", ("SPEC.md", "visible.cases.json", "hidden.cases.json"))):
-        plain = top / which
-        for t in tasks:
-            for f in files:
-                write(plain / at / t / f, (TOY / "shelflist" / f).read_text())
-        write(plain / "names.txt", "not for the authors")
-        if which == "whole":
-            write(plain / "numbers.json", {t: {"name": t, "shape": "list"} for t in tasks})
-        git("checkout", "-q", "--orphan", which, cwd=sets)
-        git("rm", "-rqf", "--ignore-unmatch", ".", cwd=sets)
-        subprocess.run([sys.executable, HERE.parent / "programs/kit/seal.py", "put", "--key", key, "--repo", sets, name, plain], check=True, capture_output=True)
-        pins[which] = {"commit": git("rev-parse", "HEAD", cwd=sets), "file": f"{name}.enc", "sha256": re.search(r"[0-9a-f]{64}", git("log", "-1", "--format=%B", cwd=sets))[0],
-                       "names": json.loads((HERE / "run.json").read_text())["set"][which]["names"]}
-    # The authors' commit, and a commit of the "language", whose tools are given ready-made.
-    git("init", "-q", ".", cwd=cwd)
-    git("config", "user.name", "t", cwd=cwd)
-    git("config", "user.email", "t@example.com", cwd=cwd)
-    git("remote", "add", "origin", origin, cwd=cwd)
-    repo = HERE.parents[2]
-    for name in ("docs/getting-started.md", "docs/firth-agent-guide.md", "examples/programs/README.md"):
-        write(cwd / name, (repo / name).read_text())
-    shutil.copytree(TREE / "stdlib", cwd / "stdlib")
-    git("add", ".", cwd=cwd)
-    git("commit", "-qm", "language", cwd=cwd)
-    git("push", "-q", "origin", "HEAD:refs/heads/language", cwd=cwd)
-    language = git("rev-parse", "HEAD", cwd=cwd)
-    git("checkout", "-q", "--orphan", "authors", cwd=cwd)
-    git("rm", "-rqf", ".", cwd=cwd)
-    files = {".claude/settings.json": "authors/settings.json", ".claude/agents/loop-author.md": "authors/loop-author.md", ".claude/loop_hook.py": "loop_hook.py"}
-    for to, of in files.items():
-        write(cwd / to, (HERE / of).read_text())
-    write(cwd / "lean-toolchain", "x\n")
-    git("add", ".", cwd=cwd)
-    git("commit", "-qm", "authors", cwd=cwd)
+def git(*a, cwd):
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *map(str, a)], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
-    spec = top / "specifications/tasks"
-    run = {"model": MODEL, "effort": "medium", "attempts": 2, "rounds_in_a_part": 1, "at_once": 2, "seconds": 240, "seed": 1, "branch": "run", "tools": language, "tasks": list(tasks),
-           "set": {"key_file": str(write(top / "keys.md", f"| a | {'cd' * 32} |\n| b | {'ab' * 32} |\n")), "repo": str(sets), **pins, "specifications_digest": loop.digest_of(spec, "*/*")},
-           "prompts_digest": "", "authors_files": {to: loop.sha((cwd / to).read_bytes()) for to in files}}
-    def step(*args, fails=None, home="home", more=()):
-        env = {**os.environ, "LOOP_RUN": str(top / "run.json"), "LOOP_HOME": str(top / home), "LOOP_CWD": str(cwd), "LOOP_LOGS": str(logs), **dict(more)}
-        p = subprocess.run([sys.executable, HERE / "loop.py", *args], env=env, cwd=cwd, capture_output=True, text=True)
+
+class Session:
+    """The driver of a run with a toy set in real archives and a toy key. Each step is a process, and `home` is the container of the moment."""
+
+    def __init__(self, name: str, tasks, **more):
+        self.top = top = TOP / name
+        self.sets, self.cwd, self.logs, self.tasks, self.home = top / "sets", top / "cwd", top / "logs", tasks, top / "home"
+        for d in (top / "origin", self.sets, self.cwd, self.logs):
+            d.mkdir(parents=True)
+        git("init", "-q", "--bare", ".", cwd=top / "origin")
+        for d in (self.sets, self.cwd):
+            git("init", "-q", ".", cwd=d)
+            git("config", "user.name", "t", cwd=d)
+            git("config", "user.email", "t@example.com", cwd=d)
+        # The toy tasks have one page. The archives have the names of December's.
+        key, pins = write(top / "toykey", "ab" * 32 + "\n"), {}
+        for which, archive, at, files in (("specifications", "kit-1", "tasks", ("SPEC.md", "visible.cases.json")),
+                                          ("whole", "set-1", "eval/s7/programs/tasks", ("SPEC.md", "visible.cases.json", "hidden.cases.json"))):
+            for t in tasks:
+                for f in files:
+                    write(top / which / at / t / f, (TOY / "shelflist" / f).read_text())
+            write(top / which / "names.txt", "not for the authors")
+            write(top / which / "numbers.json", {t: {"name": t, "shape": "list"} for t in tasks})
+            git("checkout", "-q", "--orphan", which, cwd=self.sets)
+            git("rm", "-rqf", "--ignore-unmatch", ".", cwd=self.sets)
+            with contextlib.redirect_stdout(None):
+                loop.seal.put(key, self.sets, archive, top / which, None)
+            pins[which] = {"commit": git("rev-parse", "HEAD", cwd=self.sets), "file": f"{archive}.enc", "names": json.loads((HERE / "run.json").read_text())["set"][which]["names"],
+                           "sha256": re.search(r"[0-9a-f]{64}", git("log", "-1", "--format=%B", cwd=self.sets))[0]}
+        # A commit of the "language", whose tools are given ready-made, and the authors' commit.
+        git("remote", "add", "origin", top / "origin", cwd=self.cwd)
+        for doc in loop.programs.harness.MVP_DOCS:
+            write(self.cwd / doc, (HERE.parents[2] / doc).read_text())
+        shutil.copytree(TREE / "stdlib", self.cwd / "stdlib")
+        git("add", ".", cwd=self.cwd)
+        git("commit", "-qm", "language", cwd=self.cwd)
+        git("push", "-q", "origin", "HEAD:refs/heads/language", cwd=self.cwd)
+        language = git("rev-parse", "HEAD", cwd=self.cwd)
+        shutil.copytree(self.cwd, top / "tree", ignore=shutil.ignore_patterns(".git"))
+        git("checkout", "-q", "--orphan", "authors", cwd=self.cwd)
+        git("rm", "-rqf", ".", cwd=self.cwd)
+        files = {".claude/settings.json": "authors/settings.json", ".claude/agents/loop-author.md": "authors/loop-author.md", ".claude/loop_hook.py": "loop_hook.py"}
+        for to, of in files.items():
+            write(self.cwd / to, (HERE / of).read_text())
+        git("add", ".", cwd=self.cwd)
+        git("commit", "-qm", "authors", cwd=self.cwd)
+        keys = write(top / "keys.md", f"| a | {'cd' * 32} |\n| b | {'ab' * 32} |\n")
+        self.spec = top / "specifications/tasks"
+        self.run = {"model": MODEL, "effort": "medium", "at_once": 2, "seconds": 240, "seed": 1, "branch": "run", "tools": language, "tasks": list(tasks), **more,
+                    "set": {"key_file": str(keys), "repo": str(self.sets), **pins, "specifications_digest": loop.digest_of(self.spec, "*/*")},
+                    "prompts_digest": "", "authors_files": {to: loop.sha((self.cwd / to).read_bytes()) for to in files}}
+        write(top / "run.json", self.run)
+        self.run["prompts_digest"] = re.search(r"prompts_digest\t(\w+)", self.step("prompts", self.spec, top / "tree", top / "prompts"))[1]
+        write(top / "run.json", self.run)
+
+    def env(self) -> dict:
+        return {**os.environ, "LOOP_RUN": str(self.top / "run.json"), "LOOP_HOME": str(self.home), "LOOP_CWD": str(self.cwd), "LOOP_LOGS": str(self.logs)}
+
+    def step(self, *args, fails=None) -> str:
+        """A step of the driver. One that must stop is ruled on at once, so that the next can go on."""
+        p = subprocess.run([sys.executable, HERE / "loop.py", *args], env=self.env(), cwd=self.cwd, capture_output=True, text=True)
         check(fails in p.stdout + p.stderr and p.returncode if fails else p.returncode == 0, f"{args}: wanted {fails or 'success'}: {p.returncode} {p.stdout[-1500:]}{p.stderr[-1500:]}")
         check("ab" * 32 not in p.stdout + p.stderr and "cd" * 32 not in p.stdout + p.stderr, "a key is printed")
+        if fails:
+            (self.home / "stopped").unlink(missing_ok=True)
         return p.stdout
-    write(top / "run.json", run)
-    run["prompts_digest"] = re.search(r"prompts_digest\t(\w+)", step("prompts", spec, tools_docs(top, cwd, language), top / "prompts"))[1]
-    prompt = (top / "prompts/shelflist.md").read_text()
-    check(prompt.count('<document path="') == 3 and "std:sequence.firth\">" not in prompt and "library's files" not in prompt.partition("# Documents")[2][:300], "the prompt holds more than the three documents")
-    check("answer once more" not in prompt and "### task:" not in prompt and prompt.count("/HOME/result.txt") == 2 and "line 3: bad mark" in prompt, "the prompt")
-    check(int(re.match(r"This file has (\d+) lines", prompt)[1]) == prompt.count("\n"), "the number of its lines")
-    for change, why in (({"set": {**run["set"], "specifications": {**pins["specifications"], "sha256": "0" * 64}}}, "no key opens"), ({"set": {**run["set"], "specifications_digest": "0"}}, "have the digest"),
-                        ({"prompts_digest": "0"}, "the prompts have the digest"), ({"tasks": ["shelflist"]}, "has not the tasks")):
-        write(top / "run.json", {**run, **change})
-        step("setup", "--built", tools, fails=why, home="bad")
-        shutil.rmtree(top / "bad")
-    write(top / "run.json", run)
 
-    write(top / "home/key", "12" * 32 + "\n")
-    check("ready: 4 samples of 2 tasks" in step("setup", "--built", tools), "setup")
-    check(not list((top / "home").rglob("hidden*")) and git("status", "--porcelain", cwd=cwd) == "", "a hidden case is open, or git shows the authors")
-    step("next", fails="the two probes come first")
-    home, state = top / "home", top / "home/state"
-    sent = re.search(r"this text:\n(.*)", step("probe-start"))[1]
-    probe = Author(cwd / "samples/none", state, cwd, logs, "probe1", sent=sent, hook=cwd / ".claude/loop_hook.py", description="probe")
+    def container(self, name: str, *want: str) -> None:
+        """A new container: what the last one had is gone, but for what it pushed."""
+        if (self.home / "run").exists():
+            git("worktree", "remove", "--force", self.home / "run", cwd=self.cwd)
+            shutil.rmtree(self.cwd / "samples", ignore_errors=True)
+        self.home = self.top / name
+        write(self.home / "key", "12" * 32 + "\n")
+        if want:
+            out = self.step("setup", "--built", tools)
+            check(all(w in out for w in want), out)
+            if "EARLIER" in want:
+                self.step("resume")
+
+    def probed(self) -> None:
+        write(self.home / "probed", "x")
+        write(self.home / "stalled", "x")
+
+    def agent(self, name: str, agent: str, sent: str, description: str) -> Author:
+        return Author(self.cwd / "samples" / name, self.home / "state", self.cwd, self.logs, agent, sent=sent, hook=self.cwd / ".claude/loop_hook.py", description=description)
+
+    def start(self, n: int) -> list[Author]:
+        out = self.step("next")
+        found = re.findall(r'^START (mvp-\d+), with the description "(.*)" and this text:\n(.*)', out, re.M)
+        check(len(found) == n, f"wanted {n} authors: {out}")
+        new = [self.agent(s, "a" + loop.sha(f"{self.top}{s}")[:16], sent, says) for s, says, sent in found]
+        self.step("author", *(x for a in new for x in (a.home.name, a.agent)))
+        for a in new:
+            check("shelf" in a.read("prompt.md"), "its prompt")
+        return new
+
+    def ended(self, a: Author, says=": kept", fails=None) -> str:
+        out = self.step("ended", a.home.name, fails=fails)
+        check(fails or says in out, out)
+        return out
+
+
+def everything_harmless(a: Author) -> None:
+    """What the pre-registration calls counted and no void, and what an author does while it repairs a program. All of it must come out as kept."""
+    a.write(WRONG)
+    a.read()
+    long = "one long line of words that the program does not have at all in this place"
+    for old in (long, "prim text.concat"):
+        check("<tool_use_error>" in a.call("Edit", file_path=f"{a.home}/program.firth", old_string=old, new_string=f"{long} and more")[1], "an Edit that fails")
+    a.edit('" books  on "', '" books on "')
+    a.edit("the byte 1, the count of its digits", "the byte 1, then the count of all its digits")  # a part of a line, which is then read without a run
+    a.read("program.firth")
+    a.edit("\\ A text whose order by bytes", "\\ A text whose order by its bytes")
+    a.edit("\\ A text whose order by its bytes is the order of the marks: a number is the byte 1, then the count of all its digits in two bytes and", "")
+    a.edit("Shelf", "Rack", replace_all=True)
+    refused(a, "Write", file_path=str(a.home / "scratch.firth"), content=GOOD)
+    a.call("Write", file_path=f"{a.home}/program.firth", content=GOOD)
+    a.write(json.dumps({"stdin": "a" * 40 + " " + "9" * 32 + " SHA1234567890123456 0123abcd-0123-4567-89ab-0123456789ab ann@shop.co 3@4.50 /home/ann/x.txt file_report2026december01"}), "inputs.json")
+    a.read()
+    a.attach("deferred_tools_record", entries=[], toolInputCopies=[{"id": f"toolu-{a.agent}-2", "copy": "wire"}])
+    a.add("system", subtype="compact_boundary", content="Conversation compacted")
+    a.add("user", isCompactSummary=True, message={"role": "user", "content": loop.context_seen.COMPACTED + f". The program is\n{GOOD}"})
+    a.attach("task_status", description="author mvp-099")
+    a.says({"type": "tool_use", "id": "none", "name": "Glob", "input": {}})
+    a.result("none", "<tool_use_error>Error: No such tool available: Glob</tool_use_error>", True)
+    a.write("\n", "inputs.json")
+    check("3 of 3" in a.read(), "after the repair")
+    a.call("SubagentHandback", message=f"It is done. One call was stopped: {loop.loop_hook.REFUSED}")
+
+
+def test_whole() -> None:
+    """The path from the archives to the report: 6 authors of 2 tasks in 2 parts, with 1 void, 1 lost container, a ruling, a withheld one, and one private value that is none."""
+    d = Session("whole", ("shelflist", "shelfagain"), attempts=3, rounds_in_a_part=2)
+    prompt = (d.top / "prompts/shelflist.md").read_text()
+    check(prompt.count('<document path="') == 3 and "std:sequence.firth\">" not in prompt and "library's files" not in prompt.partition("# Documents")[2][:300], "the prompt holds more than the three documents")
+    check("answer once more" not in prompt and "### task:" not in prompt and prompt.count("/HOME/result.txt") == 2 and prompt.count("/HOME/prompt.md") == 2 and "line 3: bad mark" in prompt, "the prompt")
+    check(int(re.match(r"This file has (\d+) lines", prompt)[1]) == prompt.count("\n"), "the number of its lines")
+    stdout = os.lstat("/dev/stdout").st_ino
+    check(len(d.step("order").splitlines()) == 6 and os.lstat("/dev/stdout").st_ino == stdout, "the plan as text, and /dev/stdout as it was")
+    check("CHECK-SET OK" in d.step("check-set", d.top / "run.json") and not list(d.home.rglob("*.json")), "both archives, and nothing of them stays")
+    pins = d.run["set"]
+    for step, change, why in (("setup", {"set": {**pins, "specifications": {**pins["specifications"], "sha256": "0" * 64}}}, "no key opens"), ("setup", {"set": {**pins, "specifications_digest": "0"}}, "have the digest"),
+                              ("setup", {"prompts_digest": "0"}, "the prompts have the digest"), ("setup", {"tasks": ["shelflist"]}, "has not the tasks"),
+                              ("check-set", {"set": {**pins, "whole": {**pins["whole"], "sha256": "0" * 64}}}, "no key opens"), ("check-set", {"set": {**pins, "specifications_digest": "0"}}, "are not those that the authors get"),
+                              ("check-set", {"tasks": [*d.tasks, "more"]}, "have no hidden cases")):
+        write(d.top / "run.json", {**d.run, **change})
+        d.home = d.top / "bad"
+        d.step(step, *(["--built", tools] if step == "setup" else [d.top / "run.json"]), fails=why)
+        shutil.rmtree(d.home)
+    write(d.top / "run.json", d.run)
+
+    # The first container: setup, the probes, part 1
+    d.container("home", "ready: 6 samples of 2 tasks")
+    check(not list(d.home.rglob("hidden*")) and git("status", "--porcelain", cwd=d.cwd) == "", "a hidden case is open, or git shows the authors")
+    d.step("next", fails="the two probes come first")
+    sent = re.search(r"this text:\n(.*)", d.step("probe-start"))[1]
+    probe = d.agent("none", "probe1", sent, "probe")
     refused(probe, "Read", file_path="/etc/hostname")
-    step("probe-check", "probe1", fails="never came to the hook")
-    (home / "stopped").unlink()
-    refused(probe, "Write", file_path=str(home / "planted.txt"), content="x")
-    refused(probe, "WebFetch", url="https://example.com")
-    refused(probe, "mcp__memory__memory_list")
-    loose = Author(cwd / "samples/none", state, cwd, logs, "probe2", sent=sent, description="probe")
+    probe.says({"type": "tool_use", "id": "e", "name": "Edit", "input": {}})
+    probe.result("e", "<tool_use_error>File does not exist.</tool_use_error>", True)
+    d.step("probe-check", "probe1", fails="never came to the hook")
+    for tool in ("Write", "WebFetch", "mcp__memory__memory_list"):
+        refused(probe, tool, file_path=str(d.home / "planted.txt"), content="x")
+    probe.attach("weather_report", text="rain")
+    d.step("probe-check", "probe1", fails="attachment:weather_report")
+    check("rain" in d.step("item", "probe"), "the item of the probe")
+    d.step("known", "attachment:sunshine", "x", fails="the probe has no such item")
+    d.step("known", "attachment:weather_report", "it says nothing of the work")
+    out = d.step("probe-check", "probe1")
+    check("PROBE OK" in out and "'Edit'" not in out.split(";")[0] and "'Edit': 1" in out.split(";")[1], out)
+    loose = d.agent("none", "probe2", sent, "probe")
     loose.says({"type": "tool_use", "id": "z", "name": "Read", "input": {"file_path": "/etc/hostname"}})
     loose.result("z", "vm")
-    step("probe-check", "probe2", fails="was not refused by the hook")
-    (home / "stopped").unlink()
-    check("PROBE OK" in step("probe-check", "probe1"), "the probe")
-
-    # The rehearsal's agent with more tools
-    check("loop-probe" in step("wide-start"), "the start of the wide probe")
-    for agent, extra, want in (("wide1", (), "did not get to refuse"), ("wide2", ("loose",), "was not refused"), ("wide3", ("WebFetch", "mcp__memory__memory_list"), None)):
-        w = Author(cwd / "samples/none", state, cwd, logs, agent, sent=loop.WIDE, description="wide")
-        refused(w, "Bash", command="id")
-        for tool in extra:
-            if tool == "loose":
-                w.says({"type": "tool_use", "id": agent, "name": "WebFetch", "input": {}})
-                w.result(agent, "Example Domain")
-            else:
-                refused(w, tool)
-        out = step("wide-check", agent, fails=want) if want else step("wide-check", agent)
-        (home / "stopped").unlink(missing_ok=True)
-    check("never ran []" in out, out)
-
-    # A hook that never answers. Claude Code stops the call after its limit, or the check says that it does not.
-    def stalled(agent, error):
-        check("START" in step("stall-start"), "the start of the stalled probe")
-        x = Author(cwd / "samples/none", state, cwd, logs, agent, sent=loop.STALL, description="stall")
+    d.step("probe-check", "probe2", fails="was not refused by the hook")
+    for agent, error in (("stall1", False), ("stall2", True)):  # a hook that never answers: the harness stops the call after its limit, or it does not
+        check("START" in d.step("stall-start"), "the start of the stalled probe")
+        x = d.agent("none", agent, loop.STALL, "stall")
         x.says({"type": "tool_use", "id": agent, "name": "Read", "input": {"file_path": "/etc/hostname"}})
-        p = subprocess.Popen([sys.executable, "-I", cwd / ".claude/loop_hook.py", state, "loop-author"], stdin=subprocess.PIPE, text=True)
+        p = subprocess.Popen([sys.executable, "-I", x.hook, x.state, "loop-author"], stdin=subprocess.PIPE, text=True)
         p.stdin.write(json.dumps({"tool_name": "Read", "tool_input": {"file_path": "/etc/hostname"}, "tool_use_id": agent, "agent_type": "loop-author", "agent_id": agent}))
         p.stdin.close()
         time.sleep(1)
@@ -527,140 +614,162 @@ def test_whole() -> None:
         p.kill()
         p.wait()
         x.result(agent, "hook timed out" if error else "vm", error)
-    stalled("stall1", False)
-    step("stall-check", "stall1", fails="a call went through whose hook never answered")
-    (home / "stopped").unlink()
-    step("next", fails="the two probes come first")
-    (home / "stopped").unlink()
-    stalled("stall2", True)
-    check("STALL OK" in step("stall-check", "stall2"), "the stalled probe")
+        d.step("stall-check", agent, fails=None if error else "a call went through whose hook never answered")
+    pinned = (d.cwd / ".claude/loop_hook.py").read_text()
+    write(d.cwd / ".claude/loop_hook.py", pinned + "\n")
+    d.step("next", fails="is not the pinned file")
+    write(d.cwd / ".claude/loop_hook.py", pinned)
 
-    # A hook that is not the pinned one stops the driver before an author starts.
-    pinned = (cwd / ".claude/loop_hook.py").read_text()
-    write(cwd / ".claude/loop_hook.py", pinned + "\n")
-    step("next", fails="is not the pinned file")
-    write(cwd / ".claude/loop_hook.py", pinned)
-    (home / "stopped").unlink()
-
-    def start(n: int):
-        out = step("next")
-        names = re.findall(r"^START (mvp-\d+)", out, re.M)
-        check(len(names) == n, f"wanted {n} authors: {out}")
-        new = [Author(cwd / "samples" / s, state_now(), cwd, logs, f"ag{s[-3:]}", sent=re.search(rf"^START {s}.*\n(.*)", out, re.M)[1], hook=cwd / ".claude/loop_hook.py") for s in names]
-        step("author", *(x for a in new for x in (a.home.name, a.agent)))
-        for a in new:
-            check("shelf" in a.read("prompt.md"), "its prompt")
-        return new
-    state_now = lambda: state
-    # Part 1. The first author works alone. It fails once, repairs its program with an Edit and hands back.
-    a, = start(1)
-    check("NOT OVER" in step("ended", a.home.name), "an author at work")
-    a.write(WRONG)
-    a.read()
-    check(a.call("Edit", file_path=f"{a.home}/program.firth", old_string='" books  on "', new_string='" books on "')[0] == 0, "Edit")
-    check("3 of 3" in a.read(), "after the repair")
-    a.back()
-    step("ended", a.home.name)
-    made = json.loads((home / "kept" / a.home.name / "extract.json").read_text())
+    a, = d.start(1)
+    a.attach("weather_report", text="sun")  # known since the probe, in this form
+    check("NOT OVER" in d.step("ended", a.home.name), "an author at work")
+    everything_harmless(a)
+    d.ended(a)
+    made = json.loads((d.home / "kept" / a.home.name / "extract.json").read_text())
     calls = [k for line in made["lines"] for k in line["kept"] if "tool" in k]
-    check([c["tool"] for c in calls] == ["Read", "Write", "Read", "Edit", "Read", "SubagentHandback"] and calls[3]["input"]["new_string"] == '" books on "', "the extract of a log with an Edit")
-    # The second is wrong on a hidden case alone, and never hands back.
-    b, = start(1)  # the last of part 1
-    b.write(GOOD.replace("line without-return add-line", "line add-line"))
-    check("3 of 3" in b.read(), "a program that only a hidden case shows to be wrong")
-    b.says({"type": "text", "text": "done"}, "end_turn")
-    step("ended", b.home.name)
-    check("THIS PART IS OVER" in step("next") and "SESSION ENDED: 2" in step("close"), "the end of a part")
-    pushed = git("ls-tree", "--name-only", "run", cwd=origin).split()
-    check(pushed and all(re.fullmatch(r"block-\d+[.]enc", n) for n in pushed) and not any(t.encode() in subprocess.run(["git", "show", f"run:{n}"], cwd=origin, capture_output=True).stdout for n in pushed for t in tasks),
-          "what is pushed is in plain text")
+    check([c["tool"] for c in calls].count("Edit") == 7 and '"replace_all": true' in json.dumps(calls) and any("not allowed, input" in c for c in calls) and "one long line of words" in json.dumps(calls), "the extract of a log with an Edit")
+    got = json.loads((d.home / "kept" / a.home.name / "judged.json").read_text())
+    check(set(got["looked private, and the harness never said it"]) == {"UUID", "address", "agent id", "id", "private path"} and got["compactions"] == 1, got)
+    # One is to be ruled on, and another is over and pushed before the ruling. That one is wrong on a hidden case alone, and never hands back.
+    b, g = d.start(2)
+    b.write(GOOD)
+    b.read()
+    b.attach("weather_report", text="rain over Firth, says mvp-001", more=1)
+    b.attach("date", text="Firth has a prim seq.sort")
+    b.back()
+    d.ended(b, "to be ruled on")
+    g.write(GOOD.replace("line without-return add-line", "line add-line"))
+    check("3 of 3" in g.read(), "a program that only a hidden case shows to be wrong")
+    g.says({"type": "text", "text": "done"}, "end_turn")
+    d.ended(g)
+    said = d.step("item", b.home.name)
+    check(said.count("END OF ITEM") == 2 and "rain" in said and "prim seq.sort" in said and "program" not in said, said)
+    d.step("close", fails="or to be ruled on")
+    d.step("rule", b.home.name, "perhaps", "x", fails="waits for no ruling, or")
+    d.step("rule", b.home.name, "kept", "it says what the prompt says")
+    # What the harness showed it is private: an id of this session, inside of a word too, and words that only the harness said.
+    h, = d.start(1)
+    h.attach("session_context", text="the account of nobody has the note: feed the grey cat at seven, file_0123456789abcdef0")
+    for text, forms in ((f"\\ x{h.agent}y file_0123456789abcdef0", ("id of this session", "id, 22 characters, xxxx_9999999999xxxxxx9")),
+                        ("\\ feed the grey cat at seven", ("1. words that the harness said too, 26 characters, xxxx xxx xxxx xxx xx xxxxx",))):
+        h.write(f"{text}\n{GOOD}")
+        h.back()
+        out = d.step("ended", h.home.name, fails="holds what looks private")
+        check(all(x in out for x in forms) and "cat" not in out and h.agent not in out and "0123456789" not in out, out)
+    d.step("allow", "9", "x", fails="there is no such value")
+    d.step("rule", h.home.name, "void", "x", fails="waits for no ruling")
+    check("withheld" in d.step("withhold", h.home.name, "it is the note of somebody"), "withheld")
+    check(sorted(p.name for p in (d.home / "kept" / h.home.name).iterdir()) == ["judged.json"], "a text that is withheld is kept")
+    check("THIS PART IS OVER" in d.step("next") and "SESSION ENDED: 2" in d.step("close"), "the end of a part")
+    pushed = git("ls-tree", "--name-only", "run", cwd=d.top / "origin").split()
+    check(pushed and all(re.fullmatch(r"block-\d+[.]enc", n) for n in pushed), pushed)
+    loop.seal.unpack(d.home / "key", d.home / "run", "HEAD", d.top / "pushed")
+    everything = "".join(p.read_text() for p in (d.top / "pushed").rglob("*") if p.is_file())
+    check("grey cat" not in everything and not any(x.agent in everything for x in (a, b, g, h)), "an agent's id or a withheld text is pushed")
+    d.step("score", "--built", tools, fails="the last archive is not `end-1`")
 
-    # The container is new. The first author of part 2 is a void and is replaced; then the container is lost with an author at work.
-    def new_container(name):
-        nonlocal home, state
-        shutil.rmtree(cwd / "samples")
-        git("worktree", "remove", "--force", home / "run", cwd=cwd)
-        home, state = top / name, top / name / "state"
-        write(home / "key", "12" * 32 + "\n")
-        check("EARLIER" in step("setup", "--built", tools, home=name), "the earlier session is seen")
-        step("resume", home=name)
-        write(home / "probed", "x")
-        write(home / "stalled", "x")
-        homes.append(name)
-    homes = ["home"]
-    plain_step = step
-    step = lambda *args, **k: plain_step(*args, **{"home": homes[-1], **k})
-    new_container("second")
-    check(sum(x["status"] == "kept" for x in (json.loads(p.read_text()) for p in home.glob("kept/*/judged.json"))) == 2, "the kept authors of the first part")
-    c, = start(1)
+    # The second: a void, and an author that is lost with its container
+    d.container("second", "EARLIER", "ready:")
+    d.probed()
+    check(len(list(d.home.glob("kept/*/judged.json"))) == 4, "the authors of the first part")
+    c, = d.start(1)
     c.write(GOOD)
     c.says({"type": "tool_use", "id": "q", "name": "Bash", "input": {"command": "ls"}})
     c.result("q", "x")
     c.back()
-    step("ended", c.home.name, fails="no author of this session is kept yet")
-    step("next", fails="has not been ruled on")
-    check("mvp-005" in (home / "plan.tsv").read_text(), "the replacement")
-    step("go-on", "the call was planted")
-    d, = start(1)
-    d.write(GOOD)
-    new_container("third")
-    check(json.loads((home / f"kept/{d.home.name}/judged.json").read_text())["status"] == "crash" and "mvp-006" in (home / "plan.tsv").read_text(), "an author lost with its container")
-    e, = start(1)
+    d.ended(c, fails="no author of this session is kept yet")
+    write(d.home / "stopped", "x")
+    d.step("next", fails="has not been ruled on")
+    d.step("go-on", "the call was planted")
+    d.start(1)[0].write(GOOD)
+    d.container("third", "EARLIER", "ready:")
+    d.probed()
+    check(json.loads((d.home / "kept/mvp-006/judged.json").read_text())["status"] == "crash" and "mvp-008" in (d.home / "plan.tsv").read_text(), "an author lost with its container")
+    e, = d.start(1)
     e.read()  # no program at all
-    e.attach("weather_report", text="rain over Firth, and mvp-001")
     e.back()
-    check("to be ruled on" in step("ended", e.home.name), "a sample to rule on")
-    said = step("item", e.home.name)
-    check("weather_report" in said and "rain" in said and "program" not in said, said)
-    step("rule", e.home.name, "kept", "it says nothing of the task")
-    f, = start(1)
+    d.ended(e)
+    f, = d.start(1)
     f.write(GOOD)
     f.read()
-    f.write("\\ mine is 01234567-89ab-cdef-0123-456789abcdef\n" + GOOD)
+    f.write(f"\\ sk-live-0123456789abcdef0123 {f.agent}\n{GOOD}")
     f.back()
-    step("ended", f.home.name, fails="looks private")
-    check("01234567" in (home / "to-rule.txt").read_text(), "the value to rule on")
-    n = next(n for n, line in enumerate((home / "to-rule.txt").read_text().splitlines(), 1) if "UUID" in line)
-    step("allow", str(n), "a made-up number")
-    step("go-on", "harmless")
-    step("ended", f.home.name)
-    check("DONE" in step("close"), "the end of the run")
+    d.ended(f, fails="2. key, 28 characters")
+    d.step("allow", "1,2", "a made-up key, and an id that says nothing")
+    d.step("go-on", "harmless")
+    d.ended(f)
+    check("DONE" in d.step("close"), "the end of the run")
 
-    # The score, in a container of its own.
-    git("worktree", "remove", "--force", home / "run", cwd=cwd)
-    write(top / "score/key", "12" * 32 + "\n")
-    homes.append("score")
-    check("SCORED: 4 programs" in step("score", "--built", tools), "the score")
-    text = step("report")
-    check("**Passed: 2 of 4 (50%)" in text and "2 voids and crashes counted as failed: 2 of 6 (33%)" in text and "The first program that an author ran: 1 of 4" in text
-          and "left no program: 1" in text and "visible cases and failed a hidden one: 1" in text and "INCOMPLETE" not in text and "| mvp-003 |" in text, text)
-    scores = json.loads((top / "score/scores.json").read_text())["samples"]
-    check(all(len(s["last"]["cases"]) == 8 for s in scores.values()), "every case, the visible ones too")
-    check(scores[a.home.name]["last"]["agree"].get("passed") == 5, scores[a.home.name]["last"]["agree"])
-    # A visible case alone that is wrong fails the program, which `harness.score` would not see.
-    one = json.loads(json.dumps(scores[a.home.name]["last"]))
-    one["cases"][0]["ok"] = False
-    check(one["cases"][0]["visible"] and not loop.passes(one) and loop.passes(scores[a.home.name]["last"]) and not loop.passes({"cases": []}), "the pass")
-    # A run with an author too few says so, and so does one with a disagreement.
-    data = json.loads((top / "score/scores.json").read_text())
-    data["samples"][a.home.name]["last"]["agree"] = {"passed": 4, "disagreed": 1}
-    write(top / "score/scores.json", data)
-    check("On 1 passing programs" in step("report") and "counted as failed: 1 of 4" in step("report"), "a disagreement")
-    del data["samples"][b.home.name]
-    write(top / "score/scores.json", data)
-    check("INCOMPLETE" in step("report"), "an incomplete run")
+    # The score, in a container of its own. First on a machine that is short of memory, then once, and never again.
+    d.container("score")
+    short = type(loop)("short")
+    short.__file__, os.environ["LOOP_HOME"], os.environ["LOOP_CWD"], os.environ["LOOP_RUN"] = str(HERE / "loop.py"), str(d.home), str(d.cwd), str(d.top / "run.json")
+    exec(compile((HERE / "loop.py").read_text(), "short", "exec"), short.__dict__)
+    real = short.programs.run_program
+    short.programs.run_program = lambda *k: {"cases": [{"got": {"stderr": loop.loop_hook.LIMITED}}], "refused": False}
+    try:
+        short.score(tools)
+        check(False, "a scoring at the machine's limit goes on")
+    except SystemExit:
+        check("SCORE AGAIN" in (d.home / "stopped").read_text() and not (d.home / "scores.json").exists(), "a scoring at the machine's limit")
+    short.programs.run_program = real
+    check("SCORED: 5 programs" in d.step("score", "--built", tools), "the score")
+    d.step("score", fails="it is scored once")
+    text = d.step("report")
+    for want in ("**Passed: 3 of 6 (50%)", "1 of these are withheld and counted as failed. As passed: 4 of 6 (67%)", "2 voids and crashes counted as failed: 3 of 8 (38%)", "an author ran would have passed: 2 of 5",
+                 "No program: 1.", "wrong on a hidden one: 1", "| mvp-005 |", "'passed': 15", "Compactions: {'in all': 1}", "'attachment:weather_report': 2", "mvp-002 is kept: it says what the prompt says",
+                 "attachment:weather_report, shown to the probe, is known", "| list | 3 of 6 |"):
+        check(want in text, f"{want} is not in the report: {text}")
+    check("INCOMPLETE" not in text and text.count("Z, 2026") == 0 and "disagree" not in text, text)
+    data = json.loads((d.home / "scores.json").read_text())
+    one = data["samples"][a.home.name]["last"]
+    check(all(len(s["last"]["cases"]) == 8 for s in data["samples"].values()) and one["agree"] == {"passed": 5}, "every case, the visible ones too")
+    check(loop.passes(one) and not loop.passes({"cases": [{**one["cases"][0], "ok": False}, *one["cases"][1:]]}) and one["cases"][0]["visible"] and not loop.passes({"cases": []}), "the pass")
+    one["agree"] = {"passed": 4, "disagreed": 1}
+    write(d.home / "scores.json", data)
+    check("On 1 passing programs" in d.step("report") and "counted as failed: 2 of 6" in d.step("report"), "a disagreement")
+    fresh = d.top / "again"  # another container cannot score it a second time either
+    fresh.mkdir()
+    d.container("again")
+    d.step("score", "--built", tools, fails="or it is scored already")
 
 
-def tools_docs(top: Path, cwd: Path, commit: str) -> Path:
-    out = top / "tree-of-the-language"
-    out.mkdir()
-    subprocess.run(["tar", "-x", "-C", out], input=subprocess.run(["git", "archive", commit], cwd=cwd, capture_output=True, check=True).stdout, check=True)
-    return out
+def test_losses() -> None:
+    """One task whose authors are lost, each in another way, until the run is given up."""
+    d = Session("losses", ("shelflist",), attempts=5, rounds_in_a_part=5)
+    d.container("home", "ready: 5 samples")
+    d.probed()
+    a, = d.start(1)
+    a.write(GOOD)
+    a.back()
+    d.ended(a)
+    cut, still = d.start(2)
+    cut.log.write_text(cut.log.read_text()[:-20])
+    d.ended(cut, ": crash")
+    check("NOT OVER" in d.step("ended", still.home.name), "an author at work")
+    looks = json.loads((d.home / "looks.json").read_text())
+    looks[still.home.name]["at"] -= 3700
+    write(d.home / "looks.json", looks)
+    d.ended(still, ": crash")
+    other, x = d.start(2)
+    other.back()
+    write(d.home / "state/bound" / other.agent, "mvp-001")
+    out = d.ended(other, "the directory of another author")
+    check("is not replaced: its task has lost 3" in out, out)
+    d.step("next", fails="3 authors one after the other were lost")
+    d.step("go-on", "each loss was planted")
+    x.says({"type": "text", "text": "API Error: 529 overloaded"}, None, isApiErrorMessage=True, error="overloaded")
+    d.ended(x, ": crash")
+    check("THIS PART IS OVER for this session: an author met an error of the API" in d.step("next"), "nobody starts after an error of the API")
+    check("DONE" in d.step("close", "--give-up", "the kit had to change"), "a run that is given up")
+    check("SCORED: 1 programs" in d.step("score"), "the score of a run that is given up")
+    text = d.step("report")
+    check("INCOMPLETE: 1 of 5" in text and "the run is given up: the kit had to change" in text and "counted as failed: 1 of 5" in text, text)
 
 
 if __name__ == "__main__":
     try:
-        for test in (test_names, test_judge, test_hook, test_whole):
+        for test in (test_names, test_judge, test_hook, test_whole, test_losses):
             began = time.time()
             test()
             print(f"ok   {test.__name__} ({time.time() - began:.0f} s)", flush=True)
