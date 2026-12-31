@@ -2174,19 +2174,20 @@ private def typeChecks (written : List WordDefinition) (env : EffectEnv) (typing
         (PlacementCheck.misplaced typing declared word.body erased.program word.effect.span).isNone
       some (fits, left - erased.work)
 
-/-- The work (`ErasureResult.work`, and a unit for each token read) that the
-search for the change a miscounted bracket needs may do in a file, over all the
+/-- The work (`ErasureResult.work`, a unit for each token read, and the names
+looked up) that the search for the change a miscounted bracket needs may do in a file, over all the
 words it is shown for. It is counted and not timed, so a report is the
 same everywhere. -/
 def bracketLimit : Nat := 1000000
 
-/-- `declarations` with `body` for the word that starts at `start` and no
-bodies for the others: what checking that word alone needs. -/
+/-- `declarations` with `body` for the word that starts at `start`, and the
+names of the others without what they take, leave and do: what resolving that
+word alone needs. -/
 private partial def withBodyAt (start : Position) (body : List Item) (declarations : List Declaration) :
     List Declaration :=
   declarations.map fun
     | .word word => .word (if word.span.start == start then { word with body, broken := none }
-        else { word with body := [], broken := none })
+        else { word with body := [], broken := none, effect := { word.effect with input := [], output := [] } })
     | .vocabulary name inside span => .vocabulary name (withBodyAt start body inside) span
     | other => other
 
@@ -2234,17 +2235,23 @@ def elaborateWith (config : PipelineConfig) (source : String) : ElaborationResul
             if word.broken.isSome then
               -- Its effect may have an error of its own.
               .refused ((if unread.contains word.name then none else
-                effectError config typing word resolution).toList)
+                (effectError config typing word resolution).filter fun
+                  -- Its syntax error, when that is in the stack effect.
+                  | .parse error => !word.broken.any (·.error == some error)
+                  | _ => true).toList)
             else checkWord config source declared written env typing unusable word resolution
           let checked := outcomes.filterMap fun
             | .checked word => some word
             | _ => none
           let growing := growingCalls checked
+          -- The work of looking up a word's names among the file's: a unit for
+          -- each word, and more for each field, which has operations.
+          let lookups := declared.length + 8 * (config.types.map fun type =>
+            (type.cases.map fun «case» => 1 + case.fields.length).sum).sum
           -- Whether a word that did not parse type-checks with another body.
           let accepts (broken : BrokenWord) (body : List Item) (work : Nat) : Option (Bool × Nat) := do
-            -- Its names are looked up among all of the file's.
-            if work < declared.length then none else
-            let work := work - declared.length
+            if work < lookups then none else
+            let work := work - lookups
             let declarations := withBodyAt broken.start body file.declarations
             let .ok (again, _) := resolveFile config declarations | pure (false, work)
             let (word, resolution) ← again.find? (·.1.span.start == broken.start)

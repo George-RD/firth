@@ -183,35 +183,36 @@ private def closings (tokens : Array Token) (last : Nat) : List Closing := Id.ru
     i := one.stop
   return found.reverse
 
-/-- For each of `tokens` that `before` covers, whether it uses a name that the
-`locals` body around it binds and that would mean something else after that
-body: a word, by `hides`, or an outer local. -/
+/-- Where a `locals` body has another meaning if it ends before the token: at
+each use of a name that the body binds and that would mean something else after
+it, a word, by `hides`, or an outer local. A use inside a bracket counts at the
+outermost one inside that body. -/
 private def rebound (tokens : Array Token) (before : Array (List Open)) (hides : String → Bool) :
     Array Bool := Id.run do
   let mut bound : List String := []
   let mut twice : List String := []
-  -- The names between braces that closed last, and those of each body, by the
-  -- place of its `{`.
+  -- The names between braces that closed last, and for each body that is open
+  -- the place of its `{`, its names, and the last token straight inside it.
   let mut names : List String := []
-  let mut bodies : List (Nat × List String) := []
-  let mut found := #[]
+  let mut bodies : List (Nat × List String × Nat) := []
+  let mut found := Array.replicate before.size false
   for (inside, i) in before.toList.zipIdx do
     let text := textAt tokens i
     let isName := (tokens[i]?).any (·.kind matches .identifier _)
-    let mut uses := false
     match inside with
     | ⟨.names, _, _⟩ :: _ =>
         if isName then
           names := text :: names
           if bound.contains text then twice := text :: twice else bound := text :: bound
     | ⟨.localsBody, _, start⟩ :: _ =>
-        -- The bodies that have closed are dropped.
-        bodies := bodies.dropWhile (·.1 > start)
-        if (bodies.head?).all (·.1 != start) then bodies := (start, names) :: bodies
-        if isName && (bodies.head?).any (·.2.contains text) then uses := twice.contains text || hides text
+        bodies := match bodies with
+          | (last, bound, _) :: rest => if last == start then (start, bound, i) :: rest else (start, names, i) :: bodies
+          | [] => [(start, names, i)]
     | _ => pure ()
+    if isName && !(inside.head?).any (·.role == .names) && (twice.contains text || (bound.contains text && hides text)) then
+      if let some (_, _, place) := bodies.find? (·.2.1.contains text) then found := found.set! place true
     if text == "locals" then names := []
-    found := found.push uses
+    if text == "}" && (inside.head?).any (·.role == .localsBody) then bodies := bodies.tail
   return found
 
 /-- The single changes to try, none of them after the token at `stop`, where
