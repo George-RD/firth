@@ -48,17 +48,41 @@ private def str (values : List (String × Json)) (name : String) : Except String
   | some _ => .error s!"request.{name}: expected string"
   | none => .error s!"request: missing {name}"
 
-/-- The checkout this executable was built in: it is
-`<checkout>/.lake/build/bin/<name>`. -/
-def checkout : IO (Option System.FilePath) := do
+/-- Where this executable is, and so where what comes with it is. -/
+inductive Home where
+  /-- In the checkout at `root` that built it, as `<root>/.lake/build/bin/<name>`. -/
+  | checkout (root : System.FilePath)
+  /-- Installed under `top`, as `<top>/bin/<name>`, from an archive of
+  `tools/release/make_archive.py`. -/
+  | installed (top : System.FilePath)
+
+/-- The home of this executable, by its real path, so that a link to it changes
+nothing. Only its place decides, not what is found there: a missing part is
+reported and never looked for elsewhere, where another version's might be. -/
+def home : IO Home := do
   let app ← IO.appPath
-  pure (app.parent >>= (·.parent) >>= (·.parent) >>= (·.parent))
+  let some bin := app.parent | throw <| IO.userError "cannot locate this executable"
+  let some top := bin.parent | throw <| IO.userError "cannot locate this executable"
+  match top.fileName, top.parent >>= (·.fileName), top.parent >>= (·.parent) with
+  | some "build", some ".lake", some root => pure (.checkout root)
+  | _, _, _ => pure (.installed top)
+
+/-- The checkout this executable was built in, if it is still there. -/
+def checkout : IO (Option System.FilePath) := do
+  match ← home with
+  | .checkout root => pure (some root)
+  | .installed _ => pure none
+
+/-- Where an installed toolchain keeps what is not a command. -/
+def Home.libraryDir (top : System.FilePath) : System.FilePath := top / "lib" / "firth"
 
 /-- Where the standard library that comes with this executable is, whether or
-not it is there: the `stdlib` directory of its checkout. -/
+not it is there: `stdlib` in its checkout, `lib/firth/stdlib` where it is
+installed. -/
 def defaultLibrary : IO System.FilePath := do
-  let some root ← checkout | throw <| IO.userError "cannot locate this executable, and so its standard library"
-  pure (root / "stdlib")
+  match ← home with
+  | .checkout root => pure (root / "stdlib")
+  | .installed top => pure (Home.libraryDir top / "stdlib")
 
 /-- A program read from disk. -/
 structure Program where

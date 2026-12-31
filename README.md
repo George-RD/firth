@@ -118,6 +118,26 @@ $ firth test examples/io/word-count.cases.json | tail -n 1
 `firth check` checks without running. `firth build examples/io/word-count.firth` writes
 `word-count.image` beside the source, and `firth run` runs that file alone.
 
+### Without Lean and Rust
+
+There is no release to download yet. What a release would hold can be made: from a
+checkout with the tools above and Python,
+
+```sh
+python3 tools/release/make_archive.py out
+python3 tools/release/check_archive.py out/firth-*.tar.gz
+```
+
+writes `out/firth-linux-x86_64.tar.gz` (30 MB; on a Mac `firth-macos-arm64.tar.gz`) and
+tries it. Unpacked anywhere, with its `bin` on the `PATH`, it has `firth`, the VM, the
+standard library, examples and the two guides, and needs neither Lean, Rust nor Python.
+On Linux it needs glibc 2.34 or newer (Ubuntu 22.04, Debian 12), or a newer one if it was
+built on a newer system; its README has the version. The archive for macOS has not been
+made yet, and its commands are not signed by a developer that Apple knows, so macOS
+refuses them after a download with a browser until you allow them, as the archive's
+README describes. What is missing for a release is in
+[`todo.release-archive`](meta/todos/todo.release-archive.md).
+
 ## Example programs
 
 | Program | What it does |
