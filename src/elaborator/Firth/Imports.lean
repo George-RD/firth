@@ -85,14 +85,17 @@ def normalisedPath (path : String) : Bool :=
   resolveImportPath "" path == some path
 
 /-- A file of the program in its load order. `declarations` is `none` when the
-file does not parse; checking it then reports why. `imports` are the files
-its valid imports name, each with its declaration, and `errors` the import
-errors found in it. -/
+parser cannot say all that the file declares (`Reading.file`); checking it then
+reports why. `imports` are the files its valid imports name, each with its
+declaration, and `errors` the import errors found in it. `syntaxErrors` are
+the errors of its words that did not parse, which checking it reports, and
+which stand beside the import errors when it is not checked. -/
 structure LoadedFile where
   source : Source
   declarations : Option (List Declaration)
   imports : List (ImportDecl × String) := []
   errors : List ParseError := []
+  syntaxErrors : List ParseError := []
 
 private def importError (code : String) (decl : ImportDecl) (files : List String := []) :
     ParseError :=
@@ -113,10 +116,11 @@ private structure LoadState where
 following its imports in the order they are written. -/
 private partial def load (files : List Source) (library : Library) (source : Source)
     (state : LoadState) : LoadState :=
-  match parse source.text with
-  | .failure _ =>
+  let reading := parseEach source.text
+  match reading.file with
+  | none =>
       { state with loaded := state.loaded ++ [{ source, declarations := none }] }
-  | .success file =>
+  | some file =>
       let state := { state with active := state.active ++ [source.path] }
       -- `named` holds every file an import of this one has named so far,
       -- whether or not it could be loaded, so a repeat is reported as one.
@@ -145,7 +149,8 @@ private partial def load (files : List Source) (library : Library) (source : Sou
                       (state, imports, errors ++ [error], named)
                   | some imported => (load files library imported state, imports ++ [(decl, target)], errors, named)
       { active := state.active.dropLast
-        loaded := state.loaded ++ [{ source, declarations := some file.declarations, imports, errors }] }
+        loaded := state.loaded ++ [{ source, declarations := some file.declarations, imports, errors,
+                                      syntaxErrors := reading.errors }] }
 
 /-- The files of the program whose root is `root`, in load order: each file
 after every file it imports, the root last. `files` are the other files
@@ -290,11 +295,11 @@ def elaborateProgram {α : Type} (check : Source → ImportedNames → Except (L
       let (imported, back) := (joinInterfaces (file.imports.filterMap fun (_, path) => interfaces.lookup path)).apart
         ((ownNames declarations).map (·.key))
       let outcome : Except (List α) CheckedProgram :=
-        if !file.errors.isEmpty then .error ((file.errors ++ clash).map (report file.source))
+        if !file.errors.isEmpty then .error ((file.errors ++ clash ++ file.syntaxErrors).map (report file.source))
         else if !refused.isEmpty then
-          .error (refused.map fun (decl, path) => report file.source
-            (importError "firth.name.import-failed" decl [path]))
-        else if !clash.isEmpty then .error (clash.map (report file.source))
+          .error ((refused.map (fun (decl, path) => importError "firth.name.import-failed" decl [path]) ++
+            file.syntaxErrors).map (report file.source))
+        else if !clash.isEmpty then .error ((clash ++ file.syntaxErrors).map (report file.source))
         else check file.source imported
       match outcome with
       | .ok program =>

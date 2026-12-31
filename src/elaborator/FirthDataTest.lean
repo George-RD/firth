@@ -143,7 +143,6 @@ private def refusals : List Refusal :=
     ⟨"record Pt { x:Int\nexport Pt;" ++ f, "firth.syntax.type-not-closed", "Pt {", ["`}`"]⟩,
     ⟨"record Pt { x:Int\nvocab g { : h (forall ρ; ρ -- ρ) ; }" ++ f, "firth.syntax.type-not-closed", "Pt {", ["`}`"]⟩,
     ⟨"variant Vt { a b\nuse g as h;" ++ f, "firth.syntax.type-not-closed", "Vt {", ["`}`"]⟩,
-    ⟨"variant Vt { a b\nimport \"x.firth\";" ++ f, "firth.syntax.type-not-closed", "Vt {", ["`}`"]⟩,
     ⟨"variant Tok { import token }" ++ f, "firth.type.reserved-field-name", "import", ["`import`"]⟩,
     ⟨"variant Res T E { ok:T bad:E } record Pt { r:Res Void Text }" ++ f, "firth.type.unknown-type", "Void", ["Its name here is `Unit`"]⟩,
     ⟨"record Pt { u:Unit Int }" ++ f, "firth.syntax.type-without-field", "Int", ["a field starts with its name"]⟩,
@@ -284,7 +283,7 @@ private def refusals : List Refusal :=
     ⟨g "Option match { some { x } [ x ] none [ x ] }", "firth.name.unresolved", "x", ["`x`"]⟩,
     ⟨g "Option match { some => [ ] none [ 0 ] }", "firth.syntax.arm-body", "=", ["`some [ ... ]`"]⟩,
     ⟨g "Option match { Option.some [ ] none [ 0 ] }", "firth.syntax.qualified-case", "Option.some", ["`some [ ... ]`"]⟩,
-    ⟨g "Option match { some [ ] none [ 0 ]", "firth.syntax.definition-ended-early", ";", ["a `match` opened with `{`"]⟩,
+    ⟨g "Option match { some [ ] none [ 0 ]", "firth.syntax.definition-ended-early", ";", ["the `{` of a `match` at", "one `}` is missing"]⟩,
     ⟨item ++ ": f (forall ρ; ρ i:Item -- ρ n:Int) Item match { id [ ] } ;", "firth.type.match-not-type", "Item", ["`Item.unpack`"]⟩,
     -- Matches, by their arms.
     ⟨c "Color match { red [ 1 ] }", "firth.type.match-non-exhaustive", "Color match", ["no arm for `green` and `blue`", "`Color.is-red`"]⟩,
@@ -463,6 +462,12 @@ private def runRefusalTests : IO Unit := do
           if contains (report.message ++ report.hint) "#" || contains (report.message ++ report.hint) "?t" || contains (report.message ++ report.hint) "node." then
             fail s!"an internal name in the report on {refusal.source}: {report.message}\n{report.hint}"
       | _ => fail s!"{reports.length} reports on {refusal.source}: {repr reports}"
+  -- An `import` after a declaration that is not closed is out of place too.
+  match built [("main.firth", "variant Vt { a b\nimport \"x.firth\"; : f (forall ρ; ρ -- ρ) ;")] with
+  | .error reports =>
+      expectEq (reports.map fun report => (report.code, report.text))
+        [("firth.syntax.type-not-closed", "Vt {"), ("firth.syntax.misplaced-import", "import")] "an unclosed type before an import"
+  | .ok _ => fail "an unclosed type was accepted"
   -- Every fault of the declarations is reported at once, in source order, and no word is
   -- checked against a declaration that is none.
   match built [("main.firth", "record Aa { x:Foo x:Int } variant Bb { one } : f (forall ρ; ρ a:Aa -- ρ) 1 ;")] with

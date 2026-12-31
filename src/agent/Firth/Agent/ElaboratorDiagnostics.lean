@@ -119,6 +119,87 @@ private def libraryHint (files : List String) : String :=
   if files.isEmpty then "Check the name against the files of the standard library, which come with the toolchain."
   else s!"Its files are {", ".intercalate (files.map (s!"`{·}`"))}."
 
+private def placeOf (at_ : Firth.Elaborator.Position) : String := s!"line {at_.line}, column {at_.column}"
+
+private def openBracket (one : Firth.Elaborator.Brackets.Open) : String := match one.role with
+  | .quotation => "the `[`"
+  | .localsBody => "the `{` of a `locals` body"
+  | .match => "the `{` of a `match`"
+  | .names => "the `{` of a list of names"
+  | .sequence => "the `{` of a sequence"
+
+/-- What a report says of brackets that do not close: where the parser met it,
+which is certain, and in the hint the likely mistake, which is not. `none`
+where the parser stopped at something that is no bracket and no end. -/
+private def bracketParams (error : Firth.Elaborator.ParseError) (report : Firth.Elaborator.Brackets.Report) :
+    Option (String × String) :=
+  let word := report.word
+  let found := error.actual.getD ""
+  let around := match report.open.length with
+    | 0 | 1 => ""
+    | 2 => ", and so is one bracket around it"
+    | n => s!", and so are {n - 1} brackets around it"
+  let message : Option String := match report.open with
+    | [] =>
+        if found == "}" || found == "]" then
+          some s!"`{found}` closes nothing: every bracket that `{word}` opened is closed before it."
+        else if found == ":" then
+          some s!"`:` starts the next definition here, but no `;` has ended `{word}`."
+        else if error.actual.isNone then some s!"The source ends here, but no `;` has ended `{word}`."
+        else none
+    | one :: _ =>
+        let still := s!"{openBracket one} at {placeOf one.span.start} is still open{around}."
+        if found == "}" || found == "]" then
+          some s!"`{found}` cannot close {openBracket one} at {placeOf one.span.start}, which is still open."
+        else if found == ";" then some s!"`;` ends the definition here, but {still}"
+        else if found == ":" then
+          some s!"`:` starts the next definition here, but no `;` has ended `{word}`, and {still}"
+        else if error.actual.isNone then
+          some s!"The source ends here, but no `;` has ended `{word}`, and {still}"
+        else none
+  let listed (count : Nat) (closer : String) := if count == 1 then s!"one `{closer}`" else s!"{count} `{closer}`"
+  let likely (repair : Firth.Elaborator.Brackets.Repair) : String :=
+    let place := placeOf repair.start
+    -- As it is written: `} };`.
+    let run := (" ".intercalate repair.run).replace " ;" ";"
+    let after := if repair.after == "a literal" then repair.after else s!"`{repair.after}`"
+    let such := s!"among the closing brackets that start at {place}"
+    -- A very long run is no help to copy.
+    let write := if repair.run.length > 40 then "." else s!": write them as `{run}`."
+    match repair.change with
+    | .missing closer count =>
+        let verb := if count == 1 then "is" else "are"
+        if repair.written then s!"Likely {listed count closer} {verb} missing {such}{write}"
+        else s!"Likely {listed count closer} {verb} missing after {after}, at {place}: write `{run}` there."
+    | .surplus closer count =>
+        if repair.run.isEmpty then s!"Likely the `{closer}` at {place} is {if count == 1 then "one" else toString count} too many: remove it."
+        else s!"Likely there {if count == 1 then "is" else "are"} {listed count closer} too many {such}{write}"
+    | .instead written meant => s!"Likely a `{written}` stands where a `{meant}` belongs {such}{write}"
+    | .swapped first second => s!"Likely `{first}` and `{second}` are in the wrong order {such}{write}"
+  let done := if report.repair.any (·.run == [";"]) then "the definition ends" else "every bracket closes"
+  let ends := if found == ";" then "A `;` in a word's body always ends the word. " else ""
+  -- When the brackets after a `;` already close what it left open.
+  let early := error.closedBy.map fun (closer, span, fix) =>
+    let closes := s!"The brackets after this `;` {if fix == .delete then "already " else ""}close everything still open, up to the `{closer}` on line {span.start.line}"
+    match fix with
+    | .delete => s!"{closes}, so delete this `;` and keep the `;` that ends the word after that `{closer}`."
+    | .move => s!"{closes}, but no `;` ends the word after it, so move this `;` to just after that `{closer}`."
+    | .endAfterBody => s!"{closes}, and the body goes on after it with no `;` to end the word, so delete this `;` and end the word with `;` after its last item."
+  message.map fun message => (message, ends ++ if let some early := early then early else match report.repair with
+    | some repair => likely repair ++ match report.accepted with
+        | some true => s!" With that, `{word}` is accepted."
+        | some false => s!" With that {done}, but `{word}` is still refused, for another mistake or because this is not the place."
+        | none => s!" With that {done}."
+    | none =>
+        (if report.several then "More than one change would close every bracket, so none is suggested. " else "") ++
+        match report.open with
+        | [] => if found == ":" || error.actual.isNone then "End the word with `;`."
+            else "Remove a closing bracket that is not meant, or open the one it was to close."
+        | open_ =>
+            let shown := (open_.take 6).map fun one => s!"{openBracket one} at {placeOf one.span.start}"
+            let more := if open_.length > 6 then s!"; and {open_.length - 6} more" else ""
+            s!"Close each open bracket first, innermost first. Open here: {"; ".intercalate shown}{more}.")
+
 /-- A plain-language sentence and a repair hint for a syntax or name error. -/
 private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
   let actual := error.actual.map (s!"`{·}`") |>.getD "the end of the input"
@@ -140,7 +221,8 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
     (s!"{actual} is not a defined word, primitive or local.",
       "Define it (definitions may appear in any order), fix the spelling, or bind it as a local with `locals { name } { ... }`. Primitives are written with `prim`: " ++
         primitiveList ++ ". " ++ definitionShape)
-  let (message, hint) := if let some explanation := declarationExplanation error then explanation else
+  let known := (error.brackets.bind (bracketParams error)).orElse fun _ => declarationExplanation error
+  let (message, hint) : String × String := if let some explanation := known then explanation else
     match error.code with
     | "firth.syntax.invalid-escape" =>
         ("This escape is not one that can be written here.",
@@ -278,23 +360,10 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
     | "firth.syntax.parenthesis-in-body" =>
         (s!"{actual} is not allowed in a word's body: parentheses only enclose the stack effect after the word's name.",
           "Pass values to an operation by pushing them in the order it takes them, with no grouping: write `n 1 prim +`, not `(n 1 prim +)`, and `xs i 1 prim + f`, not `xs (i 1 prim +) f`. To keep code to run later, quote it with `[ ... ]`. A comment is written `(* ... *)`, or `\\` to the end of the line.")
+    -- Any other is about the brackets still open (`bracketParams`).
     | "firth.syntax.definition-ended-early" =>
-        let opened := if error.expected == some "]" then "a quotation opened with `[`"
-          else if error.listed.isEmpty then "a `locals` body opened with `{`"
-          else "a `match` opened with `{`"
-        let closers := if error.listed.isEmpty then "`]` for a quotation and `}` for a `locals` body, as in `... ] if };`"
-          else "`]` for a quotation and `}` for a `match` or a `locals` body, as in `... ] };`"
-        let hint := match error.closedBy with
-          -- The brackets after this `;` already close what it left open.
-          | some (closer, span, .delete) =>
-              s!"A `;` in a word's body always ends the word. The brackets after this `;` already close everything still open, up to the `{closer}` on line {span.start.line}, so delete this `;` and keep the `;` that ends the word after that `{closer}`."
-          | some (closer, span, .move) =>
-              s!"A `;` in a word's body always ends the word. The brackets after this `;` close everything still open, up to the `{closer}` on line {span.start.line}, but no `;` ends the word after it, so move this `;` to just after that `{closer}`."
-          | some (closer, span, .endAfterBody) =>
-              s!"A `;` in a word's body always ends the word. The brackets after this `;` close everything still open, up to the `{closer}` on line {span.start.line}, and the body goes on after it with no `;` to end the word, so delete this `;` and end the word with `;` after its last item."
-          | none =>
-              s!"A `;` in a word's body always ends the word. Close each open bracket first, innermost first: {closers}. Here the next one to close is `{(error.expected.getD "]")}`."
-        (s!"`;` ends the definition here, but {opened} is still open.", hint)
+        ("`;` ends the definition here, but a bracket is still open.",
+          "A `;` in a word's body always ends the word. Close each open bracket first, innermost first.")
     | "firth.syntax.invalid-item" =>
         (s!"{error.actual.map (s!"`{·}`") |>.getD "This"} cannot start an item in a word's body.", definitionShape)
     | "firth.syntax.overlong-character" =>
@@ -368,6 +437,15 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
         (s!"{error.actual.map (s!"`{·}`") |>.getD "A usage"} is written inside a type argument, but a usage belongs to a whole stack item.",
           "Write the usage once, after the item's whole type, as in `xs:Seq Int^linear`, or leave it out for `^many`.")
     | _ => fallback
+  let message := message ++ match error.more with
+    | 0 => ""
+    | 1 => " One more declaration of this file has a syntax error, not listed here."
+    | more => s!" {more} more declarations of this file have syntax errors, not listed here."
+  let hint := if error.unchecked.isEmpty then hint else
+    let names := (error.unchecked.take 8).map (s!"`{·}`")
+    let rest := if error.unchecked.length > 8 then s!" and {error.unchecked.length - 8} more" else ""
+    (if hint.isEmpty then "" else hint ++ " ") ++
+      s!"Not checked until this is read, because they call this word: {", ".intercalate names}{rest}."
   .mkObj [("message", .str message), ("hint", .str hint)]
 
 def parserEnvelope (context : EmissionContext)
@@ -2033,9 +2111,8 @@ private partial def withClosedEffect (context : EmissionContext)
         let span := word.effect.span
         let edited := sourceBytes source 0 span.start.offset ++ withRow ++
           sourceBytes source span.stop.offset source.utf8ByteSize
-        let editedWord := match Firth.Elaborator.parse edited with
-          | .success file => (Firth.Elaborator.collectWords file.declarations).find? (fun (found : Firth.Elaborator.WordDefinition) => found.name == closed.word)
-          | .failure _ => none
+        let editedWord := (Firth.Elaborator.parseEach edited).file.bind fun file =>
+          (Firth.Elaborator.collectWords file.declarations).find? (fun (found : Firth.Elaborator.WordDefinition) => found.name == closed.word)
         let within (span : Firth.Elaborator.Span) (found : List Firth.Elaborator.PipelineDiagnostic) :=
           found.any fun report =>
             match (pipelineDiagnosticEnvelope context report).body with
@@ -2196,9 +2273,8 @@ def elaboratePipeline (context : EmissionContext) (source : String)
   match Firth.Elaborator.elaborateWith config source with
   | .success program => .success program
   | .failure diagnostics =>
-      let declared := match Firth.Elaborator.parse source with
-        | .success file => Firth.Elaborator.collectWords file.declarations
-        | .failure _ => []
+      let declared := ((Firth.Elaborator.parseEach source).file.map fun file =>
+        Firth.Elaborator.collectWords file.declarations).getD []
       let words := declared.map fun word => (word.name, word.span)
       .failure (uniquePayloadIds (sortDiagnosticEnvelopes
         (diagnostics.map (withWord words ∘ pipelineDiagnosticEnvelope context ∘
@@ -2243,11 +2319,11 @@ def elaborateSources (context : EmissionContext) (root : Firth.Elaborator.Source
     match elaboratePipeline (contextFor source) source.text { config with imported } with
     | .success program => .ok program
     | .failure diagnostics =>
-        -- A file that did not parse has no marked names, and its reports quote
-        -- its text, which may look like one.
-        match Firth.Elaborator.parse source.text with
-        | .success _ => .error (diagnostics.map (shown source))
-        | .failure _ => .error diagnostics
+        -- A syntax error is about the text of the file, which has no marked
+        -- names, but may look as if it had.
+        .error (diagnostics.map fun envelope => match envelope.body with
+          | .diagnostic body => if body.code.startsWith "firth.syntax." then envelope else shown source envelope
+          | _ => envelope)
   match Firth.Elaborator.elaborateProgram check (fun source error => parserEnvelope (contextFor source) error)
       root files library with
   | .ok programs =>

@@ -43,6 +43,14 @@ private def expectSpanFailure (source code : String) (start stop : Nat) : IO Uni
       if start == stop then fail "lex failure span must be non-zero" else pure ()
   | _ => fail s!"expected one span failure for {source}"
 
+/-- Every syntax error of a source, by code, line and column. -/
+private def expectErrors (source : String) (errors : List (String × Nat × Nat)) : IO Unit :=
+  match parse source with
+  | .success _ => fail s!"expected errors for {source}"
+  | .failure found =>
+      let found := found.map fun error => (error.code, error.primary.start.line, error.primary.start.column)
+      expectEq found errors s!"errors for {source}: {repr found}"
+
 /-- Code and byte offsets only, for sources whose columns are not offsets. -/
 private def expectOffsets (source code : String) (start stop : Nat) : IO Unit :=
   match parse source with
@@ -90,6 +98,97 @@ private def expectEffectShape (source : String) (rows : List String) (input outp
       if word.effect.span.start.offset >= word.effect.span.stop.offset then fail "worked example effect span" else pure ()
   | _ => fail "expected worked example effect"
 
+/-- One report for each declaration that does not parse, and none that only
+another one causes. -/
+private def runRecoveryTests : IO Unit := do
+  expectErrors ": f ( -- r:Int ) [ 1 ;\n: g ( -- r:Int ) 1 } ;\n: h ( -- r:Int ) 1 ;\n: k ( -- r:Int 1 ;"
+    [("firth.syntax.definition-ended-early", 1, 22), ("firth.syntax.invalid-item", 2, 20),
+      ("firth.syntax.unexpected-eof", 4, 19)]
+  -- The `:` of a label starts no definition.
+  expectErrors ": f ( xs:Seq (Seq Int) -- ) [ ;\n: g ( ys:Seq (Seq Int) -- ) drop ;"
+    [("firth.syntax.definition-ended-early", 1, 31)]
+  -- One without its `;` ends where the next starts.
+  expectErrors ": f ( -- r:Int ) 1\n: g ( -- r:Int ) 2 ;" [("firth.syntax.invalid-item", 2, 1)]
+  -- Inside a vocabulary, whose `}` is not one of the last word's, and after it.
+  expectErrors "vocab v {\n  : f ( -- r:Int ) [ 1 ;\n  : g ( -- r:Int ) 1 ] ;\n}\n: h ( -- r:Int ) 1 ] ;"
+    [("firth.syntax.definition-ended-early", 2, 24), ("firth.syntax.invalid-item", 3, 22),
+      ("firth.syntax.invalid-item", 5, 20)]
+  -- Whether the `}` here is the vocabulary's is not known, so no report is about it.
+  expectErrors "vocab v {\n  : f ( -- r:Int ) [ 1 ; ] }\n}\n: h ( -- r:Int ) 1 ] ;"
+    [("firth.syntax.definition-ended-early", 2, 24), ("firth.syntax.invalid-item", 4, 20)]
+  expectErrors "record Ab { x }\n: f ( -- r:Int ) 1 ] ;"
+    [("firth.syntax.field-without-type", 1, 13), ("firth.syntax.invalid-item", 2, 20)]
+  expectErrors "record Ab { x:Int };\n: f ( -- r:Int ) 1 } ;"
+    [("firth.syntax.invalid-declaration", 1, 20), ("firth.syntax.invalid-item", 2, 20)]
+  -- A name to be written otherwise everywhere is reported where it comes first.
+  expectErrors ": a_b ( -- r:Int ) 1 ;\n: f ( -- r:Int ) a_b ;\n: g ( -- r:Int ) c_d ;"
+    [("firth.syntax.underscore-in-name", 1, 3), ("firth.syntax.underscore-in-name", 3, 18)]
+  -- An import that does not parse puts no other out of place, and of those
+  -- out of place the first is reported.
+  expectErrors "import x;\nimport \"y.firth\";\n: f ( -- r:Int ) 1 ] ;"
+    [("firth.syntax.unexpected-token", 1, 8), ("firth.syntax.invalid-item", 3, 20)]
+  expectErrors ": f ( -- r:Int ) 1 ;\nimport \"x.firth\";\nimport \"y.firth\";"
+    [("firth.syntax.misplaced-import", 2, 1)]
+  -- Twenty reports, and the last says how many more there are.
+  let many := "\n".intercalate ((List.range 25).map fun i => s!": f{i} ( -- r:Int ) 1 ] ;")
+  match parse many with
+  | .failure errors =>
+      expectEq errors.length 20 "the number of syntax errors reported"
+      expectEq (errors.map (·.more)) (List.replicate 19 0 ++ [5]) "how many more there are"
+  | .success _ => fail "twenty-five words with a `]` too many were accepted"
+  -- Whether the words that did parse can be checked: not when a type is unknown.
+  let known (source : String) : Bool := (parseEach source).file.isSome
+  expectEq (known ": f ( -- r:Int ) 1 ] ;") true "a word that did not parse is still known"
+  expectEq (known "record Ab { x }\n: f ( -- r:Int ) 1 ;") false "a type that did not parse is not"
+  expectEq (known ": 1f ( -- r:Int ) 1 ;") false "nor is a word whose name is none"
+
+/-- A word with a closing bracket of every kind and place. -/
+private def bracketed : String := ": blend
+  (forall ρ; ρ xs:Seq Int i:Int low:Int high:Int -- ρ n:Int)
+  locals { xs i low high }
+  { i xs prim seq.len prim >=
+    [ 0 ]
+    [ xs i prim seq.at locals { x }
+      { x low prim <
+        [ low ]
+        [ x high prim >
+          [ high ]
+          [ x 2 prim = [ 5 ] [ x ] if ] if ] if
+        locals { own }
+        { own xs i 1 prim + low high blend prim + } } ] if };"
+
+/-- Each closing bracket of `bracketed` left out, and each written twice: the
+change that is suggested has to give back the word as it was. -/
+private def runRepairTests : IO Unit := do
+  let chars := bracketed.toList
+  let bodyOf (source : String) : IO (List TokenKind) := do
+    match (← success source).declarations with
+    | [.word _] => pure ()
+    | _ => fail "expected one word"
+    -- With a bracket too many before its `;` the body is kept as tokens.
+    match (parseEach ((source.dropEnd 1).toString ++ "];")).words with
+    | [word] => pure ((word.body.map (·.kind)).filter (· != .symbol ";") |>.dropLast)
+    | _ => throw (IO.userError "expected one word that does not parse")
+  let whole ← bodyOf bracketed
+  let mut right := 0
+  let mut silent := 0
+  for (c, i) in chars.zipIdx do
+    if c != ']' && c != '}' then continue
+    -- Not the braces round the names of a `locals`.
+    if (chars.drop (i + 1)).dropWhile (·.isWhitespace) |>.head? |>.any (· == '{') then continue
+    for edited in [chars.take i ++ chars.drop (i + 1), chars.take i ++ [c, ' '] ++ chars.drop i] do
+      match (parseEach (String.ofList edited)).words with
+      | [word] =>
+          let tokens := word.body.toArray
+          let some (stop, still) := Brackets.stopOf tokens | fail s!"no bracket is wrong without the one at {i}"
+          match Brackets.repairs tokens stop still.isEmpty with
+          | [(_, repaired)] =>
+              if (repaired.toList.map (·.kind)).filter (· != .symbol ";") == whole then right := right + 1
+              else fail s!"the change suggested for the bracket at {i} is another: {String.ofList edited}"
+          | _ => silent := silent + 1
+      | _ => fail s!"expected one word that does not parse: {String.ofList edited}"
+  if silent > 2 then fail s!"no change stands out {silent} times, and {right} times the right one does"
+
 private def runFirstErrorTests : IO Unit := do
   -- The first error in the source is reported, lexical or not.
   expectSpanFailure ": f ( -- Bool ) @ ;" "firth.syntax.unnamed-stack-item" 9 13
@@ -113,7 +212,9 @@ private def runFirstErrorTests : IO Unit := do
   -- An unterminated refinement is not blamed on a later definition's valid
   -- one: the nested reading stops at a `{` or `;` inside braces.
   expectSpanFailure ": f ( x:Int{positive x -- y:Int ) ;\n: g ( n:Int -- r:Int{positive r} ) ;" "firth.syntax.unterminated-refinement" 11 12
-  expectSpanFailure "vocab d { : f ( x:Int{ a -- y:Int ) ; }\n: g ( -- ) ) ;" "firth.syntax.unterminated-refinement" 21 22
+  -- The `)` too many of the next definition is an error of its own.
+  expectErrors "vocab d { : f ( x:Int{ a -- y:Int ) ; }\n: g ( -- ) ) ;"
+    [("firth.syntax.unterminated-refinement", 1, 22), ("firth.syntax.parenthesis-in-body", 2, 12)]
   -- The earliest start decides, not the earliest stop.
   expectSpanFailure ": f ( Seq Foo_bar -- ) @ ;" "firth.syntax.unnamed-stack-item" 6 17
   -- A lexical error that starts where a parse error does is the report: it
@@ -252,9 +353,11 @@ private def runTypeTreeTests : IO Unit := do
   -- tokens): the `(` and the missing `)` come before it, so they are
   -- reported, not the lexical error (`todo.lexical-error-hides-earlier-parse-error`).
   expectSpanFailure ": f ( a:Int ( -- n:Int ) drop $ ;" "firth.syntax.expected-name" 12 13
-  expectSpanFailure ": f ( a:Int ( -- n:Int ) drop 0 ;\n: g ( -- n:Int ) 1 $ ;" "firth.syntax.expected-name" 12 13
+  expectErrors ": f ( a:Int ( -- n:Int ) drop 0 ;\n: g ( -- n:Int ) 1 $ ;"
+    [("firth.syntax.expected-name", 1, 13), ("firth.syntax.invalid-token", 2, 20)]
   expectSpanFailure ": f ( a:Int ( b:Int ) -- @ ;" "firth.syntax.expected-name" 12 13
-  expectSpanFailure ": f ( x:Seq (Seq Int -- n:Int ) drop 0 ;\n: g ( -- n:Int ) 1 $ ;" "firth.syntax.unexpected-token" 21 23
+  expectErrors ": f ( x:Seq (Seq Int -- n:Int ) drop 0 ;\n: g ( -- n:Int ) 1 $ ;"
+    [("firth.syntax.unexpected-token", 1, 22), ("firth.syntax.invalid-token", 2, 20)]
   -- A refinement's braces are not type syntax: a parenthesis inside them
   -- does not open a group, so the effect still closes at its own `)`, and
   -- the reports after it are main's (the pipeline refuses the refinement
@@ -556,4 +659,7 @@ def runParserTests : IO Unit := do
   runTypeTreeTests
   IO.println "parser tests passed"
 
-def main : IO Unit := runParserTests
+def main : IO Unit := do
+  runParserTests
+  runRecoveryTests
+  runRepairTests

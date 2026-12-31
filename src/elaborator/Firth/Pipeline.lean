@@ -160,9 +160,11 @@ private def resolveFile (config : PipelineConfig) (declarations : List Declarati
     (config.imported.words.map fun word => { name := word.name, exported := word.exported, source := word.source })
     config.imported.types
   -- Each `match` is written as the `if`s it means before anything else reads
-  -- the body.
+  -- the body. A word that did not parse has no body to read.
   pure (words.map fun
-    | (word, none) => match writeMatches config.types word.body with
+    | (word, none) => if let some broken := word.broken then
+        (word, some (broken.error.getD { code := "firth.syntax.underscore-in-name", primary := word.span })) else
+        match writeMatches config.types word.body with
         | .ok (body, matches_) => ({ word with body, matches_ }, none)
         | .error error => (word, some error)
     | refused => refused, stop)
@@ -988,9 +990,7 @@ private def withCallAccount (config : PipelineConfig) (source : String)
         let edited := bytesText source 0 start ++ replacement ++ bytesText source stop source.utf8ByteSize
         let shift : Int := (replacement.utf8ByteSize : Int) - ((stop - start : Nat) : Int)
         let name ← diagnostic.word
-        let file ← match parse edited with
-          | .success file => some file
-          | .failure _ => none
+        let file ← (parseEach edited).file
         -- Other words keep whatever errors they have: only this one must
         -- resolve.
         let (resolved, _) ← (resolveFile config file.declarations).toOption
@@ -1042,9 +1042,7 @@ private def checkCallEdit (config : PipelineConfig) (source : String) (word : Wo
     Option CallEdit := do
   if !oneLine replacement then none else
   let edited := bytesText source 0 start ++ replacement ++ bytesText source stop source.utf8ByteSize
-  let file ← match parse edited with
-    | .success file => some file
-    | .failure _ => none
+  let file ← (parseEach edited).file
   let (resolved, _) ← (resolveFile config file.declarations).toOption
   let editedWords := resolved.map (·.1)
   let editedWord ← (resolved.find? fun (candidate, error) => candidate.name == word.name && error.isNone).map (·.1)
@@ -1177,10 +1175,9 @@ private def extraValueEdit (config : PipelineConfig) (source : String) (word : W
     -- Compared as items: removing either of two `i`s with a comment or
     -- more space between them leaves the same program.
     let edited := bytesText source 0 start ++ bytesText source stop source.utf8ByteSize
-    let shape : Option String := match parse edited with
-      | .success file => (wordAt word.span.start.offset file.declarations).map fun definition =>
-          " ".intercalate (definition.body.map itemShape)
-      | .failure _ => none
+    let shape : Option String := (parseEach edited).file.bind fun file =>
+      (wordAt word.span.start.offset file.declarations).map fun definition =>
+        " ".intercalate (definition.body.map itemShape)
     shape.map fun shape => (shape, item, span)
   match (checking.map (·.1)).eraseDups with
   | [_] =>
@@ -1445,9 +1442,7 @@ private def checkBranchEdit (config : PipelineConfig) (source wordName : String)
   if !oneLine replacement then none else
   let edited := bytesText source 0 start ++ replacement ++ bytesText source stop source.utf8ByteSize
   let shift : Int := (replacement.utf8ByteSize : Int) - ((stop - start : Nat) : Int)
-  let file ← match parse edited with
-    | .success file => some file
-    | .failure _ => none
+  let file ← (parseEach edited).file
   let (resolved, _) ← (resolveFile config file.declarations).toOption
   let editedWords := resolved.map (·.1)
   let word ← (resolved.find? fun (word, error) => word.name == wordName && error.isNone).map (·.1)
@@ -1727,9 +1722,7 @@ private def conditionEdit (config : PipelineConfig) (source : String) (words : L
   let replacement := s!"{conditionText} {quotations} if"
   if !oneLine replacement then none else
   let edited := bytesText source 0 start ++ replacement ++ bytesText source stop source.utf8ByteSize
-  let file ← match parse edited with
-    | .success file => some file
-    | .failure _ => none
+  let file ← (parseEach edited).file
   let (resolved, _) ← (resolveFile config file.declarations).toOption
   let editedWords := resolved.map (·.1)
   let edited_ ← (resolved.find? fun (w, error) => w.name == word.name && error.isNone).map (·.1)
@@ -1953,6 +1946,18 @@ private def namedUnknownType (word : WordDefinition) (diagnostic : StackEffect.D
       "firth.type.undetermined-type-variable", "firth.type.type-size"].contains diagnostic.code then { diagnostic with word := some word.name }
   else diagnostic
 
+/-- The first error of a word's declared effect: a type that resolution
+refused, as a name of two types, or one that is no type. -/
+private def effectError (config : PipelineConfig) (typing : Env) (word : WordDefinition)
+    (resolution : Option ParseError) : Option PipelineDiagnostic :=
+  match resolution.filter fun error => word.effect.span.start.offset ≤ error.primary.start.offset &&
+      error.primary.stop.offset ≤ word.effect.span.stop.offset with
+  | some error => some (.parse error)
+  | none =>
+  match unknownType typing word.effect with
+  | some diagnostic => some (.stackEffect (namedUnknownType word diagnostic))
+  | none => (declaredSuffix config.types word.effect).map .parse
+
 /-- One word, stage by stage, as the whole-program pipeline would check it:
 the declared types, names, the `locals` order, source refinements (refused),
 erasure, the declared effect, typing and where the values lie. A word that calls a word whose effect is refused is
@@ -1969,15 +1974,8 @@ private def checkWord (config : PipelineConfig) (source : String)
   -- refinements, the body's `locals` or anything that counts or checks
   -- values of that type.
   -- One that resolution refused, as a name of two types, comes before it.
-  match resolution.filter fun error => word.effect.span.start.offset ≤ error.primary.start.offset &&
-      error.primary.stop.offset ≤ word.effect.span.stop.offset with
-  | some error => .refused [.parse error]
-  | none =>
-  match unknownType typing word.effect with
-  | some diagnostic => .refused [.stackEffect (namedUnknownType word diagnostic)]
-  | none =>
-  match declaredSuffix config.types word.effect with
-  | some error => .refused [.parse error]
+  match effectError config typing word resolution with
+  | some error => .refused [error]
   | none =>
   match resolution with
   | some error => .refused [.parse error]
@@ -2153,16 +2151,35 @@ private def swappedTypes (effect : StackEffect) : List StackEffect :=
       (List.range count).map fun position => swapWhere (· == position)).eraseDups.filter
     (· != effect)
 
-/-- Elaborate a file. A parse error, a duplicate name or a bad `use` refuses
+/-- `declarations` with `body` for the word that starts at `start` and no
+bodies for the others: what checking that word alone needs. -/
+private partial def withBodyAt (start : Position) (body : List Item) (declarations : List Declaration) :
+    List Declaration :=
+  declarations.map fun
+    | .word word => .word (if word.span.start == start then { word with body, broken := none }
+        else { word with body := [], broken := none })
+    | .vocabulary name inside span => .vocabulary name (withBodyAt start body inside) span
+    | other => other
+
+/-- Elaborate a file. A duplicate name or a bad `use` refuses
 the file there. Otherwise every word is checked on its own (`checkWord`), and
 the file is refused with each refused word's first error, in source order:
 one error per word, so a mistake is reported where it is made and not again
 at every later operation it upsets. A word that calls one whose declared
-effect is no type scheme is not type-checked, and is reported as unchecked. -/
+effect is no type scheme is not type-checked, and is reported as unchecked.
+A word that did not parse has its syntax error, and the others are checked with
+its stack effect. Those that call one whose stack effect did not parse are not
+checked, which that word's report says. When a syntax error leaves it open what
+the file declares (`Reading.file`), only syntax errors are reported. -/
 def elaborateWith (config : PipelineConfig) (source : String) : ElaborationResult :=
-  match parse source with
-  | .failure errors => .failure (errors.map PipelineDiagnostic.parse)
-  | .success file =>
+  let reading := parseEach source
+  match reading.file with
+  | none => .failure (reading.errors.map PipelineDiagnostic.parse)
+  | some file =>
+      let syntaxErrors := fun (explain : BrokenWord → Option ParseError) =>
+        (reading.errors explain).map PipelineDiagnostic.parse
+      -- The syntax errors where no word is checked.
+      let unchecked := fun (_ : Unit) => syntaxErrors (·.explained)
       let (own, misnamed) := resolveTypes file.declarations config.imported.types
       let config := withDeclarations config own
       let listing := withExports
@@ -2173,9 +2190,9 @@ def elaborateWith (config : PipelineConfig) (source : String) : ElaborationResul
       let refusedTypes := if !misnamed.isEmpty then misnamed.map listing else
         checkTypes (config.typingEnv.typeInfo.getD fun _ => none) config.types own
       match resolveFile config file.declarations with
-      | .error error => .failure [.parse error]
+      | .error error => .failure (unchecked () ++ [.parse error])
       | .ok (resolved, stop) =>
-          if !refusedTypes.isEmpty then .failure (refusedTypes.map PipelineDiagnostic.parse) else
+          if !refusedTypes.isEmpty then .failure (unchecked () ++ refusedTypes.map PipelineDiagnostic.parse) else
           let words := resolved.map (·.1)
           let written := collectWords file.declarations
           -- Every word's declared effect, those after a bad `use` included:
@@ -2184,8 +2201,31 @@ def elaborateWith (config : PipelineConfig) (source : String) : ElaborationResul
           -- called words too.
           let declared := words ++ written.filter fun word => !words.any (·.name == word.name)
           let (env, typing, unusable) := environments config declared
-          let outcomes := resolved.map fun (word, resolution) =>
-            checkWord config source declared written env typing unusable word resolution
+          let unread := (declared.filter (·.broken.any (!·.effectRead))).map (·.name)
+          let unusable := unread ++ unusable
+          let outcomes : List WordOutcome := resolved.map fun (word, resolution) =>
+            if word.broken.isSome then
+              -- Its effect may have an error of its own.
+              .refused ((if unread.contains word.name then none else
+                effectError config typing word resolution).toList)
+            else checkWord config source declared written env typing unusable word resolution
+          -- Whether a word that did not parse is accepted with another body,
+          -- where that is known.
+          let accepts (broken : BrokenWord) (body : List Item) : Option Bool := do
+            let word ← declared.find? (·.broken == some broken)
+            let declarations := withBodyAt word.span.start body file.declarations
+            let (again, _) ← (resolveFile config declarations).toOption
+            let (word, resolution) ← again.find? (·.1.name == word.name)
+            match checkWord { config with checkEdits := false } source declared (collectWords declarations)
+                env typing unusable word resolution (nameTwoStacks := false) with
+            | .checked _ => some true
+            | .refused diagnostics => if diagnostics.any (·.stoppedShort) then none else some false
+            | .skipped .. => none
+          let syntaxErrors := syntaxErrors fun broken => (broken.explained (accepts broken)).map fun error =>
+            let name := (declared.find? (·.broken == some broken)).map (·.name)
+            { error with unchecked := (resolved.zip outcomes).filterMap fun ((word, _), outcome) => match outcome with
+                | .skipped callee _ => if some callee == name then some word.name else none
+                | _ => none }
           let refused := (resolved.zip outcomes).filterMap fun ((word, _), outcome) =>
             match outcome with
             | .refused _ => some word.name
@@ -2262,13 +2302,15 @@ def elaborateWith (config : PipelineConfig) (source : String) : ElaborationResul
                       diagnostic.editConsulted.contains callee && !named.contains callee
                     if named.isEmpty && edits.isEmpty then diagnostic
                     else .assumes word.name named edits diagnostic
-              | .skipped callee span => [.unchecked word.name callee span]
+              -- The report of a word whose effect did not parse says so of them all.
+              | .skipped callee span => if unread.contains callee then [] else [.unchecked word.name callee span]
               | .checked _ => []
           let growing := growingCalls (outcomes.filterMap fun
             | .checked word => some word
             | _ => none)
           let tail := growing ++ (stop.map PipelineDiagnostic.parse).toList ++
             (checkExports file.declarations config.imported.types).map (.parse ∘ listing)
+          let errors := syntaxErrors ++ errors
           if !(errors ++ tail).isEmpty then .failure (errors ++ tail)
           -- A file may do no more than export the types it imports.
           else if words.isEmpty && own.isEmpty && !file.declarations.any (· matches .export ..) then
