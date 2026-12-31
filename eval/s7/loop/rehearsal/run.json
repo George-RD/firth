@@ -1,0 +1,24 @@
+{
+ "model": "claude-sonnet-5-5",
+ "effort": "medium",
+ "attempts": 4,
+ "at_once": 2,
+ "seconds": 840,
+ "seed": 1,
+ "branch": "claude/mvp-loop-rehearsal-run",
+ "tools": "b5a8759c9463933a648afe1bec8f00418833cf52",
+ "tasks": [
+  "shelflist"
+ ],
+ "set": {
+  "directory": "toy",
+  "specifications_digest": "dafff06f5a407ee5d703781826bc1f55b22f313f05916cddec3e1ee8c2e79bbe"
+ },
+ "prompts_digest": "7f942b82953849f5b1e3b7b8c33c8b2d8d8fc292182dc118db1ad8f03168ad6d",
+ "authors_files": {
+  ".claude/settings.json": "ca6402d782b19952d872fef5824e32385738ad1a02f807cbe79d45bd5f9da7de",
+  ".claude/agents/loop-author.md": "064ff7ed193b851c158cfa3a0cebaa466f1c469fd11a01aa11e0aadc1e2b91cb",
+  ".claude/loop_hook.py": "47d7c0e440339d1b57c0018c43eee0a1d6af134846657fcbc22ad581233a807a"
+ },
+ "rounds_in_a_part": 3
+}

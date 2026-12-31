@@ -62,7 +62,9 @@ CHECKERS = ("audit_subagent.py", "context_seen.py", "harness.py", "isolate.py", 
 FRAME = ("The coordinator sent a message while you were working:\n", TAIL)
 TOOLS = ("Agent", "Bash", "Edit", "Glob", "Grep", "Monitor", "NotebookEdit", "Read", "SendMessage", "Skill", "StructuredOutput",
          "SubagentHandback", "Task", "TaskStop", "ToolSearch", "WebFetch", "WebSearch", "Write")
-INPUTS = {"Read": ("file_path", "offset", "limit"), "Write": ("file_path", "content"), "SubagentHandback": ("message",)}
+INPUTS = {"Read": ("file_path", "offset", "limit"), "Write": ("file_path", "content"), "SubagentHandback": ("message",),
+          "Edit": ("file_path", "old_string", "new_string")}
+TEXTS = ("content", "message", "old_string", "new_string")  # the inputs that are the author's own words
 RUN = 6  # words in a row
 THOUGHT = ("thinking", "signature", "data")  # of a thinking block the author's own, or what the harness makes of it. No other field of it is
 WROTE = "File created successfully at: {} (file state is current in your context \u2014 no need to Read it back)"
@@ -144,15 +146,17 @@ def make(log: Path, own: str, cwd: str, prompt: Path, sent: list[str], ruled: Pa
                         back[b.get("id")] = answers[path]
                     theirs.append(b.get("input"))
                     continue
-                theirs.append({k: v for k, v in inp.items() if k not in INPUTS[name] or k not in ("content", "message", "file_path") and word(v) != v})
+                theirs.append({k: v for k, v in inp.items() if k not in INPUTS[name] or k not in (*TEXTS, "file_path") and word(v) != v})
                 if name == "Read" and posixpath.normpath(str(inp["file_path"])).startswith(own + "/"):
                     inside[b.get("id")] = calls
+                if name == "Edit":  # only the authors of the run with the loop have it (`loop/`)
+                    own_lines.update(str(inp.get("new_string")).split("\n"))
                 if name == "Write":
                     own_lines.update(str(inp.get("content")).split("\n"))
                     written[b.get("id")] = WROTE.format(inp["file_path"])
                     answers[inp["file_path"]] = str(inp.get("content")).split("\n")
                 kept.append({"call": calls, "tool": name, "input": {
-                    k: own_text(str(inp[k])) if k in ("content", "message") else inp[k] if k == "file_path" else word(inp[k])
+                    k: own_text(str(inp[k])) if k in TEXTS else inp[k] if k == "file_path" else word(inp[k])
                     for k in INPUTS[name] if k in inp}, "other inputs": len(set(inp) - set(INPUTS[name]))})
             elif kind == "user" and b.get("type") == "tool_result" and b.get("tool_use_id") in inside:
                 got = b.get("content")

@@ -1,0 +1,110 @@
+import "std:map.firth";
+import "std:option.firth";
+import "std:sequence.firth";
+import "std:text.firth";
+import "std:decimal.firth";
+
+record Shelf { mark:Text titles:Text }
+record Books { shelves:Map Text Shelf count:Int problems:Text place:Int }
+
+: main
+  (w:World^linear -- w:World^linear status:Int)
+  prim io.arg-count 1 prim =
+  [ 0 prim io.arg drop locals { name }
+    { name prim io.read-file
+      [ list ]
+      [ drop "cannot read: " name prim text.concat "\n" prim text.concat prim io.write-err 1 ] if } ]
+  [ "usage: shelflist FILE\n" prim io.write-err 2 ] if;
+
+: list
+  (forall ρ; ρ w:World^linear t:Text -- ρ w:World^linear status:Int)
+  text.lines Map.empty 0 "" 1 Books.pack
+  [ locals { books line } { books line without-return add-line } ] seq.fold
+  locals { books }
+  { books Books.problems "" prim text.eq
+    [ books show prim io.write-out 0 ]
+    [ books Books.problems prim io.write-err 1 ] if };
+
+: without-return
+  (forall ρ; ρ t:Text -- ρ t:Text)
+  locals { t }
+  { t "\r" text.ends-with? [ t 0 t prim text.len 1 prim - prim text.slice ] [ t ] if };
+
+: add-line
+  (forall ρ; ρ books:Books line:Text -- ρ books:Books)
+  locals { books line }
+  { line "" prim text.eq
+    [ books ]
+    [ line ';' text.find-byte Option match {
+        none [ books "no semicolon" problem ]
+        some { at }
+          [ line 0 at prim text.slice locals { mark }
+            { mark good-mark?
+              [ books mark line at 1 prim + line prim text.len prim text.slice add-book ]
+              [ books "bad mark" problem ] if } ] } ] if
+    [ 1 prim + ] Books.update-place };
+
+: problem
+  (forall ρ; ρ books:Books what:Text -- ρ books:Books)
+  locals { books what }
+  { books
+    books Books.problems "line " prim text.concat books Books.place decimal.show prim text.concat
+    ": " prim text.concat what prim text.concat "\n" prim text.concat Books.set-problems };
+
+: digit? (forall ρ; ρ b:Int -- ρ r:Bool) locals { b } { b '0' prim >= b '9' prim <= prim and };
+: letter? (forall ρ; ρ b:Int -- ρ r:Bool) locals { b } { b 'A' prim >= b 'Z' prim <= prim and };
+
+: good-mark?
+  (forall ρ; ρ mark:Text -- ρ r:Bool)
+  locals { mark }
+  { mark prim text.len 0 prim >
+    mark prim text.to-bytes [ locals { b } { b digit? b letter? prim or } ] seq.all? prim and };
+
+: add-book
+  (forall ρ; ρ books:Books mark:Text title:Text -- ρ books:Books)
+  locals { books mark title }
+  { mark 0 "" key-from locals { key }
+    { books
+      books Books.shelves key mark title joined Books.set-shelves
+      [ 1 prim + ] Books.update-count } };
+
+: joined
+  (forall ρ; ρ shelves:Map Text Shelf key:Text mark:Text title:Text -- ρ shelves:Map Text Shelf)
+  locals { shelves key mark title }
+  { shelves key
+    shelves key map.get Option match {
+      none [ mark title Shelf.pack ]
+      some { shelf } [ shelf shelf Shelf.titles " / " prim text.concat title prim text.concat Shelf.set-titles ] }
+    map.put };
+
+\ A text whose order by bytes is the order of the marks: a number is the byte 1, the count of its digits in two bytes and
+\ the digits without the zeros in front, and a letter is itself.
+: key-from
+  (forall ρ; ρ mark:Text i:Int key:Text -- ρ key:Text)
+  locals { mark i key }
+  { i mark prim text.len prim <
+    [ mark i prim text.at digit?
+      [ mark i digits-end locals { end }
+        { mark mark i end zeros-end end prim text.slice locals { digits }
+          { mark end key { 1 } digits prim text.len 256 prim div prim seq.push
+            digits prim text.len 256 prim mod prim seq.push prim text.from-bytes prim text.concat digits prim text.concat key-from } } ]
+      [ mark i 1 prim + key mark i i 1 prim + prim text.slice prim text.concat key-from ] if ]
+    [ key ] if };
+
+: digits-end
+  (forall ρ; ρ t:Text i:Int -- ρ i:Int)
+  [ digit? prim not ] text.place-where;
+
+: zeros-end
+  (forall ρ; ρ t:Text i:Int end:Int -- ρ i:Int)
+  locals { t i end }
+  { t i [ '0' prim = prim not ] text.place-where end locals { a b } { a b prim < [ a ] [ b ] if } };
+
+: show
+  (forall ρ; ρ books:Books -- ρ t:Text)
+  locals { books }
+  { books Books.shelves ""
+    [ locals { all key shelf }
+      { all shelf Shelf.mark prim text.concat ": " prim text.concat shelf Shelf.titles prim text.concat "\n" prim text.concat } ] map.fold
+    books Books.count decimal.show prim text.concat " books on " prim text.concat
+    books Books.shelves map.size decimal.show prim text.concat " shelves\n" prim text.concat };
