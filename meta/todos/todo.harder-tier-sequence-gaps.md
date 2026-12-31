@@ -99,7 +99,8 @@ import "std:sequence.firth";
     { all [ x prim = ] seq.any? [ all ] [ all x prim seq.push ] if } ] seq.fold;
 ```
 
-which takes time in the product of the two lengths, where one operation on two `Int`s would
+which searches the union so far for each element of `a`. With lengths `n` and `m` that is up
+to `n * (n + m)` comparisons, where one operation on two `Int`s would
 do for up to 64 members. Primitives for this change `Γ`, so they need an accepted decision
 and the theorems proved again in the same PR (rule 7 of `AGENTS.md`). The decision says how a
 negative `Int` is read and what a shift by less than 0 or more than 63 does. A set of small

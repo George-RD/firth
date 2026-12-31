@@ -17,8 +17,10 @@ is refused with `firth.name.duplicate-canonical`: `Entry` is also defined in
 `std:map.firth`. The report is clear, and the way out is to rename the program's own type.
 But `Entry` is a plain word that many programs want for a record of their own. A program
 that uses only `map.put` and `map.get`, and never names the library's `Entry`, has to
-give it up too. The library's words are in vocabularies, so they take no plain name. Of its types,
-`Map`, `Entry`, `Option`, `Result` and `DecimalError` do.
+give it up too. The library's words are in vocabularies, so they take no plain name. Its types
+do, each only for a program that imports the file that exports it: `Map` and `Entry` with
+`std:map.firth`, `Option` with `std:option.firth`, `Result` with `std:result.firth` and
+`DecimalError` with `std:decimal.firth`.
 
 An import has no other form: `import "std:map.firth" as m;` is a syntax error at `as`.
 

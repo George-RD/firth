@@ -9,7 +9,8 @@ an agent authoring and running a program.
 The current distribution is the source repository. There is no standalone
 release installer. With the tools below,
 `python3 tools/release/make_archive.py <directory>` builds a ready-made archive that runs
-without Lean and Rust. No release of it has been published.
+without Lean and Rust. It does so on Linux (x86-64) and macOS (arm64) alone, for the system
+it runs on. No release of it has been published.
 
 Install Git, Python 3.11 or newer, a C toolchain, and the
 [elan](https://github.com/leanprover/elan#installation) and

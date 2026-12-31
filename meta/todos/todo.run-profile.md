@@ -34,7 +34,8 @@ would show at once.
   (`helper@lib/math.firth`). It says whether the steps of the words it calls are counted
   in, and how a tail call is counted.
 - The program's own output and status do not change, and a run without the option takes no
-  more time than before, shown by `tools/loop/run_production_bench.py`.
+  more time than before: the executor by `tools/loop/run_production_bench.py`, and the
+  whole of `firth run`, with checking and loading, by a timing before and after.
 - A test compares the counts of a small program with numbers worked out by hand, and a
   planted fault that charges a step to the caller fails it.
 

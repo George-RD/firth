@@ -22,6 +22,8 @@ a step of any type is written once for each type. The way round it is to take a 
 has the type:
 
 ```text
+import "std:option.firth";
+import "std:result.firth";
 : fail (forall ρ T; ρ none:Option T why:Text -- ρ r:Result T Text)
 ```
 
