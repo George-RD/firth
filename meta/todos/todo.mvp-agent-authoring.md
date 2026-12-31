@@ -18,8 +18,10 @@ of 60 after at most one message with the diagnostics. Its authors could not chec
 run a program.
 
 Left, so this stays open: a valid run in which each author checks and runs its own
-program as often as it likes, which is the diagnostics loop of this row
-(`eval/s7/README.md`, "The MVP task set"). Its rate is reported, however low.
+program, on the visible example or on its own inputs, as often as it likes. That is
+the diagnostics loop of this row (`eval/s7/README.md`, "The MVP task set"), and no run
+has offered it. Runs 12 and 13 let authors run the checker alone, and ended without a
+result. The rate is reported, however low.
 `todo.s7-author-enforced-allowlist` has what that run needs.
 
 ## Goal
