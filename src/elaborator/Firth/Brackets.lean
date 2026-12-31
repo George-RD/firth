@@ -371,8 +371,8 @@ private def repairOf (tokens : Array Token) (edit : Edit) (body edited : Array P
   if (edited[stop]?).any (·.text == ";") then stop := stop + 1
   let run := (edited.extract start stop).toList
   let first := (body[start]?).bind (·.place) |>.bind (tokens[·]?)
-  -- Some closing bracket of the run is written when it has a place.
-  let written := edit.new.isEmpty || run.any fun piece => piece.place.isSome && piece.text != ";"
+  -- Some closing bracket of the run is written when it has a place, or one is replaced.
+  let written := edit.stop > edit.start || run.any fun piece => piece.place.isSome && piece.text != ";"
   let run := if written then run else run.filter (·.place.isNone)
   let before := (tokens[start - 1]?).map fun token => (textOf token.kind, token.span.stop)
   return { change := edit.change, run := run.map (·.text), written

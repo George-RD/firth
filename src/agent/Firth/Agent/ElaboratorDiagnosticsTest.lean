@@ -293,6 +293,13 @@ def runBracketTests : IO Unit := do
     (": pickn (forall ρ; ρ b:Bool n:Int -- ρ r:Int)\n  locals { b n }\n  { b\n    [ n 1 prim +\n    [ n ] if };", [
       ⟨"firth.syntax.invalid-item", 5, 14, "`}` cannot close the `[` at line 4, column 5, which is still open.",
         "Likely one `]` is missing after `+`, at line 4, column 17: write `]` there. With that, `pickn` is accepted."⟩]),
+    -- The bracket to replace, or to leave out, is the only one there.
+    (": pickr (forall ρ; ρ b:Bool n:Int -- ρ r:Int)\n  locals { b n }\n  { b\n    [ n 1 prim + }\n    [ n ] if };", [
+      ⟨"firth.syntax.invalid-item", 4, 18, "`}` cannot close the `[` at line 4, column 5, which is still open.",
+        "Likely a `}` stands where a `]` belongs among the closing brackets that start at line 4, column 18: write them as `]`. With that, `pickr` is accepted."⟩]),
+    (": inc (forall ρ; ρ n:Int -- ρ r:Int) 1 } prim + ;", [
+      ⟨"firth.syntax.invalid-item", 1, 40, "`}` closes nothing: every bracket that `inc` opened is closed before it.",
+        "Likely the `}` at line 1, column 40 is one too many: remove it. With that, `inc` is accepted."⟩]),
     -- The word would have another error, so the place may be wrong.
     (": f (forall ρ; ρ n:Int -- ρ r:Int)\n  locals { n }\n  { n 0 prim = [ true ] [ n ] if ;", [
       ⟨"firth.syntax.definition-ended-early", 3, 34, "the `{` of a `locals` body at line 3, column 3 is still open.",
