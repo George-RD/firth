@@ -137,6 +137,8 @@ private def runRecoveryTests : IO Unit := do
   -- and a word of the language that is used as a name starts no declaration.
   expectErrors ": f (xs : Seq (Seq Int) -- ys : Seq (Seq Int)) } ;\n: g (x:Int -- y:Int) 1 prim + } ;"
     [("firth.syntax.invalid-item", 1, 48), ("firth.syntax.invalid-item", 2, 31)]
+  expectErrors ": f (xs:Seq Text -- ys: :Seq (Seq Int)) xs ;\n: g (x:Int -- y:Int) 1 prim + } ;"
+    [("firth.syntax.expected-name", 1, 25), ("firth.syntax.invalid-item", 2, 31)]
   expectErrors "record Box { a:Int^zz xs : Seq (Seq Int) }\n: g (x:Int -- y:Int) 1 prim + } ;"
     [("firth.syntax.invalid-usage", 1, 20), ("firth.syntax.invalid-item", 2, 31)]
   expectErrors ": f (n:Int -- y:Int)\n  dup locals { export n } {\n    export n prim +\n  };\n: g (x:Int -- y:Int) 1 prim + } ;"

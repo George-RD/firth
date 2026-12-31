@@ -65,8 +65,8 @@ count as one. Where a local hides a word or an outer local they do not.
 Not covered: two mistakes in one word, and a bracket mistake beside a type error
 of the same word, get no suggestion. A `] if` is tried only after two quotations.
 A miscounted bracket of a stack effect, a list of names, a type, a sequence or a
-vocabulary has the report of that place. `todo.match-arm-if` is about an `if`
-after an arm.
+vocabulary has the report of that place. `todo.match-arm-brackets` is about the
+bracket that ends an arm.
 
 The planted cases are in `runBracketTests`
 (`src/agent/Firth/Agent/ElaboratorDiagnosticsTest.lean`), and `runRecoveryTests`,

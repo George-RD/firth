@@ -1537,6 +1537,8 @@ private def startsDeclaration (tokens : Array Token) (i : Nat) : Bool :=
           let label := match previous, tokens[i]? with
             | some { kind := .identifier _, span }, some token =>
                 span.stop.offset == token.span.start.offset || name.front.isUpper
+            -- One `:` too many.
+            | some { kind := .symbol ":", .. }, some _ => name.front.isUpper
             | _, _ => false
           -- One with no stack effect is one only where nothing else can be.
           !label && (kind (i + 2) == some (.symbol "(") ||
