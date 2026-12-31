@@ -430,11 +430,11 @@ def runBracketTests : IO Unit := do
       ⟨"firth.syntax.invalid-item", 1, 48, "`}` closes nothing: every bracket that `f` opened is closed before it.",
         "Likely the `}` at line 1, column 48 is one too many: remove it. With that, `f` type-checks."⟩]),
     -- A type that is none in the stack effect, and a bracket in the body. No
-    -- body would do, so nothing is said of any.
+    -- body would do.
     (": f (x:Foo -- y:Int) 1 ] ;", [
       ⟨"firth.type.unknown-type", 1, 8, "Foo", ""⟩,
       ⟨"firth.syntax.invalid-item", 1, 24, "`]` closes nothing: every bracket that `f` opened is closed before it.",
-        "Remove a closing bracket that is not meant, or open the one it was to close."⟩]),
+        "No single change of a closing bracket that was tried makes `f` type-check: there may be another mistake in it."⟩]),
     -- A type that is refused keeps the words from being checked, and leaves
     -- their syntax errors.
     ("record Aa { x:Foo }\n: f (-- r:Int) 1 ] ;", [

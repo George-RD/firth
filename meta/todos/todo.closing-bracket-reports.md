@@ -1,6 +1,6 @@
 ---
 node: firth.toolchain.elaborator
-status: done
+status: open
 created: 2026-12-31
 ---
 
@@ -40,15 +40,29 @@ take away part of the cause. `todo.paren-in-body-diagnostic` has the hints that
 `definition-ended-early` gives now. `todo.lexical-error-hides-earlier-parse-error`
 and `todo.line-only-report-places` are about the order and the place of reports.
 
-## Resolution
+## Progress
 
-The parser goes on with the next declaration (`parseEach`,
-`src/elaborator/Firth/Parser.lean`). A word that did not parse keeps its
-declared stack effect, so its callers are checked. Where the error
-leaves it open what the file declares, only syntax errors are reported; section 6
-of `docs/firth-agent-guide.md` lists those cases.
-A caller of a word whose stack effect was not read is named in that word's
-report, or has `firth.type.unchecked-word`.
+The first and third criteria are met, and the second in part.
+
+The parser goes on after an error in the body of a word only when it is certain
+where the word ends (`wordEnd`, `src/elaborator/Firth/Parser.lean`): one `;`
+stands after its stack effect, and straight after that `;` the next declaration,
+the `}` of the vocabulary or the end of the file. The word keeps its declared
+stack effect, so its callers are checked. This holds for each further word. At
+any other error the parser stops, and no word is checked. Three earlier versions
+of this change went on from less certain places too, and a review of each found
+false reports of other words.
+
+**Still open:** the other words are not checked when the word with the wrong
+bracket has no `;`, has a second one or text after it (as a `;` too early has),
+or when the vocabularies of the file then do not close. Going on there needs a
+sign of where a word ends that a mistake in brackets cannot blur.
+
+"No error that only the first one caused" was tested with the programs of three
+reviews, whose expected reports are written by hand, and by edits at random in
+two words of a program: each report but the first was compared with what the
+checker says of the same program with the other broken word as it was
+(the figures are in the pull request that added this).
 
 `src/elaborator/Firth/Brackets.lean` finds every single change of a closing
 bracket (`}`, `]` or `] if` missing, too many, in place of another or swapped

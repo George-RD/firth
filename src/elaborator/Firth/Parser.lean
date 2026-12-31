@@ -1497,7 +1497,13 @@ before it may be a part of another declaration. In any other case it is not
 certain where the word ends. -/
 private partial def wordEnd (p : Parser) (inVocabulary : Bool) (start : Nat) : Option Nat :=
   let kind (i : Nat) : Option TokenKind := p.tokens[i]?.map (·.kind)
-  let keywords := ["import", "export", "use", "vocab", "record", "variant"]
+  -- `record` and `variant` are names too, as in `record Record.next` and
+  -- `record Result match { ... }`.
+  let startsType (i : Nat) : Bool := match kind i, kind (i + 1) with
+    | some (.identifier word), some (.identifier name) =>
+        ["record", "variant"].contains word && !name.contains '.' && name != "locals" &&
+          (kind (i + 2) == some (.symbol "{") || (name.front.isUpper && kind (i + 2) != some (.identifier "match")))
+    | _, _ => false
   match kind start with
   | some (.symbol ";") =>
       let named := kind (start + 2) matches some (.identifier _)
@@ -1506,12 +1512,13 @@ private partial def wordEnd (p : Parser) (inVocabulary : Bool) (start : Nat) : O
         -- Of no vocabulary, or the end inside one: `parseDeclarations` says.
         | some (.symbol "}") => true
         | some (.symbol ":") => named
-        | some (.identifier name) => named && name != "import" && keywords.contains name &&
-            !(inVocabulary && ["export", "vocab"].contains name)
+        | some (.identifier name) => named && (["use", "record", "variant"].contains name ||
+            (!inVocabulary && ["export", "vocab"].contains name))
         | _ => false
       if ends then some (start + 1) else none
   | none | some (.symbol ":") | some (.symbol "(") | some (.symbol ")") => none
-  | some (.identifier name) => if keywords.contains name then none else wordEnd p inVocabulary (start + 1)
+  | some (.identifier name) => if ["import", "export", "use", "vocab"].contains name || startsType start then none
+      else wordEnd p inVocabulary (start + 1)
   | _ => wordEnd p inVocabulary (start + 1)
 
 /-- The error of a word that did not parse. Where its brackets do not close, it

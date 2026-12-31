@@ -118,7 +118,7 @@ private def runRecoveryTests : IO Unit := do
     expectErrors s!": f ( -- r:Int ) 1 ] ;\n{next}\n: g ( -- r:Int ) 1 ] ;"
       [("firth.syntax.invalid-item", 1, 20), ("firth.syntax.invalid-item", 3, 20)]
   -- An `import` cannot follow one, nor can what has its place in no vocabulary.
-  for (before, next, after) in [("", "import \"x.firth\";", ""), ("vocab v { ", "vocab w { }", "}"), ("vocab v { ", "export f;", "}"),
+  for (before, next, after) in [("", "import \"x.firth\";", ""), ("", "import x;", ""), ("vocab v { ", "vocab w { }", "}"), ("vocab v { ", "export f;", "}"),
       -- No single `;`, or something between it and the next declaration.
       ("", ";", ""), ("", "] ;", ""), ("", "2 ;", ""), ("", "}", ""), ("", "f ( -- r:Int ) 1 ;", ""), ("", "fn f ( -- r:Int ) 1 ;", ""),
       ("", "record", ""), ("", ": ( -- r:Int ) 1 ;", "")] do
@@ -126,8 +126,12 @@ private def runRecoveryTests : IO Unit := do
     expectErrors source [("firth.syntax.invalid-item", 1, before.length + 20)]
   -- A word with no `;`, or with a part of another declaration before it.
   for (body, next) in [("] ", ": g ( -- r:Int ) 2 ;"), ("] ", "record Ab { x:Int } : g ( -- r:Int ) 1 ;"), ("] ", "use v as w;"),
-      ("] ", "export f;"), ("] ", "variant Ab { x y } export f;"), ("] ", "g ( -- ) ;"), ("] vocab ; ", ": g ( -- r:Int ) 2 ;")] do
+      ("] ", ": g 2 ;"), ("] ", "export f;"), ("] ", "record Ab { x };"), ("] ", "variant Ab A { x } ;"), ("] ", "record ab { x };"), ("] ", "g ( -- ) ;"), ("] vocab ; ", ": g ( -- r:Int ) 2 ;")] do
     expectErrors s!": f ( -- r:Int ) 1 {body}\n{next}\n: h ( -- r:Int ) 1 ] ;" [("firth.syntax.invalid-item", 1, 20)]
+  -- `record` as the name of a local, which starts no declaration.
+  for body in ["record Pt.x", "record locals { x } { x }", "record Opt match { a [ 1 ] }", "record"] do
+    expectErrors s!": f ( -- r:Int ) [ {body} } ;\n: h ( -- r:Int ) 1 ] ;"
+      [("firth.syntax.invalid-item", 1, 21 + body.length), ("firth.syntax.invalid-item", 2, 20)]
   -- The error of a file with vocabularies that do not close as they should.
   expectErrors "vocab v {\n  : f ( -- r:Int ) [ 1 ; ] }\n}\n: h ( -- r:Int ) 1 ] ;"
     [("firth.syntax.definition-ended-early", 2, 24)]

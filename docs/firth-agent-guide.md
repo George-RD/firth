@@ -683,20 +683,13 @@ reads the shape of every call, did not stop before that call), the hint ends
 by saying so ("That edit was
 checked assuming `f`, which has an error of its own, keeps its stack
 effect."), and `message_params.edit_assumes` lists those words.
-A definition with a syntax error is reported at its first one, and the
-checker goes on with the next definition. A word whose stack effect could be
-read keeps it, so its callers are checked; a wrong type in that effect has a
-report of its own. If it could not be read, the word's report lists the callers
-that were not checked, or they get `firth.type.unchecked-word`. Only syntax
-errors are reported, and no other word is checked, while it is not known what
-the file declares: when the error is in a `record` or `variant` declaration, an
-`import`, a `use`, the head of a vocabulary or a word's name; when other text
-stands where a declaration should start, as the rest of a body after its `;`, or
-a definition without its `:`; when it is not clear where a vocabulary ends, or
-one is inside another; and when a text is not a token. A name with a `_` is
-reported once, and the other words that use it are checked after it is renamed.
-At most 20 syntax errors are
-reported in one file, and the last says how many more there are.
+A syntax error ends the file there, and no word is checked, except in the body
+of a word that is certain to end where it seems to: one `;` stands after its
+stack effect, and straight after that `;` the next declaration, the `}` of the
+vocabulary or the end of the file. Then the word has its first error, the next
+declaration is read, and the other words are checked, with the stack effect that
+word declares. When an error further on ends the file, or its vocabularies do
+not close as they should, no word is checked after all.
 When the brackets of a word do not close, the report names the open bracket,
 with its line and column. Where the word can be checked, single changes of a
 closing bracket are tried, and the hint gives one as likely when it is the only

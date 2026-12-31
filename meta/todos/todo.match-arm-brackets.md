@@ -32,7 +32,7 @@ else, most of them for this reason.
 - The `]` left out before an arm with a payload, as in
   `ok [ drop 1 error { e } [ ... ]`: "`e` cannot be an element of a sequence
   literal."
-- One `]` too many inside an arm: the next item is taken for an arm ("An arm
+- One `]` too many before the end of an arm's body: the next item is taken for an arm ("An arm
   names its case alone").
 
 The checker said the same before that change.

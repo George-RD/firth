@@ -2264,9 +2264,7 @@ def elaborateWith (config : PipelineConfig) (source : String) : ElaborationResul
           let unread := (bodies.filter (·.1.1.broken)).toArray
           let syntaxErrors := reading.words.zipIdx.map fun (broken, i) => .parse <|
             match unread[i]? with
-            -- With an error in its stack effect, no body would do.
-            | some ((word, resolution), resolve) => if (effectError config typing word resolution).isSome then broken.explained else
-                broken.explained work (some (accepts word resolve)) hides.contains
+            | some ((word, _), resolve) => broken.explained work (some (accepts word resolve)) hides.contains
             | none => broken.explained
           let refused := (resolved.zip outcomes).filterMap fun ((word, _), outcome) =>
             match outcome with
