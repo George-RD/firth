@@ -119,9 +119,18 @@ Left, so this stays open:
 
 - Haiku 4.5 was not run, for its cost.
 - Authors could not run the checker, so nothing is known about the text of
-  `firth check` in an author's own hands. `todo.s7-further-set` asks for it.
-- The rows of S7, R8 and the MVP authoring change only in pull requests of their
-  own.
+  `firth check` in an author's own hands. `todo.s7-author-enforced-allowlist` asks
+  for a run that measures it, and `todo.s7-further-set` names it as one way to
+  make the effort equal.
+- The extracts, the programs, the pages of the tasks, the references and the
+  hidden cases are only in archives on branches that are not merged: every
+  `claude/r8-run-*` and `claude/r8-set*`. `claude/r8-authors` (c67f2b9), the pinned
+  commit in which the authors start, is not merged either. Row R8 asks for a rate
+  that is retained. Give each of them a place that does not go when a branch is
+  deleted, such as a tag or a directory on `main`, and name it in the report. Until
+  then none of these branches is deleted.
+- Row R8 of `docs/roadmap.md` is Met on this trial, with the lines above as gaps.
+  The rows of S7 and the MVP authoring change only in pull requests of their own.
 
 ## Traceability
 
