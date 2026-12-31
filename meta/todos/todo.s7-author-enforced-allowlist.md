@@ -57,14 +57,16 @@ re-reading their own answer file, which the allowlist below would permit
 and the audit flags, so settling that rule matters for the void rate.
 
 No valid run has measured an author that runs the checker itself. Runs 12 and 13
-gave authors the checker and ended without a result, mostly because authors made
-calls that the audit does not allow. The trial of whole programs of December 2026
-gave its authors no tool to check or run a program, and one round of feedback. The
-row "MVP agent authoring" of `docs/roadmap.md` still needs a run that does. So:
+gave authors the checker, with no way to run a program, and ended without a result,
+mostly because authors made calls that the audit does not allow. The trial of whole
+programs of December 2026 gave its authors no tool to check or run a program, and one
+round of feedback. The row "MVP agent authoring" of `docs/roadmap.md` still needs a
+run in which authors do both. So:
 
 - Once the allowlist is enforced, one valid run on a fixed task set, with its rules
-  written beforehand, lets each author check its program and run it on the visible
-  cases as often as it likes. Its rate is reported beside those without the tool.
+  written beforehand, lets each author check its program and run it, on the visible
+  cases or on inputs of its own, as often as it likes. Its rate is reported beside
+  those without the tool.
 
 The allowlist itself is done with one of:
 
