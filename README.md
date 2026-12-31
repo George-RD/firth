@@ -132,10 +132,10 @@ writes `out/firth-linux-x86_64.tar.gz` (30 MB; on a Mac `firth-macos-arm64.tar.g
 tries it. Unpacked anywhere, with its `bin` on the `PATH`, it has `firth`, the VM, the
 standard library, examples and the two guides, and needs neither Lean, Rust nor Python.
 On Linux it needs glibc 2.34 or newer (Ubuntu 22.04, Debian 12), or a newer one if it was
-built on a newer system; its README has the version. The archive for macOS has not been
-made yet, and its commands are not signed by a developer that Apple knows, so macOS
-refuses them after a download with a browser until you allow them, as the archive's
-README describes. What is missing for a release is in
+built on a newer system; its README has the version. The archive for macOS (arm64) has been
+made and tried on GitHub's machine with macOS 15. Its commands are not signed by a
+developer that Apple knows, so macOS refuses them after a download with a browser until
+you allow them, as the archive's README describes. What is missing for a release is in
 [`todo.release-archive`](meta/todos/todo.release-archive.md).
 
 ## Example programs
