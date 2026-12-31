@@ -550,7 +550,7 @@ def runBracketTests : IO Unit := do
   -- types too.
   let items := " ".intercalate ((List.range 60).map fun i => s!"a{i}:Int")
   let effects := String.join ((List.range 300).map fun i => s!": g{i} ({items} -- {items}) 1 prim + ;\n")
-  let fields := " ".intercalate ((List.range 20).map fun i => s!"a{i}:Int")
+  let fields := " ".intercalate ((List.range 60).map fun i => s!"a{i}:Int")
   let types := String.join ((List.range 300).map fun i => s!"record Wide{i} \{ {fields} }\n")
   for source in [effects, types] do
     let started ← IO.monoMsNow
