@@ -1,0 +1,31 @@
+{
+  "env": {
+    "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/loop_hook.py\" /root/loop/state loop-author",
+            "timeout": 900,
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/loop_hook.py\" /root/loop/state loop-probe",
+            "timeout": 900,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ]
+  }
+}
