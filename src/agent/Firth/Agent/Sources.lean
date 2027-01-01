@@ -211,17 +211,30 @@ def load (sourceRoot sourcePath : String) (libraryRoot : Option String := none) 
   let loaded := loadProgram main files { reached }
   -- The hint of a syntax error may ask what the file imports
   -- (`importedByBroken`). An import that cannot be read is no error then.
+  -- It asks nothing of a program that is not small.
   let mut asked : List Source := []
   if let some (_, imports) := (loaded.find? (·.declarations.isNone)).bind (importsOfBroken ·.source) then
+    let most := Firth.Elaborator.Brackets.Size.most
+    let mut wanted := importedFiles imports
+    let mut seen := [imports.path]
+    let mut characters := 0
     repeat
-      let wanted := ((loadProgram imports (files ++ asked)).flatMap (·.errors)).filterMap fun error =>
-        if error.code == "firth.name.import-not-found" then error.files.head? else none
-      let found ← wanted.eraseDups.filterMapM fun path => do
-        match ← (read path).toBaseIO with
-        | .ok (.text text) => pure (some { path, text : Source })
-        | _ => pure none
-      if found.isEmpty then break
-      asked := asked ++ found
+      let path :: rest := wanted | break
+      wanted := rest
+      if seen.contains path then continue
+      seen := path :: seen
+      let file ← match (main :: files).find? (·.path == path) with
+        | some file => pure (some file)
+        | none => match ← (read path).toBaseIO with
+          | .ok (.text text) =>
+              let file : Source := { path, text }
+              asked := asked ++ [file]
+              pure (some file)
+          | _ => pure none
+      let some file := file | break
+      characters := characters + file.text.utf8ByteSize
+      if seen.length > most.files || characters > most.characters then break
+      wanted := importedFiles file ++ wanted
   -- A wrong name of a library file is reported with the names there are.
   let misnamed := (loaded.flatMap (·.errors)).any fun error =>
     (error.code == "firth.name.import-not-found" && error.files.head?.any inLibrary) ||

@@ -112,9 +112,17 @@ private structure LoadState where
 /-- For a file that does not parse, its declarations, where the parser can say
 them (`BrokenWord.declarations`), and a file with its imports alone. -/
 def importsOfBroken (source : Source) : Option (List Declaration × Source) := do
+  -- Before it is parsed, as a long number takes long there.
+  if source.text.utf8ByteSize > Brackets.Size.most.characters || !(sizeOfSource source.text).fits then none else
   let .failure [error] := parse source.text | none
   let declarations ← (← brokenWord source.text error).declarations
   pure (declarations, { source with text := "\n".intercalate ((importsOf declarations).map fun decl => s!"import \"{decl.path}\";") })
+
+/-- The files that `source` imports, when it parses. -/
+def importedFiles (source : Source) : List String :=
+  match parse source.text with
+  | .success file => (importsOf file.declarations).filterMap fun decl => resolveImportPath source.path decl.path
+  | .failure _ => []
 
 /-- Loads `source` and, first, every file it imports that is not loaded yet,
 following its imports in the order they are written. -/
@@ -323,12 +331,16 @@ private def elaborateLoaded {α : Type} (check : Source → ImportedNames → Ex
 
 /-- What the imports of a file that does not parse give it, for the hint of its
 error only (`withBrackets`). Nothing is said of them, and they are not checked.
-They are not `known` when one of them cannot be read, or a name clashes. -/
+They are not `known` when one of them cannot be read, a name clashes, or the
+files are not small together (`Brackets.Size.most`). -/
 private def importedByBroken (source : Source) (files : List Source) (library : Library) : ImportedNames :=
   let found : Option ImportedNames := do
+    if (files.map (·.text.utf8ByteSize)).sum > Brackets.Size.most.characters then none else
     let (declarations, imports) ← importsOfBroken source
     let loaded := loadProgram imports files library
     if loaded.any fun file => file.declarations.isNone || !file.errors.isEmpty then none else
+    let others := (loaded.map (·.source)).filter (·.path != source.path)
+    if !(others.foldl (·.and <| sizeOfSource ·.text) (sizeOfSource source.text)).fits then none else
     let loaded := loaded.map fun file =>
       if file.source.path == source.path then { file with declarations := some declarations } else file
     let check (file : Source) (imported : ImportedNames) : Except (List (Option ImportedNames)) CheckedProgram :=

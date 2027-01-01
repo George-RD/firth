@@ -60,8 +60,8 @@ What works, and where to check it:
 - **Diagnostics.** The checker reports the first error in each word it
   checks, not just the first in the program, and names the word. Where it
   can, a hint states an edit the checker has applied and rechecked. For a
-  closing bracket that does not fit, the report names the open bracket and may
-  suggest one change, with which the word type-checks. A
+  closing bracket that does not fit, the report usually names the bracket that is
+  open, if one is, and may suggest one change, with which the word type-checks. A
   syntax error still stops the file there, and a word that calls one with
   an invalid signature is reported as unchecked
   ([the guide's section on diagnostics](firth-agent-guide.md#6-deterministic-diagnostics)).

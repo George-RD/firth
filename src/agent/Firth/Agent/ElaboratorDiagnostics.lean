@@ -164,12 +164,20 @@ private def bracketParams (error : Firth.Elaborator.ParseError) (report : Firth.
     let such := s!"among the closing brackets that start at {place}"
     -- A very long run is no help to copy.
     let write := if repair.run.length > 40 then "." else s!": write them as `{run}`."
-    match repair.change with
+    -- The `;` that the word has not, where the run does not show it.
+    let end_ := match repair.ends with
+      | some (after, at_) =>
+          if !repair.run.contains ";" then s!" End the word with `;` after {quoted after}, at {placeOf at_}."
+          else if repair.run.length > 40 then " End the word with `;` after them." else ""
+      | none => ""
+    (· ++ end_) <| match repair.change with
     | .missing closer =>
         if repair.written then s!"Likely one `{closer}` is missing {such}{write}"
         else s!"Likely one `{closer}` is missing after {quoted repair.after}, at {place}: write `{run}` there."
     | .surplus closer =>
-        if repair.run.all (· == ";") then s!"Likely the `{closer}` at {place} is one too many: remove it."
+        if repair.run == [";"] && repair.ends.isSome then
+          s!"Likely the `{closer}` at {place} stands where the `;` of the word belongs: write `;` in its place."
+        else if repair.run.all (· == ";") then s!"Likely the `{closer}` at {place} is one too many: remove it."
         else s!"Likely there is one `{closer}` too many {such}{write}"
     | .instead written meant => s!"Likely a `{written}` stands where a `{meant}` belongs {such}{write}"
     | .swapped first second => s!"Likely `{first}` and `{second}` are in the wrong order {such}{write}"

@@ -1603,9 +1603,16 @@ structure BrokenWord where
   bracket. -/
   body : Array Token
   /-- The declarations of the file, with this body left empty, and any other
-  that does not parse. None when the parser cannot say what they are: nothing
-  is known then of what the word may call, or of where it ends. -/
+  that does not parse. None when the parser cannot say what they are, as nothing
+  is known then of what the word may call, or of where it ends; and when the
+  file is not small (`Brackets.Size.most`). -/
   declarations : Option (List Declaration)
+
+/-- How large `source` is, for what reads it beside a word that does not parse. -/
+def sizeOfSource (source : String) : Brackets.Size :=
+  Brackets.sizeOf source (match lex { chars := source.toList, position := startPos } [] with
+    | .error (_, before) => before
+    | .ok result => result.tokens)
 
 /-- The word that `error`, the one `parse` has of `source`, is in the body of. -/
 def brokenWord (source : String) (error : ParseError) : Option BrokenWord := do
@@ -1615,9 +1622,11 @@ def brokenWord (source : String) (error : ParseError) : Option BrokenWord := do
     | .ok result => (result.tokens, result.endPosition, true)
   let p : Parser := { tokens := tokens.toArray, index := 0, eofPosition := endPosition }
   let { kind := .identifier name, .. } ← p.tokens[word + 1]? | none
-  pure { name, start := (← p.tokens[word]?).span.start
-         body := p.tokens.extract start (withoutBodies.bodyEnd p error)
-         declarations := if whole && (underscoreError tokens).isNone then withoutBodies p Brackets.limit else none }
+  let body := p.tokens.extract start (withoutBodies.bodyEnd p error)
+  let small := (Brackets.sizeOf source tokens).fits && body.size ≤ Brackets.mostBody &&
+    body.countP (·.kind == .identifier "compose") ≤ Brackets.mostCompositions
+  pure { name, start := (← p.tokens[word]?).span.start, body
+         declarations := if small && whole && (underscoreError tokens).isNone then withoutBodies p Brackets.limit else none }
 
 /-- The items of a body with its `;`, when it parses and nothing is left. -/
 def parseBody (tokens : Array Token) : Option (List Item) :=

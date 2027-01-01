@@ -688,13 +688,15 @@ file or reuses an alias ends that file there: the words before a bad `use` are s
 An imported file that ends this way is reported under its own path, and each
 file that imports it gets `firth.name.import-failed`.
 When a syntax error is a closing bracket that does not fit, or a word that ends
-with a bracket open, the message names the open bracket with its line and column.
-The hint may call one change of a closing bracket likely: then the word
-type-checks with it. If other single changes would do too, the hint says so. A
+with a bracket open, the message usually names the innermost open bracket, if there
+is one, with its line and column. It does not for the `{` of a sequence or of a
+list of names, or in an arm of a `match`. The hint may call one change of a closing
+bracket likely: then the word type-checks with it, and with a `;` at its end if the
+hint says to add one. If other single changes would do too, the hint says so. A
 likely change is a guess at what you meant, not a proof. Opening brackets are not
-tried. No change is suggested for two bracket mistakes in one word, as a rule,
-for a very large word or file, or when something else in the file cannot be read
-or names an unknown word.
+tried. No change is suggested for two bracket mistakes in one word, as a rule, for
+a very large word or program, or when an import, or anything else in the file but
+the body of another word, cannot be read or names something unknown.
 Each diagnostic in one response has its own payload identifier.
 
 The diagnostic loop is:

@@ -46,8 +46,9 @@ Hints only. The first criterion is met in part, the second is not met, and the
 third is met in part.
 
 **First: in part.** When a closing bracket does not fit, or a word ends with a
-bracket open, the message names the innermost open bracket with its line and
-column, and the hint the others. The hint then calls a single change of a closing
+bracket open, the message names the innermost open bracket, if there is one, with
+its line and column. Where no change is suggested, the hint lists the open
+brackets. Otherwise it calls a single change of a closing
 bracket likely (`}`, `]` or `] if` missing, too many, in place of another or
 swapped with the next) when the word type-checks with it
 (`src/elaborator/Firth/Brackets.lean`, and `withBrackets` in
@@ -64,8 +65,9 @@ it close everything, the hint to delete or move that `;` stays. Not covered:
   change of a closing one may be called likely that is not what was meant;
 - two mistakes in one word, or one beside a type error of the same word, which
   usually get no suggestion;
-- a word or file that is too much work (`Brackets.limit`), and a file whose other
-  declarations or imports cannot be read, or name something unknown.
+- a word or program over the sizes of `Brackets.Size.most`, or whose changes are
+  too much work (`Brackets.limit`), and a file whose imports or other declarations
+  cannot be read (the bodies of other words aside), or name something unknown.
 
 **Second: not met.** The checker stops at the first syntax error, as it always
 did. Going on with the next word was tried four times in the pull request that

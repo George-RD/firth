@@ -473,7 +473,7 @@ def runBracketTests : IO Unit := do
     (": deeper (forall ρ T; ρ a:T n:Int -- ρ r:Int)\n  locals { a n }\n  { n 0 prim = [ 0 ] [ prim seq.empty a prim seq.push n 1 prim - deeper ] if;", [
       ⟨"firth.syntax.definition-ended-early", 3, 77, "is still open.", "No single change of a closing bracket that was tried makes `deeper` type-check"⟩]),
     (": back (forall ρ T; ρ a:T n:Int -- ρ r:Int) deeper ;\n: deeper (forall ρ T; ρ a:T n:Int -- ρ r:Int)\n  locals { a n }\n  { n 0 prim = [ 0 ] [ prim seq.empty a prim seq.push n 1 prim - back ] if;", [
-      ⟨"firth.syntax.definition-ended-early", 4, 75, "is still open.", "No single change of a closing bracket that was tried makes `deeper` type-check"⟩]),
+      ⟨"firth.syntax.definition-ended-early", 4, 75, "is still open.", "Close each open bracket first"⟩]),
     -- Two closing brackets too many.
     (": main (forall ρ; ρ n:Int -- ρ r:Int)\n  0 prim = [ 1 ] ] [ 2 ] if ] if ;", [
       ⟨"firth.syntax.invalid-item", 2, 18, "`]` closes nothing", "No single change of a closing bracket that was tried makes `main` type-check"⟩]),
@@ -486,8 +486,7 @@ def runBracketTests : IO Unit := do
     (": f (x:Foo -- y:Int) 1 ] ;", [
       ⟨"firth.syntax.invalid-item", 1, 24, "`]` closes nothing: every bracket that `f` opened is closed before it.",
         "No single change of a closing bracket that was tried makes `f` type-check: there may be another mistake in it."⟩]),
-    -- A type that is refused keeps the words from being checked, and leaves
-    -- their syntax errors.
+    -- The syntax error alone is reported, not the field's unknown type.
     ("record Aa { x:Foo }\n: f (-- r:Int) 1 ] ;", [
       ⟨"firth.syntax.invalid-item", 2, 18, "`]` closes nothing", ""⟩]),
     -- A word without its `;`: where it ends is not certain, so its report is
@@ -540,8 +539,7 @@ def runBracketTests : IO Unit := do
     (": one (forall ρ; ρ -- ρ r:Int) 1\n: two (forall ρ; ρ -- ρ r:Int) one true ;", [
       ⟨"firth.syntax.invalid-item", 2, 1, "`:` starts the next definition here, but no `;` has ended `one`.",
         "End the word with `;` after `1`, at line 1, column 33."⟩]),
-    -- Callers are checked with the stack effect of a word that did not parse,
-    -- and what they get wrong is reported.
+    -- No other word is checked, as `h` shows: it has a type error.
     (": f (forall ρ; ρ n:Int -- ρ r:Int) [ ;\n: g (forall ρ; ρ -- ρ r:Int) 1 f ;\n: h (forall ρ; ρ -- ρ r:Int) true f ;", [
       ⟨"firth.syntax.definition-ended-early", 1, 38, "the `[` at line 1, column 36 is still open", ""⟩]),
     (": f (forall ρ; ρ n Int -- ρ r:Int) ;\n: g (forall ρ; ρ -- ρ r:Int) 1 f ;\n: h (forall ρ; ρ -- ρ r:Int) true ;", [
@@ -576,45 +574,135 @@ def runBracketTests : IO Unit := do
           ((encode report).splitOn "Open here").length < 2 then
           fail s!"brackets: a very large word: {(encode report).take 600}"
     | reports => fail s!"brackets: {reports.length} reports on a very large word"
-  -- All the work of the search is counted, that of a change that is refused
-  -- too. Without that each of these took from 6 s to minutes.
   let words (count : Nat) (one : Nat → String) := String.join ((List.range count).map one)
-  let items (name : String) (count : Nat) := " ".intercalate ((List.range count).map fun i => s!"{name}{i}:Int")
-  let nested := s!": last (forall ρ; ρ n:Int -- ρ r:Int)\nlocals \{ n } \{ " ++
-    words 40 (fun i => s!"n {i} prim = [ {i} ] [ ") ++ "0 " ++ words 39 (fun _ => "] if ") ++ "};\n"
-  let records (count fields : Nat) := words count fun i => s!"record Wide{i} \{ {items "a" fields} }\n"
-  for (what, source) in ([
-      -- Erasure refuses the word only after its wide calls.
-      ("wide calls", s!": g ({items "a" 400} -- {items "b" 400}) ;\n: last ({items "a" 400} -- r:Int) [ " ++
-        words 200 (fun _ => "g ") ++ words 430 (fun _ => "drop ") ++ ";"),
-      -- A `}` before any use of the second `n` leaves a name that is no word.
-      ("names that are no word", records 300 60 ++ ": last (n:Int -- r:Int) locals { n } { n } locals { n } { n " ++
-        words 400 (fun _ => "n prim + ") ++ ";"),
-      ("broken words", records 200 30 ++ words 1000 fun i =>
-        s!": w{i} (n:Int -- r:Int) locals \{ n } \{ n } locals \{ n } \{ n 1 prim + n prim + n prim + ;\n"),
-      ("wide effects", words 300 (fun i => s!": g{i} ({items "a" 60} -- {items "a" 60}) 1 prim + ;\n") ++ nested),
-      ("wide types", records 300 60 ++ nested),
-      ("`use` lines", words 500 (fun i => s!"vocab v{i} \{ : w ( -- r:Int) {i} ; }\n") ++
-        words 500 (fun i => s!"use v{i} as a{i};\n") ++ nested),
-      ("exports", words 1000 (fun i => s!"export w{i};\n: w{i} ( -- r:Int) {i} ;\n") ++ nested),
-      ("calls", words 6000 (fun i => s!": g{i} ( -- r:Int) 1 ;\n") ++ ": last ( -- r:Int) [ 0 " ++
-        words 300 (fun i => s!"g{5999 - i} prim + ") ++ ";"),
-      ("changes that all type-check", ": nop (forall ρ; ρ -- ρ) ;\n: wide (forall ρ; ρ " ++ words 200 (fun i => s!"a{i}:Int ") ++
-        "-- ρ " ++ words 200 (fun i => s!"b{i}:Int ") ++ ") ;\n: last (forall ρ; ρ " ++ words 200 (fun i => s!"a{i}:Int ") ++
-        "-- ρ " ++ words 200 (fun i => s!"b{i}:Int ") ++ "f:[ ρ -- ρ ])\n  " ++ words 60 (fun _ => "wide ") ++ "[ " ++
-        words 300 (fun _ => "nop ") ++ ";"),
-      ("places", words 3000 (fun i => s!": g{i} ( -- r:Int) 1 ;\n") ++ ": n ( -- r:Int) 1 ;\n" ++
-        ": last (n:Int -- r:Int) locals { n } { n " ++ words 1000 (fun _ => "n prim + ") ++ ";")] : List (String × String)) do
-    let started ← IO.monoMsNow
-    let reports := reportsOf source
-    -- Before the clock is read again: what nothing has used is not computed.
-    if reports.length != 1 then fail s!"brackets: {reports.length} reports on a file with {what}"
-    let took := (← IO.monoMsNow) - started
-    if took > 5000 then fail s!"brackets: a file with {what} took {took} ms"
+  let hintOf (source : String) : IO String := match reportsOf source with
+    | [report] => pure (hintIn report)
+    | reports => fail s!"brackets: {reports.length} reports on {source.take 200}"
+  -- The sizes past which nothing is looked for: each is allowed, and one more
+  -- is not (`Brackets.Size.most` and the limits after it).
+  let last := ": last ( -- r:Int) 1 ] ;"
+  let ints (count : Nat) := words count fun i => s!" a{i}:Int"
+  let sizes : List (String × String × String) := [
+    ("compositions", ": last ( -- r:Int) [ ]" ++ words 4 (fun _ => " dup compose") ++ " drop 1 ] ;",
+      ": last ( -- r:Int) [ ]" ++ words 5 (fun _ => " dup compose") ++ " drop 1 ] ;"),
+    ("items in a body", ": last ( -- r:Int) 1" ++ words 748 (fun _ => " 1 drop") ++ " ] ;",
+      ": last ( -- r:Int) 1" ++ words 749 (fun _ => " 1 drop") ++ " ] ;"),
+    ("values on a stack", ": last ( -- r:Int)" ++ words 100 (fun _ => " 1") ++ words 99 (fun _ => " drop") ++ " ] ;",
+      ": last ( -- r:Int)" ++ words 101 (fun _ => " 1") ++ words 100 (fun _ => " drop") ++ " ] ;"),
+    -- The stack effect has three tokens for each input, and eight others.
+    ("a stack effect", s!": g (forall ρ; ρ{ints 78} -- ρ) ;\n{last}", s!": g (forall ρ; ρ{ints 82} -- ρ) ;\n{last}"),
+    ("fields", s!"record Wide \{{ints 331} }\n{last}", s!"record Wide \{{ints 333} }\n{last}"),
+    ("cases", "variant Wide {" ++ words 990 (fun i => s!" a{i}") ++ s!" }\n{last}",
+      "variant Wide {" ++ words 997 (fun i => s!" a{i}") ++ s!" }\n{last}"),
+    ("type parameters", "record Wide" ++ words 245 (fun i => s!" T{i}") ++ " {" ++ words 245 (fun i => s!" a{i}:T{i}") ++ s!" }\n{last}",
+      "record Wide" ++ words 251 (fun i => s!" T{i}") ++ " {" ++ words 251 (fun i => s!" a{i}:T{i}") ++ s!" }\n{last}"),
+    ("types that hold another", "record Aa0 { x:Int }\n" ++ words 124 (fun i => s!"record Aa{i + 1} \{ x:Aa{i} }\n") ++ last,
+      "record Aa0 { x:Int }\n" ++ words 143 (fun i => s!"record Aa{i + 1} \{ x:Aa{i} }\n") ++ last),
+    ("exports", words 100 (fun i => s!"export w{i};\n: w{i} ( -- r:Int) {i} ;\n") ++ last,
+      words 101 (fun i => s!"export w{i};\n: w{i} ( -- r:Int) {i} ;\n") ++ last),
+    ("`use` lines", words 8 (fun i => s!"vocab v{i} \{ : w ( -- r:Int) {i} ; }\nuse v{i} as a{i};\n") ++ last,
+      words 9 (fun i => s!"vocab v{i} \{ : w ( -- r:Int) {i} ; }\nuse v{i} as a{i};\n") ++ last),
+    ("a name", ": " ++ words 300 (fun _ => "n") ++ s!" ( -- ) ;\n{last}", ": " ++ words 301 (fun _ => "n") ++ s!" ( -- ) ;\n{last}"),
+    ("a number", ": last ( -- r:Int) 1" ++ words 299 (fun _ => "0") ++ " drop 1 ] ;", ": last ( -- r:Int) 1" ++ words 300 (fun _ => "0") ++ " drop 1 ] ;"),
+    -- Ten tokens each, and ten in the last word.
+    ("tokens", words 4160 (fun i => s!": w{i} ( -- r:Int) 1 ;\n") ++ last, words 5000 (fun i => s!": w{i} ( -- r:Int) 1 ;\n") ++ last),
+    ("characters", "\\ " ++ words 199000 (fun _ => "c") ++ s!"\n{last}", "\\ " ++ words 200000 (fun _ => "c") ++ s!"\n{last}")]
+  for (what, allowed, over) in sizes do
+    let (allowed, over) := (← hintOf allowed, ← hintOf over)
+    if !says allowed "single change" && !says allowed "Likely" then fail s!"brackets: no search with fewer {what}: {allowed}"
+    if says over "single change" || says over "Likely" then fail s!"brackets: a search with too many of {what}: {over}"
+  -- Each change is little work here, and all of them together too much. What is
+  -- counted for it is, in turn: what erasure refuses, what the type check refuses,
+  -- what is accepted, the lookup of names, and reading.
+  let nop := ": nop (forall ρ; ρ -- ρ) ;\n"
+  for (what, source) in [
+      ("refused by erasure", ": last ( -- r:Int) [" ++ words 90 (fun _ => " 1") ++ words 450 (fun _ => " 1 drop") ++ words 92 (fun _ => " drop") ++ ";"),
+      ("refused by the check", s!"{nop}: last (b:Bool -- r:Int) [" ++ words 60 (fun _ => " true") ++ words 500 (fun _ => " nop") ++ " prim + ;"),
+      ("accepted", s!"{nop}: last (forall ρ; ρ -- ρ f:[ ρ -- ρ ])" ++ words 60 (fun _ => " 1") ++ words 400 (fun _ => " nop") ++
+        words 60 (fun _ => " drop") ++ " [" ++ words 300 (fun _ => " nop") ++ " ;"),
+      ("names", words 4000 (fun i => s!": w{i} ( -- r:Int) 1 ;\n") ++ ": last ( -- r:Int) [ 0" ++ words 40 (fun i => s!" w{i} prim +") ++ " ;"),
+      ("reading", ": last ( -- r:Int) [" ++ words 700 (fun _ => " [ ] drop") ++ " ;"),
+      ("types of many parts", "record Two A B { x:A y:B }\n" ++ nop ++ ": last ( -- f:[ -- ] ) 1" ++ words 9 (fun _ => " dup Two.pack") ++
+        words 80 (fun _ => " dup") ++ words 81 (fun _ => " drop") ++ " [" ++ words 50 (fun _ => " nop") ++ " ;"),
+      ("effects of many values", ": p (forall ρ; ρ -- ρ" ++ ints 45 ++ s!") ;\n{nop}: last ( -- f:[ -- ]) [ p p ]" ++ words 20 (fun _ => " dup") ++
+        words 21 (fun _ => " drop") ++ " [" ++ words 50 (fun _ => " nop") ++ " ;")] do
+    let hint ← hintOf source
+    if says hint "single change" || says hint "Likely" then fail s!"brackets: too much work, {what}: {hint}"
+  -- What a hint says to do, done: the file is read to its end, and the word is accepted.
+  let rest := ": last ( -- r:Int) [ 1 ] locals { f } { [ f call ] call } 2 prim +;"
+  let goods := [sum "} ] if }" ++ rest, grade "] if ] if ] if }" ++ rest,
+    opt ++ ": get (o:Opt Int -- r:Int)\n  Opt match {\n    some { x } [ x 0 prim = [ 1 ] [ x ] if ]\n    none [ 0 [ 1 prim + ] call ]\n  };\n" ++ rest,
+    ": f (b:Bool -- r:Int)\n  locals { b }\n  { b [ 1 [ 4 prim + ] call ] [ b [ 2 ] [ 3 ] if ] if };\nvocab v {\n  : h (b:Bool -- r:Int) [ 1 ] [ 2 ] if 3 prim +;\n}\n: g ( -- r:Int) 2;"]
+  let mut followed := 0
+  let mut added := 0
+  for good in goods do
+    if let .failure reports := elaboratePipeline pipelineContext good agentConfig then fail s!"brackets: {good}\n{reports.map encode}"
+    for at_ in List.range good.length do
+      let character := ((good.toList[at_]?).map (·.toString)).getD ""
+      if !["]", "}", ";"].contains character then continue
+      for instead in ["", "]", "}", ";", character ++ character, "] if"] do
+        let broken := String.ofList (good.toList.take at_) ++ instead ++ String.ofList (good.toList.drop (at_ + 1))
+        let [report] := reportsOf broken | continue
+        let hint := hintIn report
+        if !says hint "Likely" then continue
+        let some changed := follow broken hint | fail s!"brackets: cannot do what the hint says: {hint}"
+        followed := followed + 1
+        if says hint "the word" then added := added + 1
+        if let .failure reports := elaboratePipeline pipelineContext changed agentConfig then
+          fail s!"brackets: {broken}\n{hint}\nleaves {changed}\n{reports.map encode}"
+  if followed < 100 || added < 20 then fail s!"brackets: only {followed} hints were followed, {added} with a `;`"
+  for (source, expected) in [
+      (": f ( -- r:Int ) 1 ]\n: g ( -- r:Int ) 2 ;", "Likely the `]` at line 1, column 20 stands where the `;` of the word belongs: write `;` in its place."),
+      (": g ( -- r:Int ) 2 ;\n: f ( -- r:Int ) 3 [ 4 prim + ] call }", "Likely the `}` at line 2, column 38 stands where the `;` of the word belongs: write `;` in its place."),
+      (": f ( -- r:Int ) [ 1 call 2 prim +\n: g ( -- r:Int ) 2 ;",
+        "Likely one `]` is missing after `1`, at line 1, column 21: write `]` there. End the word with `;` after `+`, at line 1, column 35."),
+      (": f ( -- r:Int ) 1 ] 2 prim +\n: g ( -- r:Int ) 2 ;",
+        "Likely the `]` at line 1, column 20 is one too many: remove it. End the word with `;` after `+`, at line 1, column 30.")] do
+    let hint ← hintOf source
+    if !says hint expected then fail s!"brackets: {source}\nexpected {expected}\n{hint}"
+    let some changed := follow source hint | fail s!"brackets: cannot do what the hint says: {hint}"
+    if let .failure reports := elaboratePipeline pipelineContext changed agentConfig then
+      fail s!"brackets: {hint}\nleaves {changed}\n{reports.map encode}"
   -- With the change its hint gives, the word is accepted.
   match elaboratePipeline pipelineContext (sum "} ] if }") agentConfig with
   | .success _ => pure ()
   | .failure reports => fail s!"brackets: the repaired word is refused: {reports.map encode}"
+where
+  hintIn (envelope : Envelope) : String := match envelope.body with
+    | .diagnostic body => ((body.messageParams.getObjValD "hint").getStr?.toOption).getD ""
+    | _ => ""
+  says (text part : String) : Bool := (text.splitOn part).length > 1
+  /-- `source` after the edit that `hint` names, by its words alone. -/
+  follow (source hint : String) : Option String := do
+    let between (text before after : String) : Option String := do
+      (((← (text.splitOn before)[1]?).splitOn after)[0]?)
+    let place (text : String) : Option Nat := do
+      let line ← (← between text "line " ",").toNat?
+      let column ← ((← (text.splitOn "column ")[1]?).takeWhile (·.isDigit)).toString.toNat?
+      pure ((((source.splitOn "\n").take (line - 1)).map (·.length + 1)).sum + column - 1)
+    let put (text : String) (from_ stop : Nat) (new : String) : String :=
+      String.ofList (text.toList.take from_) ++ new ++ String.ofList (text.toList.drop stop)
+    -- The later of two edits first, so that the other's place stays.
+    let source ← match (hint.splitOn "End the word with `;` after")[1]? with
+      | some rest => do let at_ ← place rest; pure (put source at_ at_ ";")
+      | none => pure source
+    let rest ← (hint.splitOn "Likely ")[1]?
+    let at_ ← place rest
+    let closer ← between rest "`" "`"
+    if says rest "one too many: remove it" then pure (put source at_ (at_ + closer.length) "")
+    else if says rest "write `;` in its place" then pure (put source at_ (at_ + closer.length) ";")
+    else if says rest "` there" then pure (put source at_ at_ s!" {← between rest "write `" "`"} ")
+    else
+      let run ← between rest "write them as `" "`"
+      -- The closing brackets there, each with its `if`, and the `;`.
+      let mut stop := at_
+      let text := source.toList.toArray
+      for i in [at_:text.size] do
+        let some c := text[i]? | break
+        if c == '[' || c == '{' || c.isDigit || c == ':' || (c.isAlpha && !(c == 'i' || c == 'f')) then break
+        if !c.isWhitespace then stop := i + 1
+        if c == ';' then break
+      pure (put source at_ stop run)
 
 /-- What a hint says of a word that is too large to be checked with its edit:
 the search for the stacks of `q0` and `q1` stops within the limit of an edit,

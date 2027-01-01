@@ -2168,11 +2168,17 @@ private def typeChecks (written : WordDefinition) (env : EffectEnv) (typing : En
   match schemeIn typing word.effect with
   | .error _ => some (false, limit)
   | .ok declared =>
-  match settle limit env typing word fun typing erased =>
-      checkSites typing declared erased.program word.effect.span with
+  match erase env word.effect word.body with
   | .error _ =>
-      let work := erasureWork env word.effect word.body
-      if limit < work then none else some (false, limit - work)
+      let (peak, work) := refusedWork env word.effect word.body
+      if env.most.any (peak > ·) || limit < work then none else some (false, limit - work)
+  | .ok erased =>
+  -- What takes more than is left is not checked. The types on a stack have a
+  -- few parts each.
+  if limit < erased.work then none else
+  match settle limit env { typing with most := some (Brackets.mostParts * (erased.work + 1)) } word fun typing erased =>
+      checkSites typing declared erased.program word.effect.span with
+  | .error _ | .ok { result := .error { code := "firth.type.check-limit", .. }, .. } => none
   | .ok { erased, result, left, .. } => do
       -- The first check is not in what `settle` counts.
       let left ← left
@@ -2240,35 +2246,34 @@ private def BracketSearch.fitting (search : BracketSearch) (source : String) (bo
   let declared := others.map (·.1)
   let broken ← declared.find? here
   let (env, typing, unusable) := environments config declared
-  -- A word, with its body as written, checked when it gets through, and the
-  -- work left. `checkWord` does the work of `typeChecks` once more.
-  let check (word : WordDefinition) (body : List Item) (left : Nat) : Option (Option CheckedWord × Nat) := do
-    let written := { word with body }
-    let (fits, rest) ← typeChecks written env typing unusable word left
-    if !fits then pure (none, rest) else
-    if rest < left - rest then none else
-    match checkWord { config with checkEdits := false } source declared [written] env typing unusable word none
-        (nameTwoStacks := false) with
-    | .checked checked => pure (some checked, rest - (left - rest))
-    | _ => pure (none, rest - (left - rest))
-  -- The other generic words, for `growingCalls`, once one is called.
-  let mut generic : Option (List CheckedWord) := none
+  let env := { env with most := some Brackets.mostValues }
+  -- The words that lead back to the broken one: whether the types they pass on
+  -- grow without end (`growingCalls`) is not asked of them here.
+  let callers : Std.HashMap String (List String) := declared.foldl (init := {}) fun callers word =>
+    (calledWords [] word.body).foldl (init := callers) fun callers (name, _) =>
+      callers.insert name (word.name :: callers.getD name [])
+  let mut back : Std.HashSet String := {}
+  let mut wanted := [broken.name]
+  while !wanted.isEmpty do
+    let next := (wanted.flatMap (callers.getD · [])).filter (!back.contains ·)
+    back := back.insertMany next
+    wanted := next.eraseDups
   let mut found : Array α := #[]
   for ((one, body), (word, error)) in tries.zip tried.toArray do
     if error.isSome then continue
-    let (fitting, rest) ← check { word with name := broken.name } body left
+    let word := { word with name := broken.name }
+    let written := { word with body }
+    let (fits, rest) ← typeChecks written env typing unusable word left
+    let spent := left - rest
     left := rest
-    let some word := fitting | continue
-    if word.scheme.isGeneric && word.sites.any (·.types.any (·.2.hasVariable)) && generic.isNone then
-      let mut others := []
-      for other in collectWords search.declarations do
-        let some resolved := declared.find? (·.name == other.name) | continue
-        if other.name == broken.name || !(schemeIn typing resolved.effect).toOption.any (·.isGeneric) then continue
-        let (checked, rest) ← check resolved other.body left
-        left := rest
-        others := checked.toList ++ others
-      generic := some others
-    if (growingCalls (word :: generic.getD [])).isEmpty then found := found.push one
+    if !fits then continue
+    -- `checkWord` does that work once more.
+    if left < spent then none
+    left := left - spent
+    let .checked checked := checkWord { config with checkEdits := false } source declared [written] env typing unusable
+      word none (nameTwoStacks := false) | continue
+    if checked.scheme.isGeneric && checked.sites.any fun site => back.contains site.callee && site.types.any (·.2.hasVariable) then none
+    if (growingCalls [checked]).isEmpty then found := found.push one
   pure found.toList
 
 /-- The error of a word whose brackets do not close, with those that are open
@@ -2297,7 +2302,8 @@ private def withBrackets (config : PipelineConfig) (source : String) (error : Pa
   let some search := search | report .untried
   let some (edits, left) := Brackets.closingEdits tokens Brackets.limit search.known.contains | report .untried
   -- Reading them is work too.
-  let reading := edits.length * tokens.size
+  let characters := ((tokens.back?.map (·.span.stop.offset)).getD 0) - ((tokens[0]?.map (·.span.start.offset)).getD 0)
+  let reading := edits.length * (tokens.size + characters / 8)
   if left < reading then report .untried else
   let bodies := edits.filterMap fun edit => (parseBody (edit.apply tokens)).map (edit, ·)
   match search.fitting source bodies (left - reading) with

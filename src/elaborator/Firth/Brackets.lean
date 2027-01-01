@@ -1,4 +1,5 @@
 import elaborator.Firth.TypeSyntax
+import Std.Data.HashSet
 
 /-!
 Which closing bracket of a word's body most likely went wrong.
@@ -24,10 +25,83 @@ structure Token where
 
 namespace Brackets
 
-/-- The work that the search for the change a miscounted bracket needs may do
-in a file: `ErasureResult.work`, a unit for each token read, and the lookup of
-the words a body calls. It is counted and not timed, so a report is the same
-everywhere. -/
+/-- How large sources are, in numbers that one pass over their tokens gives. -/
+structure Size where
+  files : Nat := 1
+  characters : Nat := 0
+  tokens : Nat := 0
+  /-- Those of `record` and `variant` declarations. -/
+  types : Nat := 0
+  /-- Those of `export` and of `use` declarations. -/
+  exports : Nat := 0
+  uses : Nat := 0
+  /-- The characters of the longest token. -/
+  longest : Nat := 0
+  /-- The tokens of the longest stack effect. -/
+  effect : Nat := 0
+  deriving Repr, BEq
+
+/-- The largest source for which a change is looked for, with the files it
+imports. Each number is well above that of the largest program written for
+this language when it was chosen. A larger one has the report alone, as the search
+can take long in it: that is decided before any of the search is done. -/
+def Size.most : Size :=
+  { files := 50, characters := 200000, tokens := 50000, types := 1000, exports := 300, uses := 40, longest := 300, effect := 250 }
+
+/-- As `Size.most`, for the body of the word: its tokens, and how many of them
+are `compose`, each of which can double the values a quotation leaves. -/
+def mostBody : Nat := 1500
+@[inherit_doc mostBody] def mostCompositions : Nat := 4
+
+/-- The most values on a stack for which a change is tried. -/
+def mostValues : Nat := 100
+
+/-- The most parts that the types on the stacks may have for each unit of work
+(`Env.most`). Words in use have two at most. -/
+def mostParts : Nat := 4
+
+/-- The size of two sources together. -/
+def Size.and (one other : Size) : Size :=
+  { files := one.files + other.files, characters := one.characters + other.characters
+    tokens := one.tokens + other.tokens, types := one.types + other.types
+    exports := one.exports + other.exports, uses := one.uses + other.uses
+    longest := max one.longest other.longest, effect := max one.effect other.effect }
+
+def Size.fits (size : Size) : Bool :=
+  let most := Size.most
+  size.files ≤ most.files && size.characters ≤ most.characters && size.tokens ≤ most.tokens &&
+    size.types ≤ most.types && size.exports ≤ most.exports && size.uses ≤ most.uses &&
+    size.longest ≤ most.longest && size.effect ≤ most.effect
+
+def sizeOf (source : String) (tokens : List Token) : Size := Id.run do
+  let mut size : Size := { characters := source.utf8ByteSize, tokens := tokens.length }
+  -- The declaration that a token is in, by its first word, and the tokens of
+  -- the stack effect so far.
+  let mut inside := ""
+  let mut effect := 0
+  for token in tokens do
+    size := { size with longest := max size.longest (token.span.stop.offset - token.span.start.offset) }
+    match token.kind with
+    | .symbol "(" => effect := 1
+    | .symbol ")" => effect := 0
+    | .identifier text =>
+        if inside.isEmpty && ["record", "variant", "export", "use"].contains text then inside := text
+    | _ => pure ()
+    if effect > 0 then
+      size := { size with effect := max size.effect effect }
+      effect := effect + 1
+    match inside with
+    | "record" | "variant" => size := { size with types := size.types + 1 }
+    | "export" => size := { size with exports := size.exports + 1 }
+    | "use" => size := { size with uses := size.uses + 1 }
+    | _ => pure ()
+    let ends := if inside == "record" || inside == "variant" then "}" else ";"
+    if token.kind == .symbol ends then inside := ""
+  return size
+
+/-- The work that the search may do in a file that is small enough:
+`ErasureResult.work`, the tokens of each changed body, and the lookup of the
+words it calls. It is counted and not timed, so a report is the same everywhere. -/
 def limit : Nat := 1000000
 
 /-- What a bracket encloses. -/
@@ -70,6 +144,9 @@ structure Repair where
   written : Bool
   /-- The item before the run. -/
   after : String
+  /-- When the word has no `;`, which is to be written too: the item it goes
+  after, and where that ends. -/
+  ends : Option (String × Position) := none
   deriving Repr, BEq
 
 /-- What the search for the change that was meant came to. -/
@@ -196,8 +273,8 @@ start of the item straight inside that body that has them: at the `locals` of
 a nested block, and at the type of a `match`. -/
 private def rebound (tokens : Array Token) (before : Array (List Open)) (hides : String → Bool) :
     Array Bool := Id.run do
-  let mut bound : List String := []
-  let mut twice : List String := []
+  let mut bound : Std.HashSet String := {}
+  let mut twice : Std.HashSet String := {}
   -- The names between braces that closed last, and for each body that is open
   -- the place of its `{`, its names, and the start of the last item straight inside it.
   let mut names : List String := []
@@ -210,7 +287,7 @@ private def rebound (tokens : Array Token) (before : Array (List Open)) (hides :
     | ⟨.names, _, _⟩ :: _ =>
         if isName then
           names := text :: names
-          if bound.contains text then twice := text :: twice else bound := text :: bound
+          if bound.contains text then twice := twice.insert text else bound := bound.insert text
     | ⟨.localsBody, _, start⟩ :: _ =>
         if (bodies.head?).all (·.1 != start) then bodies := (start, names, i) :: bodies
         let opened := if text == "{" then ((before[i + 1]?).bind (·.head?)).map (·.role) else none
@@ -390,7 +467,10 @@ def repairOf (tokens : Array Token) (edit : Edit) : Repair := Id.run do
   let place : Option Position := match written, before with
     | false, some token => some token.span.stop
     | _, _ => (tokens[start]?).map (·.span.start)
-  return { change := edit.change, run := run.map (textOf ·.kind), written
+  let last := if edit.stop == tokens.size then before.orElse fun _ => tokens[start]? else tokens.back?
+  let ends := if (tokens.back?).any (·.kind == .symbol ";") then none
+    else last.map fun token => (textOf token.kind, token.span.stop)
+  return { change := edit.change, run := run.map (textOf ·.kind), written, ends
            start := place.getD { offset := 0, line := 1, column := 1 }
            after := (before.map (textOf ·.kind)).getD "" }
 

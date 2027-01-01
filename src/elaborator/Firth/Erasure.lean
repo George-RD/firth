@@ -127,6 +127,9 @@ structure EffectEnv where
   /-- Whether a quotation that only leaves one tied to the stack it runs on is
   run where it stands, and not on the caller's own stack (`quotationEntry`). -/
   tiedInPlace : Bool := false
+  /-- The most values on a stack, where erasure is to give up on more: for the
+  many bodies of the bracket search. -/
+  most : Option Nat := none
 
 /-- Where erasure lost track of the stack: the higher-order atom that ran a
 quotation of unknown stack effect. -/
@@ -2904,15 +2907,17 @@ private partial def workOf (peaks : Std.HashMap (Nat × Nat) Nat) (peak : Nat) (
     work + workOf peaks (peaks.getD (item.span.start.offset, item.span.stop.offset) peak) item.children
 
 /-- Keeps how many values there are in `state`, for `ErasureResult.work`. -/
-private def noteDepth (state : State) : EraseM Unit :=
-  modify fun tried => { tried with peak := max tried.peak state.stack.length }
+private def noteDepth (env : EffectEnv) (state : State) : EraseM Unit := do
+  let depth := state.stack.length
+  modify fun tried => { tried with peak := max tried.peak depth }
+  if env.most.any (depth > ·) then throw (.effectUnderflow "erasure-depth" emptySpan)
 
 /-- Notes the values that a subject starts on and those it ends with. -/
 private def counted {env : EffectEnv} {subject : ErasureSubject} {state : State}
     (erasing : EraseM (ErasureRun env subject state)) : EraseM (ErasureRun env subject state) := do
-  noteDepth state
+  noteDepth env state
   let run ← erasing
-  noteDepth run.final
+  noteDepth env run.final
   pure run
 
 /-- Erases what runs in a quotation of its own at `span`: the body of one written, a
@@ -3291,10 +3296,10 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
         if aboveEq : (state.stack.take position).all hiddenEntry = true then
           startBranch branches true after (branchState position state.nextId state) >>= fun trueStart =>
           -- The locals that `startBranch` drops are on its stack at first.
-          inBody branches.trueSpan (noteDepth state >>= fun _ => eraseSubjectWithProof depth env
+          inBody branches.trueSpan (noteDepth env state >>= fun _ => eraseSubjectWithProof depth env
               (.localBody (liftCaptures visible branches.onTrue) [] visible after) trueStart.final) >>= fun onTrue =>
           startBranch branches false after (branchState position onTrue.final.nextId state) >>= fun falseStart =>
-          inBody branches.falseSpan (noteDepth state >>= fun _ => eraseSubjectWithProof depth env
+          inBody branches.falseSpan (noteDepth env state >>= fun _ => eraseSubjectWithProof depth env
               (.localBody (liftCaptures visible branches.onFalse) [] visible after) falseStart.final) >>= fun onFalse =>
           match lostEq : losesBranches onTrue.final onFalse.final with
           | true => pure {
@@ -3425,10 +3430,12 @@ refused: what the tests hold to the size of the word. -/
 def erasedBranches (env : EffectEnv) (effect : StackEffect) (body : List Item) : Nat :=
   ((eraseItemsWithProof (erasureDepth body) env body (initialState effect) []).run.run {}).2.branches
 
-/-- `ErasureResult.work` at most, also of a body that is refused. -/
-def erasureWork (env : EffectEnv) (effect : StackEffect) (body : List Item) : Nat :=
+/-- For a body that erasure refuses, the most values on a stack until then and
+about what `ErasureResult.work` would be. -/
+def refusedWork (env : EffectEnv) (effect : StackEffect) (body : List Item) : Nat × Nat :=
   let tried := ((eraseItemsWithProof (erasureDepth body) env body (initialState effect) []).run.run {}).2
-  (itemsFuel body + 1) * (tried.peaks.fold (fun peak _ other => max peak other) tried.peak + 1)
+  let peak := tried.peaks.fold (fun peak _ other => max peak other) tried.peak
+  (peak, (itemsFuel body + 1) * (peak + 1))
 
 theorem erase_sound_under (env : EffectEnv) (effect : StackEffect) (body : List Item)
     {result : ErasureResult} (success : erase env effect body = .ok result) :

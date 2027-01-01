@@ -25,10 +25,11 @@ something else, most of them for this reason.
     };
   ```
 
-  gives `firth.syntax.arm-binding` at the `if` (line 4, column 23): "The arm `if`
-  cannot bind its payload to a name here", with the hint to write a name for the
-  payload in braces, which leads away from the mistake. In the last arm the report
-  is "`}` does not start the body of the arm `if`." (`firth.syntax.arm-body`).
+  The `if` is what is miscounted here: `] if` stands for the `]`. It gives
+  `firth.syntax.arm-binding` at the `if` (line 4, column 23 of a file with these
+  lines and no margin): "The arm `if` cannot bind its payload to a name here", with
+  the hint to write a name for the payload in braces, which leads away from the
+  mistake. With the `] if` in the last arm instead, `none [ 0 ] if`, the report is "`}` does not start the body of the arm `if`." (`firth.syntax.arm-body`).
 - The `]` left out before an arm with a payload, as in
   `ok [ drop 1 error { e } [ ... ]`: "`e` cannot be an element of a sequence
   literal."

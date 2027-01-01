@@ -132,6 +132,10 @@ structure Env where
   /-- The type constructors a stack effect may declare, by name, when the
   environment restricts them; `none` accepts any type. -/
   typeInfo : Option (String → Option TypeInfo) := none
+  /-- The most parts of types on the stacks after each operation, all added up,
+  where the check is to give up on more with `firth.type.check-limit`: for the
+  many bodies of the bracket search. -/
+  most : Option Nat := none
 
 /-- A call refused because the word's effect has no row, so it takes the
 whole stack, while there is more on the stack below its inputs. Found by
@@ -350,6 +354,8 @@ private structure InferState where
   /-- The calls of generic words so far, the last first. -/
   sites : List Site := []
   needs : List Need := []
+  /-- What `Env.most` bounds, so far. -/
+  parts : Nat := 0
   deriving Nonempty
 
 private abbrev InferM := StateT InferState (Except Diagnostic)
@@ -1267,6 +1273,10 @@ private partial def inferSequence (env : Env) : KernelProgram → AStack → Inf
         if grows item.atom && next.hasTooLarge then
           throw { code := "firth.type.type-size", primary := item.span, state := .empty
                   subject := some (atomName item.atom) }
+        if let some most := env.most then
+          let parts := (← get).parts + next.parts
+          if parts > most then throw { code := "firth.type.check-limit", primary := item.span, state := .empty }
+          modify ({ · with parts })
         pure next
       let (next, rest) ← match literalBranches (item :: rest) with
         | some (onTrue, onFalse, choice, rest) =>
@@ -1528,8 +1538,9 @@ longer refuses it there. `none` when no word, or more than one, does. The
 effect with a row is left for the caller, which has the source, to write. -/
 private def closedCallFor (env : Env) (scheme : Scheme) (program : KernelProgram)
     (boundary : Span) (diagnostic : Diagnostic) : Option ClosedCall :=
-  let applies := diagnostic.code == "firth.type.word-input-mismatch" ||
-    (diagnostic.code == "firth.type.branch-mismatch" && diagnostic.branchInput.isSome)
+  -- It is for a report, which the bracket search does not make.
+  let applies := env.most.isNone && (diagnostic.code == "firth.type.word-input-mismatch" ||
+    (diagnostic.code == "firth.type.branch-mismatch" && diagnostic.branchInput.isSome))
   if !applies then none else
   let closed := (calledWordNames (stripLocations program)).eraseDups.filter fun name =>
     (env.word name).any fun scheme => (rowBelow scheme.input).isNone
