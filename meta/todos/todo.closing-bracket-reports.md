@@ -47,14 +47,14 @@ third is met in part.
 
 **First: in part.** When a closing bracket does not fit, or a word ends with a
 bracket open, the message names the innermost open bracket, if there is one, with
-its line and column. Where no change is suggested, the hint lists the open
-brackets. Otherwise it calls a single change of a closing
-bracket likely (`}`, `]` or `] if` missing, too many, in place of another or
-swapped with the next) when the word type-checks with it
+its line and column. The hint calls a single change of a closing bracket likely
+(`}`, `]` or `] if` missing, too many, in place of another or swapped with the
+next) when the word type-checks with it, and a `;` at its end if it has none
 (`src/elaborator/Firth/Brackets.lean`, and `withBrackets` in
 `src/elaborator/Firth/Pipeline.lean`). Of several, the indentation of the lines
 may choose one, and the hint says that others type-check too; else it says that
-more than one fits and gives none. Where a `;` is too early and the brackets after
+more than one fits and gives none. A hint without a change lists the brackets that
+are open, if any are. Where a `;` is too early and the brackets after
 it close everything, the hint to delete or move that `;` stays. Not covered:
 
 - an unclosed bracket that the parser reports as something else, as in
