@@ -49,14 +49,14 @@ SAMPLE = re.compile(r"haiku-(?:firth|python)-([0-9]+)")
 # numbers. Haiku names are compared whole too (`todo.s7-context-seen-haiku-whole-names`);
 # SAMPLE's number rule still runs for them, so nothing it flagged goes unflagged.
 # The trial of whole programs (`programs/`) names a sample `r8-017`, which gives
-# away neither its language nor its task.
-SAMPLE_NAME = re.compile(r"(?<![\w-])((?:sonnet|deepseek|haiku)-(?:firth|python)-[0-9]+|r8-[0-9]{3})(?![\w-])")
+# away neither its language nor its task. The run with the loop (`loop/`) names one `mvp-017`.
+SAMPLE_NAME = re.compile(r"(?<![\w-])((?:sonnet|deepseek|haiku)-(?:firth|python)-[0-9]+|(?:r8|mvp)-[0-9]{3})(?![\w-])")
 TASKS = re.compile(r"/tasks/([0-9a-f]{8,})")
 # How the eval session labels its authors when it starts them ("Control author
 # B10"); the harness can repeat another task's label with no path (Codex, on #181).
 # Runs 10 to 13 label an author `B7`; run 14 adds its session, `s2-B7`. The trial
 # of whole programs uses the sample's name, `r8-017`.
-LABEL = re.compile(r"\bauthor ((?:s[1-5]-)?[AB][0-9]+|r8-[0-9]{3})\b")
+LABEL = re.compile(r"\bauthor ((?:s[1-5]-)?[AB][0-9]+|(?:r8|mvp)-[0-9]{3})\b")
 # Run 10's two arms: commit and the worktree it was checked out in. The same
 # sample number exists in both, so a sample is named by arm and number
 # (reviewer, on #181).
@@ -369,6 +369,7 @@ def self_test() -> None:
     # label or its directory, crosses; its own name does not (planted).
     for text, names, labels in (("author r8-018 finished", ["r8-018"], ["r8-018"]),
                                 ("wrote r8-018/answer-1.md", ["r8-018"], []),
+                                ("author mvp-017 wrote mvp-017/program.firth", ["mvp-017"], ["mvp-017"]),
                                 ("author r8-017 wrote r8-017/answer-1.md", [], [])):
         got = scan(base + log({"type": "attachment", "timestamp": "t3", "attachment": {
             "type": "task_status", "description": text}}), "r8-017", "r8-017")["cross_sample"]
