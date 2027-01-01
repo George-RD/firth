@@ -384,6 +384,8 @@ def runBracketTests : IO Unit := do
       ⟨"firth.syntax.malformed-match", 3, 1, "no `;` has ended `f`, and the `{` of a `match` at line 2, column 36 is still open.", "Open here: the `{` of a `match`"⟩]),
     (": f ( -- r:Seq Int) { 1 2", [
       ⟨"firth.syntax.unexpected-eof", 1, 26, "The source ends here, but no `;` has ended `f`, and the `{` of a sequence at line 1, column 21 is still open.", "Open here: the `{` of a sequence"⟩]),
+    (": f ( -- r:Int) { true } { 1", [
+      ⟨"firth.syntax.unexpected-eof", 1, 29, "the `{` of a sequence at line 1, column 26 is still open.", ""⟩]),
     (": f (o:Int -- r:Int) locals { o", [
       ⟨"firth.syntax.unexpected-eof", 1, 32, "the `{` of a list of names at line 1, column 29 is still open.", "Open here: the `{` of a list of names"⟩]),
     (": f (n:Int -- r:Int) [ { 1 } drop locals { n } { n", [
@@ -450,11 +452,15 @@ def runBracketTests : IO Unit := do
       [{ right with message := "line 5, column 5" }], [], [right, right]] do
     if (misreported (reportsOf source) planted).isNone then
       fail "brackets: a wrong expected report was not noticed"
-  -- A word nested very deeply: the first six are listed.
-  let deep := ": main (forall ρ; ρ -- ρ) " ++ String.join (List.replicate 20000 "[ ") ++ "} ;"
-  if let some wrong := misreported (reportsOf deep) [⟨"firth.syntax.invalid-item", 1, 40027,
-      "`}` cannot close the `[` at line 1, column 40025, which is still open.", "the `[` at line 1, column 40015; and 19994 more."⟩] then
-    fail s!"brackets: a deep word: {wrong.take 900}"
+  -- A word nested very deeply: the innermost six are listed, and all are counted.
+  let deep := ": main (forall ρ; ρ -- ρ) " ++ String.join (List.replicate 20000 "[ ")
+  for (last, told) in [
+      ("} ;", (⟨"firth.syntax.invalid-item", 1, 40027, "`}` cannot close the `[` at line 1, column 40025, which is still open.",
+        "the `[` at line 1, column 40015; and 19994 more."⟩ : Told)),
+      (";", ⟨"firth.syntax.definition-ended-early", 1, 40027, "the `[` at line 1, column 40025 is still open, and so are 19999 brackets around it.",
+        "the `[` at line 1, column 40015; and 19994 more."⟩)] do
+    if let some wrong := misreported (reportsOf (deep ++ last)) [told] then
+      fail s!"brackets: a deep word: {wrong.take 900}"
 
 /-- What a hint says of a word that is too large to be checked with its edit:
 the search for the stacks of `q0` and `q1` stops within the limit of an edit,
