@@ -785,6 +785,11 @@ def main : IO Unit := do
       IO.FS.writeFile (scratch / "broken.firth") s!"import \"{imported}\";\n: b ( -- r:Int ) 1 ] ;"
       let { files := found, .. } ← Firth.Agent.Sources.load scratch.toString "broken.firth"
       if found.map (·.path) != expected then fail s!"loader: a broken file that imports {imported}: {repr (found.map (·.path))}"
+    -- No file is given twice, as the root is when a broken file imports it.
+    IO.FS.writeFile (scratch / "broken.firth") "import \"round.firth\";\n: b ( -- r:Int ) 1 ] ;"
+    IO.FS.writeFile (scratch / "round.firth") "import \"broken.firth\"; : r ( -- ) ;"
+    let { files := found, .. } ← Firth.Agent.Sources.load scratch.toString "round.firth"
+    if found.map (·.path) != ["broken.firth"] then fail s!"loader: a broken file that imports the root: {repr (found.map (·.path))}"
     libraryLoading scratch outside
   finally
     IO.FS.removeDirAll scratch

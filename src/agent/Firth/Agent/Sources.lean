@@ -229,7 +229,7 @@ def load (sourceRoot sourcePath : String) (libraryRoot : Option String := none) 
   let known ← match library with
     | some library => if misnamed then libraryFiles library else pure []
     | none => pure []
-  pure { main, files := ((loaded.map (·.source)).filter fun file => file.path != main.path) ++ asked
+  pure { main, files := (loaded.map (·.source) ++ asked).filter fun file => file.path != main.path
          library := { files := known, reached } }
 
 /-- The `library` member of an elaborate request: nothing unless an import
