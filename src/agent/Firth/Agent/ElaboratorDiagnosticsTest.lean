@@ -597,12 +597,15 @@ def runBracketTests : IO Unit := do
       ("`use` lines", words 500 (fun i => s!"vocab v{i} \{ : w ( -- r:Int) {i} ; }\n") ++
         words 500 (fun i => s!"use v{i} as a{i};\n") ++ nested),
       ("exports", words 1000 (fun i => s!"export w{i};\n: w{i} ( -- r:Int) {i} ;\n") ++ nested),
+      ("calls", words 6000 (fun i => s!": g{i} ( -- r:Int) 1 ;\n") ++ ": last ( -- r:Int) [ 0 " ++
+        words 300 (fun i => s!"g{5999 - i} prim + ") ++ ";"),
       ("places", words 3000 (fun i => s!": g{i} ( -- r:Int) 1 ;\n") ++ ": n ( -- r:Int) 1 ;\n" ++
         ": last (n:Int -- r:Int) locals { n } { n " ++ words 1000 (fun _ => "n prim + ") ++ ";")] : List (String × String)) do
     let started ← IO.monoMsNow
     let reports := reportsOf source
-    let took := (← IO.monoMsNow) - started
+    -- Before the clock is read again: what nothing has used is not computed.
     if reports.length != 1 then fail s!"brackets: {reports.length} reports on a file with {what}"
+    let took := (← IO.monoMsNow) - started
     if took > 5000 then fail s!"brackets: a file with {what} took {took} ms"
   -- With the change its hint gives, the word is accepted.
   match elaboratePipeline pipelineContext (sum "} ] if }") agentConfig with
