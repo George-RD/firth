@@ -283,6 +283,16 @@ def runBracketTests : IO Unit := do
     (then_ ": f (n:Int -- r:Int) 1 ] ; drop ;", [extra]),
     (then_ ": f (n:Int -- r:Int) 1 prim + ; ;", [⟨"firth.syntax.invalid-declaration", 1, 33, "", ""⟩]),
     (then_ ": f (n:Int -- r:Int) 1 prim + ; drop ;", [⟨"firth.syntax.invalid-declaration", 1, 33, "", ""⟩]),
+    (": a (n:Int -- r:Int) locals { n_x } { n_x } ;\n: b (n:Int -- r:Int) locals { n_x } { true } ;", [
+      ⟨"firth.syntax.underscore-in-name", 1, 31, "`n_x`", ""⟩]),
+    (then_ "fn f (n:Int -- r:Int) 1 prim + ;", [⟨"firth.syntax.invalid-declaration", 1, 1, "`fn` does not start a declaration.", ""⟩]),
+    (then_ "vocab v { : f (n:Int -- r:Int) 1 prim + ;", [⟨"firth.syntax.unexpected-eof", 2, 22, "", ""⟩]),
+    (then_ "vocab v { : f (n:Int -- r:Int) [ 1 ; ] prim + }", [
+      ⟨"firth.syntax.definition-ended-early", 1, 36, "the `[` at line 1, column 32 is still open.", ""⟩]),
+    (then_ "vocab v { : f (n:Int -- r:Int) 1 prim + ; } }", [⟨"firth.syntax.invalid-declaration", 1, 45, "", ""⟩]),
+    (then_ "vocab v { vocab w { : f (n:Int -- r:Int) 1 prim + ; } }", [⟨"firth.syntax.nested-vocabulary", 1, 11, "", ""⟩]),
+    (": f (forall ρ; ρ x:Int -- ρ y:Int) 1 ] prim + ;\nstruct Pair { x:Int }\n: main ( -- r:Int) 1 f ;", [
+      ⟨"firth.syntax.invalid-item", 1, 38, "`]` closes nothing", ""⟩]),
     (String.join ((List.range 25).map fun i => s!": w{i} (n:Int -- r:Int 1 prim + ;\n"), [
       ⟨"firth.syntax.unexpected-eof", 26, 1, "", ""⟩]),
     (": The other words\nimport \"std:text.firth\";\n: f ( -- r:Int) 1 ;", [
