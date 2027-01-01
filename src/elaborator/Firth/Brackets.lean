@@ -64,17 +64,29 @@ where
       | some { kind := .symbol "{", .. } => isName tokens i "locals"
       | _ => false
 
-/-- The open bracket at `i`. The `{` around the name of an arm's payload counts
-as one of a sequence: no report comes while it is open. -/
+private def isLiteral : TokenKind → Bool
+  | .integer _ | .string _ | .character _ => true
+  | .identifier name => ["true", "false", "unit"].contains name
+  | .symbol _ => false
+
+/-- Whether the tokens from `i` are `{` and something no sequence literal
+starts with: where `match` comes before it, the arms of a match. A literal
+with a `[` after it is an arm as other languages write one. -/
+def opensArms (tokens : Array Token) (i : Nat) : Bool :=
+  (tokens[i]?).any (·.kind == .symbol "{") && (tokens[i + 1]?).any fun next =>
+    next.kind != .symbol "}" && next.kind != .symbol "{" &&
+      (!isLiteral next.kind || (tokens[i + 2]?).any (·.kind == .symbol "["))
+
+/-- The open bracket at `i`. After `match` a `{` is that of the arms where the
+parser reads them (`opensArms`), and where nothing is in it yet. The `{` around
+the name of an arm's payload counts as one of a sequence: no report comes while
+it is open. -/
 private def openAt (tokens : Array Token) (i : Nat) : Option Open := do
   let token ← tokens[i]?
   let role : Role := if token.kind == .symbol "[" then .quotation
     else if isName tokens (i - 1) "locals" then .names
     else if afterNames tokens i then .localsBody
-    else if isName tokens (i - 1) "match" && (tokens[i + 1]?).any (fun next => match next.kind with
-      | .identifier name => !["true", "false", "unit"].contains name
-      | .symbol "}" | .symbol "]" => true
-      | _ => false) then .match
+    else if isName tokens (i - 1) "match" && (opensArms tokens i || (tokens[i + 1]?).all (·.kind == .symbol "}")) then .match
     else .sequence
   pure ⟨role, token.span⟩
 

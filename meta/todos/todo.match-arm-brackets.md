@@ -34,10 +34,14 @@ something else, most of them for this reason.
 - The `]` left out before an arm with a payload, as in
   `ok [ drop 1 error { e } [ ... ]`: "`e` cannot be an element of a sequence
   literal."
-- One `]` too many before the end of an arm's body: the next item is taken for an arm ("An arm
-  names its case alone").
+- One `]` too many. Before the end of an arm's body the next item is taken for
+  an arm. For example `some [ 1 ] prim + ]` in the program above gives "`+` does
+  not start the body of the arm `prim`." Directly after the `]` of the arm, as in
+  `some [ 1 prim + ] ]`, the report is at the surplus `]`, but it names the open
+  `{` of the match, and its hint is to close that one first.
 
-The checker said the same before that change.
+The checker said the same before that change, but for the surplus `]` directly
+after an arm's: there it said only that an arm cannot start with a `]`.
 
 ## Acceptance criteria
 

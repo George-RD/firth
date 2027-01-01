@@ -1022,13 +1022,8 @@ private def closesAll (tokens : Array Token) (start : Nat) (pending : List Strin
         | _ => go fuel (i + 1) nested pending
   go (tokens.size - start) start [] pending
 
-/-- Whether the tokens from `p` are `{` and something no sequence literal
-starts with: where `match` comes before it, the arms of a match. A literal
-with a `[` after it is an arm as other languages write one. -/
-private def opensArms (p : Parser) : Bool :=
-  (current p).any (isSymbol "{") && match current (bump p) with
-    | some t => !isSymbol "}" t && !isSymbol "{" t && ((literalOf t.kind).isNone || (current (bump (bump p))).any (isSymbol "["))
-    | none => false
+/-- `Brackets.opensArms` at `p`. -/
+private def opensArms (p : Parser) : Bool := Brackets.opensArms p.tokens p.index
 
 /-- Whether what follows a `match` that names no type is a match as other
 languages write it, `match x { ... }` or `match x with | ...`, and not the
@@ -1204,7 +1199,7 @@ private partial def parseArms (p : Parser) (type : LocatedName) (keyword : Span)
             !startsTypeDeclaration p.tokens (p.index + 1) then
           .error (err "firth.syntax.arm-separator" t.span .grammar none (some ";")) else
         .error { err "firth.syntax.definition-ended-early" t.span .delimiter (some "}") (some ";") with
-        closedBy := closesAll p.tokens (p.index + 1) (("}" :: outer).filter (· != ";")), listed := ["match"] }
+        closedBy := closesAll p.tokens (p.index + 1) (("}" :: outer).filter (· != ";")) }
     | .symbol "," | .symbol "|" =>
         .error (err "firth.syntax.arm-separator" t.span .grammar none (some (kindText t.kind)))
     | .identifier name =>

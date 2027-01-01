@@ -66,16 +66,16 @@ before. Missing:
   `: f (n:Int -- r:Int) locals { n { n } ;` (the list of names), or at the end of a
   `match` arm (`todo.match-arm-brackets`).
 
-#394 first had a search for the change that was meant, and commit `cefec14` on its
-branch still has it. It tried each single change of a closing bracket, checked the
+Pull request #394 first had a search for the change that was meant, and its commit
+`cefec14` still has it. It tried each single change of a closing bracket, checked the
 types of the word with it, and called a change likely when it fitted. There is
 reason to try again: of the 24 refusals for brackets in the run of 1 January (#398),
 which the search had not seen, 19 got a change, and each was the word that the
 author wrote next (the figure of two reviewers). It was taken out for its cost. A
 file that `main` refuses in 0.04 s took up to two minutes, because erasure tries a
-nested quotation again for each number of values below it. Six reviews each found
-such a file, and limits on the size of the file did not bound it. The next attempt
-needs:
+nested quotation again for each number of values below it. Six reviews each found a
+slow file, not all for that reason, and limits on the size of the file did not
+bound the time. The next attempt needs:
 
 - a counter of steps inside erasure, which counts the retries of quotations too;
 - a stop that is an error the retries do not catch (`quotationAttemptsWithProof`
@@ -88,11 +88,12 @@ needs:
   of 190,000 digits (4.5 s).
 
 **Second: not met.** The checker stops at the first syntax error, as it always
-did. Going on with the next word was tried four times in #394, each time from fewer places, and was dropped. The last
-version went on only after a body whose first `;` was followed at once by the
-next declaration, the `}` of the vocabulary or the end of the file. Each review
-still found files in which one mistake gave a second, false report, because text
-after a mistake in brackets can look like the end of a word when it is not:
+did. Going on with the next word was tried four times in #394, each time from
+fewer places, and was dropped. The last version went on only after a body whose
+first `;` was followed at once by the next declaration, the `}` of the vocabulary
+or the end of the file. Each review still found files in which one mistake gave a
+second, false report, because text after a mistake in brackets can look like the
+end of a word when it is not:
 
 - `{ x 1 prim + ; } ;` in a word of a vocabulary: the
   `}` of the `locals` body is taken for the vocabulary's, and the second `;` is

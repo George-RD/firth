@@ -382,6 +382,18 @@ def runBracketTests : IO Unit := do
         "Open here: the `{` of a `match` at line 2, column 38; the `[` at line 2, column 26."⟩]),
     (opt ++ ": f (o:Opt Int -- r:Int) Opt match { some { x } [ x ] none [ 0 ]\n: g ( -- r:Int) 1 ;", [
       ⟨"firth.syntax.malformed-match", 3, 1, "no `;` has ended `f`, and the `{` of a `match` at line 2, column 36 is still open.", "Open here: the `{` of a `match`"⟩]),
+    -- A `match` with no arm yet.
+    (opt ++ ": f (o:Opt Int -- r:Int) Opt match { ;", [
+      ⟨"firth.syntax.definition-ended-early", 2, 38, "`;` ends the definition here, but the `{` of a `match` at line 2, column 36 is still open.", "Open here: the `{` of a `match` at line 2, column 36."⟩]),
+    (opt ++ ": f (o:Opt Int -- r:Int) Opt match {\n: g ( -- ) ;", [
+      ⟨"firth.syntax.malformed-match", 3, 1, "no `;` has ended `f`, and the `{` of a `match` at line 2, column 36 is still open.", "Open here: the `{` of a `match` at line 2, column 36."⟩]),
+    (opt ++ ": f (o:Opt Int -- r:Int) Opt match {", [
+      ⟨"firth.syntax.unexpected-eof", 2, 37, "no `;` has ended `f`, and the `{` of a `match` at line 2, column 36 is still open.", "Open here: the `{` of a `match` at line 2, column 36."⟩]),
+    -- The parser reads a sequence after `match` where a literal or a `{` follows.
+    (opt ++ ": f (o:Opt Int -- r:Int) Opt match { 1", [
+      ⟨"firth.syntax.unexpected-eof", 2, 39, "the `{` of a sequence at line 2, column 36 is still open.", "Open here: the `{` of a sequence at line 2, column 36."⟩]),
+    (opt ++ ": f (o:Opt Int -- r:Int) Opt match { { 1 }", [
+      ⟨"firth.syntax.unexpected-eof", 2, 43, "the `{` of a sequence at line 2, column 36 is still open.", "Open here: the `{` of a sequence at line 2, column 36."⟩]),
     (": f ( -- r:Seq Int) { 1 2", [
       ⟨"firth.syntax.unexpected-eof", 1, 26, "The source ends here, but no `;` has ended `f`, and the `{` of a sequence at line 1, column 21 is still open.", "Open here: the `{` of a sequence"⟩]),
     (": f ( -- r:Int) { true } { 1", [
