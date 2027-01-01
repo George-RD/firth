@@ -173,8 +173,8 @@ standard streams, arguments and whole files.
 release to install. A condition on a value in a stack effect is refused, not checked.
 Linux is tested in full, and macOS in part, by a job that blocks nothing. The
 [roadmap](docs/roadmap.md) has the status of each goal. Five of the seven goals of the
-[PRD](files/firth-prd.md), the requirements document, are open, and one of the roadmap's
-eight for real software.
+[PRD](files/firth-prd.md), the requirements document, are open, and so is one of the
+roadmap's eight for real software.
 
 **Whether models write it well.** One model can write whole programs in it, but not
 cheaply, and no lead over Python is shown for ordinary work. In the

@@ -194,6 +194,10 @@ ran, some of them only probes or parts, 21 of 60 would have passed. Its limits:
   known.
 - There is no comparison with Python. Nor does the run show what the loop is worth:
   the prompt and the language had changed since December too.
+- The hidden cases are public. A hook refused every call of an author to a file that is
+  not its own, but there was no sandbox around the authors
+  (`todo.s7-author-enforced-allowlist`).
+- Agents of this project prepared, ran and scored it, and nobody else has checked it.
 
 ### The trial of whole programs, 27 to 31 December 2026
 
