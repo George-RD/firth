@@ -139,4 +139,10 @@ this file; `@AUTHORS@`, the commit of the authors' session (`claude/mvp-loop-aut
 
 ## Departures
 
-None yet.
+The run is reported in `results-2027-01-01.md`. Two things departed from this page:
+
+- **1 January 2027, 01:21 UTC, the ruling on `mvp-004`.** "What looks private" says that the coordinating session rules "from the kind, the form and the file alone". For 68 phrases of this author it also knew in which kinds of places of the raw log they stood. A script (`where.py` on `claude/mvp-loop-steps`, `02c120c`) had printed these
+  places and counts, and no text. All 68 were ruled harmless and the sample was kept. What was known then: one sample was kept, `mvp-001`, and no hidden case had been run.
+- **1 January 2027, after the scoring, the strict scan.** "Kept and published" says that it "lets no such value pass". It had 52 hits in the archives: runs of repeated letters or zeros in test data, and parts of the public commit `b5a8759`. They were looked at one kind at a time, found harmless, and are published as they stand. What was known then: all results.
+
+The drivers also wrote status lines that their prompt did not want. A search of the authors' logs found none of them. Section 5 of the results has it, with its limits.

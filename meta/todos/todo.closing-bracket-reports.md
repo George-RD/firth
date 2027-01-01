@@ -21,6 +21,13 @@ The checker stops at the first syntax error. In 6 of the 20 a real type error la
 behind it, which the report did not name, so an author's only second try can
 go on the bracket.
 
+The run with the diagnostics loop of 1 January 2027 (`eval/s7/loop/results-2027-01-01.md`)
+met the same, on `b5a8759`. 24 of its 55 refused runs were a wrong count of brackets, by 16 of
+60 authors: 19 with `firth.syntax.invalid-item` and 5 with
+`firth.syntax.definition-ended-early`. After 12 of the 24 the next run was refused too, for
+another bracket or for an error that had been hidden. `mvp-010` had four such refusals
+in a row, each in another word. All 16 authors got past it, since they could run again.
+
 ## Acceptance criteria
 
 - The report for a word whose brackets do not close names the bracket that is

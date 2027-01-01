@@ -39,6 +39,12 @@ docs solves small tasks in Firth and in Python, and hidden tests score both.
   within two rounds, 29 and 27 on the first answer. The tasks are about bytes and
   integers and were chosen so that Python sometimes fails, and the lead rests on
   one slip, a byte that is not UTF-8 in an error message.
+- `loop/` gives each author one of these tasks, in Firth alone, and a loop: it
+  checks and runs its own program as often as it likes, on the visible cases or its
+  own inputs (`loop/pre-registration.md`). The run of 1 January 2027 is
+  reported in `loop/results-2027-01-01.md`: 55 of 60 programs passed (95% interval over
+  the tasks 82% to 100%), and 21 of 60 with the first program that an author ran. The set was chosen after
+  December's results on it were known, and it is public.
 - `harness.py repair` builds a second-round prompt showing each failing
   answer's result on the visible example only. Hidden tests are never shown.
 - `classify.py` labels why each failed task failed. Tasks that need a
