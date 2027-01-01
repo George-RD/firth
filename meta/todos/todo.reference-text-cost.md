@@ -56,6 +56,11 @@ from about 10 kB the text primitives are nearly all of it.
 - CI runs each input that a page in `examples/tools/` names under "Sizes" and compares
   the output with what the page gives: under `firth test` where the reference is fast
   enough, or else under `firth run`, as for `count`.
+- The evaluation compares the executors only on a case with at most 8,192 bytes of
+  standard input and files together (`AGREE_BYTES` in `eval/s7/programs/programs.py`).
+  That left out 85 hidden cases of the passing programs in the run of 1 January 2027
+  (`eval/s7/loop/results-2027-01-01.md`). Once the reference is fast enough, the limit is
+  raised for later runs and those cases are compared, or what still cannot be is stated.
 
 ## Traceability
 

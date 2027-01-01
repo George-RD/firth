@@ -2373,8 +2373,10 @@ against 11 seconds).
 
 ## Limits and next steps
 
-- Python is still at ceiling for both models on every task set, so these
-  tasks measure Firth's cost relative to an easy baseline, not a hard one.
+- Python was at ceiling for both models on the task sets of the runs above, so
+  these tasks measure Firth's cost relative to an easy baseline, not a hard one.
+  In the trial of whole programs of December 2026 it was not: 27 of 60 on the
+  first answer (`programs/results-2026-12-31.md`).
 - Runs 1 and 2 used one sample per task, which is noisy: Haiku passed 7 of
   the easy tasks in run 1 and only 5 in run 2. Run 3 used three.
 - Haiku's results vary widely between samples of one build (arm A of run

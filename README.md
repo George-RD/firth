@@ -172,12 +172,24 @@ standard streams, arguments and whole files.
 **What does not yet.** There is no network access, package manager, language server or
 release to install. A condition on a value in a stack effect is refused, not checked.
 Linux is tested in full, and macOS in part, by a job that blocks nothing. The
-[roadmap](docs/roadmap.md) has the status of each goal; most are still open.
+[roadmap](docs/roadmap.md) has the status of each goal. Five of the seven goals of the
+[PRD](files/firth-prd.md), the requirements document, are open, and so is one of the
+roadmap's eight for real software.
 
 **Whether models write it well.** One model can write whole programs in it, but not
 cheaply, and no lead over Python is shown for ordinary work. In the
+[run of 1 January 2027](eval/s7/loop/results-2027-01-01.md) Sonnet 5.5 wrote three
+programs for each of 20 tasks, each with a fresh author that could check and run it as
+often as it liked. 55 of the 60 passed every visible and hidden case. Of the first programs
+that the authors ran, some of them only probes or parts, 21 would have. The tasks are about
+bytes and integers, were chosen in December so that Python sometimes fails, and were chosen
+for this run after December's results on them were known. No Python was written, so this is
+no comparison, and without such a loop two other models passed far less on smaller tasks
+(below).
+
+The comparison with Python on these tasks is the
 [trial of whole programs](eval/s7/programs/results-2026-12-31.md) of 27 to 31 December
-2026 Sonnet 5.5 wrote the same 20 programs in each language, three times each. It could
+2026. Sonnet 5.5 wrote the 20 programs in each language, three times each. It could
 neither check nor run them, and got one more try if a visible case failed.
 
 | Passed, of 60 | Firth | Python |
