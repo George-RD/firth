@@ -335,7 +335,6 @@ They are not `known` when one of them cannot be read, a name clashes, or the
 files are not small together (`Brackets.Size.most`). -/
 private def importedByBroken (source : Source) (files : List Source) (library : Library) : ImportedNames :=
   let found : Option ImportedNames := do
-    if (files.map (·.text.utf8ByteSize)).sum > Brackets.Size.most.characters then none else
     let (declarations, imports) ← importsOfBroken source
     let loaded := loadProgram imports files library
     if loaded.any fun file => file.declarations.isNone || !file.errors.isEmpty then none else

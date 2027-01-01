@@ -611,17 +611,41 @@ def runBracketTests : IO Unit := do
     let (allowed, over) := (← hintOf allowed, ← hintOf over)
     if !says allowed "single change" && !says allowed "Likely" then fail s!"brackets: no search with fewer {what}: {allowed}"
     if says over "single change" || says over "Likely" then fail s!"brackets: a search with too many of {what}: {over}"
+  -- Files that took seconds or all memory before there were such sizes.
+  let call := ": h ( -- r:Int) 1 ;\n: last ( -- r:Int)"
+  let wide (count : Nat) := s!"({ints count} --{ints count})"
+  let long := words 1000 fun _ => "n"
+  for (what, source) in [
+      ("calls that pile up", call ++ words 10000 (fun _ => " h") ++ " ] ;"),
+      ("literals", ": last (n:Int -- r:Int) locals { n } { n" ++ words 40000 (fun _ => " 1") ++ " ;"),
+      ("wide calls", s!": g {wide 300} ;\n: last {wide 300}" ++ words 50000 (fun _ => " g") ++ " [ 1 ] ] drop ;"),
+      ("a wide type of its own", s!": nop ( -- ) ;\n: last (q:[{ints 1000} -- ] -- q:[{ints 1000} -- ] f:[ -- ]) [" ++ words 600 (fun _ => " nop") ++ " ;"),
+      ("a long name", s!": {long} ( -- ) ;\n: last ( -- f:[ -- ]) [" ++ words 850 (fun _ => s!" {long}") ++ " ;"),
+      ("a long number", ": last ( -- f:[ -- ]) [ " ++ words 20000 (fun _ => "9") ++ words 300 (fun _ => " drop 1") ++ " drop ;"),
+      ("a generic record", "record Wide" ++ words 2000 (fun i => s!" T{i}") ++ " {" ++ words 2000 (fun i => s!" a{i}:T{i}") ++ s!" }\n{last}"),
+      ("a large record", s!"record Wide \{{ints 8000} }\n{last}"),
+      ("records in records", "record Aa0 { x:Int }\n" ++ words 4000 (fun i => s!"record Aa{i + 1} \{ x:Aa{i} }\n") ++ last),
+      ("many exports", words 5000 (fun i => s!"export w{i};\n: w{i} ( -- r:Int) {i} ;\n") ++ last),
+      ("many `use` lines", words 300 (fun i => s!"vocab v{i} \{ : w ( -- r:Int) {i} ; }\nuse v{i} as a{i};\n") ++
+        words 300 (fun i => s!": x{i} ( -- r:Int) 0" ++ words 20 (fun j => s!" a{j}.w prim +") ++ " ;\n") ++ last),
+      ("many locals", ": last ( -- r:Int) locals {" ++ words 10000 (fun i => s!" n{i}") ++ " } {" ++ words 10000 (fun i => s!" n{i}") ++ " } ] ;")] do
+    let hint ← hintOf source
+    if says hint "single change" || says hint "Likely" then fail s!"brackets: a search with {what}: {hint}"
   -- Each change is little work here, and all of them together too much. What is
   -- counted for it is, in turn: what erasure refuses, what the type check refuses,
   -- what is accepted, the lookup of names, and reading.
   let nop := ": nop (forall ρ; ρ -- ρ) ;\n"
   for (what, source) in [
-      ("refused by erasure", ": last ( -- r:Int) [" ++ words 90 (fun _ => " 1") ++ words 450 (fun _ => " 1 drop") ++ words 92 (fun _ => " drop") ++ ";"),
+      ("refused by erasure", s!"{nop}: last ( -- r:Int)" ++ words 80 (fun _ => " 1") ++ words 80 (fun _ => " drop") ++ words 200 (fun _ => " 1 drop") ++
+        " drop [" ++ words 100 (fun _ => " nop") ++ " ;"),
       ("refused by the check", s!"{nop}: last (b:Bool -- r:Int) [" ++ words 60 (fun _ => " true") ++ words 500 (fun _ => " nop") ++ " prim + ;"),
-      ("accepted", s!"{nop}: last (forall ρ; ρ -- ρ f:[ ρ -- ρ ])" ++ words 60 (fun _ => " 1") ++ words 400 (fun _ => " nop") ++
-        words 60 (fun _ => " drop") ++ " [" ++ words 300 (fun _ => " nop") ++ " ;"),
+      -- Too much only with the last change, which must not be checked first.
+      ("the last one", s!"{nop}: last (b:Bool -- r:Int) [" ++ words 60 (fun _ => " true") ++ words 180 (fun _ => " nop") ++ " prim + ;"),
+      -- Each is checked twice, and all of them once would do.
+      ("accepted", s!"{nop}: last (forall ρ; ρ -- ρ f:[ ρ -- ρ ])" ++ words 30 (fun _ => " 1") ++ words 250 (fun _ => " nop") ++
+        words 30 (fun _ => " drop") ++ " [" ++ words 60 (fun _ => " nop") ++ " ;"),
       ("names", words 4000 (fun i => s!": w{i} ( -- r:Int) 1 ;\n") ++ ": last ( -- r:Int) [ 0" ++ words 40 (fun i => s!" w{i} prim +") ++ " ;"),
-      ("reading", ": last ( -- r:Int) [" ++ words 700 (fun _ => " [ ] drop") ++ " ;"),
+      ("reading", ": last ( -- r:Int) [" ++ words 140 (fun _ => " \"" ++ words 290 (fun _ => "s") ++ "\" drop") ++ " ;"),
       ("types of many parts", "record Two A B { x:A y:B }\n" ++ nop ++ ": last ( -- f:[ -- ] ) 1" ++ words 9 (fun _ => " dup Two.pack") ++
         words 80 (fun _ => " dup") ++ words 81 (fun _ => " drop") ++ " [" ++ words 50 (fun _ => " nop") ++ " ;"),
       ("effects of many values", ": p (forall ρ; ρ -- ρ" ++ ints 45 ++ s!") ;\n{nop}: last ( -- f:[ -- ]) [ p p ]" ++ words 20 (fun _ => " dup") ++

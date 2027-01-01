@@ -2182,7 +2182,6 @@ private def typeChecks (written : WordDefinition) (env : EffectEnv) (typing : En
   | .ok { erased, result, left, .. } => do
       -- The first check is not in what `settle` counts.
       let left ← left
-      if left < erased.work then none else
       let fits := result matches .ok _ && (matchTooDeep word.matches_ erased.program).isNone &&
         (PlacementCheck.misplaced typing declared word.body erased.program word.effect.span).isNone
       some (fits, left - erased.work)
