@@ -8,7 +8,7 @@ further. That place is a fact, but it does not say which bracket was meant.
 Here every single change of the closing brackets up to there after which all
 of them close is found: one `}`, `]` or `] if` added, left out, exchanged for
 another or swapped with the next. Which of them is meant is for the type
-checker to say (`BrokenWord.explained`); where it accepts several, the
+checker to say (`withBrackets`); where it accepts several, the
 indentation of the lines may tell them apart (`layoutFaults`).
 
 Nothing here decides whether a program is accepted. The parser has refused
@@ -23,6 +23,12 @@ structure Token where
   deriving Repr, BEq
 
 namespace Brackets
+
+/-- The work that the search for the change a miscounted bracket needs may do
+in a file: `ErasureResult.work`, a unit for each token read, and the lookup of
+the words a body calls. It is counted and not timed, so a report is the same
+everywhere. -/
+def limit : Nat := 1000000
 
 /-- What a bracket encloses. -/
 inductive Role where

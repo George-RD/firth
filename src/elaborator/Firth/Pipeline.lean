@@ -75,6 +75,9 @@ those these are made of. -/
 structure ImportedNames where
   words : List ImportedWord := []
   types : List ImportedType := []
+  /-- False for a file that does not parse, when a file it imports cannot be
+  read either. -/
+  known : Bool := true
 
 structure PipelineConfig where
   erasureEnv : EffectEnv := {}
@@ -151,11 +154,10 @@ private def makeErasureEnv (config : PipelineConfig)
 /-- Name resolution for a file of this program: the words the environments
 define outside the program stay external, and the imported words are
 candidates as `resolveEach` says, so a word an import does not export is
-never resolved through the environment. With each word comes what resolves
-another body in its place. -/
-private def resolveFileBodies (config : PipelineConfig) (declarations : List Declaration) :
-    Except ParseError (List ((WordDefinition × Option ParseError) × BodyResolver) × Option ParseError) := do
-  let (words, stop) ← resolveBodies declarations
+never resolved through the environment. -/
+private def resolveFile (config : PipelineConfig) (declarations : List Declaration) :
+    Except ParseError (List (WordDefinition × Option ParseError) × Option ParseError) := do
+  let (words, stop) ← resolveEach declarations
     (fun name => (config.erasureEnv.word name).isSome && !config.imported.words.any (·.name == name) &&
       !config.generated.any (·.name == name))
     (config.imported.words.map fun word => { name := word.name, exported := word.exported, source := word.source })
@@ -163,15 +165,10 @@ private def resolveFileBodies (config : PipelineConfig) (declarations : List Dec
   -- Each `match` is written as the `if`s it means before anything else reads
   -- the body.
   pure (words.map fun
-    | ((word, none), resolve) => match writeMatches config.types word.body with
-        | .ok (body, matches_) => (({ word with body, matches_ }, none), resolve)
-        | .error error => ((word, some error), resolve)
+    | (word, none) => match writeMatches config.types word.body with
+        | .ok (body, matches_) => ({ word with body, matches_ }, none)
+        | .error error => (word, some error)
     | refused => refused, stop)
-
-/-- `resolveFileBodies`, the words only. -/
-private def resolveFile (config : PipelineConfig) (declarations : List Declaration) :
-    Except ParseError (List (WordDefinition × Option ParseError) × Option ParseError) :=
-  (resolveFileBodies config declarations).map fun (words, stop) => (words.map (·.1), stop)
 
 /-- `config` with the types the file declares, `own`, and those its imports
 bring; and with the declared effects of the words its imports export, and of
@@ -994,7 +991,9 @@ private def withCallAccount (config : PipelineConfig) (source : String)
         let edited := bytesText source 0 start ++ replacement ++ bytesText source stop source.utf8ByteSize
         let shift : Int := (replacement.utf8ByteSize : Int) - ((stop - start : Nat) : Int)
         let name ← diagnostic.word
-        let file ← (parseEach edited).file
+        let file ← match parse edited with
+          | .success file => some file
+          | .failure _ => none
         -- Other words keep whatever errors they have: only this one must
         -- resolve.
         let (resolved, _) ← (resolveFile config file.declarations).toOption
@@ -1046,7 +1045,9 @@ private def checkCallEdit (config : PipelineConfig) (source : String) (word : Wo
     Option CallEdit := do
   if !oneLine replacement then none else
   let edited := bytesText source 0 start ++ replacement ++ bytesText source stop source.utf8ByteSize
-  let file ← (parseEach edited).file
+  let file ← match parse edited with
+    | .success file => some file
+    | .failure _ => none
   let (resolved, _) ← (resolveFile config file.declarations).toOption
   let editedWords := resolved.map (·.1)
   let editedWord ← (resolved.find? fun (candidate, error) => candidate.name == word.name && error.isNone).map (·.1)
@@ -1179,9 +1180,10 @@ private def extraValueEdit (config : PipelineConfig) (source : String) (word : W
     -- Compared as items: removing either of two `i`s with a comment or
     -- more space between them leaves the same program.
     let edited := bytesText source 0 start ++ bytesText source stop source.utf8ByteSize
-    let shape : Option String := (parseEach edited).file.bind fun file =>
-      (wordAt word.span.start.offset file.declarations).map fun definition =>
-        " ".intercalate (definition.body.map itemShape)
+    let shape : Option String := match parse edited with
+      | .success file => (wordAt word.span.start.offset file.declarations).map fun definition =>
+          " ".intercalate (definition.body.map itemShape)
+      | .failure _ => none
     shape.map fun shape => (shape, item, span)
   match (checking.map (·.1)).eraseDups with
   | [_] =>
@@ -1446,7 +1448,9 @@ private def checkBranchEdit (config : PipelineConfig) (source wordName : String)
   if !oneLine replacement then none else
   let edited := bytesText source 0 start ++ replacement ++ bytesText source stop source.utf8ByteSize
   let shift : Int := (replacement.utf8ByteSize : Int) - ((stop - start : Nat) : Int)
-  let file ← (parseEach edited).file
+  let file ← match parse edited with
+    | .success file => some file
+    | .failure _ => none
   let (resolved, _) ← (resolveFile config file.declarations).toOption
   let editedWords := resolved.map (·.1)
   let word ← (resolved.find? fun (word, error) => word.name == wordName && error.isNone).map (·.1)
@@ -1726,7 +1730,9 @@ private def conditionEdit (config : PipelineConfig) (source : String) (words : L
   let replacement := s!"{conditionText} {quotations} if"
   if !oneLine replacement then none else
   let edited := bytesText source 0 start ++ replacement ++ bytesText source stop source.utf8ByteSize
-  let file ← (parseEach edited).file
+  let file ← match parse edited with
+    | .success file => some file
+    | .failure _ => none
   let (resolved, _) ← (resolveFile config file.declarations).toOption
   let editedWords := resolved.map (·.1)
   let edited_ ← (resolved.find? fun (w, error) => w.name == word.name && error.isNone).map (·.1)
@@ -1950,18 +1956,6 @@ private def namedUnknownType (word : WordDefinition) (diagnostic : StackEffect.D
       "firth.type.undetermined-type-variable", "firth.type.type-size"].contains diagnostic.code then { diagnostic with word := some word.name }
   else diagnostic
 
-/-- The first error of a word's declared effect: a type that resolution
-refused, as a name of two types, or one that is no type. -/
-private def effectError (config : PipelineConfig) (typing : Env) (word : WordDefinition)
-    (resolution : Option ParseError) : Option PipelineDiagnostic :=
-  match resolution.filter fun error => word.effect.span.start.offset ≤ error.primary.start.offset &&
-      error.primary.stop.offset ≤ word.effect.span.stop.offset with
-  | some error => some (.parse error)
-  | none =>
-  match unknownType typing word.effect with
-  | some diagnostic => some (.stackEffect (namedUnknownType word diagnostic))
-  | none => (declaredSuffix config.types word.effect).map .parse
-
 /-- One word, stage by stage, as the whole-program pipeline would check it:
 the declared types, names, the `locals` order, source refinements (refused),
 erasure, the declared effect, typing and where the values lie. A word that calls a word whose effect is refused is
@@ -1978,8 +1972,15 @@ private def checkWord (config : PipelineConfig) (source : String)
   -- refinements, the body's `locals` or anything that counts or checks
   -- values of that type.
   -- One that resolution refused, as a name of two types, comes before it.
-  match effectError config typing word resolution with
-  | some error => .refused [error]
+  match resolution.filter fun error => word.effect.span.start.offset ≤ error.primary.start.offset &&
+      error.primary.stop.offset ≤ word.effect.span.stop.offset with
+  | some error => .refused [.parse error]
+  | none =>
+  match unknownType typing word.effect with
+  | some diagnostic => .refused [.stackEffect (namedUnknownType word diagnostic)]
+  | none =>
+  match declaredSuffix config.types word.effect with
+  | some error => .refused [.parse error]
   | none =>
   match resolution with
   | some error => .refused [.parse error]
@@ -2159,9 +2160,9 @@ private def swappedTypes (effect : StackEffect) : List StackEffect :=
 `checkWord`, and what is left of `limit`, the work it may do. None when that
 is not enough, or when it calls a word whose effect is not known. For trying
 many bodies: `checkWord` also makes the report of a refusal, which costs more. -/
-private def typeChecks (written : List WordDefinition) (env : EffectEnv) (typing : Env)
+private def typeChecks (written : WordDefinition) (env : EffectEnv) (typing : Env)
     (unusable : List String) (word : WordDefinition) (limit : Nat) : Option (Bool × Nat) :=
-  if (checkInputLocals [word] written) matches .error _ then some (false, limit) else
+  if (checkInputLocals [word] [written]) matches .error _ then some (false, limit) else
   if !(unsupportedSourceRefinements word).isEmpty then some (false, limit) else
   if (calledWords [] word.body).any (unusable.contains ·.1) then none else
   match schemeIn typing word.effect with
@@ -2169,7 +2170,9 @@ private def typeChecks (written : List WordDefinition) (env : EffectEnv) (typing
   | .ok declared =>
   match settle limit env typing word fun typing erased =>
       checkSites typing declared erased.program word.effect.span with
-  | .error _ => some (false, limit)
+  | .error _ =>
+      let work := erasureWork env word.effect word.body
+      if limit < work then none else some (false, limit - work)
   | .ok { erased, result, left, .. } => do
       -- The first check is not in what `settle` counts.
       let left ← left
@@ -2178,28 +2181,139 @@ private def typeChecks (written : List WordDefinition) (env : EffectEnv) (typing
         (PlacementCheck.misplaced typing declared word.body erased.program word.effect.span).isNone
       some (fits, left - erased.work)
 
-/-- The work that the search for the change a miscounted bracket needs may do
-in a file, over all its words that did not parse: `ErasureResult.work`, a unit
-for each token read, and the lookup of the words a body calls. It is counted
-and not timed, so a report is the same everywhere. -/
-def bracketLimit : Nat := 1000000
+/-- The bracket search in a file, which reads its other declarations once and
+says nothing of them. None when one of them has an error, or names anything
+that is not known: the word may then end elsewhere. -/
+private structure BracketSearch where
+  config : PipelineConfig
+  broken : BrokenWord
+  declarations : List Declaration
+  /-- The last part of each name a word may be called by. -/
+  known : Std.HashSet String
 
-/-- Elaborate a file. A duplicate name or a bad `use` refuses
+private def bracketSearch (config : PipelineConfig) (broken : BrokenWord) : Option BracketSearch := do
+  let declarations ← broken.declarations
+  if !config.imported.known then none else
+  let (own, misnamed) := resolveTypes declarations config.imported.types
+  let config := withDeclarations config own
+  if !misnamed.isEmpty || !(checkTypes (config.typingEnv.typeInfo.getD fun _ => none) config.types own).isEmpty ||
+      !(checkExports declarations config.imported.types).isEmpty then none else
+  let names := (collectWords declarations).map (·.name) ++ config.imported.words.map (·.name) ++
+    config.generated.map (·.name)
+  pure { config, broken, declarations, known := .ofList (names.map fun name => ((name.splitOn ".").getLast?).getD name) }
+
+/-- Those of `bodies`, each given with what it is, with which the word
+type-checks. None when `work` does not suffice for all. The names of them all
+are resolved together with those of the file, as those of words that stand
+where the broken one does. -/
+private def BracketSearch.fitting (search : BracketSearch) (source : String) (bodies : List (α × List Item))
+    (work : Nat) : Option (List α) := do
+  let config := search.config
+  -- The work of looking up one name: a unit for each `use`, and for each
+  -- eight of the words it may be. One that no word has is not looked up.
+  let lookup := (search.declarations.map fun
+    | .use _ => 1
+    | .vocabulary _ inside _ => inside.countP (· matches .use _)
+    | _ => 0).sum + search.known.size / 8
+  let mut left := work
+  let mut tries : Array (α × List Item) := #[]
+  for (one, body) in bodies do
+    let called := (calledWords [] body).map (·.1)
+    if called.all fun name => search.known.contains (((name.splitOn ".").getLast?).getD name) ||
+        (config.erasureEnv.word name).isSome then
+      let cost := called.length * lookup + search.known.size
+      if left < cost then none
+      left := left - cost
+      tries := tries.push (one, body)
+  let here (word : WordDefinition) : Bool := word.span.start == search.broken.start
+  -- No word can have such a name.
+  let mark := "#"
+  let rec placed : List Declaration → List Declaration
+    | [] => []
+    | .word word :: rest => (if here word then
+        .word word :: tries.toList.zipIdx.map fun ((_, body), i) => .word { word with name := s!"{word.name}{mark}{i}", body }
+      else [.word word]) ++ placed rest
+    | .vocabulary name inside span :: rest => .vocabulary name (placed inside) span :: placed rest
+    | other :: rest => other :: placed rest
+  let (resolved, none) ← (resolveFile config (placed search.declarations)).toOption | none
+  let (tried, others) := resolved.partition (·.1.name.contains '#')
+  if others.any (·.2.isSome) then none else
+  let declared := others.map (·.1)
+  let broken ← declared.find? here
+  let (env, typing, unusable) := environments config declared
+  let check (word : WordDefinition) := checkWord { config with checkEdits := false } source declared declared
+    env typing unusable word none (nameTwoStacks := false)
+  let mut found : Array α := #[]
+  for ((one, body), (word, error)) in tries.zip tried.toArray do
+    if error.isSome then continue
+    let word := { word with name := broken.name }
+    let (fits, rest) ← typeChecks { word with body } env typing unusable word left
+    if fits then
+      -- `checkWord` does the same work once more.
+      if rest < left - rest then none
+      left := rest - (left - rest)
+      if let .checked word := check word then
+        -- Another generic word matters only to a call whose types grow.
+        let others := if word.scheme.isGeneric && word.sites.any (·.types.any (·.2.hasVariable)) then
+            declared.filterMap fun other => if other.name == word.name then none else match check other with
+              | .checked other => some other
+              | _ => none
+          else []
+        if (growingCalls (word :: others)).isEmpty then found := found.push one
+    else left := rest
+  pure found.toList
+
+/-- The error of a word whose brackets do not close, with those that are open
+and the single changes that close them with which the word type-checks. None is
+suggested when it is not known what the rest of the file declares, or when
+there is too much to try. -/
+private def withBrackets (config : PipelineConfig) (source : String) (error : ParseError) : ParseError := Id.run do
+  if !["firth.syntax.invalid-item", "firth.syntax.malformed-match", "firth.syntax.definition-ended-early",
+      "firth.syntax.unexpected-eof"].contains error.code then error else
+  let some broken := brokenWord source error | error
+  let tokens := broken.body
+  let some (stop, «open») := Brackets.stopOf tokens | error
+  -- Where the parser stopped for another reason, the brackets are not it.
+  let same := match tokens[stop]? with
+    | some token => token.span == error.primary
+    | none => (tokens.back?).any (·.span.stop.offset ≤ error.primary.start.offset)
+  if !same then error else
+  let report (outcome : Brackets.Outcome) : ParseError :=
+    { error with brackets := some { word := broken.name, «open», outcome } }
+  let search := if config.checkEdits then bracketSearch config broken else none
+  if «open».isEmpty && stop == tokens.size then
+    let ended := tokens.push { kind := .symbol ";", span := (tokens.back?.map (·.span)).getD error.primary }
+    let fits := (search.bind fun search => do
+      search.fitting source [((), ← parseBody ended)] Brackets.limit).any (!·.isEmpty)
+    report (Brackets.unended tokens fits) else
+  let some search := search | report .untried
+  let some (edits, left) := Brackets.closingEdits tokens Brackets.limit search.known.contains | report .untried
+  -- Reading them is work too.
+  let reading := edits.length * tokens.size
+  if left < reading then report .untried else
+  let bodies := edits.filterMap fun edit => (parseBody (edit.apply tokens)).map (edit, ·)
+  match search.fitting source bodies (left - reading) with
+  | none => report .untried
+  | some [] => report .noneFits
+  | some [edit] => report (.likely (Brackets.repairOf tokens edit) true)
+  | some several =>
+      if !Brackets.indents tokens then report .several else
+      let faults := several.map fun edit => (edit, Brackets.layoutFaults tokens edit)
+      let least := ((faults.map (·.2)).min?).getD 0
+      match faults.filter (·.2 == least) with
+      | [(edit, _)] => report (.likely (Brackets.repairOf tokens edit) false)
+      | _ => report .several
+
+/-- Elaborate a file. A parse error, a duplicate name or a bad `use` refuses
 the file there. Otherwise every word is checked on its own (`checkWord`), and
 the file is refused with each refused word's first error, in source order:
 one error per word, so a mistake is reported where it is made and not again
 at every later operation it upsets. A word that calls one whose declared
-effect is no type scheme is not type-checked, and is reported as unchecked.
-A word whose body did not parse has its syntax error, and the others are
-checked with its stack effect. Where the parser stopped at an error, only
-syntax errors are reported (`parseEach`). -/
+effect is no type scheme is not type-checked, and is reported as unchecked. -/
 def elaborateWith (config : PipelineConfig) (source : String) : ElaborationResult :=
-  let reading := parseEach source
-  match reading.file with
-  | none => .failure (reading.errors.map PipelineDiagnostic.parse)
-  | some file =>
-      -- The syntax errors where no word is checked.
-      let unchecked := fun (_ : Unit) => reading.errors.map PipelineDiagnostic.parse
+  match parse source with
+  | .failure errors => .failure (errors.map (.parse ∘ withBrackets config source))
+  | .success file =>
       let (own, misnamed) := resolveTypes file.declarations config.imported.types
       let config := withDeclarations config own
       let listing := withExports
@@ -2209,11 +2323,10 @@ def elaborateWith (config : PipelineConfig) (source : String) : ElaborationResul
       -- checked: what a word does with its values depends on it.
       let refusedTypes := if !misnamed.isEmpty then misnamed.map listing else
         checkTypes (config.typingEnv.typeInfo.getD fun _ => none) config.types own
-      match resolveFileBodies config file.declarations with
-      | .error error => .failure (unchecked () ++ [.parse error])
-      | .ok (bodies, stop) =>
-          let resolved := bodies.map (·.1)
-          if !refusedTypes.isEmpty then .failure (unchecked () ++ refusedTypes.map PipelineDiagnostic.parse) else
+      match resolveFile config file.declarations with
+      | .error error => .failure [.parse error]
+      | .ok (resolved, stop) =>
+          if !refusedTypes.isEmpty then .failure (refusedTypes.map PipelineDiagnostic.parse) else
           let words := resolved.map (·.1)
           let written := collectWords file.declarations
           -- Every word's declared effect, those after a bad `use` included:
@@ -2222,50 +2335,8 @@ def elaborateWith (config : PipelineConfig) (source : String) : ElaborationResul
           -- called words too.
           let declared := words ++ written.filter fun word => !words.any (·.name == word.name)
           let (env, typing, unusable) := environments config declared
-          let outcomes : List WordOutcome := resolved.map fun (word, resolution) =>
-            -- The stack effect of a word that did not parse may have an error too.
-            if word.broken then .refused (effectError config typing word resolution).toList
-            else checkWord config source declared written env typing unusable word resolution
-          let checked := outcomes.filterMap fun
-            | .checked word => some word
-            | _ => none
-          let growing := growingCalls checked
-          -- The work of looking up one name: a unit for each `use`, and for
-          -- each eight of the words it may be.
-          let uses := (file.declarations.map fun
-            | .use _ => 1
-            | .vocabulary _ inside _ => inside.countP (· matches .use _)
-            | _ => 0).sum
-          let lookup := uses + (declared.length + config.imported.words.length + config.generated.length) / 8
-          -- Whether a word that did not parse type-checks with another body.
-          let accepts (word : WordDefinition) (resolve : BodyResolver) (body : List Item) (work : Nat) :
-              Option (Bool × Nat) := do
-            let .ok resolvedBody := resolve body | pure (false, work)
-            let .ok (items, matches_) := writeMatches config.types resolvedBody | pure (false, work)
-            let lookups := (calledWords [] items).length * lookup
-            if work < lookups then none else
-            let work := work - lookups
-            let written := { word with body } :: written
-            let word := { word with body := items, matches_, broken := false }
-            let (fits, left) ← typeChecks written env typing unusable word work
-            if !fits then pure (false, left) else
-            -- `checkWord` does the same work once more.
-            if left < work - left then none else
-            let left := left - (work - left)
-            match checkWord { config with checkEdits := false } source declared written
-                env typing unusable word none (nameTwoStacks := false) with
-            | .checked word => pure ((growingCalls (word :: checked)).length ≤ growing.length, left)
-            | _ => pure (false, left)
-          let work := bracketLimit / max 1 reading.words.length
-          -- The names a local can hide: the last parts of the words' names.
-          let hides := (declared.map (·.name) ++ config.imported.words.map (·.name)).map fun name =>
-            ((name.splitOn ".").getLast?).getD name
-          -- In source order, like `reading.words`; those after a bad `use` are not there.
-          let unread := (bodies.filter (·.1.1.broken)).toArray
-          let syntaxErrors := reading.words.zipIdx.map fun (broken, i) => .parse <|
-            match unread[i]? with
-            | some ((word, _), resolve) => broken.explained work (some (accepts word resolve)) hides.contains
-            | none => broken.explained
+          let outcomes := resolved.map fun (word, resolution) =>
+            checkWord config source declared written env typing unusable word resolution
           let refused := (resolved.zip outcomes).filterMap fun ((word, _), outcome) =>
             match outcome with
             | .refused _ => some word.name
@@ -2344,9 +2415,11 @@ def elaborateWith (config : PipelineConfig) (source : String) : ElaborationResul
                     else .assumes word.name named edits diagnostic
               | .skipped callee span => [.unchecked word.name callee span]
               | .checked _ => []
+          let growing := growingCalls (outcomes.filterMap fun
+            | .checked word => some word
+            | _ => none)
           let tail := growing ++ (stop.map PipelineDiagnostic.parse).toList ++
             (checkExports file.declarations config.imported.types).map (.parse ∘ listing)
-          let errors := syntaxErrors ++ errors
           if !(errors ++ tail).isEmpty then .failure (errors ++ tail)
           -- A file may do no more than export the types it imports.
           else if words.isEmpty && own.isEmpty && !file.declarations.any (· matches .export ..) then

@@ -59,10 +59,11 @@ What works, and where to check it:
   imported by name (`import "std:decimal.firth";`), not loaded automatically.
 - **Diagnostics.** The checker reports the first error in each word it
   checks, not just the first in the program, and names the word. Where it
-  can, a hint states an edit the checker has applied and rechecked. A
-  syntax error still stops the file there, except in the body of a word that is
-  certain to end where it seems to: then the other words are checked too. A word
-  that calls one with an invalid signature is reported as unchecked
+  can, a hint states an edit the checker has applied and rechecked. For a
+  closing bracket that does not fit, the report names the open bracket and may
+  suggest one change, with which the word type-checks. A
+  syntax error still stops the file there, and a word that calls one with
+  an invalid signature is reported as unchecked
   ([the guide's section on diagnostics](firth-agent-guide.md#6-deterministic-diagnostics)).
 - **Example programs.** `firth test examples/programs/cases.json` runs 397 cases
   of the small programs, including sort, sieve, gcd, Fibonacci and factorial:

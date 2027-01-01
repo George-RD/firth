@@ -420,6 +420,40 @@ private def libraryLoading (scratch outside : System.FilePath) : IO Unit := do
   -- A name on disk cannot pass for the library's.
   expectError "a file named as a library file" (← read "std:mine.firth" ": m ( -- ) ;") "only the standard library's files"
 
+/-- A file with a syntax error has that one report, whatever it imports. Only
+its hint may depend on the files it imports: there is none when one of them
+cannot be read, has an error itself or clashes. -/
+private def brokenWords (lib : Source) : IO Unit := do
+  let outcome (root : Source) (files : List Source) : Option Brackets.Outcome := match program root files with
+    | .error [(path, .parse { code := "firth.syntax.invalid-item", brackets := some report, .. })] =>
+        if path == root.path then some report.outcome else none
+    | _ => none
+  let main (head body : String) := src "main.firth" s!"{head}\n: main (n:Int -- r:Int) {body}"
+  let likely (found : Option Brackets.Outcome) : Bool := found matches some (.likely ..)
+  let importing := "import \"lib.firth\";"
+  if !likely (outcome (main importing "double ] ;") [lib]) then fail "no change was suggested for a word that calls an imported one"
+  for (what, head, body, files) in [
+      ("is missing", importing, "double ] ;", []),
+      ("is missing and not used", importing, "] ;", []),
+      ("does not parse", importing, "] ;", [src "lib.firth" ": f ( -- r:Int ) 1 ] ;"]),
+      ("is no path", "import \"../lib.firth\";", "] ;", [lib]),
+      ("imports a file that is missing", importing, "] ;", [src "lib.firth" "import \"gone.firth\";"]),
+      ("exports a name of the file", importing ++ "\n: double ( -- ) ;", "] ;", [lib])] do
+    if outcome (main head body) files != some .untried then fail s!"a hint, or another report, beside an import that {what}"
+  -- Of several files that do not parse, the first has the search.
+  match program (src "main.firth" "import \"a.firth\"; import \"b.firth\"; : main ( -- ) ;")
+      [src "a.firth" ": f ( -- r:Int ) 1 ] ;", src "b.firth" ": f ( -- r:Int ) 1 ] ;"] with
+  | .error [(_, .parse { brackets := some one, .. }), (_, .parse { brackets := some two, .. }), _, _] =>
+      if !likely (some one.outcome) || two.outcome != .untried then fail "the search in two files that do not parse"
+  | other => fail s!"two files that do not parse: {repr other}"
+  -- A local that hides an imported word: `main` of 2 is 5 with the `}` before
+  -- the second `n`, and 4 with it before the `;`.
+  let masked := src "main.firth" "import \"n.firth\";\n: main (forall ρ; ρ n:Int -- ρ r:Int) locals { n } { n n prim + ;"
+  match program masked [src "n.firth" "export n;\n: n (forall ρ; ρ -- ρ r:Int) 3 ;"] with
+  | .error [(_, .parse { brackets := some { outcome := .several, .. }, .. })] => pure ()
+  | .error diagnostics => fail s!"a local that hides an imported word: {repr diagnostics}"
+  | .ok _ => fail "a word without its `}` was accepted"
+
 def main : IO Unit := do
   -- Paths: relative to the importing file's directory, inside the root.
   let paths := [("main.firth", "lib.firth", some "lib.firth"),
@@ -494,22 +528,7 @@ def main : IO Unit := do
   reject "cycle" a [b]
     [("firth.name.import-cycle", "b.firth", ["a.firth", "b.firth", "a.firth"]),
      ("firth.name.import-failed", "a.firth", ["b.firth"])]
-  -- The syntax errors of a file stand beside those of its imports.
-  let bad := "\n: f ( -- r:Int ) 1 ] ;"
-  reject "a missing import and a bad word" (src "main.firth" ("import \"none.firth\";" ++ bad)) []
-    [("firth.name.import-not-found", "main.firth", ["none.firth"]), ("firth.syntax.invalid-item", "main.firth", [])]
-  reject "an import with errors and a bad word" (src "main.firth" ("import \"bad.firth\";" ++ bad)) [src "bad.firth" bad]
-    [("firth.syntax.invalid-item", "bad.firth", []), ("firth.name.import-failed", "main.firth", ["bad.firth"]),
-     ("firth.syntax.invalid-item", "main.firth", [])]
-  reject "a name of an import and a bad word" (src "main.firth" ("import \"lib.firth\";\n: double ( -- ) ;" ++ bad)) [lib]
-    [("firth.name.duplicate-canonical", "main.firth", ["lib.firth"]), ("firth.syntax.invalid-item", "main.firth", [])]
-  -- A local that hides an imported word: `main` of 2 is 5 with the `}` before
-  -- the second `n`, and 4 with it before the `;`.
-  let masked := src "main.firth" "import \"n.firth\";\n: main (forall ρ; ρ n:Int -- ρ r:Int) locals { n } { n n prim + ;"
-  match program masked [src "n.firth" "export n;\n: n (forall ρ; ρ -- ρ r:Int) 3 ;"] with
-  | .error [(_, .parse { brackets := some { outcome := .several, .. }, .. })] => pure ()
-  | .error diagnostics => fail s!"a local that hides an imported word: {repr diagnostics}"
-  | .ok _ => fail "a word without its `}` was accepted"
+  brokenWords lib
   libraryNames
   privateNames
   -- `import` opens the file; `export` stays out of vocabularies.
@@ -760,6 +779,12 @@ def main : IO Unit := do
     IO.FS.writeBinFile (scratch / "latin.firth") (ByteArray.mk #[0x3a, 0x20, 0xe9, 0x20, 0x3b])
     IO.FS.writeFile (scratch / "reads-latin.firth") "import \"latin.firth\"; : r ( -- ) ;"
     if !(← refuses "reads-latin.firth") then fail "loader: read a file that is not UTF-8"
+    -- Beside a syntax error an import that cannot be read is no failure of the
+    -- loader, which reads the others for the hint (`importsOfBroken`).
+    for (imported, expected) in [("latin.firth", []), ("secret.firth", []), ("absent.firth", []), ("lib.firth", ["lib.firth"])] do
+      IO.FS.writeFile (scratch / "broken.firth") s!"import \"{imported}\";\n: b ( -- r:Int ) 1 ] ;"
+      let { files := found, .. } ← Firth.Agent.Sources.load scratch.toString "broken.firth"
+      if found.map (·.path) != expected then fail s!"loader: a broken file that imports {imported}: {repr (found.map (·.path))}"
     libraryLoading scratch outside
   finally
     IO.FS.removeDirAll scratch

@@ -3425,6 +3425,11 @@ refused: what the tests hold to the size of the word. -/
 def erasedBranches (env : EffectEnv) (effect : StackEffect) (body : List Item) : Nat :=
   ((eraseItemsWithProof (erasureDepth body) env body (initialState effect) []).run.run {}).2.branches
 
+/-- `ErasureResult.work` at most, also of a body that is refused. -/
+def erasureWork (env : EffectEnv) (effect : StackEffect) (body : List Item) : Nat :=
+  let tried := ((eraseItemsWithProof (erasureDepth body) env body (initialState effect) []).run.run {}).2
+  (itemsFuel body + 1) * (tried.peaks.fold (fun peak _ other => max peak other) tried.peak + 1)
+
 theorem erase_sound_under (env : EffectEnv) (effect : StackEffect) (body : List Item)
     {result : ErasureResult} (success : erase env effect body = .ok result) :
     ErasesToUnder env effect body result.program := by

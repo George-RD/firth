@@ -209,6 +209,19 @@ def load (sourceRoot sourcePath : String) (libraryRoot : Option String := none) 
           reached := reached ++ [(path, name)]
       | .absent => absent := absent ++ [path]
   let loaded := loadProgram main files { reached }
+  -- The hint of a syntax error may ask what the file imports
+  -- (`importedByBroken`). An import that cannot be read is no error then.
+  let mut asked : List Source := []
+  if let some (_, imports) := (loaded.find? (·.declarations.isNone)).bind (importsOfBroken ·.source) then
+    repeat
+      let wanted := ((loadProgram imports (files ++ asked)).flatMap (·.errors)).filterMap fun error =>
+        if error.code == "firth.name.import-not-found" then error.files.head? else none
+      let found ← wanted.eraseDups.filterMapM fun path => do
+        match ← (read path).toBaseIO with
+        | .ok (.text text) => pure (some { path, text : Source })
+        | _ => pure none
+      if found.isEmpty then break
+      asked := asked ++ found
   -- A wrong name of a library file is reported with the names there are.
   let misnamed := (loaded.flatMap (·.errors)).any fun error =>
     (error.code == "firth.name.import-not-found" && error.files.head?.any inLibrary) ||
@@ -216,7 +229,7 @@ def load (sourceRoot sourcePath : String) (libraryRoot : Option String := none) 
   let known ← match library with
     | some library => if misnamed then libraryFiles library else pure []
     | none => pure []
-  pure { main, files := (loaded.map (·.source)).filter fun file => file.path != main.path
+  pure { main, files := ((loaded.map (·.source)).filter fun file => file.path != main.path) ++ asked
          library := { files := known, reached } }
 
 /-- The `library` member of an elaborate request: nothing unless an import

@@ -11,8 +11,8 @@ A bracket mistake at the end of an arm's body leaves brackets that still make
 sense, so what comes next is read as an arm or as part of the body. The report
 is at or just after the mistake, but it speaks of something else and suggests
 nothing about the bracket. In that change's measurement on the repository's own
-programs 22 of 790 changed closing brackets of a body were read as something
-else, most of them for this reason.
+programs (seed 51337) 22 of 790 changed closing brackets of a body were read as
+something else, most of them for this reason.
 
 - `] if` for the `]`, as a branch of a condition ends:
 

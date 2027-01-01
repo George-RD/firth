@@ -191,14 +191,15 @@ private def bracketParams (error : Firth.Elaborator.ParseError) (report : Firth.
     | one :: _ =>
         let closer := if one.role == .quotation then "]" else "}"
         s!"{openOnes} If it is the `{closer}` of the innermost that is missing, it belongs between there and here."
-  message.map fun message => (message, ends ++ if let some early := early then early else match report.outcome with
-    | .unended after place checked => s!"End the word with `;` after {quoted after}, at {placeOf place}." ++
-        if checked then s!" With that, `{word}` type-checks." else ""
-    | .likely repair alone => likely repair ++ s!" With that, `{word}` type-checks." ++
+  message.map fun message => (message, ends ++ match report.outcome, early with
+    | .likely repair alone, _ => likely repair ++ s!" With that, `{word}` type-checks." ++
         if alone then "" else " It does with other single changes too; this one fits the indentation of the lines best."
-    | .several => s!"More than one single change of a closing bracket would make `{word}` type-check, so none is suggested. {where_}"
-    | .noneFits => s!"No single change of a closing bracket that was tried makes `{word}` type-check: there may be another mistake in it. {where_}"
-    | .untried => where_)
+    | _, some early => early
+    | .unended after place checked, _ => s!"End the word with `;` after {quoted after}, at {placeOf place}." ++
+        if checked then s!" With that, `{word}` type-checks." else ""
+    | .several, _ => s!"More than one single change of a closing bracket would make `{word}` type-check, so none is suggested. {where_}"
+    | .noneFits, _ => s!"No single change of a closing bracket that was tried makes `{word}` type-check: there may be another mistake in it. {where_}"
+    | .untried, _ => where_)
 where
   quoted (item : String) : String := if item == "a literal" then item else s!"`{item}`"
 
@@ -439,7 +440,7 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
         (s!"{error.actual.map (s!"`{·}`") |>.getD "A usage"} is written inside a type argument, but a usage belongs to a whole stack item.",
           "Write the usage once, after the item's whole type, as in `xs:Seq Int^linear`, or leave it out for `^many`.")
     | _ => fallback
-  .mkObj ([("message", .str message), ("hint", .str hint)] ++ (error.word.map fun word => ("word", Json.str word)).toList)
+  .mkObj [("message", .str message), ("hint", .str hint)]
 
 def parserEnvelope (context : EmissionContext)
     (error : Firth.Elaborator.ParseError) : Envelope :=
@@ -2104,8 +2105,9 @@ private partial def withClosedEffect (context : EmissionContext)
         let span := word.effect.span
         let edited := sourceBytes source 0 span.start.offset ++ withRow ++
           sourceBytes source span.stop.offset source.utf8ByteSize
-        let editedWord := (Firth.Elaborator.parseEach edited).file.bind fun file =>
-          (Firth.Elaborator.collectWords file.declarations).find? (fun (found : Firth.Elaborator.WordDefinition) => found.name == closed.word)
+        let editedWord := match Firth.Elaborator.parse edited with
+          | .success file => (Firth.Elaborator.collectWords file.declarations).find? (fun (found : Firth.Elaborator.WordDefinition) => found.name == closed.word)
+          | .failure _ => none
         let within (span : Firth.Elaborator.Span) (found : List Firth.Elaborator.PipelineDiagnostic) :=
           found.any fun report =>
             match (pipelineDiagnosticEnvelope context report).body with
@@ -2266,8 +2268,9 @@ def elaboratePipeline (context : EmissionContext) (source : String)
   match Firth.Elaborator.elaborateWith config source with
   | .success program => .success program
   | .failure diagnostics =>
-      let declared := ((Firth.Elaborator.parseEach source).file.map fun file =>
-        Firth.Elaborator.collectWords file.declarations).getD []
+      let declared := match Firth.Elaborator.parse source with
+        | .success file => Firth.Elaborator.collectWords file.declarations
+        | .failure _ => []
       let words := declared.map fun word => (word.name, word.span)
       .failure (uniquePayloadIds (sortDiagnosticEnvelopes
         (diagnostics.map (withWord words ∘ pipelineDiagnosticEnvelope context ∘
@@ -2312,11 +2315,11 @@ def elaborateSources (context : EmissionContext) (root : Firth.Elaborator.Source
     match elaboratePipeline (contextFor source) source.text { config with imported } with
     | .success program => .ok program
     | .failure diagnostics =>
-        -- A syntax error is about the text of the file, which has no marked
-        -- names, but may look as if it had.
-        .error (diagnostics.map fun envelope => match envelope.body with
-          | .diagnostic body => if body.code.startsWith "firth.syntax." then envelope else shown source envelope
-          | _ => envelope)
+        -- A file that did not parse has no marked names, and its reports quote
+        -- its text, which may look like one.
+        match Firth.Elaborator.parse source.text with
+        | .success _ => .error (diagnostics.map (shown source))
+        | .failure _ => .error diagnostics
   match Firth.Elaborator.elaborateProgram check (fun source error => parserEnvelope (contextFor source) error)
       root files library with
   | .ok programs =>

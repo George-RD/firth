@@ -42,47 +42,54 @@ and `todo.line-only-report-places` are about the order and the place of reports.
 
 ## Progress
 
-The first and third criteria are met, and the second in part.
+Hints only. The first criterion is met in part, the second is not met, and the
+third is met in part.
 
-The parser goes on after an error in the body of a word only when it is certain
-where the word ends (`wordEnd`, `src/elaborator/Firth/Parser.lean`): one `;`
-stands after its stack effect, and straight after that `;` the next declaration,
-the `}` of the vocabulary or the end of the file. The word keeps its declared
-stack effect, so its callers are checked. This holds for each further word. At
-any other error the parser stops, and no word is checked. Three earlier versions
-of this change went on from less certain places too, and a review of each found
-false reports of other words.
+**First: in part.** When a closing bracket does not fit, or a word ends with a
+bracket open, the message names the innermost open bracket with its line and
+column, and the hint the others. The hint then calls a single change of a closing
+bracket likely (`}`, `]` or `] if` missing, too many, in place of another or
+swapped with the next) when the word type-checks with it
+(`src/elaborator/Firth/Brackets.lean`, and `withBrackets` in
+`src/elaborator/Firth/Pipeline.lean`). Of several, the indentation of the lines
+may choose one, and the hint says that others type-check too; else it says that
+more than one fits and gives none. Where a `;` is too early and the brackets after
+it close everything, the hint to delete or move that `;` stays. Not covered:
 
-**Still open:** the other words are not checked when the word with the wrong
-bracket has no `;`, has a second one or text after it (as a `;` too early has),
-or when the vocabularies of the file then do not close. Going on there needs a
-sign of where a word ends that a mistake in brackets cannot blur.
+- an unclosed bracket that the parser reports as something else, as in
+  `: f ( -- r:Int) { 1 2 3 prim seq.len ;` (the `{` of a sequence) and
+  `: f (n:Int -- r:Int) locals { n { n } ;` (the list of names), or at the end of a
+  `match` arm (`todo.match-arm-brackets`);
+- an opening bracket that is missing or too many: no change of one is tried, so a
+  change of a closing one may be called likely that is not what was meant;
+- two mistakes in one word, or one beside a type error of the same word, which
+  usually get no suggestion;
+- a word or file that is too much work (`Brackets.limit`), and a file whose other
+  declarations or imports cannot be read, or name something unknown.
 
-"No error that only the first one caused" was tested with the programs of three
-reviews, whose expected reports are written by hand, and by edits at random in
-two words of a program: each report but the first was compared with what the
-checker says of the same program with the other broken word as it was
-(the figures are in the pull request that added this).
+**Second: not met.** The checker stops at the first syntax error, as it always
+did. Going on with the next word was tried four times in the pull request that
+added the hints (#394), each time from fewer places, and was dropped. The last
+version went on only after a body whose first `;` was followed at once by the
+next declaration, the `}` of the vocabulary or the end of the file. Each review
+still found files in which one mistake gave a second, false report, because text
+after a mistake in brackets can look like the end of a word when it is not:
 
-`src/elaborator/Firth/Brackets.lean` finds every single change of a closing
-bracket (`}`, `]` or `] if` missing, too many, in place of another or swapped
-with the next) after which all of them close, and the word is type-checked with
-each. The hint calls one likely when the word type-checks with it alone. Of
-several, the indentation of a word that has any may choose one, and the hint
-says that others fit too; else it says that more than one fits and gives none.
-When none fits, or the work limit (`bracketLimit`) does not allow all of them to
-be tried, it only names what is open and where the missing one belongs.
+- `{ x 1 prim + ; } ;` in a word of a vocabulary: the
+  `}` of the `locals` body is taken for the vocabulary's, and the second `;` is
+  reported;
+- `2 } ;`: the vocabulary closes early, and a later `export` or `vocab` is
+  reported as misplaced, or its words as undefined;
+- `{ ; record Item.quantity }`: a local named like a keyword is read as a
+  declaration;
+- a string without its first quote, or a comment of another language, with a `;`
+  in it.
 
-Changes that differ only in where a `locals` body ends, with the same meaning,
-count as one. Where a local hides a word or an outer local they do not.
+These programs are the list `single` in `runBracketTests`
+(`src/agent/Firth/Agent/ElaboratorDiagnosticsTest.lean`), which holds that each
+has one report. Whoever tries again needs a sign of where a word ends that such a
+mistake cannot blur, and can begin with that list.
 
-Not covered: two mistakes in one word, and a bracket mistake beside a type error
-of the same word, usually get no suggestion. When a single change happens to make
-the word type-check, the hint gives that one, which may not be what was meant. A `] if` is tried only after two quotations.
-A miscounted bracket of a stack effect, a list of names, a type, a sequence or a
-vocabulary has the report of that place. `todo.match-arm-brackets` is about the
-bracket that ends an arm.
-
-The planted cases are in `runBracketTests`
-(`src/agent/Firth/Agent/ElaboratorDiagnosticsTest.lean`), and `runRecoveryTests`,
-`runRepairTests` and `runLongFileTest` (`src/elaborator/FirthParserTest.lean`).
+**Third: in part.** The cases are planted in `runBracketTests` with reports
+written by hand, each with a type error in another word. That error is not
+reported, since the second criterion is not met.

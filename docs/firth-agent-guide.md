@@ -683,28 +683,18 @@ reads the shape of every call, did not stop before that call), the hint ends
 by saying so ("That edit was
 checked assuming `f`, which has an error of its own, keeps its stack
 effect."), and `message_params.edit_assumes` lists those words.
-A syntax error ends the file there, and no word is checked, except in the body
-of a word that is certain to end where it seems to: one `;` stands after its
-stack effect, and straight after that `;` the next declaration, the `}` of the
-vocabulary or the end of the file. Then the word has its first error, the next
-declaration is read, and the other words are checked, with the stack effect that
-word declares. When an error further on ends the file, or its vocabularies do
-not close as they should, no word is checked after all.
-When the brackets of a word do not close, the report names the open bracket,
-with its line and column. Where the word can be checked, single changes of a
-closing bracket are tried, and the hint gives one as likely when it is the only
-one tried with which the word type-checks. If it does with several, the hint gives
-the one that fits the indentation of the lines best and says that there are
-others, or, when the lines do not tell, says that more than one fits and gives
-none. A likely change is still a guess at what you meant. Two mistakes in one
-word, or a bracket mistake beside a type error, usually get no change, only the
-open brackets. But when one change happens to make such a word type-check, the
-hint gives that one, which may not be what you meant. A word too large to try
-all changes on gets none.
-A duplicate name or a `use` that names no vocabulary in the
+A syntax error, a duplicate name or a `use` that names no vocabulary in the
 file or reuses an alias ends that file there: the words before a bad `use` are still reported.
-An imported file with such an error is reported under its own path, and each
+An imported file that ends this way is reported under its own path, and each
 file that imports it gets `firth.name.import-failed`.
+When a syntax error is a closing bracket that does not fit, or a word that ends
+with a bracket open, the message names the open bracket with its line and column.
+The hint may call one change of a closing bracket likely: then the word
+type-checks with it. If other single changes would do too, the hint says so. A
+likely change is a guess at what you meant, not a proof. Opening brackets are not
+tried. No change is suggested for two bracket mistakes in one word, as a rule,
+for a very large word or file, or when something else in the file cannot be read
+or names an unknown word.
 Each diagnostic in one response has its own payload identifier.
 
 The diagnostic loop is:
