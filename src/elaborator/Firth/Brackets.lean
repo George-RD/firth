@@ -19,7 +19,7 @@ namespace Brackets
 /-- What a bracket encloses. -/
 inductive Role where
   | quotation
-  /-- The names of a `locals`, or of the payload of an arm. -/
+  /-- The names of a `locals`. -/
   | names
   | localsBody
   | «match»
@@ -47,11 +47,12 @@ private def textOf : TokenKind → String
   | .identifier text | .integer text | .symbol text => text
   | .character _ | .string _ => "a literal"
 
-/-- What the `{` at `i` encloses, when `inside` is the innermost open bracket
-and `named` whether the token before it closed the names of a `locals`. -/
-private def roleOf (tokens : Array Token) (i : Nat) (inside : Option Open) (named : Bool) : Role :=
+/-- What the `{` at `i` encloses. `named` is whether the token before it closed
+the names of a `locals`. One with the name of an arm's payload counts as a
+sequence: no report comes while it is open. -/
+private def roleOf (tokens : Array Token) (i : Nat) (named : Bool) : Role :=
   let follows (text : String) := (tokens[i - 1]?).any (·.kind == .identifier text)
-  if follows "locals" || inside.any (·.role == .match) then .names
+  if follows "locals" then .names
   else if named then .localsBody
   else if follows "match" && (tokens[i + 1]?).any (fun next => match next.kind with
     | .identifier name => !["true", "false", "unit"].contains name
@@ -70,31 +71,27 @@ def stopOf (tokens : Array Token) (place : Position) (i : Nat) (stack : List Ope
     if token.span.start.offset ≥ place.offset then some (i, stack) else
     match token.kind with
     | .symbol "[" => stopOf tokens place (i + 1) (⟨.quotation, token.span⟩ :: stack)
-    | .symbol "{" => stopOf tokens place (i + 1) (⟨roleOf tokens i stack.head? named, token.span⟩ :: stack)
+    | .symbol "{" => stopOf tokens place (i + 1) (⟨roleOf tokens i named, token.span⟩ :: stack)
     | .symbol "]" => match stack with
         | ⟨.quotation, _⟩ :: rest => stopOf tokens place (i + 1) rest
         | _ => none
     | .symbol "}" => match stack with
         | ⟨.quotation, _⟩ :: _ | [] => none
-        | one :: rest =>
-            stopOf tokens place (i + 1) rest (one.role == .names && !(rest.head?).any (·.role == .match))
+        | one :: rest => stopOf tokens place (i + 1) rest (one.role == .names)
     | _ => stopOf tokens place (i + 1) stack
   else some (i, stack)
 termination_by tokens.size - i
 
 /-- The report on a word whose body starts at `start`, when its brackets are
-why the parser stopped at `place`: at a closing bracket that closes another than
-the innermost one or none, at a `;` inside a bracket, at the next definition or
-at the end of the source. A `:` starts a definition when a name and the `(` of
-a stack effect follow it. -/
+why the parser refused the token at `place`: a closing bracket, a `;`, the next
+definition or the end of the source. A `:` starts a definition when a name and
+the `(` of a stack effect follow it. -/
 def reportOf (word : String) (inVocabulary : Bool) (tokens : Array Token) (start : Nat) (place : Position) :
     Option Report := do
   let (stop, «open») ← stopOf tokens place start
   let wrong := match (tokens[stop]?).map (·.kind) with
     | none => true
-    | some (.symbol "]") => !(open.head?).any (·.role == .quotation)
-    | some (.symbol "}") => (open.head?).all (·.role == .quotation)
-    | some (.symbol ";") => !open.isEmpty
+    | some (.symbol "]") | some (.symbol "}") | some (.symbol ";") => true
     | some (.symbol ":") => (tokens[stop + 1]?).any (·.kind matches .identifier _) &&
         (tokens[stop + 2]?).any (·.kind == .symbol "(")
     | _ => false

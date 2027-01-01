@@ -384,6 +384,8 @@ def runBracketTests : IO Unit := do
       ⟨"firth.syntax.malformed-match", 3, 1, "no `;` has ended `f`, and the `{` of a `match` at line 2, column 36 is still open.", "Open here: the `{` of a `match`"⟩]),
     (": f ( -- r:Seq Int) { 1 2", [
       ⟨"firth.syntax.unexpected-eof", 1, 26, "The source ends here, but no `;` has ended `f`, and the `{` of a sequence at line 1, column 21 is still open.", "Open here: the `{` of a sequence"⟩]),
+    (": f (o:Int -- r:Int) locals { o", [
+      ⟨"firth.syntax.unexpected-eof", 1, 32, "the `{` of a list of names at line 1, column 29 is still open.", "Open here: the `{` of a list of names"⟩]),
     (": f (n:Int -- r:Int) [ { 1 } drop locals { n } { n", [
       ⟨"firth.syntax.unexpected-eof", 1, 51, "the `{` of a `locals` body at line 1, column 48 is still open, and so is one bracket around it.", ""⟩]),
     -- Sequences that are closed, and a quotation after them.
@@ -409,6 +411,8 @@ def runBracketTests : IO Unit := do
       ⟨"firth.syntax.invalid-item", 1, 23, "`:` cannot start an item in a word's body.", "A definition looks like"⟩]),
     (": f (n:Int -- r:Int) locals { n } { n:Int 1 prim + };", [
       ⟨"firth.syntax.invalid-item", 1, 38, "`:` cannot start an item in a word's body.", "A definition looks like"⟩]),
+    (": f (n:Int -- r:Int) n : 1 (n) ;", [
+      ⟨"firth.syntax.invalid-item", 1, 24, "`:` cannot start an item in a word's body.", "A definition looks like"⟩]),
     -- After an error in a stack effect no other word is checked either.
     ("vocab m {\n  : a (forall ρ; ρ x -- ρ y:Int) 1 prim +\n  : b (forall ρ; ρ x:Int -- ρ y:Int) dup ;\n}\n: main ( -- r:Int) true ;", [
       ⟨"firth.syntax.unexpected-token", 2, 22, "expected `:`", ""⟩]),
@@ -433,6 +437,10 @@ def runBracketTests : IO Unit := do
   for (source, expected) in cases do
     if let some wrong := misreported (reportsOf source) expected then
       fail s!"brackets: {source}\n{wrong}"
+  -- The hint speaks of a vocabulary only inside one.
+  for (source, inside) in [("vocab v { : f ( -- r:Int) 1 } }", true), (": f ( -- r:Int) 1 } ;", false)] do
+    if ((String.join ((reportsOf source).map encode)).splitOn "closes the vocabulary").length != (if inside then 2 else 1) then
+      fail s!"brackets: the vocabulary in the hint for {source}"
   -- The comparison refuses a report one line or one column off, one that names
   -- another bracket, one too many and one too few.
   let source := sum "] if }" ++ twice
