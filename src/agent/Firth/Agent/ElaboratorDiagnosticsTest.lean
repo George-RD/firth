@@ -358,10 +358,14 @@ def runBracketTests : IO Unit := do
     (sum "} } ] if }" ++ twice, [
       ⟨"firth.syntax.invalid-item", 6, 38, "`}` cannot close the `[` at line 5, column 5, which is still open.",
         "Open here: the `[` at line 5, column 5; the `{` of a `locals` body at line 3, column 3."⟩]),
-    -- A `] if` too few in a chain, and nothing open for the last `}`.
+    -- A `] if` too few in a chain, a `}` before a `] if`, and nothing open for the
+    -- last `}`.
     (grade "] if ] if }" ++ main, [
       ⟨"firth.syntax.invalid-item", 5, 42, "`}` cannot close the `[` at line 4, column 5, which is still open.",
         "Open here: the `[` at line 4, column 5; the `{` of a `locals` body at line 3, column 3."⟩]),
+    (grade "] if } ] if ] if" ++ main, [
+      ⟨"firth.syntax.invalid-item", 5, 37, "`}` cannot close the `[` at line 5, column 7, which is still open.",
+        "Open here: the `[` at line 5, column 7; the `[` at line 4, column 5; the `{` of a `locals` body at line 3, column 3."⟩]),
     (grade "] if ] if ] if } }" ++ main, [
       ⟨"firth.syntax.invalid-item", 5, 49, "`}` closes nothing: every bracket that `grade` opened is closed before it.",
         "Remove a closing bracket that is not meant, or open the one it was to close."⟩]),

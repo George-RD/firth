@@ -42,9 +42,7 @@ The checker said the same before that change.
 ## Acceptance criteria
 
 - Each of the three is reported as a miscounted closing bracket, in an arm that
-  others follow and in the last one, with a likely change under the rule of
-  `todo.closing-bracket-reports`: the word type-checks with it, and where more
-  than one fits the report says so.
+  others follow and in the last one, as `todo.closing-bracket-reports` asks.
 - An arm whose variant has a case named like another word of the language keeps
   the report it has.
 - The expected reports are written by hand, and a wrong place fails the test.

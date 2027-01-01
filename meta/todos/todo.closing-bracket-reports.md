@@ -49,36 +49,46 @@ and `todo.line-only-report-places` are about the order and the place of reports.
 
 ## Progress
 
-Hints only. The first criterion is met in part, the second is not met, and the
-third is met in part.
+Only the naming of the open bracket is done (#394). The first criterion is met in
+part, the second is not met, and the third is met in part.
 
 **First: in part.** When a closing bracket does not fit, or a word ends with a
 bracket open, the message names the innermost open bracket, if there is one, with
-its line and column. The hint calls a single change of a closing bracket likely
-(`}`, `]` or `] if` missing, too many, in place of another or swapped with the
-next) when the word type-checks with it, and a `;` at its end if it has none
-(`src/elaborator/Firth/Brackets.lean`, and `withBrackets` in
-`src/elaborator/Firth/Pipeline.lean`). Of several, the indentation of the lines
-may choose one, and the hint says that others type-check too; else it says that
-more than one fits and gives none. A hint without a change lists the brackets that
-are open, if any are. Where a `;` is too early and the brackets after
-it close everything, the hint to delete or move that `;` stays. Not covered:
+its line and column, and the hint lists the open ones, the innermost six at most
+(`src/elaborator/Firth/Brackets.lean`, and `bracketParams` in
+`src/agent/Firth/Agent/ElaboratorDiagnostics.lean`). Where a `;` is too early and
+the brackets after it close everything, the hint is to delete or move that `;`, as
+before. Missing:
 
+- what is missing or too many: no change is suggested;
 - an unclosed bracket that the parser reports as something else, as in
   `: f ( -- r:Int) { 1 2 3 prim seq.len ;` (the `{` of a sequence) and
   `: f (n:Int -- r:Int) locals { n { n } ;` (the list of names), or at the end of a
-  `match` arm (`todo.match-arm-brackets`);
-- an opening bracket that is missing or too many: no change of one is tried, so a
-  change of a closing one may be called likely that is not what was meant;
-- two mistakes in one word, or one beside a type error of the same word, which
-  usually get no suggestion;
-- a word or program over the sizes of `Brackets.Size.most`, or whose changes are
-  too much work (`Brackets.limit`), and a file whose imports or other declarations
-  cannot be read (the bodies of other words aside), or name something unknown.
+  `match` arm (`todo.match-arm-brackets`).
+
+#394 first had a search for the change that was meant, and commit `cefec14` on its
+branch still has it. It tried each single change of a closing bracket, checked the
+types of the word with it, and called a change likely when it fitted. There is
+reason to try again: of the 24 refusals for brackets in the run of 1 January (#398),
+which the search had not seen, 19 got a change, and each was the word that the
+author wrote next (the figure of two reviewers). It was taken out for its cost. A
+file that `main` refuses in 0.04 s took up to two minutes, because erasure tries a
+nested quotation again for each number of values below it. Six reviews each found
+such a file, and limits on the size of the file did not bound it. The next attempt
+needs:
+
+- a counter of steps inside erasure, which counts the retries of quotations too;
+- a stop that is an error the retries do not catch (`quotationAttemptsWithProof`
+  catches every underflow);
+- one budget for all the bodies that are tried, which each of them is charged to;
+- these cases, planted: 40 nested `[ ... ] dip` in a word that pushes 41 numbers
+  and has one `]` too few (721 bytes, 29 s); 20 nested `dip`, each followed by an
+  `if` (1.2 KB, 9 s); 100 nested quotations, each with ten `drop` (5.9 KB, 117 s);
+  a second word with 24,500 local names (12 s); and an import that holds a number
+  of 190,000 digits (4.5 s).
 
 **Second: not met.** The checker stops at the first syntax error, as it always
-did. Going on with the next word was tried four times in the pull request that
-added the hints (#394), each time from fewer places, and was dropped. The last
+did. Going on with the next word was tried four times in #394, each time from fewer places, and was dropped. The last
 version went on only after a body whose first `;` was followed at once by the
 next declaration, the `}` of the vocabulary or the end of the file. Each review
 still found files in which one mistake gave a second, false report, because text
@@ -99,6 +109,6 @@ These programs are the list `single` in `runBracketTests`
 has one report. Whoever tries again needs a sign of where a word ends that such a
 mistake cannot blur, and can begin with that list.
 
-**Third: in part.** The cases are planted in `runBracketTests` with reports
-written by hand, each with a type error in another word. That error is not
-reported, since the second criterion is not met.
+**Third: in part.** Cases of each kind are planted in `runBracketTests` with
+reports written by hand, most of them with a type error in another word. That error
+is not reported, since the second criterion is not met.
