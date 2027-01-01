@@ -170,7 +170,8 @@ CI is authoritative.
   is applied as written: a run with a flagged audit call is void, and a
   toolchain build failure stops scoring with `ToolchainError`. The trial of
   whole programs (`todo.s7-real-software-tier`) is planned with the departures
-  that `dec.r8-trial-readings`, point 6, lists.
+  that `dec.r8-trial-readings`, point 6, lists, and the run of the MVP row follows
+  `eval/s7/loop/pre-registration.md`.
   The eval's input is `docs/getting-started.md`,
   `docs/firth-agent-guide.md`, `examples/programs/README.md` (MVP tier,
   `eval/s7/harness.py`) and this file, which a sub-agent author sees through

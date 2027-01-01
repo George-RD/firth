@@ -1,0 +1,35 @@
+{
+ "model": "claude-sonnet-5-5",
+ "effort": "medium",
+ "attempts": 3,
+ "at_once": 4,
+ "seconds": 840,
+ "seed": 31122026,
+ "branch": "claude/mvp-loop-run",
+ "tools": "b5a8759c9463933a648afe1bec8f00418833cf52",
+ "tasks": ["apportion", "confmerge", "doccount", "freight", "inkbook", "kitlist", "letterfill", "loadvan", "logburst", "meterbill", "outline", "packlint", "paycode", "proofline", "pulseplan", "reconcile", "roomday", "rulefilter", "seatplan", "subcheck"],
+ "set": {
+  "keys_commit": "b5a8759c9463933a648afe1bec8f00418833cf52",
+  "keys_path": "eval/s7/programs/keys.md",
+  "specifications": {
+   "commit": "904f00882a2c2c9a85015833657dc2715d10fdfa",
+   "file": "kit-1.enc",
+   "sha256": "d9434be74bce9b976663f9ecd35bd094c7adc969ecccb69379b36abdce33e057",
+   "names": "tasks/([^/]+/(?:SPEC\\.md|visible\\.cases\\.json))"
+  },
+  "whole": {
+   "commit": "9b16a9626569020198fc9701d4c704f128739f2f",
+   "file": "set-1.enc",
+   "sha256": "668e3287c1da9241944c5dfc7f4a97185dff873b9566fa9b3298430607ea9313",
+   "names": "(?:eval/s7/programs/tasks/)?([^/]+/(?:SPEC\\.md|visible\\.cases\\.json|hidden\\.cases\\.json)|numbers\\.json)"
+  },
+  "specifications_digest": "07d1c453ed54d8fee7cb9d6ad81d98034a33839f2e7be46d2d4e55ef3422355b"
+ },
+ "prompts_digest": "ae70ef1b328af938718a5c82febb28174fd8226f841b49cb4c609cb4b9b4159a",
+ "authors_files": {
+  ".claude/settings.json": "1f9806e5e86d2aa34292b007889cb258fef993dd401f7cb04cb261be69c4ab6a",
+  ".claude/agents/loop-author.md": "064ff7ed193b851c158cfa3a0cebaa466f1c469fd11a01aa11e0aadc1e2b91cb",
+  ".claude/loop_hook.py": "94545af451ef4ab92821fe1b5c4fdb0273b681e98e24ed99f80a117824f45db6"
+ },
+ "rounds_in_a_part": 1
+}

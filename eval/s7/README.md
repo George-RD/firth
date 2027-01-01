@@ -84,8 +84,12 @@ message, expected and actual stacks and hint.
 
 ## The MVP task set
 
-`mvp_tasks.py` is the fixed task set for the roadmap's "MVP agent authoring"
-row, frozen in its own reviewed change before any model attempted it. It has
+`mvp_tasks.py` was written as the fixed task set for the roadmap's "MVP agent
+authoring" row, and frozen in its own reviewed change before any model attempted it.
+**It is no longer the set for that row** (`dec.mvp-row-task-set`): the library has grown, and four
+of its five tasks at allocator weight are now a few lines. The row is measured on the tasks of
+`programs/`, by the run that `loop/pre-registration.md` describes. This set stays as it is, for regressions and as the
+set of the runs below. It has
 20 tasks that need real loops over `Seq Int` and `Seq Bool`, locals and
 several cooperating words. Five are at allocator weight (`merge-sorted`,
 `histogram`, `sort`, `ledger` and `allocate-batch`, the last a whole batch of
