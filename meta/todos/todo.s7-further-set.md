@@ -22,7 +22,8 @@ within two rounds, and Python materially higher on the first answer. Row S7 also
 the row "MVP agent authoring", on which it builds. That one is Met since 1 January 2027,
 on a run in Firth alone, so row S7 now names as missing a comparison of both languages
 with the diagnostics loop. Of the two ways in the criterion on effort below only the
-second, authors that run their own programs, would give it.
+second, authors that run their own programs, would give it. If the set is run the first
+way, that comparison gets a todo of its own before this one closes.
 
 In the criterion on effort below, equal effort is the design of this trial and no bar
 that S7 sets. Authors that check and run their own programs are more than that. The run

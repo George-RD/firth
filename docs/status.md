@@ -175,9 +175,9 @@ finite corpus is not a universal compiler proof.
 
 The S7 eval ([eval/s7/README.md](../eval/s7/README.md)) gives a model the docs
 and fixed tasks, then scores its answers against hidden tests. In some runs, not in
-the newest, the same tasks in Python are the baseline. Only the two newest runs, which
-share their tasks, measured Firth with records, input and output, and most of its
-standard library.
+the newest, the same tasks in Python are the baseline. Of the scored runs only the two
+newest, which share their tasks, measured Firth with records, input and output, and most
+of its standard library.
 
 ### The run with the diagnostics loop, 1 January 2027
 
@@ -323,6 +323,6 @@ full results are in the eval README.
   of the tools other than calc. It does not test what only Linux has either: `ulimit -v`,
   access control lists of its kind, and files of another owner. An argument after `--`
   that is not UTF-8, or holds U+FFFD, is refused on macOS (`todo.real-host-limits`).
-- Most of the PRD's goals S1 to S7 are open, among them S2 (sustained differential fuzzing), S3 (live
-  patching), S6 (a third-party VM) and S7 (measured machine authorship against a
-  mainstream-language baseline). The [roadmap](roadmap.md) has the status of all.
+- Most of the PRD's goals S1 to S7 are open, among them S2 (sustained differential
+  fuzzing), S3 (live patching), S6 (a third-party VM) and S7 (measured machine authorship
+  against a mainstream-language baseline). The [roadmap](roadmap.md) has the status of all.
