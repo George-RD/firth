@@ -47,42 +47,40 @@ private def textOf : TokenKind → String
   | .identifier text | .integer text | .symbol text => text
   | .character _ | .string _ => "a literal"
 
-/-- The brackets open at the first of `tokens` that starts at `place` or after
-it, innermost first, and the index of that token: one pass over the tokens from
-`start`, where the body of a word starts. None when a bracket before it closes
-another than the innermost one. -/
-def stopOf (tokens : Array Token) (start : Nat) (place : Position) : Option (Nat × List Open) := do
-  let mut stack : List Open := []
-  -- Whether the last token closed the names of a `locals`.
-  let mut named := false
-  for i in [start:tokens.size] do
-    let some token := tokens[i]? | none
-    if token.span.start.offset ≥ place.offset then return (i, stack)
-    let follows (text : String) := i > start && (tokens[i - 1]?).any (·.kind == .identifier text)
-    let inMatch := (stack.head?).any (·.role == .match)
-    let afterNames := named
-    named := false
+/-- What the `{` at `i` encloses, when `inside` is the innermost open bracket
+and `named` whether the token before it closed the names of a `locals`. -/
+private def roleOf (tokens : Array Token) (i : Nat) (inside : Option Open) (named : Bool) : Role :=
+  let follows (text : String) := (tokens[i - 1]?).any (·.kind == .identifier text)
+  if follows "locals" || inside.any (·.role == .match) then .names
+  else if named then .localsBody
+  else if follows "match" && (tokens[i + 1]?).any (fun next => match next.kind with
+    | .identifier name => !["true", "false", "unit"].contains name
+    | .symbol "}" | .symbol "]" => true
+    | _ => false) then .match
+  else .sequence
+
+/-- The brackets open at the first of `tokens` from `i` on that starts at
+`place` or after it, innermost first, and the index of that token: one pass
+over the tokens. None when a bracket before it closes another than the
+innermost one. -/
+def stopOf (tokens : Array Token) (place : Position) (i : Nat) (stack : List Open := []) (named : Bool := false) :
+    Option (Nat × List Open) :=
+  if _ : i < tokens.size then
+    let token := tokens[i]
+    if token.span.start.offset ≥ place.offset then some (i, stack) else
     match token.kind with
-    | .symbol "[" => stack := ⟨.quotation, token.span⟩ :: stack
-    | .symbol "{" =>
-        let role : Role := if follows "locals" || inMatch then .names
-          else if afterNames then .localsBody
-          else if follows "match" && (tokens[i + 1]?).any (fun next => match next.kind with
-            | .identifier name => !["true", "false", "unit"].contains name
-            | .symbol "}" | .symbol "]" => true
-            | _ => false) then .match
-          else .sequence
-        stack := ⟨role, token.span⟩ :: stack
+    | .symbol "[" => stopOf tokens place (i + 1) (⟨.quotation, token.span⟩ :: stack)
+    | .symbol "{" => stopOf tokens place (i + 1) (⟨roleOf tokens i stack.head? named, token.span⟩ :: stack)
     | .symbol "]" => match stack with
-        | ⟨.quotation, _⟩ :: rest => stack := rest
+        | ⟨.quotation, _⟩ :: rest => stopOf tokens place (i + 1) rest
         | _ => none
     | .symbol "}" => match stack with
         | ⟨.quotation, _⟩ :: _ | [] => none
         | one :: rest =>
-            named := one.role == .names && !(rest.head?).any (·.role == .match)
-            stack := rest
-    | _ => pure ()
-  return (tokens.size, stack)
+            stopOf tokens place (i + 1) rest (one.role == .names && !(rest.head?).any (·.role == .match))
+    | _ => stopOf tokens place (i + 1) stack
+  else some (i, stack)
+termination_by tokens.size - i
 
 /-- The report on a word whose body starts at `start`, when its brackets are
 why the parser stopped at `place`: at a closing bracket that closes another than
@@ -91,7 +89,7 @@ at the end of the source. A `:` starts a definition when a name and the `(` of
 a stack effect follow it. -/
 def reportOf (word : String) (inVocabulary : Bool) (tokens : Array Token) (start : Nat) (place : Position) :
     Option Report := do
-  let (stop, «open») ← stopOf tokens start place
+  let (stop, «open») ← stopOf tokens place start
   let wrong := match (tokens[stop]?).map (·.kind) with
     | none => true
     | some (.symbol "]") => !(open.head?).any (·.role == .quotation)
