@@ -20,7 +20,9 @@ shown only on tasks chosen so, and the other scored trial of the same model, on 
 October 2026 and on an earlier Firth, showed none. There it was parity at the ceiling
 within two rounds, and Python materially higher on the first answer. Row S7 also names
 the row "MVP agent authoring", on which it builds. That one is Met since 1 January 2027,
-and the text of row S7 changes in a pull request of its own.
+on a run in Firth alone, so row S7 now names as missing a comparison of both languages
+with the diagnostics loop. Of the two ways in the criterion on effort below only the
+second, authors that run their own programs, would give it.
 
 In the criterion on effort below, equal effort is the design of this trial and no bar
 that S7 sets. Authors that check and run their own programs are more than that. The run
