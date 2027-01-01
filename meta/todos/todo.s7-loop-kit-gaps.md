@@ -6,10 +6,11 @@ created: 2026-12-31
 
 # Small gaps in the kit of the run with the loop
 
-> Most were found in review after the kit (`eval/s7/loop/`) was closed for its run. None
-> can bring a private value into a published text, since the strict scan for such values
-> runs before anything is published (`eval/s7/loop/pre-registration.md`). The scan does not
-> see a wrong figure. They matter if the kit is used again.
+> Most were found in review after the kit (`eval/s7/loop/`) was closed for its run. Before
+> anything is published a strict scan looks for private values and a fresh agent reads the
+> free text (`eval/s7/loop/pre-registration.md`). The scan finds only what its patterns
+> describe, so not a name or base64 (`eval/s7/programs/extract.py` lists more), and not a
+> wrong figure. The gaps matter if the kit is used again.
 > This page said on 31 December 2026 that none was seen in a log. The run of 1 January
 > 2027 then met two that nobody had foreseen, and its report showed two more, all four
 > under "Seen in the run" (`eval/s7/loop/results-2027-01-01.md`, sections 5 and 6). Of the gaps

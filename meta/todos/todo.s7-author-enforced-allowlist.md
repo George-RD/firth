@@ -65,9 +65,10 @@ The run of 1 January 2027 (`eval/s7/loop/results-2027-01-01.md`) is the valid ru
 this page asked for: each author checked and ran its own program as often as it liked.
 Its rate, 55 of 60, stands there beside December's, and the row "MVP agent authoring" of
 `docs/roadmap.md` rests on it. For its authors a hook (`eval/s7/loop/loop_hook.py`)
-refused every call that is not on the list, which is the second way below, and planted
-calls were shown to be refused. They could write their own program again as often as
-they liked, and that was no void.
+refused every call that is not on its list, and planted calls were shown to be refused.
+That is the second way below with the files that the loop needs: Read of the author's own
+prompt, program, inputs and result, and Write and Edit of its program and inputs. They
+could write their own program again as often as they liked, and that was no void.
 
 Left, so this stays open: that hook is for the authors of that kit alone. They had no
 sandbox around them, so the hidden cases, which are public, were kept from them by
