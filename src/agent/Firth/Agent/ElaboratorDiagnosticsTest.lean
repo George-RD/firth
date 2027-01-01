@@ -132,60 +132,60 @@ private def runSyntaxMessageTests : IO Unit := do
       "A comment is written `(* ... *)`"),
     (": main (forall ρ; ρ n:Int^many -- ρ r:Int^many)\n  locals { n } { n 0 prim = [ 0 ] [ n ] if;",
       "firth.syntax.definition-ended-early",
-      "`;` ends the definition here, but a `locals` body opened with `{` is still open.",
-      "Here the next one to close is `}`."),
+      "`;` ends the definition here, but the `{` of a `locals` body at line 2, column 16 is still open.",
+      "Open here: the `{` of a `locals` body at line 2, column 16."),
     (": main (forall ρ; ρ n:Int^many -- ρ r:Int^many)\n  n 0 prim = [ 0 ; ] [ n ] if ;",
       "firth.syntax.definition-ended-early",
-      "`;` ends the definition here, but a quotation opened with `[` is still open.",
+      "`;` ends the definition here, but the `[` at line 2, column 14 is still open.",
       "up to the `]` on line 2, so delete this `;`"),
     -- Run 8's shape: `] if;` closing a branch, and `};` on the next line.
     (": main (forall ρ; ρ n:Int^many -- ρ r:Int^many)\n  locals { n } { n 0 prim = [ 0 ] [ n [ 1 ] [ 2 ] if; ] if\n  };",
       "firth.syntax.definition-ended-early",
-      "`;` ends the definition here, but a quotation opened with `[` is still open.",
+      "`;` ends the definition here, but the `[` at line 2, column 35 is still open, and so is one bracket around it.",
       "up to the `}` on line 3, so delete this `;`"),
     (": main (forall ρ; ρ n:Int^many -- ρ r:Int^many)\n  n 0 prim = [ 0 ;",
       "firth.syntax.definition-ended-early",
-      "`;` ends the definition here, but a quotation opened with `[` is still open.",
-      "Here the next one to close is `]`."),
+      "`;` ends the definition here, but the `[` at line 2, column 14 is still open.",
+      "A `;` in a word's body always ends the word. Close each open bracket first, innermost first. Open here: the `[` at line 2, column 14."),
     -- The brackets after the `;` close in the wrong order, so it is not the one to delete.
     (": main (forall ρ; ρ n:Int^many -- ρ r:Int^many)\n  locals { n } { n [ 0 ; } } ;",
       "firth.syntax.definition-ended-early",
-      "`;` ends the definition here, but a quotation opened with `[` is still open.",
-      "Here the next one to close is `]`."),
+      "`;` ends the definition here, but the `[` at line 2, column 20 is still open, and so is one bracket around it.",
+      "Open here: the `[` at line 2, column 20; the `{` of a `locals` body at line 2, column 16."),
     -- No `;` follows the bracket, so deleting this one would leave the word open.
     (": main (forall ρ; ρ n:Int^many -- ρ r:Int^many)\n  n [ 0 ; ]",
       "firth.syntax.definition-ended-early",
-      "`;` ends the definition here, but a quotation opened with `[` is still open.",
+      "`;` ends the definition here, but the `[` at line 2, column 5 is still open.",
       "no `;` ends the word after it, so move this `;` to just after that `]`"),
     -- The later `;` is inside another quotation, so it does not end the word either,
     -- and the body goes on after the `]`.
     (": main (forall ρ; ρ n:Int^many -- ρ r:Int^many)\n  n [ 1 ; ] [ 2 ; ]",
       "firth.syntax.definition-ended-early",
-      "`;` ends the definition here, but a quotation opened with `[` is still open.",
+      "`;` ends the definition here, but the `[` at line 2, column 5 is still open.",
       "delete this `;` and end the word with `;` after its last item"),
     (": f ( n:Int -- r:Int ) locals { n } { n ; } 1 prim +",
       "firth.syntax.definition-ended-early",
-      "`;` ends the definition here, but a `locals` body opened with `{` is still open.",
+      "`;` ends the definition here, but the `{` of a `locals` body at line 1, column 37 is still open.",
       "up to the `}` on line 1, and the body goes on after it"),
     -- The `}` closes the vocabulary, so the `;` after it does not end the word.
     ("vocab v { : f ( -- r:Int ) [ 1 ; ] };",
       "firth.syntax.definition-ended-early",
-      "`;` ends the definition here, but a quotation opened with `[` is still open.",
+      "`;` ends the definition here, but the `[` at line 1, column 28 is still open.",
       "no `;` ends the word after it, so move this `;` to just after that `]`"),
     ("vocab V {\n: f ( n:Int -- r:Int ) locals { n } { n ; }\n}",
       "firth.syntax.definition-ended-early",
-      "`;` ends the definition here, but a `locals` body opened with `{` is still open.",
+      "`;` ends the definition here, but the `{` of a `locals` body at line 2, column 37 is still open.",
       "up to the `}` on line 2, but no `;` ends the word after it, so move this `;`"),
     -- The next `;` belongs to the next definition.
     (": main (forall ρ; ρ n:Int^many -- ρ r:Int^many)\n  locals { n } { n ;\n  }\n: g ( -- ) ;",
       "firth.syntax.definition-ended-early",
-      "`;` ends the definition here, but a `locals` body opened with `{` is still open.",
+      "`;` ends the definition here, but the `{` of a `locals` body at line 2, column 16 is still open.",
       "up to the `}` on line 3, but no `;` ends the word after it, so move this `;`"),
     -- Another `;` comes before the brackets close.
     (": main (forall ρ; ρ n:Int^many -- ρ r:Int^many)\n  locals { n } { n [ 0 ; ] ; } ;",
       "firth.syntax.definition-ended-early",
-      "`;` ends the definition here, but a quotation opened with `[` is still open.",
-      "Here the next one to close is `]`."),
+      "`;` ends the definition here, but the `[` at line 2, column 20 is still open, and so is one bracket around it.",
+      "Open here: the `[` at line 2, column 20; the `{` of a `locals` body at line 2, column 16."),
     (": main (forall ρ; ρ n:Int^many -- ρ r:Int^many) n 1 = ;",
       "firth.syntax.invalid-item", "`=` cannot start an item in a word's body.", ""),
     (": divmod (forall ρ; ρ a:Int^many -- ρ q':Int^many) a ;",
@@ -201,7 +201,8 @@ private def runSyntaxMessageTests : IO Unit := do
     (": main (forall ρ; ρ -- ρ r:Int^many) locals n ;",
       "firth.syntax.unexpected-token", "Unexpected `n`, expected `{`.", ""),
     (": main (forall ρ; ρ n:Int^many -- ρ r:Int^many) n",
-      "firth.syntax.unexpected-eof", "The input ends here, expected `;`.", "")]
+      "firth.syntax.unexpected-eof", "The source ends here, but no `;` has ended `main`.",
+      "End the word with `;` after `n`, at line 1, column 50.")]
   for (source, code, message, hint) in cases do
     match elaboratePipeline pipelineContext source agentConfig with
     | .failure (envelope :: _) =>
@@ -211,6 +212,267 @@ private def runSyntaxMessageTests : IO Unit := do
         unless hint.isEmpty || (gotHint.splitOn hint).length > 1 do
           fail s!"syntax message: the hint for {source} does not contain {hint}: {gotHint}"
     | _ => fail s!"syntax message: expected a refusal for {source}"
+
+/-- What a report is expected to say: its code, line and column, and words of
+its message and of its hint. -/
+private structure Told where
+  code : String
+  line : Nat
+  column : Nat
+  message : String
+  hint : String
+
+/-- Where the reports of a program differ from the ones expected, if they do. -/
+private def misreported (reports : List Envelope) (expected : List Told) : Option String :=
+  let say (reports : List Envelope) := "\n".intercalate (reports.map encode)
+  if reports.length != expected.length then
+    some s!"{reports.length} reports for {expected.length}: {say reports}" else
+  (reports.zip expected).findSome? fun (envelope, told) =>
+    match envelope.body with
+    | .diagnostic body =>
+        let param (key : String) := ((body.messageParams.getObjValD key).getStr?.toOption).getD ""
+        let says (key part : String) := part.isEmpty || ((param key).splitOn part).length > 1
+        let start := body.location.range.start
+        if body.code != told.code || (start.line, start.column) != (told.line, told.column) ||
+            !says "message" told.message || !says "hint" told.hint then
+          some s!"expected {told.code} at {told.line}:{told.column}, {told.message} {told.hint}: {encode envelope}"
+        else none
+    | _ => some "no diagnostic"
+
+/-- A wrong count of closing brackets: the one report says which brackets are
+open. Nothing after a syntax error is read or said to be wrong. The expected
+reports are written by hand. -/
+def runBracketTests : IO Unit := do
+  let pipelineContext := contextWithSource "pipeline-brackets" "main.fth"
+  let agentConfig : Firth.Elaborator.PipelineConfig :=
+    { erasureEnv := Elaborate.gammaErasure, typingEnv := Elaborate.gammaTyping }
+  let reportsOf (source : String) : List Envelope :=
+    match elaboratePipeline pipelineContext source agentConfig with
+    | .failure envelopes => envelopes
+    | .success _ => []
+  let sum (last : String) := ": sum (forall ρ; ρ xs:Seq Int i:Int -- ρ n:Int)\n  locals { xs i }\n  { i xs prim seq.len prim >=\n" ++
+    s!"    [ 0 ]\n    [ xs i prim seq.at locals \{ x }\n      \{ x xs i 1 prim + sum prim + {last};\n"
+  let twice := ": twice (forall ρ; ρ n:Int -- ρ r:Int) dup dup prim * ;"
+  let grade (last : String) := ": grade (forall ρ; ρ n:Int -- ρ r:Int)\n  locals { n }\n  { n 1 prim = [ 10 ]\n    [ n 2 prim = [ 20 ]\n" ++
+    s!"      [ n 3 prim = [ 30 ] [ 40 {last};\n"
+  let main := ": main (forall ρ; ρ -- ρ r:Int) 3 grade true prim + ;"
+  -- After a word with a bracket too many, a second line that is no whole
+  -- definition: that gets no report, and no word is said to be undefined.
+  let inc := "(forall ρ; ρ x:Int -- ρ y:Int) 1 prim + ;"
+  let extra : Told := ⟨"firth.syntax.invalid-item", 1, 24, "`]` closes nothing: every bracket that `f` opened is closed before it.",
+    "Remove a closing bracket that is not meant, or open the one it was to close."⟩
+  let after (line : String) := s!": f (n:Int -- r:Int) 1 ] prim + ;\n{line}\n: main ( -- r:Int) 1 inc ;\n: ty ( -- r:Int) true ;"
+  let then_ (first : String) := first ++ "\n: g (-- r:Int) true ;"
+  let opt := "variant Opt T { some:T none }\n"
+  -- What the parser stops at, with the error the file has first and no other.
+  let stops : List (String × List Told) := [
+    (after s!": {inc}", [extra]),
+    (after s!": inc: {inc}", [extra]),
+    (after s!"  inc {inc}", [extra]),
+    (after s!": 1g {inc}", [extra]),
+    (after s!"; inc {inc}", [extra]),
+    (after inc, [extra]),
+    (": f (forall ρ;\nρ x:Int -- ρ y:Int 1 prim + ;\n: last ( -- r:Int) true ;", [
+      ⟨"firth.syntax.multiple-separators", 2, 9, "", ""⟩]),
+    ("vocab v {\n: f (forall ρ;\nρ x:Int -- ρ y:Int 1 prim + ;\n: g ( -- r:Int) true ;\n}\n: last ( -- r:Int) true ;", [
+      ⟨"firth.syntax.multiple-separators", 3, 9, "", ""⟩]),
+    (then_ ": f_x ( -- r:Int) 1 ;", [⟨"firth.syntax.underscore-in-name", 1, 3, "`f_x`", ""⟩]),
+    (then_ ": f (n:Int -- r:Int) 1 ] ; drop ;", [extra]),
+    (then_ ": f (n:Int -- r:Int) 1 prim + ; ;", [⟨"firth.syntax.invalid-declaration", 1, 33, "", ""⟩]),
+    (then_ ": f (n:Int -- r:Int) 1 prim + ; drop ;", [⟨"firth.syntax.invalid-declaration", 1, 33, "", ""⟩]),
+    (": a (n:Int -- r:Int) locals { n_x } { n_x } ;\n: b (n:Int -- r:Int) locals { n_x } { true } ;", [
+      ⟨"firth.syntax.underscore-in-name", 1, 31, "`n_x`", ""⟩]),
+    (then_ "fn f (n:Int -- r:Int) 1 prim + ;", [⟨"firth.syntax.invalid-declaration", 1, 1, "`fn` does not start a declaration.", ""⟩]),
+    (then_ "vocab v { : f (n:Int -- r:Int) 1 prim + ;", [⟨"firth.syntax.unexpected-eof", 2, 22, "", ""⟩]),
+    (then_ "vocab v { : f (n:Int -- r:Int) [ 1 ; ] prim + }", [
+      ⟨"firth.syntax.definition-ended-early", 1, 36, "the `[` at line 1, column 32 is still open.", ""⟩]),
+    (then_ "vocab v { : f (n:Int -- r:Int) 1 prim + ; } }", [⟨"firth.syntax.invalid-declaration", 1, 45, "", ""⟩]),
+    (then_ "vocab v { vocab w { : f (n:Int -- r:Int) 1 prim + ; } }", [⟨"firth.syntax.nested-vocabulary", 1, 11, "", ""⟩]),
+    (": f (forall ρ; ρ x:Int -- ρ y:Int) 1 ] prim + ;\nstruct Pair { x:Int }\n: main ( -- r:Int) 1 f ;", [
+      ⟨"firth.syntax.invalid-item", 1, 38, "`]` closes nothing", ""⟩]),
+    (String.join ((List.range 25).map fun i => s!": w{i} (n:Int -- r:Int 1 prim + ;\n"), [
+      ⟨"firth.syntax.unexpected-eof", 26, 1, "", ""⟩]),
+    (": The other words\nimport \"std:text.firth\";\n: f ( -- r:Int) 1 ;", [
+      ⟨"firth.syntax.unexpected-token", 1, 7, "Unexpected `other`, expected `(`.", ""⟩]),
+    (": z (n:Int -- r:Int) 1 prim +\n vocab v {\n  : g ( -- r:Int) true ;\n  }\n: last ( -- r:Int) true ;", [
+      ⟨"firth.syntax.invalid-name", 2, 2, "", ""⟩]),
+    ("vocab v {\n  fn a ( -- r:Int) 1 ;\n  : f ( -- r:Int) 1 ;\n}\n: g ( -- r:Int) 1 ;\n}\n: h ( -- r:Int) 1 ] ;", [
+      ⟨"firth.syntax.invalid-declaration", 2, 3, "`fn` does not start a declaration.", ""⟩]),
+    -- How the vocabularies close is not certain after a word whose brackets do
+    -- not: here the `}` after the `;` may be the word's, or the last is missing.
+    ("vocab v {\n  : f (n:Int -- r:Int) locals { n } { n ; }\n  : g ( -- r:Int) h ;\n  : h ( -- r:Int) 1 ;\n}\n: m ( -- r:Int) v.h ;", [
+      ⟨"firth.syntax.definition-ended-early", 2, 41, "the `{` of a `locals` body at line 2, column 37 is still open.",
+        "move this `;` to just after that `}`"⟩]),
+    ("vocab v {\n  : f (n:Int -- r:Int) 1 ] prim + ;\n: g ( -- r:Int) true ;", [
+      ⟨"firth.syntax.invalid-item", 2, 26, "`]` closes nothing", ""⟩])]
+  -- One mistake each, for which a checker that went on with the next word gave a
+  -- second, false report.
+  let single : List (String × List Told) := [
+    ("vocab core {\n  : add-one (x:Int -- r:Int)\n    locals { x } { x 1 prim + ; } ;\n  : two ( -- r:Int) 2 ;\n}", [
+      ⟨"firth.syntax.definition-ended-early", 3, 31, "column 18 is still open.", "delete this `;` and keep the `;` that ends the word after that `}`."⟩]),
+    ("vocab m {\n  : f (n:Int -- r:Int) locals { n } { n 1 prim +; };\n  : g ( -- r:Int) 2 ;\n}", [
+      ⟨"firth.syntax.definition-ended-early", 2, 49, "column 37 is still open.", "delete this `;` and keep the `;` that ends the word after that `}`."⟩]),
+    ("vocab m {\n  : f (b:Bool -- r:Int) [ 1; ] [ 2; ] if ;\n  : g ( -- r:Int) 2 ;\n}", [
+      ⟨"firth.syntax.definition-ended-early", 2, 28, "the `[` at line 2, column 25 is still open.", "delete this `;`"⟩]),
+    ("vocab core {\n  : two ( -- r:Int) 2 } ;\n: main ( -- r:Int) core.two ;\nexport main;", [
+      ⟨"firth.syntax.invalid-item", 2, 23, "`}` closes nothing", "If this `}` closes the vocabulary, end the word with `;` before it."⟩]),
+    ("vocab a {\n  : f ( -- r:Int) 1 } ;\n: g ( -- r:Int) 2 ;\nvocab b {\n  : h ( -- r:Int) g ;\n}", [
+      ⟨"firth.syntax.invalid-item", 2, 21, "`}` closes nothing", "If this `}` closes the vocabulary, end the word with `;` before it."⟩]),
+    ("record Item { name:Text quantity:Int }\n: f (record:Item -- r:Int) locals { record } { ; record Item.quantity } ;\n: g ( -- r:Int) 2 ;", [
+      ⟨"firth.syntax.definition-ended-early", 2, 48, "column 46 is still open.", "delete this `;`"⟩]),
+    (opt ++ ": f (variant:Opt Int -- r:Int) locals { variant } { ; variant Opt match { some { y } [ y ] none [ 0 ] } } ;\n: g ( -- r:Int) 2 ;", [
+      ⟨"firth.syntax.definition-ended-early", 2, 53, "column 51 is still open.", "delete this `;`"⟩]),
+    (": f ( -- r:Int) 1 ] ; record record prim + prim + ;\n: record ( -- r:Int) 1 ;", [
+      ⟨"firth.syntax.invalid-item", 1, 19, "`]` closes nothing", "Remove a closing bracket"⟩]),
+    (": f ( -- r:Int) 1 ]\nvariant Colour { red green }\n;\n: g ( -- r:Int) 2 ;", [
+      ⟨"firth.syntax.invalid-item", 1, 19, "`]` closes nothing", ""⟩]),
+    (": f (x:Int -- r:Int) locals { x } { x ; }\n: g ( -- r:Int) 2 ;", [
+      ⟨"firth.syntax.definition-ended-early", 1, 39, "is still open.", "move this `;` to just after that `}`"⟩]),
+    -- In a vocabulary, which that `}` may close.
+    ("vocab v {\n  : f (x:Int -- r:Int) locals { x } { x ; }\n  : g ( -- r:Int) 2 ;\n: h ( -- r:Int) v.g ;", [
+      ⟨"firth.syntax.definition-ended-early", 2, 41, "is still open.", "move this `;` to just after that `}`"⟩]),
+    ("vocab a {\n  : f (x:Int -- r:Int) locals { x } { x ; }\n  : g ( -- r:Int) 2 ;\nvocab b {\n  : h ( -- r:Int) a.g ;\n}", [
+      ⟨"firth.syntax.definition-ended-early", 2, 41, "is still open.", "move this `;` to just after that `}`"⟩]),
+    -- Comments of other languages, and strings without their first quote.
+    (": f (n:Int -- r:Int) -- adds one; use it with care\n  1 prim + ;\n: g ( -- r:Int) 2 ;", [
+      ⟨"firth.syntax.invalid-item", 1, 22, "`--` cannot start an item", "A definition looks like"⟩]),
+    (": f (n:Int -- r:Int)\n  // the sum; record it below\n  1 prim + ;\n: g ( -- r:Int) 2 ;", [
+      ⟨"firth.syntax.invalid-item", 2, 3, "`/` cannot start an item", ""⟩]),
+    (": f (n:Int -- r:Int)\n  /* the sum; use it once */\n  1 prim + ;\n: g ( -- r:Int) 2 ;", [
+      ⟨"firth.syntax.invalid-item", 2, 3, "`/` cannot start an item", ""⟩]),
+    ("vocab m {\n  : f (b:Bool -- r:Int) { return 1; } ;\n  : g ( -- r:Int) 2 ;\n}", [
+      ⟨"firth.syntax.invalid-sequence-element", 2, 27, "`return`", ""⟩]),
+    ("vocab css {\n  : rule ( -- r:Text) p { color red; }\" ;\n  : g ( -- r:Int) 1 ;\n}", [
+      ⟨"firth.syntax.invalid-sequence-element", 2, 27, "`color`", ""⟩]),
+    (": usage ( -- r:Text) { int main; : name type\" ;\n: g ( -- r:Int) 1 ;", [
+      ⟨"firth.syntax.invalid-sequence-element", 1, 24, "`int`", ""⟩]),
+    (": usage ( -- r:Text) Words end in prim ; record them\" ;\n: g ( -- r:Int) 1 ;", [
+      ⟨"firth.syntax.invalid-name", 1, 40, "Unexpected `;`", ""⟩]),
+    (": f (n:Int -- r:Int) locals { n } { (n 1 prim +) } ;\n: g ( -- r:Int) true ;", [
+      ⟨"firth.syntax.parenthesis-in-body", 1, 37, "`(` is not allowed", ""⟩])]
+  let cases : List (String × List Told) := [
+    -- A `}` too few, and one too many, each with a type error in the next word.
+    (sum "] if }" ++ twice, [
+      ⟨"firth.syntax.invalid-item", 6, 36, "`]` cannot close the `{` of a `locals` body at line 6, column 7, which is still open.",
+        "Close each open bracket first, innermost first. Open here: the `{` of a `locals` body at line 6, column 7; the `[` at line 5, column 5; the `{` of a `locals` body at line 3, column 3."⟩]),
+    (sum "} } ] if }" ++ twice, [
+      ⟨"firth.syntax.invalid-item", 6, 38, "`}` cannot close the `[` at line 5, column 5, which is still open.",
+        "Open here: the `[` at line 5, column 5; the `{` of a `locals` body at line 3, column 3."⟩]),
+    -- A `] if` too few in a chain, a `}` before a `] if`, and nothing open for the
+    -- last `}`.
+    (grade "] if ] if }" ++ main, [
+      ⟨"firth.syntax.invalid-item", 5, 42, "`}` cannot close the `[` at line 4, column 5, which is still open.",
+        "Open here: the `[` at line 4, column 5; the `{` of a `locals` body at line 3, column 3."⟩]),
+    (grade "] if } ] if ] if" ++ main, [
+      ⟨"firth.syntax.invalid-item", 5, 37, "`}` cannot close the `[` at line 5, column 7, which is still open.",
+        "Open here: the `[` at line 5, column 7; the `[` at line 4, column 5; the `{` of a `locals` body at line 3, column 3."⟩]),
+    (grade "] if ] if ] if } }" ++ main, [
+      ⟨"firth.syntax.invalid-item", 5, 49, "`}` closes nothing: every bracket that `grade` opened is closed before it.",
+        "Remove a closing bracket that is not meant, or open the one it was to close."⟩]),
+    -- The last word of a vocabulary: the `}` after its `;` is the vocabulary's.
+    ("vocab v {\n  : same (forall ρ; ρ n:Int -- ρ r:Int)\n    locals { n } { n ;\n}", [
+      ⟨"firth.syntax.definition-ended-early", 3, 22, "the `{` of a `locals` body at line 3, column 18 is still open.", ""⟩]),
+    -- The other kinds of bracket: of a `match`, in an arm and after the arms, and
+    -- of a sequence and a list of names where the source ends.
+    (opt ++ ": f (o:Opt Int -- r:Int) Opt match { some { x } [ x } none [ 0 ] };", [
+      ⟨"firth.syntax.invalid-item", 2, 53, "`}` cannot close the `[` at line 2, column 49, which is still open.",
+        "Open here: the `[` at line 2, column 49; the `{` of a `match` at line 2, column 36."⟩]),
+    (opt ++ ": f (o:Opt Int -- r:Int) [ Opt match { some { x } [ x ] none [ 0 ] ] call ;", [
+      ⟨"firth.syntax.malformed-match", 2, 68, "`]` cannot close the `{` of a `match` at line 2, column 38, which is still open.",
+        "Open here: the `{` of a `match` at line 2, column 38; the `[` at line 2, column 26."⟩]),
+    (opt ++ ": f (o:Opt Int -- r:Int) Opt match { some { x } [ x ] none [ 0 ]\n: g ( -- r:Int) 1 ;", [
+      ⟨"firth.syntax.malformed-match", 3, 1, "no `;` has ended `f`, and the `{` of a `match` at line 2, column 36 is still open.", "Open here: the `{` of a `match`"⟩]),
+    -- A `match` with no arm yet.
+    (opt ++ ": f (o:Opt Int -- r:Int) Opt match { ;", [
+      ⟨"firth.syntax.definition-ended-early", 2, 38, "`;` ends the definition here, but the `{` of a `match` at line 2, column 36 is still open.", "Open here: the `{` of a `match` at line 2, column 36."⟩]),
+    (opt ++ ": f (o:Opt Int -- r:Int) Opt match {\n: g ( -- ) ;", [
+      ⟨"firth.syntax.malformed-match", 3, 1, "no `;` has ended `f`, and the `{` of a `match` at line 2, column 36 is still open.", "Open here: the `{` of a `match` at line 2, column 36."⟩]),
+    (opt ++ ": f (o:Opt Int -- r:Int) Opt match {", [
+      ⟨"firth.syntax.unexpected-eof", 2, 37, "no `;` has ended `f`, and the `{` of a `match` at line 2, column 36 is still open.", "Open here: the `{` of a `match` at line 2, column 36."⟩]),
+    -- The parser reads a sequence after `match` where a literal or a `{` follows.
+    (opt ++ ": f (o:Opt Int -- r:Int) Opt match { 1", [
+      ⟨"firth.syntax.unexpected-eof", 2, 39, "the `{` of a sequence at line 2, column 36 is still open.", "Open here: the `{` of a sequence at line 2, column 36."⟩]),
+    (opt ++ ": f (o:Opt Int -- r:Int) Opt match { { 1 }", [
+      ⟨"firth.syntax.unexpected-eof", 2, 43, "the `{` of a sequence at line 2, column 36 is still open.", "Open here: the `{` of a sequence at line 2, column 36."⟩]),
+    (": f ( -- r:Seq Int) { 1 2", [
+      ⟨"firth.syntax.unexpected-eof", 1, 26, "The source ends here, but no `;` has ended `f`, and the `{` of a sequence at line 1, column 21 is still open.", "Open here: the `{` of a sequence"⟩]),
+    (": f ( -- r:Int) { true } { 1", [
+      ⟨"firth.syntax.unexpected-eof", 1, 29, "the `{` of a sequence at line 1, column 26 is still open.", ""⟩]),
+    (": f (o:Int -- r:Int) locals { o", [
+      ⟨"firth.syntax.unexpected-eof", 1, 32, "the `{` of a list of names at line 1, column 29 is still open.", "Open here: the `{` of a list of names"⟩]),
+    (": f (n:Int -- r:Int) [ { 1 } drop locals { n } { n", [
+      ⟨"firth.syntax.unexpected-eof", 1, 51, "the `{` of a `locals` body at line 1, column 48 is still open, and so is one bracket around it.", ""⟩]),
+    -- Sequences that are closed, and a quotation after them.
+    (": f (n:Int -- r:Int) { 1 } { 2 } [ n } ;", [
+      ⟨"firth.syntax.invalid-item", 1, 38, "`}` cannot close the `[` at line 1, column 34", "Open here: the `[` at line 1, column 34."⟩]),
+    -- A label with a space before its `:` starts no definition.
+    (": f (xs : Seq (Seq Int) -- ys : Seq (Seq Int)) } ;\n: g (x:Int -- y:Int) 1 prim + ;", [
+      ⟨"firth.syntax.invalid-item", 1, 48, "`}` closes nothing: every bracket that `f` opened is closed before it.", "Remove a closing bracket"⟩]),
+    -- The syntax error alone is reported, not the field's unknown type.
+    ("record Aa { x:Foo }\n: f (-- r:Int) 1 ] ;", [
+      ⟨"firth.syntax.invalid-item", 2, 18, "`]` closes nothing", ""⟩]),
+    -- A word without its `;`, before another and before the vocabulary's end.
+    ("vocab m {\n  : a (forall ρ; ρ x:Int -- ρ y:Int) 1 prim +\n  : b (forall ρ; ρ x:Int -- ρ y:Int) dup ;\n}\n: main ( -- r:Int) true ;", [
+      ⟨"firth.syntax.invalid-item", 3, 3, "`:` starts the next definition here, but no `;` has ended `a`.", "End the word with `;` after `+`, at line 2, column 46."⟩]),
+    (": a ( -- r:Text) \"b\"\n: b ( -- r:Int) 1 ;", [
+      ⟨"firth.syntax.invalid-item", 2, 1, "no `;` has ended `a`.", "End the word with `;` after a literal, at line 1, column 21."⟩]),
+    ("vocab m {\n  : c (forall ρ; ρ x:Int -- ρ y:Int) 1 prim +\n}\n: main ( -- r:Int) true ;", [
+      ⟨"firth.syntax.invalid-item", 3, 1, "`}` closes nothing", "If this `}` closes the vocabulary, end the word with `;` before it."⟩]),
+    -- A `:` that no name and `(` follow starts no definition.
+    (": f ( -- r:Int) 1 :\n: g ( -- r:Int) f ;", [
+      ⟨"firth.syntax.invalid-item", 1, 19, "`:` cannot start an item in a word's body.", "A definition looks like"⟩]),
+    (": f (n:Int -- r:Int) n:Int ;", [
+      ⟨"firth.syntax.invalid-item", 1, 23, "`:` cannot start an item in a word's body.", "A definition looks like"⟩]),
+    (": f (n:Int -- r:Int) locals { n } { n:Int 1 prim + };", [
+      ⟨"firth.syntax.invalid-item", 1, 38, "`:` cannot start an item in a word's body.", "A definition looks like"⟩]),
+    (": f (n:Int -- r:Int) n : 1 (n) ;", [
+      ⟨"firth.syntax.invalid-item", 1, 24, "`:` cannot start an item in a word's body.", "A definition looks like"⟩]),
+    -- After an error in a stack effect no other word is checked either.
+    ("vocab m {\n  : a (forall ρ; ρ x -- ρ y:Int) 1 prim +\n  : b (forall ρ; ρ x:Int -- ρ y:Int) dup ;\n}\n: main ( -- r:Int) true ;", [
+      ⟨"firth.syntax.unexpected-token", 2, 22, "expected `:`", ""⟩]),
+    -- A name cut by a space: who calls the whole name has no mistake.
+    (": sum list (forall ρ; ρ xs:Seq Int -- ρ n:Int)\n  0 [ prim + ] fold ;\n: main ( -- r:Int) { 1 2 3 } sum-list ;", [
+      ⟨"firth.syntax.unexpected-token", 1, 7, "Unexpected `list`, expected `(`.", ""⟩]),
+    -- The rest of a word after a `;` too early is no definition with an error.
+    (": f (n:Int -- r:Int)\n0 prim = [ 1 ;\ndrop 2 ] [ 2 ] if ;", [
+      ⟨"firth.syntax.definition-ended-early", 2, 14, "is still open", ""⟩]),
+    -- A `;` or a `}` for the `:` of a definition.
+    (": f ( -- r:Int) g ;\n; g ( -- r:Int) 1 ;", [⟨"firth.syntax.invalid-declaration", 2, 1, "", ""⟩]),
+    ("vocab v {\n  : f ( -- r:Int) 1 ;\n  } g ( -- r:Int) 1 ;\n}", [
+      ⟨"firth.syntax.invalid-declaration", 3, 5, "", ""⟩]),
+    -- A word with no body yet.
+    (": main ( -- r:Int)", [⟨"firth.syntax.unexpected-eof", 1, 19, "The source ends here, but no `;` has ended `main`.", "after `)`, at line 1, column 19."⟩]),
+    -- Where the source ends for want of something else, that is said.
+    (": main ( -- r:Int) 1 locals { n }", [⟨"firth.syntax.unexpected-eof", 1, 34, "The input ends here, expected `{`.", ""⟩]),
+    -- Two mistakes: the brackets around are listed, innermost first.
+    (": f (forall ρ; ρ n:Int -- ρ r:Int)\n  locals { n }\n  { n 0 prim =\n    [ n 1 prim = [ 1 ] [ 2 ] ]\n    [ [ 3 } ] if ;", [
+      ⟨"firth.syntax.invalid-item", 5, 11, "`}` cannot close the `[` at line 5, column 7, which is still open.",
+        "Close each open bracket first, innermost first. Open here: the `[` at line 5, column 7; the `[` at line 5, column 5; the `{` of a `locals` body at line 3, column 3."⟩])] ++ stops ++ single
+  for (source, expected) in cases do
+    if let some wrong := misreported (reportsOf source) expected then
+      fail s!"brackets: {source}\n{wrong}"
+  -- The hint speaks of a vocabulary only inside one.
+  for (source, inside) in [("vocab v { : f ( -- r:Int) 1 } }", true), (": f ( -- r:Int) 1 } ;", false)] do
+    if ((String.join ((reportsOf source).map encode)).splitOn "closes the vocabulary").length != (if inside then 2 else 1) then
+      fail s!"brackets: the vocabulary in the hint for {source}"
+  -- The comparison refuses a report one line or one column off, one that names
+  -- another bracket, one too many and one too few.
+  let source := sum "] if }" ++ twice
+  let right : Told := ⟨"firth.syntax.invalid-item", 6, 36, "line 6, column 7", "Open here"⟩
+  if let some wrong := misreported (reportsOf source) [right] then fail wrong
+  for planted in [[{ right with line := 5 }], [{ right with column := 37 }],
+      [{ right with message := "line 5, column 5" }], [], [right, right]] do
+    if (misreported (reportsOf source) planted).isNone then
+      fail "brackets: a wrong expected report was not noticed"
+  -- A word nested very deeply: the innermost six are listed, and all are counted.
+  let deep := ": main (forall ρ; ρ -- ρ) " ++ String.join (List.replicate 20000 "[ ")
+  for (last, told) in [
+      ("} ;", (⟨"firth.syntax.invalid-item", 1, 40027, "`}` cannot close the `[` at line 1, column 40025, which is still open.",
+        "the `[` at line 1, column 40015; and 19994 more."⟩ : Told)),
+      (";", ⟨"firth.syntax.definition-ended-early", 1, 40027, "the `[` at line 1, column 40025 is still open, and so are 19999 brackets around it.",
+        "the `[` at line 1, column 40015; and 19994 more."⟩)] do
+    if let some wrong := misreported (reportsOf (deep ++ last)) [told] then
+      fail s!"brackets: a deep word: {wrong.take 900}"
 
 /-- What a hint says of a word that is too large to be checked with its edit:
 the search for the stacks of `q0` and `q1` stops within the limit of an edit,

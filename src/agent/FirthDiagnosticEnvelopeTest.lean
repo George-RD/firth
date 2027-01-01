@@ -6,3 +6,4 @@ def main : IO Unit := do
   Firth.Agent.Test.runEnvelopeTests
   Firth.Agent.Test.runValidationTests
   Firth.Agent.Test.runElaboratorDiagnosticTests
+  Firth.Agent.Test.runBracketTests

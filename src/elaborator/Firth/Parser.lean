@@ -1,4 +1,5 @@
 import elaborator.Firth.TypeSyntax
+import elaborator.Firth.Brackets
 import elaborator.Firth.Types
 
 namespace Firth.Elaborator
@@ -93,6 +94,10 @@ structure ParseError where
   /-- For `firth.name.not-exported`: the words and types that file does
   export, by canonical key. Empty otherwise. -/
   exports : List String := []
+  /-- For an error in the body of a word at a closing bracket that closes
+  another than the innermost one, or at the end of the word: the brackets that
+  are open there. -/
+  brackets : Option Brackets.Report := none
   deriving Repr, BEq
 
 structure Located (α : Type) where
@@ -240,11 +245,6 @@ inductive Declaration where
 
 structure SourceFile where
   declarations : List Declaration
-  span : Span
-  deriving Repr, BEq
-
-structure Token where
-  kind : TokenKind
   span : Span
   deriving Repr, BEq
 
@@ -1022,13 +1022,8 @@ private def closesAll (tokens : Array Token) (start : Nat) (pending : List Strin
         | _ => go fuel (i + 1) nested pending
   go (tokens.size - start) start [] pending
 
-/-- Whether the tokens from `p` are `{` and something no sequence literal
-starts with: where `match` comes before it, the arms of a match. A literal
-with a `[` after it is an arm as other languages write one. -/
-private def opensArms (p : Parser) : Bool :=
-  (current p).any (isSymbol "{") && match current (bump p) with
-    | some t => !isSymbol "}" t && !isSymbol "{" t && ((literalOf t.kind).isNone || (current (bump (bump p))).any (isSymbol "["))
-    | none => false
+/-- `Brackets.opensArms` at `p`. -/
+private def opensArms (p : Parser) : Bool := Brackets.opensArms p.tokens p.index
 
 /-- Whether what follows a `match` that names no type is a match as other
 languages write it, `match x { ... }` or `match x with | ...`, and not the
@@ -1204,7 +1199,7 @@ private partial def parseArms (p : Parser) (type : LocatedName) (keyword : Span)
             !startsTypeDeclaration p.tokens (p.index + 1) then
           .error (err "firth.syntax.arm-separator" t.span .grammar none (some ";")) else
         .error { err "firth.syntax.definition-ended-early" t.span .delimiter (some "}") (some ";") with
-        closedBy := closesAll p.tokens (p.index + 1) (("}" :: outer).filter (· != ";")), listed := ["match"] }
+        closedBy := closesAll p.tokens (p.index + 1) (("}" :: outer).filter (· != ";")) }
     | .symbol "," | .symbol "|" =>
         .error (err "firth.syntax.arm-separator" t.span .grammar none (some (kindText t.kind)))
     | .identifier name =>
@@ -1471,6 +1466,16 @@ private def parseTypeDecl (p : Parser) (t : Token) (kind : TypeKind) : Except Pa
         parseMembers r ((p.tokens[r.index - 1]?).getD t).span kind type (params.map (·.name)) [] |>.map fun (members, after, close) =>
           ({ kind, name := type, params, members, span := mkSpan t.span.start close.stop }, after)
 
+/-- `error`, met in the body of `word`, with the brackets open there when they
+are its cause. `body` stands at the first token of the body. -/
+private def withBrackets (word : String) (inVocabulary : Bool) (body : Parser) (error : ParseError) : ParseError :=
+  let bracket := match error.code with
+    | "firth.syntax.invalid-item" | "firth.syntax.malformed-match" | "firth.syntax.definition-ended-early" => true
+    | "firth.syntax.unexpected-eof" => error.expected.any [";", "]", "}"].contains
+    | _ => false
+  if !bracket then error else
+  { error with brackets := Brackets.reportOf word inVocabulary body.tokens body.index error.primary.start }
+
 /-- `importsOpen` is whether an `import` may still come here: only at the top
 level, before any other declaration. -/
 private partial def parseDeclarations (p : Parser) (closing : Option String) (importsOpen : Bool := false) :
@@ -1495,7 +1500,7 @@ private partial def parseDeclarations (p : Parser) (closing : Option String) (im
           takeSymbol p2 ";" >>= fun p3 => parseDeclarations p3 closing |>.map (fun (ds, r, close) => (.use { name := n, alias, span := mkSpan t.span.start (lastStop p3 ns.stop) } :: ds, r, close))
     | .identifier "vocab" => if closing.isSome then .error (err "firth.syntax.nested-vocabulary" t.span .validation)
         else parseName (bump p) false >>= fun (n, ns, p1) => takeSymbol p1 "{" >>= fun p2 => parseDeclarations p2 (some "}") >>= fun (ds, p3, close) => parseDeclarations p3 closing |>.map (fun (outer, r, outerClose) => (.vocabulary n ds (mkSpan t.span.start (close.map (·.stop) |>.getD ns.stop)) :: outer, r, outerClose))
-    | .symbol ":" => parseName (bump p) false >>= fun (n, _, p1) => parseStackEffect p1 >>= fun (effect, p2) => parseItems p2 ";" >>= fun (body, p3, close) => parseDeclarations p3 closing |>.map (fun (ds, r, outerClose) => (.word { name := n, effect, body, span := mkSpan t.span.start close.stop } :: ds, r, outerClose))
+    | .symbol ":" => parseName (bump p) false >>= fun (n, _, p1) => parseStackEffect p1 >>= fun (effect, p2) => (parseItems p2 ";").mapError (withBrackets n closing.isSome p2) >>= fun (body, p3, close) => parseDeclarations p3 closing |>.map (fun (ds, r, outerClose) => (.word { name := n, effect, body, span := mkSpan t.span.start close.stop } :: ds, r, outerClose))
     | .identifier "record" => parseTypeDecl p t .record >>= fun (decl, p1) =>
         parseDeclarations p1 closing |>.map fun (ds, r, close) => (.type decl :: ds, r, close)
     | .identifier "variant" => parseTypeDecl p t .variant >>= fun (decl, p1) =>

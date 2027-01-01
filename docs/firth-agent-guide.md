@@ -687,6 +687,11 @@ A syntax error, a duplicate name or a `use` that names no vocabulary in the
 file or reuses an alias ends that file there: the words before a bad `use` are still reported.
 An imported file that ends this way is reported under its own path, and each
 file that imports it gets `firth.name.import-failed`.
+When a syntax error is a closing bracket that does not fit, or a word that ends
+with a bracket open, the message usually names the innermost open bracket, if there
+is one, with its line and column, and the hint lists the open ones. It may not for
+the `{` of a sequence or of a list of names, or at the end of an arm of a `match`.
+The checker does not say which closing bracket to change.
 Each diagnostic in one response has its own payload identifier.
 
 The diagnostic loop is:
