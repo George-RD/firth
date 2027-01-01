@@ -174,9 +174,30 @@ finite corpus is not a universal compiler proof.
 ## How well models write it
 
 The S7 eval ([eval/s7/README.md](../eval/s7/README.md)) gives a model the docs
-and fixed tasks, then scores its answers against hidden tests. The same tasks in
-Python are the baseline. Of the scored runs only the one of December 2026 measured
-Firth with records, input and output, and most of its standard library.
+and fixed tasks, then scores its answers against hidden tests. In some runs, not in
+the newest, the same tasks in Python are the baseline. Of the scored runs only the two
+newest, which share their tasks, measured Firth with records, input and output, and most
+of its standard library.
+
+### The run with the diagnostics loop, 1 January 2027
+
+`claude-sonnet-5-5` wrote the 20 programs of December's trial (next section) again, in
+Firth alone, with three fresh authors for each. Each could check and run its own program
+as often as it liked, and **55 of 60 passed**
+([results](../eval/s7/loop/results-2027-01-01.md)). Of the first programs that the authors
+ran, some of them only probes or parts, 21 of 60 would have passed. Its limits:
+
+- It is one model. Without the loop two others passed far less in Firth, on smaller
+  tasks (below).
+- The tasks are about bytes and integers and were chosen in December so that Python
+  sometimes fails. They were chosen for this run after December's results on them were
+  known.
+- There is no comparison with Python. Nor does the run show what the loop is worth:
+  the prompt and the language had changed since December too.
+- The hidden cases are public. A hook refused every call of an author to a file that is
+  not its own, but there was no sandbox around the authors
+  (`todo.s7-author-enforced-allowlist`).
+- Agents of this project prepared, ran and scored it, and nobody else has checked it.
 
 ### The trial of whole programs, 27 to 31 December 2026
 
@@ -219,9 +240,9 @@ runs unread, is "Yes, for programs of this kind". Its limits:
 - Haiku 4.5 was left out, for its cost. That favours Firth in what is reported.
 
 Goal S7 is open in the [roadmap](roadmap.md). Still to be measured are tasks not
-chosen for a weakness of Python (`todo.s7-further-set`), and authors that check and
-run their own programs, which no completed run has offered
-(`todo.s7-author-enforced-allowlist`).
+chosen for a weakness of Python, and both languages under equal conditions with authors
+that check and run their own programs (`todo.s7-further-set`). The run of 1 January had
+such authors in Firth alone.
 
 ### The scored trial of 11 October 2026
 
@@ -306,6 +327,6 @@ full results are in the eval README.
   of the tools other than calc. It does not test what only Linux has either: `ulimit -v`,
   access control lists of its kind, and files of another owner. An argument after `--`
   that is not UTF-8, or holds U+FFFD, is refused on macOS (`todo.real-host-limits`).
-- Most goals are open, among them S2 (sustained differential fuzzing), S3 (live
-  patching), S6 (a third-party VM) and S7 (measured machine authorship against a
-  mainstream-language baseline). The [roadmap](roadmap.md) has the status of all.
+- Most of the PRD's goals S1 to S7 are open, among them S2 (sustained differential
+  fuzzing), S3 (live patching), S6 (a third-party VM) and S7 (measured machine authorship
+  against a mainstream-language baseline). The [roadmap](roadmap.md) has the status of all.

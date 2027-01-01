@@ -75,11 +75,6 @@ sandbox around them, so the hidden cases, which are public, were kept from them 
 refused calls. And they reached the loop by reading a file, where `eval/s7/README.md`
 describes a command, `./try`, for an author in a sandbox.
 
-Some text still says that no run had such authors, or that the row "MVP agent authoring"
-is not met. It changes in a pull request of its own: rows S7 and R8 and "What comes next"
-in `docs/roadmap.md`, and "How well models write it" in `docs/status.md`, which also says
-that of the scored runs only December's measured Firth with records, input and output.
-
 The allowlist itself is done with one of:
 
 - Run each author in its own container or sandbox, with only its prompt,
