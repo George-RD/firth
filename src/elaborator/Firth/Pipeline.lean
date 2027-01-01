@@ -2226,12 +2226,11 @@ private def BracketSearch.fitting (search : BracketSearch) (source : String) (bo
       left := left - cost
       tries := tries.push (one, body)
   let here (word : WordDefinition) : Bool := word.span.start == search.broken.start
-  -- No word can have such a name.
-  let mark := "#"
+  -- No word can have a name with a `#`.
   let rec placed : List Declaration → List Declaration
     | [] => []
     | .word word :: rest => (if here word then
-        .word word :: tries.toList.zipIdx.map fun ((_, body), i) => .word { word with name := s!"{word.name}{mark}{i}", body }
+        .word word :: tries.toList.zipIdx.map fun ((_, body), i) => .word { word with name := s!"{word.name}#{i}", body }
       else [.word word]) ++ placed rest
     | .vocabulary name inside span :: rest => .vocabulary name (placed inside) span :: placed rest
     | other :: rest => other :: placed rest
