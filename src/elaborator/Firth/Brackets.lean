@@ -5,9 +5,9 @@ Which closing bracket of a word's body most likely went wrong.
 
 The parser meets a wrong count of closing brackets where it can read no
 further. That place is a fact, but it does not say which bracket was meant.
-Here every single change of the closing brackets up to there after which all
-of them close is found: one `}`, `]` or `] if` added, left out, exchanged for
-another or swapped with the next. Which of them is meant is for the type
+Here single changes of the closing brackets up to there after which all of
+them close are found: one `}`, `]` or `] if` added, left out, exchanged for
+another or swapped with the next (`edits` says which are not tried). Which of them is meant is for the type
 checker to say (`withBrackets`); where it accepts several, the
 indentation of the lines may tell them apart (`layoutFaults`).
 

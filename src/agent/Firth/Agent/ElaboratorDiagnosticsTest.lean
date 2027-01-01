@@ -563,7 +563,7 @@ def runBracketTests : IO Unit := do
       [{ right with hint := "Likely 2 `}` are missing" }], [], [right, right]] do
     if (misreported (reportsOf source) planted).isNone then
       fail "brackets: a wrong expected report was not noticed"
-  -- A word that is too much work to try every change on gets none, and one that is
+  -- A word that is too much work to try the changes on gets none, and one that is
   -- nested very deeply still gets its report.
   let chain := ": main (forall ρ; ρ n:Int -- ρ r:Int)\nlocals { n }\n{\nn 0 prim = [ 0 ]\n" ++
     String.join ((List.range 200).map fun i => s!"[ n {i + 1} prim = [ {7 * i} ]\n") ++ "[ 0 " ++
@@ -599,6 +599,10 @@ def runBracketTests : IO Unit := do
       ("exports", words 1000 (fun i => s!"export w{i};\n: w{i} ( -- r:Int) {i} ;\n") ++ nested),
       ("calls", words 6000 (fun i => s!": g{i} ( -- r:Int) 1 ;\n") ++ ": last ( -- r:Int) [ 0 " ++
         words 300 (fun i => s!"g{5999 - i} prim + ") ++ ";"),
+      ("changes that all type-check", ": nop (forall ρ; ρ -- ρ) ;\n: wide (forall ρ; ρ " ++ words 200 (fun i => s!"a{i}:Int ") ++
+        "-- ρ " ++ words 200 (fun i => s!"b{i}:Int ") ++ ") ;\n: last (forall ρ; ρ " ++ words 200 (fun i => s!"a{i}:Int ") ++
+        "-- ρ " ++ words 200 (fun i => s!"b{i}:Int ") ++ "f:[ ρ -- ρ ])\n  " ++ words 60 (fun _ => "wide ") ++ "[ " ++
+        words 300 (fun _ => "nop ") ++ ";"),
       ("places", words 3000 (fun i => s!": g{i} ( -- r:Int) 1 ;\n") ++ ": n ( -- r:Int) 1 ;\n" ++
         ": last (n:Int -- r:Int) locals { n } { n " ++ words 1000 (fun _ => "n prim + ") ++ ";")] : List (String × String)) do
     let started ← IO.monoMsNow
