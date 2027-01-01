@@ -2241,26 +2241,35 @@ private def BracketSearch.fitting (search : BracketSearch) (source : String) (bo
   let declared := others.map (·.1)
   let broken ← declared.find? here
   let (env, typing, unusable) := environments config declared
-  let check (word : WordDefinition) := checkWord { config with checkEdits := false } source declared declared
-    env typing unusable word none (nameTwoStacks := false)
+  -- A word, with its body as written, checked when it gets through, and the
+  -- work left. `checkWord` does the work of `typeChecks` once more.
+  let check (word : WordDefinition) (body : List Item) (left : Nat) : Option (Option CheckedWord × Nat) := do
+    let written := { word with body }
+    let (fits, rest) ← typeChecks written env typing unusable word left
+    if !fits then pure (none, rest) else
+    if rest < left - rest then none else
+    match checkWord { config with checkEdits := false } source declared [written] env typing unusable word none
+        (nameTwoStacks := false) with
+    | .checked checked => pure (some checked, rest - (left - rest))
+    | _ => pure (none, rest - (left - rest))
+  -- The other generic words, for `growingCalls`, once one is called.
+  let mut generic : Option (List CheckedWord) := none
   let mut found : Array α := #[]
   for ((one, body), (word, error)) in tries.zip tried.toArray do
     if error.isSome then continue
-    let word := { word with name := broken.name }
-    let (fits, rest) ← typeChecks { word with body } env typing unusable word left
-    if fits then
-      -- `checkWord` does the same work once more.
-      if rest < left - rest then none
-      left := rest - (left - rest)
-      if let .checked word := check word then
-        -- Another generic word matters only to a call whose types grow.
-        let others := if word.scheme.isGeneric && word.sites.any (·.types.any (·.2.hasVariable)) then
-            declared.filterMap fun other => if other.name == word.name then none else match check other with
-              | .checked other => some other
-              | _ => none
-          else []
-        if (growingCalls (word :: others)).isEmpty then found := found.push one
-    else left := rest
+    let (fitting, rest) ← check { word with name := broken.name } body left
+    left := rest
+    let some word := fitting | continue
+    if word.scheme.isGeneric && word.sites.any (·.types.any (·.2.hasVariable)) && generic.isNone then
+      let mut others := []
+      for other in collectWords search.declarations do
+        let some resolved := declared.find? (·.name == other.name) | continue
+        if other.name == broken.name || !(schemeIn typing resolved.effect).toOption.any (·.isGeneric) then continue
+        let (checked, rest) ← check resolved other.body left
+        left := rest
+        others := checked.toList ++ others
+      generic := some others
+    if (growingCalls (word :: generic.getD [])).isEmpty then found := found.push one
   pure found.toList
 
 /-- The error of a word whose brackets do not close, with those that are open

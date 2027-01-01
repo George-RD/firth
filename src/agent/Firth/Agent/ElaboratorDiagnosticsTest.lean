@@ -326,7 +326,10 @@ def runBracketTests : IO Unit := do
       ⟨"firth.syntax.invalid-item", 1, 20, "every bracket that `w0` opened", "is one too many: remove it."⟩]),
     -- A name that is not known elsewhere: where the words end is not certain.
     (": f (n:Int -- r:Int) 1 ] prim + ;\n: g ( -- r:Int) nowhere ;", [
-      ⟨"firth.syntax.invalid-item", 1, 24, "`]` closes nothing", "Remove a closing bracket that is not meant"⟩])]
+      ⟨"firth.syntax.invalid-item", 1, 24, "`]` closes nothing", "Remove a closing bracket that is not meant"⟩])] ++
+    ["export nowhere;", "record Ab { x:Foo }", "use nowhere;", ": f ( -- r:Int) 1 ;", "vocab v { : g ( -- r:Int) 1 ;"].map fun next =>
+      (": f (n:Int -- r:Int) 1 ] prim + ;\n" ++ next, [
+        ⟨"firth.syntax.invalid-item", 1, 24, "`]` closes nothing", "Remove a closing bracket that is not meant"⟩])
   -- One mistake each, which earlier versions of this report gave a second,
   -- false report for, or a worse hint.
   let single : List (String × List Told) := [
@@ -469,6 +472,8 @@ def runBracketTests : IO Unit := do
     -- word with its body show.
     (": deeper (forall ρ T; ρ a:T n:Int -- ρ r:Int)\n  locals { a n }\n  { n 0 prim = [ 0 ] [ prim seq.empty a prim seq.push n 1 prim - deeper ] if;", [
       ⟨"firth.syntax.definition-ended-early", 3, 77, "is still open.", "No single change of a closing bracket that was tried makes `deeper` type-check"⟩]),
+    (": back (forall ρ T; ρ a:T n:Int -- ρ r:Int) deeper ;\n: deeper (forall ρ T; ρ a:T n:Int -- ρ r:Int)\n  locals { a n }\n  { n 0 prim = [ 0 ] [ prim seq.empty a prim seq.push n 1 prim - back ] if;", [
+      ⟨"firth.syntax.definition-ended-early", 4, 75, "is still open.", "No single change of a closing bracket that was tried makes `deeper` type-check"⟩]),
     -- Two closing brackets too many.
     (": main (forall ρ; ρ n:Int -- ρ r:Int)\n  0 prim = [ 1 ] ] [ 2 ] if ] if ;", [
       ⟨"firth.syntax.invalid-item", 2, 18, "`]` closes nothing", "No single change of a closing bracket that was tried makes `main` type-check"⟩]),
