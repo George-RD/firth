@@ -97,3 +97,10 @@ record Books { balance:Int rejected:Int }
   { txs start 0 Books.pack
     [ locals { b tx } { b Books.unpack tx step Books.pack } ] seq.fold Books.unpack };
 ```
+
+## Note of 1 January 2027
+
+Point 2 says that the set "was not written or changed in the light of" a trial. That says too much. The hidden cases were written after the calibration
+of December's trial, on eight other tasks, had been scored (`eval/s7/programs/pre-registration.md`, "What was known by then"). The specifications and
+visible cases were fixed before any model was given a task of that trial, and no model had tried a task of this set before its hidden cases were final.
+The decision does not change.
