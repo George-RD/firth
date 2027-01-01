@@ -77,7 +77,11 @@ the above again (no records, no bitwise operations, no fill or slice, no
 - `prim and` and `prim or` evaluate both sides, so a bounds test cannot
   guard the read it protects: `p < n and pat[p] = c` traps when `p` is out
   of range, and every guarded `seq.at` becomes a nested `if` (`regex`,
-  `checkers`, `warehouse`, `cache-sim`).
+  `checkers`, `warehouse`, `cache-sim`). An author of the run with the diagnostics
+  loop failed on it on 1 January 2027 (`mvp-019`, `eval/s7/loop/results-2027-01-01.md`): it tests
+  that a text has at least two bytes and cuts out the first two, on both sides of one `prim and`, and
+  a shorter text traps. None of the three documents that it was given says that both
+  sides run.
 - No bitwise operations cost most in `regex`: its first reference kept
   position sets as `Seq Bool` and ran past the 1,000,000-step budget on
   inputs within the drafted bounds
@@ -113,5 +117,7 @@ beside it.
   effect, checked on both hosts with expected results written independently,
   or a decision record saying why it stays out and what an author writes
   instead, reflected in the agent docs.
+- The agent guide says that `prim and` and `prim or` run both sides, and shows the form that is
+  safe: an `if`, or a word such as `text.starts-with?`.
 - Any change to an S7 input (the agent guide, getting-started, the examples
   README) lands outside a run's authoring window, per the S7 rules.

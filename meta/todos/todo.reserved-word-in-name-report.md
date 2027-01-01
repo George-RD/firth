@@ -39,6 +39,11 @@ there, `use` among them (`variant Kind { word use }`), and so are `pack`, `unpac
 `seq`, and a field that starts with `set-`. That report is clear. (Found while writing about
 20 larger programs.)
 
+In the run with the diagnostics loop of 1 January 2027 (`eval/s7/loop/results-2027-01-01.md`) 6 of
+60 authors named a word of their own `pick`, and were refused with `firth.syntax.invalid-name`
+(`mvp-004`, `018`, `023`, `032`, `044`, `055`). None of the three documents that they were given
+says that the name is taken. The report was clear, and each renamed the word.
+
 Two more reports about such names mislead:
 
 - `record unit { a:Int }` and `record int { a:Int }` answer "Name it `Unit`" and
