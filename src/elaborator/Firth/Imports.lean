@@ -109,21 +109,6 @@ private structure LoadState where
   /-- Loaded files, in load order. -/
   loaded : List LoadedFile := []
 
-/-- For a file that does not parse, its declarations, where the parser can say
-them (`BrokenWord.declarations`), and a file with its imports alone. -/
-def importsOfBroken (source : Source) : Option (List Declaration × Source) := do
-  -- Before it is parsed, as a long number takes long there.
-  if source.text.utf8ByteSize > Brackets.Size.most.characters || !(sizeOfSource source.text).fits then none else
-  let .failure [error] := parse source.text | none
-  let declarations ← (← brokenWord source.text error).declarations
-  pure (declarations, { source with text := "\n".intercalate ((importsOf declarations).map fun decl => s!"import \"{decl.path}\";") })
-
-/-- The files that `source` imports, when it parses. -/
-def importedFiles (source : Source) : List String :=
-  match parse source.text with
-  | .success file => (importsOf file.declarations).filterMap fun decl => resolveImportPath source.path decl.path
-  | .failure _ => []
-
 /-- Loads `source` and, first, every file it imports that is not loaded yet,
 following its imports in the order they are written. -/
 private partial def load (files : List Source) (library : Library) (source : Source)
@@ -290,9 +275,10 @@ such import; a file whose program holds a clash is refused with it
 (`collisions`). Every other file is checked, with its names as it writes them.
 The program is accepted with each file's checked words, in load order, when
 every file is, and then has the names of `renamingOf`. -/
-private def elaborateLoaded {α : Type} (check : Source → ImportedNames → Except (List α) CheckedProgram)
-    (report : Source → ParseError → α) (root : Source) (loaded : List LoadedFile) :
-    Except (List α) (List (Source × CheckedProgram)) :=
+def elaborateProgram {α : Type} (check : Source → ImportedNames → Except (List α) CheckedProgram)
+    (report : Source → ParseError → α) (root : Source) (files : List Source)
+    (library : Library := {}) : Except (List α) (List (Source × CheckedProgram)) :=
+  let loaded := loadProgram root files library
   let clashes := collisions loaded
   let (outcomes, _) := loaded.foldl
     (init := (([] : List (Source × Except (List α) CheckedProgram)), ([] : List (String × ImportedNames))))
@@ -328,41 +314,5 @@ private def elaborateLoaded {α : Type} (check : Source → ImportedNames → Ex
         .error (faults.filterMap fun (path, error) =>
           (loaded.find? (·.source.path == path)).map fun file => report file.source error)
   | diagnostics => .error diagnostics
-
-/-- What the imports of a file that does not parse give it, for the hint of its
-error only (`withBrackets`). Nothing is said of them, and they are not checked.
-They are not `known` when one of them cannot be read, a name clashes, or the
-files are not small together (`Brackets.Size.most`). -/
-private def importedByBroken (source : Source) (files : List Source) (library : Library) : ImportedNames :=
-  let found : Option ImportedNames := do
-    let (declarations, imports) ← importsOfBroken source
-    let loaded := loadProgram imports files library
-    if loaded.any fun file => file.declarations.isNone || !file.errors.isEmpty then none else
-    let others := (loaded.map (·.source)).filter (·.path != source.path)
-    if !(others.foldl (·.and <| sizeOfSource ·.text) (sizeOfSource source.text)).fits then none else
-    let loaded := loaded.map fun file =>
-      if file.source.path == source.path then { file with declarations := some declarations } else file
-    let check (file : Source) (imported : ImportedNames) : Except (List (Option ImportedNames)) CheckedProgram :=
-      if file.path == source.path then .error [some imported] else
-      let declarations := ((loaded.find? (·.source.path == file.path)).bind (·.declarations)).getD []
-      .ok { words := [], types := (resolveTypes declarations imported.types).1 }
-    match elaborateLoaded check (fun _ _ => none) source loaded with
-    | .error [imported] => imported
-    | _ => none
-  found.getD { known := false }
-
-@[inherit_doc elaborateLoaded]
-def elaborateProgram {α : Type} (check : Source → ImportedNames → Except (List α) CheckedProgram)
-    (report : Source → ParseError → α) (root : Source) (files : List Source)
-    (library : Library := {}) : Except (List α) (List (Source × CheckedProgram)) :=
-  let loaded := loadProgram root files library
-  -- Only the first file that does not parse, so that the work does not grow
-  -- with the number of files.
-  let searched := (loaded.find? (·.declarations.isNone)).map (·.source.path)
-  let check (source : Source) (imported : ImportedNames) :=
-    let broken := loaded.any fun file => file.source.path == source.path && file.declarations.isNone
-    check source (if !broken then imported else if searched == some source.path then importedByBroken source files library
-      else { known := false })
-  elaborateLoaded check report root loaded
 
 end Firth.Elaborator

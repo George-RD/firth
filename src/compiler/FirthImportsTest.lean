@@ -420,64 +420,6 @@ private def libraryLoading (scratch outside : System.FilePath) : IO Unit := do
   -- A name on disk cannot pass for the library's.
   expectError "a file named as a library file" (← read "std:mine.firth" ": m ( -- ) ;") "only the standard library's files"
 
-/-- A file with a syntax error has that one report, whatever it imports. Only
-its hint may depend on the files it imports: there is none when one of them
-cannot be read, has an error itself or clashes. -/
-private def brokenWords (lib : Source) : IO Unit := do
-  let outcome (root : Source) (files : List Source) : Option Brackets.Outcome := match program root files with
-    | .error [(path, .parse { code := "firth.syntax.invalid-item", brackets := some report, .. })] =>
-        if path == root.path then some report.outcome else none
-    | _ => none
-  let main (head body : String) := src "main.firth" s!"{head}\n: main (n:Int -- r:Int) {body}"
-  let likely (found : Option Brackets.Outcome) : Bool := found matches some (.likely ..)
-  let importing := "import \"lib.firth\";"
-  if !likely (outcome (main importing "double ] ;") [lib]) then fail "no change was suggested for a word that calls an imported one"
-  for (what, head, body, files) in [
-      ("is missing", importing, "double ] ;", []),
-      ("is missing and not used", importing, "] ;", []),
-      ("does not parse", importing, "] ;", [src "lib.firth" ": f ( -- r:Int ) 1 ] ;"]),
-      ("is no path", "import \"../lib.firth\";", "] ;", [lib]),
-      ("imports a file that is missing", importing, "] ;", [src "lib.firth" "import \"gone.firth\";"]),
-      ("exports a name of the file", importing ++ "\n: double ( -- ) ;", "] ;", [lib])] do
-    if outcome (main head body) files != some .untried then fail s!"a hint, or another report, beside an import that {what}"
-  -- The sizes of the files it imports count with its own (`Brackets.Size.most`).
-  let many (count : Nat) (one : Nat → String) := String.join ((List.range count).map one)
-  let chain (count : Nat) := (List.range count).map fun i => src (if i == 0 then "lib.firth" else s!"l{i}.firth")
-    (if i + 1 == count then "export l;\n: l ( -- ) ;" else s!"import \"l{i + 1}.firth\";")
-  let pair (text : Nat → String) := [src "lib.firth" ("import \"l1.firth\";\n" ++ text 0), src "l1.firth" (text 1)]
-  let names (count file : Nat) := "export" ++ many count (fun i => s!" w{file}-{i}") ++ ";\n" ++ many count fun i => s!": w{file}-{i} ( -- ) ;\n"
-  for (what, allowed, over) in [
-      ("files", chain 49, chain 50),
-      ("characters", pair fun _ => "\\ " ++ many 95000 fun _ => "c", pair fun _ => "\\ " ++ many 100000 fun _ => "c"),
-      ("tokens", pair fun file => many 3600 fun i => s!": w{file}-{i} ( -- ) ;\n", pair fun file => many 4500 fun i => s!": w{file}-{i} ( -- ) ;\n"),
-      ("exports", pair (names 145), pair (names 150))] do
-    if !likely (outcome (main importing "1 ] prim + ;") allowed) then fail s!"no change was suggested with fewer {what} in all"
-    if outcome (main importing "1 ] prim + ;") over != some .untried then fail s!"a change was looked for with too many {what} in all"
-  -- Of several files that do not parse, the first has the search.
-  match program (src "main.firth" "import \"a.firth\"; import \"b.firth\"; : main ( -- ) ;")
-      [src "a.firth" ": f ( -- r:Int ) 1 ] ;", src "b.firth" ": f ( -- r:Int ) 1 ] ;"] with
-  | .error [(_, .parse { brackets := some one, .. }), (_, .parse { brackets := some two, .. }), _, _] =>
-      if !likely (some one.outcome) || two.outcome != .untried then fail "the search in two files that do not parse"
-  | other => fail s!"two files that do not parse: {repr other}"
-  -- A local that hides an imported word: `main` of 2 is 5 with the `}` before
-  -- the second `n`, and 4 with it before the `;`.
-  let masked := src "main.firth" "import \"n.firth\";\n: main (forall ρ; ρ n:Int -- ρ r:Int) locals { n } { n n prim + ;"
-  match program masked [src "n.firth" "export n;\n: n (forall ρ; ρ -- ρ r:Int) 3 ;"] with
-  | .error [(_, .parse { brackets := some { outcome := .several, .. }, .. })] => pure ()
-  | .error diagnostics => fail s!"a local that hides an imported word: {repr diagnostics}"
-  | .ok _ => fail "a word without its `}` was accepted"
-
-/-- No more is read for the hint than it can use: of a chain of 60 files the
-first 50, and of three long ones two. -/
-private def loaderLimits (scratch : System.FilePath) : IO Unit := do
-  for i in List.range 60 do IO.FS.writeFile (scratch / s!"c{i}.firth") s!"import \"c{i + 1}.firth\";"
-  for i in List.range 3 do
-    IO.FS.writeFile (scratch / s!"long{i}.firth") (s!"import \"long{i + 1}.firth\"; \\ " ++ String.ofList (List.replicate 150000 'c'))
-  for (imported, count) in [("c0", 50), ("long0", 2)] do
-    IO.FS.writeFile (scratch / "broken.firth") s!"import \"{imported}.firth\";\n: b ( -- r:Int ) 1 ] ;"
-    let { files := found, .. } ← Firth.Agent.Sources.load scratch.toString "broken.firth"
-    if found.length != count then fail s!"loader: {found.length} files read for a broken one that imports {imported}"
-
 def main : IO Unit := do
   -- Paths: relative to the importing file's directory, inside the root.
   let paths := [("main.firth", "lib.firth", some "lib.firth"),
@@ -552,7 +494,6 @@ def main : IO Unit := do
   reject "cycle" a [b]
     [("firth.name.import-cycle", "b.firth", ["a.firth", "b.firth", "a.firth"]),
      ("firth.name.import-failed", "a.firth", ["b.firth"])]
-  brokenWords lib
   libraryNames
   privateNames
   -- `import` opens the file; `export` stays out of vocabularies.
@@ -803,18 +744,6 @@ def main : IO Unit := do
     IO.FS.writeBinFile (scratch / "latin.firth") (ByteArray.mk #[0x3a, 0x20, 0xe9, 0x20, 0x3b])
     IO.FS.writeFile (scratch / "reads-latin.firth") "import \"latin.firth\"; : r ( -- ) ;"
     if !(← refuses "reads-latin.firth") then fail "loader: read a file that is not UTF-8"
-    -- Beside a syntax error an import that cannot be read is no failure of the
-    -- loader, which reads the others for the hint (`importsOfBroken`).
-    for (imported, expected) in [("latin.firth", []), ("secret.firth", []), ("absent.firth", []), ("lib.firth", ["lib.firth"])] do
-      IO.FS.writeFile (scratch / "broken.firth") s!"import \"{imported}\";\n: b ( -- r:Int ) 1 ] ;"
-      let { files := found, .. } ← Firth.Agent.Sources.load scratch.toString "broken.firth"
-      if found.map (·.path) != expected then fail s!"loader: a broken file that imports {imported}: {repr (found.map (·.path))}"
-    -- No file is given twice, as the root is when a broken file imports it.
-    IO.FS.writeFile (scratch / "broken.firth") "import \"round.firth\";\n: b ( -- r:Int ) 1 ] ;"
-    IO.FS.writeFile (scratch / "round.firth") "import \"broken.firth\"; : r ( -- ) ;"
-    let { files := found, .. } ← Firth.Agent.Sources.load scratch.toString "round.firth"
-    if found.map (·.path) != ["broken.firth"] then fail s!"loader: a broken file that imports the root: {repr (found.map (·.path))}"
-    loaderLimits scratch
     libraryLoading scratch outside
   finally
     IO.FS.removeDirAll scratch

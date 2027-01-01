@@ -128,88 +128,46 @@ private def openBracket (one : Firth.Elaborator.Brackets.Open) : String := match
   | .names => "the `{` of a list of names"
   | .sequence => "the `{` of a sequence"
 
-/-- What a report says of brackets that do not close: where the parser met it,
-which is certain, and in the hint the likely mistake, which is not. `none`
-where the parser stopped at something that is no bracket and no end. -/
+/-- The message and the hint for a word whose brackets do not close. They name
+the brackets that are open, and not the one that is wrong: that is not known. -/
 private def bracketParams (error : Firth.Elaborator.ParseError) (report : Firth.Elaborator.Brackets.Report) :
-    Option (String × String) :=
+    String × String :=
   let word := report.word
-  let found := error.actual.getD ""
-  let around := match report.open.length with
-    | 0 | 1 => ""
-    | 2 => ", and so is one bracket around it"
-    | n => s!", and so are {n - 1} brackets around it"
-  let message : Option String := match report.open with
-    | [] =>
-        if found == "}" || found == "]" then
-          some s!"`{found}` closes nothing: every bracket that `{word}` opened is closed before it."
-        else if found == ":" then
-          some s!"`:` starts the next definition here, but no `;` has ended `{word}`."
-        else if error.actual.isNone then some s!"The source ends here, but no `;` has ended `{word}`."
-        else none
-    | one :: _ =>
-        let still := s!"{openBracket one} at {placeOf one.span.start} is still open{around}."
-        if found == "}" || found == "]" then
-          some s!"`{found}` cannot close {openBracket one} at {placeOf one.span.start}, which is still open."
-        else if found == ";" then some s!"`;` ends the definition here, but {still}"
-        else if found == ":" then
-          some s!"`:` starts the next definition here, but no `;` has ended `{word}`, and {still}"
-        else if error.actual.isNone then
-          some s!"The source ends here, but no `;` has ended `{word}`, and {still}"
-        else none
-  let likely (repair : Firth.Elaborator.Brackets.Repair) : String :=
-    let place := placeOf repair.start
-    -- As it is written: `} };`.
-    let run := (" ".intercalate repair.run).replace " ;" ";"
-    let such := s!"among the closing brackets that start at {place}"
-    -- A very long run is no help to copy.
-    let write := if repair.run.length > 40 then "." else s!": write them as `{run}`."
-    -- The `;` that the word has not, where the run does not show it.
-    let end_ := match repair.ends with
-      | some (after, at_) =>
-          if !repair.run.contains ";" then s!" End the word with `;` after {quoted after}, at {placeOf at_}."
-          else if repair.run.length > 40 then " End the word with `;` after them." else ""
-      | none => ""
-    (· ++ end_) <| match repair.change with
-    | .missing closer =>
-        if repair.written then s!"Likely one `{closer}` is missing {such}{write}"
-        else s!"Likely one `{closer}` is missing after {quoted repair.after}, at {place}: write `{run}` there."
-    | .surplus closer =>
-        if repair.run == [";"] && repair.ends.isSome then
-          s!"Likely the `{closer}` at {place} stands where the `;` of the word belongs: write `;` in its place."
-        else if repair.run.all (· == ";") then s!"Likely the `{closer}` at {place} is one too many: remove it."
-        else s!"Likely there is one `{closer}` too many {such}{write}"
-    | .instead written meant => s!"Likely a `{written}` stands where a `{meant}` belongs {such}{write}"
-    | .swapped first second => s!"Likely `{first}` and `{second}` are in the wrong order {such}{write}"
-  let ends := if found == ";" then "A `;` in a word's body always ends the word. " else ""
-  -- When the brackets after a `;` already close what it left open.
-  let early := error.closedBy.map fun (closer, span, fix) =>
-    let closes := s!"The brackets after this `;` {if fix == .delete then "already " else ""}close everything still open, up to the `{closer}` on line {span.start.line}"
-    match fix with
-    | .delete => s!"{closes}, so delete this `;` and keep the `;` that ends the word after that `{closer}`."
-    | .move => s!"{closes}, but no `;` ends the word after it, so move this `;` to just after that `{closer}`."
-    | .endAfterBody => s!"{closes}, and the body goes on after it with no `;` to end the word, so delete this `;` and end the word with `;` after its last item."
-  let openOnes :=
-    let shown := (report.open.take 6).map fun one => s!"{openBracket one} at {placeOf one.span.start}"
-    let more := if report.open.length > 6 then s!"; and {report.open.length - 6} more" else ""
-    s!"Close each open bracket first, innermost first. Open here: {"; ".intercalate shown}{more}."
-  let where_ := match report.open with
-    | [] => "Remove a closing bracket that is not meant, or open the one it was to close." ++
-        if found == "}" then " If the word ends here, write its `;` first." else ""
-    | one :: _ =>
-        let closer := if one.role == .quotation then "]" else "}"
-        s!"{openOnes} If it is the `{closer}` of the innermost that is missing, it belongs between there and here."
-  message.map fun message => (message, ends ++ match report.outcome, early with
-    | .likely repair alone, _ => likely repair ++ s!" With that, `{word}` type-checks." ++
-        if alone then "" else " It does with other single changes too; this one fits the indentation of the lines best."
-    | _, some early => early
-    | .unended after place checked, _ => s!"End the word with `;` after {quoted after}, at {placeOf place}." ++
-        if checked then s!" With that, `{word}` type-checks." else ""
-    | .several, _ => s!"More than one single change of a closing bracket would make `{word}` type-check, so none is suggested. {where_}"
-    | .noneFits, _ => s!"No single change of a closing bracket that was tried makes `{word}` type-check: there may be another mistake in it. {where_}"
-    | .untried, _ => where_)
-where
-  quoted (item : String) : String := if item == "a literal" then item else s!"`{item}`"
+  let message := match report.open, error.actual with
+    | [], some ":" => s!"`:` starts the next definition here, but no `;` has ended `{word}`."
+    | [], some found => s!"`{found}` closes nothing: every bracket that `{word}` opened is closed before it."
+    | [], none => s!"The source ends here, but no `;` has ended `{word}`."
+    | one :: around, found =>
+        let bracket := s!"{openBracket one} at {placeOf one.span.start}"
+        let still := s!"{bracket} is still open" ++ match around.length with
+          | 0 => "."
+          | 1 => ", and so is one bracket around it."
+          | n => s!", and so are {n} brackets around it."
+        match found with
+        | some ";" => s!"`;` ends the definition here, but {still}"
+        | some ":" => s!"`:` starts the next definition here, but no `;` has ended `{word}`, and {still}"
+        | some found => s!"`{found}` cannot close {bracket}, which is still open."
+        | none => s!"The source ends here, but no `;` has ended `{word}`, and {still}"
+  let atSemicolon := "A `;` in a word's body always ends the word. "
+  let hint := match error.closedBy, report.open, error.actual with
+    -- The brackets after this `;` already close what it left open.
+    | some (closer, span, .delete), _, _ =>
+        s!"{atSemicolon}The brackets after this `;` already close everything still open, up to the `{closer}` on line {span.start.line}, so delete this `;` and keep the `;` that ends the word after that `{closer}`."
+    | some (closer, span, .move), _, _ =>
+        s!"{atSemicolon}The brackets after this `;` close everything still open, up to the `{closer}` on line {span.start.line}, but no `;` ends the word after it, so move this `;` to just after that `{closer}`."
+    | some (closer, span, .endAfterBody), _, _ =>
+        s!"{atSemicolon}The brackets after this `;` close everything still open, up to the `{closer}` on line {span.start.line}, and the body goes on after it with no `;` to end the word, so delete this `;` and end the word with `;` after its last item."
+    | none, [], some "]" => "Remove a closing bracket that is not meant, or open the one it was to close."
+    | none, [], some "}" => "Remove a closing bracket that is not meant, or open the one it was to close." ++
+        if report.inVocabulary then " If this `}` closes the vocabulary, end the word with `;` before it." else ""
+    | none, [], _ =>
+        let (item, place) := report.after
+        s!"End the word with `;` after {if item == "a literal" then item else s!"`{item}`"}, at {placeOf place}."
+    | none, «open», found =>
+        let shown := (open.take 6).map fun one => s!"{openBracket one} at {placeOf one.span.start}"
+        let more := if open.length > 6 then s!"; and {open.length - 6} more" else ""
+        s!"{if found == some ";" then atSemicolon else ""}Close each open bracket first, innermost first. Open here: {"; ".intercalate shown}{more}."
+  (message, hint)
 
 /-- A plain-language sentence and a repair hint for a syntax or name error. -/
 private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
@@ -232,7 +190,7 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
     (s!"{actual} is not a defined word, primitive or local.",
       "Define it (definitions may appear in any order), fix the spelling, or bind it as a local with `locals { name } { ... }`. Primitives are written with `prim`: " ++
         primitiveList ++ ". " ++ definitionShape)
-  let known := (error.brackets.bind (bracketParams error)).orElse fun _ => declarationExplanation error
+  let known := (error.brackets.map (bracketParams error)).orElse fun _ => declarationExplanation error
   let (message, hint) : String × String := if let some explanation := known then explanation else
     match error.code with
     | "firth.syntax.invalid-escape" =>
@@ -371,10 +329,6 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
     | "firth.syntax.parenthesis-in-body" =>
         (s!"{actual} is not allowed in a word's body: parentheses only enclose the stack effect after the word's name.",
           "Pass values to an operation by pushing them in the order it takes them, with no grouping: write `n 1 prim +`, not `(n 1 prim +)`, and `xs i 1 prim + f`, not `xs (i 1 prim +) f`. To keep code to run later, quote it with `[ ... ]`. A comment is written `(* ... *)`, or `\\` to the end of the line.")
-    -- Any other is about the brackets still open (`bracketParams`).
-    | "firth.syntax.definition-ended-early" =>
-        ("`;` ends the definition here, but a bracket is still open.",
-          "A `;` in a word's body always ends the word. Close each open bracket first, innermost first.")
     | "firth.syntax.invalid-item" =>
         (s!"{error.actual.map (s!"`{·}`") |>.getD "This"} cannot start an item in a word's body.", definitionShape)
     | "firth.syntax.overlong-character" =>

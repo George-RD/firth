@@ -284,7 +284,7 @@ private def refusals : List Refusal :=
     ⟨g "Option match { some { x } [ x ] none [ x ] }", "firth.name.unresolved", "x", ["`x`"]⟩,
     ⟨g "Option match { some => [ ] none [ 0 ] }", "firth.syntax.arm-body", "=", ["`some [ ... ]`"]⟩,
     ⟨g "Option match { Option.some [ ] none [ 0 ] }", "firth.syntax.qualified-case", "Option.some", ["`some [ ... ]`"]⟩,
-    ⟨g "Option match { some [ ] none [ 0 ]", "firth.syntax.definition-ended-early", ";", ["the `{` of a `match` at", "one `}` is missing"]⟩,
+    ⟨g "Option match { some [ ] none [ 0 ]", "firth.syntax.definition-ended-early", ";", ["the `{` of a `match` at", "innermost first. Open here"]⟩,
     ⟨item ++ ": f (forall ρ; ρ i:Item -- ρ n:Int) Item match { id [ ] } ;", "firth.type.match-not-type", "Item", ["`Item.unpack`"]⟩,
     -- Matches, by their arms.
     ⟨c "Color match { red [ 1 ] }", "firth.type.match-non-exhaustive", "Color match", ["no arm for `green` and `blue`", "`Color.is-red`"]⟩,

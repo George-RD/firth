@@ -90,85 +90,6 @@ private def expectEffectShape (source : String) (rows : List String) (input outp
       if word.effect.span.start.offset >= word.effect.span.stop.offset then fail "worked example effect span" else pure ()
   | _ => fail "expected worked example effect"
 
-/-- A word with a closing bracket of every kind and place. -/
-private def bracketed : String := ": blend
-  (forall ρ; ρ xs:Seq Int i:Int low:Int high:Int -- ρ n:Int)
-  locals { xs i low high }
-  { i xs prim seq.len prim >=
-    [ 0 ]
-    [ xs i prim seq.at locals { x }
-      { x low prim <
-        [ low ]
-        [ x high prim >
-          [ high ]
-          [ x 2 prim = [ 5 ] [ x ] if ] if ] if
-        locals { own }
-        { own xs i 1 prim + low high blend prim + } } ] if };"
-
-/-- The body of the word that does not parse. -/
-private def brokenBody (source : String) : Option (Array Token) :=
-  match parse source with
-  | .failure [error] => (brokenWord source error).map (·.body)
-  | _ => none
-
-/-- Each closing bracket of `bracketed` left out, written twice and exchanged:
-one of the changes that close every bracket gives back the word as it was. -/
-private def runRepairTests : IO Unit := do
-  let chars := bracketed.toList
-  -- The tokens after `;`, or a bracket, that keeps the word from being read.
-  let bodyOf (source : String) : IO (List TokenKind) := do
-    match brokenBody source with
-    | some body => pure (body.toList.map (·.kind))
-    | none => throw (IO.userError s!"expected a word that does not parse: {source}")
-  let _ ← success bracketed
-  let whole := (← bodyOf ((bracketed.dropEnd 1).toString ++ "];")).filter (· != .symbol ";") |>.dropLast
-  let restores (source : String) (whole : List TokenKind) : IO Bool := do
-    let tokens := (brokenBody source).getD #[]
-    let some (edits, _) := Brackets.closingEdits tokens 100000 | pure false
-    pure (edits.any fun edit => ((edit.apply tokens).toList.map (·.kind)).filter (· != .symbol ";") == whole)
-  let mut tried := 0
-  for (c, i) in chars.zipIdx do
-    if c != ']' && c != '}' then continue
-    -- Not the braces round the names of a `locals`.
-    if (chars.drop (i + 1)).dropWhile (·.isWhitespace) |>.head? |>.any (· == '{') then continue
-    let other := if c == ']' then '}' else ']'
-    for middle in [[], [c, ' ', c], [other]] do
-      let edited := String.ofList (chars.take i ++ middle ++ chars.drop (i + 1))
-      tried := tried + 1
-      if !(← restores edited whole) then fail s!"no change gives back the word: {edited}"
-      -- Nor does one give a word with another bracket: the comparison tells.
-      if ← restores edited (whole ++ [.symbol "]"]) then fail s!"a word with a bracket too many was taken for the right one: {edited}"
-  expectEq tried 33 "the brackets tried"
-  -- Without enough work allowed there is no answer, not a part of one.
-  if (Brackets.closingEdits ((← bodyOf ((bracketed.dropEnd 1).toString ++ "];")).toArray |>.map fun kind =>
-      { kind, span := ⟨⟨0, 1, 1⟩, ⟨1, 1, 2⟩⟩ }) 100).isSome then fail "a search was cut short and answered"
-
-/-- What the search for a bracket may know of the rest of a file: nothing when
-that does not parse, unless it is in the body of another word, which is left
-empty. The expected names are written by hand. -/
-private def runRestTests : IO Unit := do
-  let rest (source : String) : Option (List String) := match parse source with
-    | .failure [error] => ((brokenWord source error).bind (·.declarations)).map fun declarations => declarations.flatMap names
-    | _ => none
-  let bad := ": f ( -- r:Int ) 1 ] ;"
-  for (source, expected) in [
-      (s!"{bad} record Ab \{ x:Int } vocab v \{ : g ( -- r:Int ) 1 ; }", some ["f", "Ab", "v", "g"]),
-      -- Two more bodies that do not parse, one without its `;`.
-      (s!"{bad} : g ( -- r:Int ) [ 1 ; : h ( -- r:Int ) 1 : k ( -- r:Int ) 1 ;", some ["f", "g", "h", "k"]),
-      (s!"vocab v \{ {bad} : g ( -- r:Int ) 2 ; }", some ["v", "f", "g"]),
-      -- The `}` after the `;` closes the vocabulary, and what follows is not read.
-      ("vocab v { : f ( -- r:Int ) [ 1 ; } ; : g ( -- r:Int ) 2 ; }", none),
-      (s!"vocab v \{ {bad} : g ( -- r:Int ) 2 ;", none),
-      (s!"{bad} : g ( -- r ) 2 ;", none), (s!"{bad} fn g", none), (s!"{bad} : g ( -- r:Int ) a_b ;", none),
-      (s!"{bad} : g ( -- r:Int ) $ ;", none)] do
-    expectEq (rest source) expected s!"what is known beside the broken word of {source}"
-where
-  names : Declaration → List String
-    | .word word => [word.name]
-    | .type decl => [decl.name.name]
-    | .vocabulary name inside _ => name :: inside.flatMap names
-    | _ => []
-
 private def runFirstErrorTests : IO Unit := do
   -- The first error in the source is reported, lexical or not.
   expectSpanFailure ": f ( -- Bool ) @ ;" "firth.syntax.unnamed-stack-item" 9 13
@@ -635,7 +556,4 @@ def runParserTests : IO Unit := do
   runTypeTreeTests
   IO.println "parser tests passed"
 
-def main : IO Unit := do
-  runParserTests
-  runRepairTests
-  runRestTests
+def main : IO Unit := runParserTests

@@ -209,32 +209,6 @@ def load (sourceRoot sourcePath : String) (libraryRoot : Option String := none) 
           reached := reached ++ [(path, name)]
       | .absent => absent := absent ++ [path]
   let loaded := loadProgram main files { reached }
-  -- The hint of a syntax error may ask what the file imports
-  -- (`importedByBroken`). An import that cannot be read is no error then.
-  -- It asks nothing of a program that is not small.
-  let mut asked : List Source := []
-  if let some (_, imports) := (loaded.find? (·.declarations.isNone)).bind (importsOfBroken ·.source) then
-    let most := Firth.Elaborator.Brackets.Size.most
-    let mut wanted := importedFiles imports
-    let mut seen := [imports.path]
-    let mut characters := 0
-    repeat
-      let path :: rest := wanted | break
-      wanted := rest
-      if seen.contains path then continue
-      seen := path :: seen
-      let file ← match (main :: files).find? (·.path == path) with
-        | some file => pure (some file)
-        | none => match ← (read path).toBaseIO with
-          | .ok (.text text) =>
-              let file : Source := { path, text }
-              asked := asked ++ [file]
-              pure (some file)
-          | _ => pure none
-      let some file := file | break
-      characters := characters + file.text.utf8ByteSize
-      if seen.length > most.files || characters > most.characters then break
-      wanted := importedFiles file ++ wanted
   -- A wrong name of a library file is reported with the names there are.
   let misnamed := (loaded.flatMap (·.errors)).any fun error =>
     (error.code == "firth.name.import-not-found" && error.files.head?.any inLibrary) ||
@@ -242,7 +216,7 @@ def load (sourceRoot sourcePath : String) (libraryRoot : Option String := none) 
   let known ← match library with
     | some library => if misnamed then libraryFiles library else pure []
     | none => pure []
-  pure { main, files := (loaded.map (·.source) ++ asked).filter fun file => file.path != main.path
+  pure { main, files := (loaded.map (·.source)).filter fun file => file.path != main.path
          library := { files := known, reached } }
 
 /-- The `library` member of an elaborate request: nothing unless an import

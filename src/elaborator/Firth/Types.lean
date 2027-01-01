@@ -226,19 +226,6 @@ partial def AStack.oversized? (stack : AStack) (sizeOf : String → Nat × Nat :
       | value => if value.fits sizeOf then none else some value
   | _ => none
 
-mutual
-/-- How many parts the types on a stack have, those of its quotations too. -/
-partial def AStack.parts : AStack → Nat
-  | .snoc rest value => value.parts + rest.parts
-  | _ => 0
-
-@[inherit_doc AStack.parts]
-partial def AType.parts : AType → Nat
-  | .con _ args _ => args.foldl (· + ·.parts) 1
-  | .quotation input output _ => 1 + input.parts + output.parts
-  | _ => 1
-end
-
 /-- What the checker puts in place of a type of data that does not fit, so
 that none is ever built. No source type has this name, and a stack that has
 it is refused with `firth.type.type-size`. -/

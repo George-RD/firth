@@ -133,7 +133,7 @@ private def runSyntaxMessageTests : IO Unit := do
     (": main (forall ρ; ρ n:Int^many -- ρ r:Int^many)\n  locals { n } { n 0 prim = [ 0 ] [ n ] if;",
       "firth.syntax.definition-ended-early",
       "`;` ends the definition here, but the `{` of a `locals` body at line 2, column 16 is still open.",
-      "Likely one `}` is missing among the closing brackets that start at line 2, column 39: write them as `] if };`. With that, `main` type-checks."),
+      "Open here: the `{` of a `locals` body at line 2, column 16."),
     (": main (forall ρ; ρ n:Int^many -- ρ r:Int^many)\n  n 0 prim = [ 0 ; ] [ n ] if ;",
       "firth.syntax.definition-ended-early",
       "`;` ends the definition here, but the `[` at line 2, column 14 is still open.",
@@ -146,7 +146,7 @@ private def runSyntaxMessageTests : IO Unit := do
     (": main (forall ρ; ρ n:Int^many -- ρ r:Int^many)\n  n 0 prim = [ 0 ;",
       "firth.syntax.definition-ended-early",
       "`;` ends the definition here, but the `[` at line 2, column 14 is still open.",
-      "No single change of a closing bracket that was tried makes `main` type-check: there may be another mistake in it."),
+      "A `;` in a word's body always ends the word. Close each open bracket first, innermost first. Open here: the `[` at line 2, column 14."),
     -- The brackets after the `;` close in the wrong order, so it is not the one to delete.
     (": main (forall ρ; ρ n:Int^many -- ρ r:Int^many)\n  locals { n } { n [ 0 ; } } ;",
       "firth.syntax.definition-ended-early",
@@ -239,9 +239,9 @@ private def misreported (reports : List Envelope) (expected : List Told) : Optio
         else none
     | _ => some "no diagnostic"
 
-/-- A wrong count of closing brackets: the one report says which bracket is open
-and what the likely mistake is. Nothing after a syntax error is read or said
-to be wrong. The expected reports are written by hand. -/
+/-- A wrong count of closing brackets: the one report says which brackets are
+open. Nothing after a syntax error is read or said to be wrong. The expected
+reports are written by hand. -/
 def runBracketTests : IO Unit := do
   let pipelineContext := contextWithSource "pipeline-brackets" "main.fth"
   let agentConfig : Firth.Elaborator.PipelineConfig :=
@@ -305,33 +305,8 @@ def runBracketTests : IO Unit := do
         "move this `;` to just after that `}`"⟩]),
     ("vocab v {\n  : f (n:Int -- r:Int) 1 ] prim + ;\n: g ( -- r:Int) true ;", [
       ⟨"firth.syntax.invalid-item", 2, 26, "`]` closes nothing", ""⟩])]
-  -- Where the rest of the file can be read, a change is suggested.
-  let searched : List (String × List Told) := [
-    ("vocab geo { variant Box T { some:T none } }\n: f (n:Int -- r:Int) 1 ] prim + ;\n: g (x : geo.Box (Seq Int) -- r:Int) drop 1 ;\n: last ( -- r:Int) true ;", [
-      ⟨"firth.syntax.invalid-item", 2, 24, "`]` closes nothing", "Likely the `]` at line 2, column 24 is one too many"⟩]),
-    ("vocab v {\n  : f (n:Int -- r:Int) locals { n } { n ;\n}\n: g ( -- r:Int) true ;", [
-      ⟨"firth.syntax.definition-ended-early", 2, 41, "is still open.", "Likely one `}` is missing after `n`"⟩]),
-    -- Used in an arm of a `match`: of 1 and `none`, `total` is 10 with the `}`
-    -- at the end, and 1 with it before `Opt`, where `x` is the outer one.
-    (opt ++ ": total (forall ρ; ρ x:Int o:Opt Int -- ρ r:Int)\n  locals { x o }\n  { x 10 prim * locals { x }\n    { o Opt match {\n        some { y } [ y x prim + ]\n        none [ x ] } } ;", [
-      ⟨"firth.syntax.definition-ended-early", 7, 24, "is still open.", "It does with other single changes too"⟩]),
-    -- In a nested `locals`: of 1, `next` is 7 or 6.
-    (": next (forall ρ; ρ n:Int -- ρ r:Int)\n  locals { n }\n  { n 1 prim + locals { n }\n    { 5 locals { k } { k n prim + } } ;", [
-      ⟨"firth.syntax.definition-ended-early", 4, 39, "is still open.", "It does with other single changes too"⟩]),
-    -- The same where the name hides a word: `use-it` of 1 is 6 or 12.
-    (": n (forall ρ; ρ -- ρ r:Int) 7 ;\n: use-it (forall ρ; ρ n:Int -- ρ r:Int)\n  locals { n }\n  { n 5 locals { k }\n    { k prim + n prim + } ;", [
-      ⟨"firth.syntax.definition-ended-early", 5, 27, "is still open.", "It does with other single changes too"⟩]),
-    -- Other bodies that do not parse are left empty, and not reported.
-    ("\n".intercalate ((List.range 9).map fun i => s!": w{i} ( -- r:Int) 1 ] ;") ++ "\n: z ( -- r:Int) true ;", [
-      ⟨"firth.syntax.invalid-item", 1, 20, "every bracket that `w0` opened", "is one too many: remove it."⟩]),
-    -- A name that is not known elsewhere: where the words end is not certain.
-    (": f (n:Int -- r:Int) 1 ] prim + ;\n: g ( -- r:Int) nowhere ;", [
-      ⟨"firth.syntax.invalid-item", 1, 24, "`]` closes nothing", "Remove a closing bracket that is not meant"⟩])] ++
-    ["export nowhere;", "record Ab { x:Foo }", "use nowhere;", ": f ( -- r:Int) 1 ;", "vocab v { : g ( -- r:Int) 1 ;"].map fun next =>
-      (": f (n:Int -- r:Int) 1 ] prim + ;\n" ++ next, [
-        ⟨"firth.syntax.invalid-item", 1, 24, "`]` closes nothing", "Remove a closing bracket that is not meant"⟩])
-  -- One mistake each, which earlier versions of this report gave a second,
-  -- false report for, or a worse hint.
+  -- One mistake each, for which a checker that went on with the next word gave a
+  -- second, false report.
   let single : List (String × List Told) := [
     ("vocab core {\n  : add-one (x:Int -- r:Int)\n    locals { x } { x 1 prim + ; } ;\n  : two ( -- r:Int) 2 ;\n}", [
       ⟨"firth.syntax.definition-ended-early", 3, 31, "column 18 is still open.", "delete this `;` and keep the `;` that ends the word after that `}`."⟩]),
@@ -340,9 +315,9 @@ def runBracketTests : IO Unit := do
     ("vocab m {\n  : f (b:Bool -- r:Int) [ 1; ] [ 2; ] if ;\n  : g ( -- r:Int) 2 ;\n}", [
       ⟨"firth.syntax.definition-ended-early", 2, 28, "the `[` at line 2, column 25 is still open.", "delete this `;`"⟩]),
     ("vocab core {\n  : two ( -- r:Int) 2 } ;\n: main ( -- r:Int) core.two ;\nexport main;", [
-      ⟨"firth.syntax.invalid-item", 2, 23, "`}` closes nothing", "If the word ends here, write its `;` first."⟩]),
+      ⟨"firth.syntax.invalid-item", 2, 23, "`}` closes nothing", "If this `}` closes the vocabulary, end the word with `;` before it."⟩]),
     ("vocab a {\n  : f ( -- r:Int) 1 } ;\n: g ( -- r:Int) 2 ;\nvocab b {\n  : h ( -- r:Int) g ;\n}", [
-      ⟨"firth.syntax.invalid-item", 2, 21, "`}` closes nothing", "If the word ends here, write its `;` first."⟩]),
+      ⟨"firth.syntax.invalid-item", 2, 21, "`}` closes nothing", "If this `}` closes the vocabulary, end the word with `;` before it."⟩]),
     ("record Item { name:Text quantity:Int }\n: f (record:Item -- r:Int) locals { record } { ; record Item.quantity } ;\n: g ( -- r:Int) 2 ;", [
       ⟨"firth.syntax.definition-ended-early", 2, 48, "column 46 is still open.", "delete this `;`"⟩]),
     (opt ++ ": f (variant:Opt Int -- r:Int) locals { variant } { ; variant Opt match { some { y } [ y ] none [ 0 ] } } ;\n: g ( -- r:Int) 2 ;", [
@@ -353,8 +328,7 @@ def runBracketTests : IO Unit := do
       ⟨"firth.syntax.invalid-item", 1, 19, "`]` closes nothing", ""⟩]),
     (": f (x:Int -- r:Int) locals { x } { x ; }\n: g ( -- r:Int) 2 ;", [
       ⟨"firth.syntax.definition-ended-early", 1, 39, "is still open.", "move this `;` to just after that `}`"⟩]),
-    -- With a `}` before the `;` the word type-checks, but the next `}` closes
-    -- the vocabulary, and `v.g` and `a.g` are no words.
+    -- In a vocabulary, which that `}` may close.
     ("vocab v {\n  : f (x:Int -- r:Int) locals { x } { x ; }\n  : g ( -- r:Int) 2 ;\n: h ( -- r:Int) v.g ;", [
       ⟨"firth.syntax.definition-ended-early", 2, 41, "is still open.", "move this `;` to just after that `}`"⟩]),
     ("vocab a {\n  : f (x:Int -- r:Int) locals { x } { x ; }\n  : g ( -- r:Int) 2 ;\nvocab b {\n  : h ( -- r:Int) a.g ;\n}", [
@@ -377,356 +351,98 @@ def runBracketTests : IO Unit := do
     (": f (n:Int -- r:Int) locals { n } { (n 1 prim +) } ;\n: g ( -- r:Int) true ;", [
       ⟨"firth.syntax.parenthesis-in-body", 1, 37, "`(` is not allowed", ""⟩])]
   let cases : List (String × List Told) := [
-    -- One too few, with a type error in the next word.
+    -- A `}` too few, and one too many, each with a type error in the next word.
     (sum "] if }" ++ twice, [
       ⟨"firth.syntax.invalid-item", 6, 36, "`]` cannot close the `{` of a `locals` body at line 6, column 7, which is still open.",
-        "Likely one `}` is missing among the closing brackets that start at line 6, column 36: write them as `} ] if };`. With that, `sum` type-checks."⟩]),
-    -- One too many.
+        "Close each open bracket first, innermost first. Open here: the `{` of a `locals` body at line 6, column 7; the `[` at line 5, column 5; the `{` of a `locals` body at line 3, column 3."⟩]),
     (sum "} } ] if }" ++ twice, [
       ⟨"firth.syntax.invalid-item", 6, 38, "`}` cannot close the `[` at line 5, column 5, which is still open.",
-        "Likely there is one `}` too many among the closing brackets that start at line 6, column 36: write them as `} ] if };`. With that, `sum` type-checks."⟩]),
-    -- The two in the wrong order.
-    (sum "] if } }" ++ twice, [
-      ⟨"firth.syntax.invalid-item", 6, 36, "`]` cannot close the `{` of a `locals` body at line 6, column 7, which is still open.",
-        "Likely `] if` and `}` are in the wrong order among the closing brackets that start at line 6, column 36: write them as `} ] if };`. With that, `sum` type-checks."⟩]),
-    -- A `] if` too few in a chain, and one with a `}` in its place.
+        "Open here: the `[` at line 5, column 5; the `{` of a `locals` body at line 3, column 3."⟩]),
+    -- A `] if` too few in a chain, and nothing open for the last `}`.
     (grade "] if ] if }" ++ main, [
       ⟨"firth.syntax.invalid-item", 5, 42, "`}` cannot close the `[` at line 4, column 5, which is still open.",
-        "Likely one `] if` is missing among the closing brackets that start at line 5, column 32: write them as `] if ] if ] if };`. With that, `grade` type-checks."⟩]),
-    (grade "] if ] if } }" ++ main, [
-      ⟨"firth.syntax.invalid-item", 5, 42, "`}` cannot close the `[` at line 4, column 5, which is still open.",
-        "Likely a `}` stands where a `] if` belongs among the closing brackets that start at line 5, column 32: write them as `] if ] if ] if };`. With that, `grade` type-checks."⟩]),
-    -- Nothing is open for the last `}`.
+        "Open here: the `[` at line 4, column 5; the `{` of a `locals` body at line 3, column 3."⟩]),
     (grade "] if ] if ] if } }" ++ main, [
       ⟨"firth.syntax.invalid-item", 5, 49, "`}` closes nothing: every bracket that `grade` opened is closed before it.",
-        "Likely there is one `}` too many among the closing brackets that start at line 5, column 32: write them as `] if ] if ] if };`. With that, `grade` type-checks."⟩]),
-    -- The bracket that is missing is on the line before: the next one starts
-    -- as far left as the `[` that is open.
-    (": pickn (forall ρ; ρ b:Bool n:Int -- ρ r:Int)\n  locals { b n }\n  { b\n    [ n 1 prim +\n    [ n ] if };", [
-      ⟨"firth.syntax.invalid-item", 5, 14, "`}` cannot close the `[` at line 4, column 5, which is still open.",
-        "Likely one `]` is missing after `+`, at line 4, column 17: write `]` there. With that, `pickn` type-checks."⟩]),
-    -- The bracket to replace, or to leave out, is the only one there.
-    (": pickr (forall ρ; ρ b:Bool n:Int -- ρ r:Int)\n  locals { b n }\n  { b\n    [ n 1 prim + }\n    [ n ] if };", [
-      ⟨"firth.syntax.invalid-item", 4, 18, "`}` cannot close the `[` at line 4, column 5, which is still open.",
-        "Likely a `}` stands where a `]` belongs among the closing brackets that start at line 4, column 18: write them as `]`. With that, `pickr` type-checks."⟩]),
-    (": inc (forall ρ; ρ n:Int -- ρ r:Int) 1 } prim + ;", [
-      ⟨"firth.syntax.invalid-item", 1, 40, "`}` closes nothing: every bracket that `inc` opened is closed before it.",
-        "Likely the `}` at line 1, column 40 is one too many: remove it. With that, `inc` type-checks."⟩]),
-    -- The word has another error, so no change is known to be meant.
-    (": f (forall ρ; ρ n:Int -- ρ r:Int)\n  locals { n }\n  { n 0 prim = [ true ] [ n ] if ;", [
-      ⟨"firth.syntax.definition-ended-early", 3, 34, "the `{` of a `locals` body at line 3, column 3 is still open.",
-        "No single change of a closing bracket that was tried makes `f` type-check: there may be another mistake in it. Close each open bracket first, innermost first. Open here: the `{` of a `locals` body at line 3, column 3. If it is the `}` of the innermost that is missing, it belongs between there and here."⟩]),
-    -- The place between two items of a line that the types allow.
-    (": up (forall ρ; ρ n:Int -- ρ r:Int)\n  locals { n } { n [ 1 prim + call };", [
-      ⟨"firth.syntax.invalid-item", 2, 36, "`}` cannot close the `[` at line 2, column 20, which is still open.",
-        "Likely one `]` is missing after `+`, at line 2, column 30: write `]` there. With that, `up` type-checks."⟩]),
+        "Remove a closing bracket that is not meant, or open the one it was to close."⟩]),
     -- The last word of a vocabulary: the `}` after its `;` is the vocabulary's.
     ("vocab v {\n  : same (forall ρ; ρ n:Int -- ρ r:Int)\n    locals { n } { n ;\n}", [
-      ⟨"firth.syntax.definition-ended-early", 3, 22, "the `{` of a `locals` body at line 3, column 18 is still open.",
-        "Likely one `}` is missing after `n`, at line 3, column 21: write `}` there. With that, `same` type-checks."⟩]),
-    -- After the body `n` is the word, so where the body ends matters: `main`
-    -- of 2 is 5 with the `}` before the second `n`, and 4 with it before `;`.
-    (": n (forall ρ; ρ -- ρ r:Int) 3 ;\n: main (forall ρ; ρ n:Int -- ρ r:Int) locals { n } { n n prim + ;", [
-      ⟨"firth.syntax.definition-ended-early", 2, 65, "the `{` of a `locals` body at line 2, column 52 is still open.",
-        "More than one single change of a closing bracket would make `main` type-check, so none is suggested."⟩]),
-    -- Used in a branch: of 3, `next` is 4 with the `}` before the `;`, and 3
-    -- with it after `last`, where `n` is the outer one.
-    (": next (forall ρ; ρ n:Int -- ρ r:Int)\n  locals { n }\n  { n 1 prim + n 9 prim = locals { n last }\n    { last [ 0 ] [ n ] if };", [
-      ⟨"firth.syntax.definition-ended-early", 4, 28, "the `{` of a `locals` body at line 3, column 3 is still open.",
-        "More than one single change of a closing bracket would make `next` type-check, so none is suggested."⟩]),
-    -- The same of an outer local.
-    (": main (forall ρ; ρ a:Int n:Int -- ρ r:Int) locals { a n } { a locals { n } { n n prim + } ;", [
-      ⟨"firth.syntax.definition-ended-early", 1, 92, "the `{` of a `locals` body at line 1, column 60 is still open.",
-        "More than one single change of a closing bracket would make `main` type-check, so none is suggested."⟩]),
-    -- The lines of a `locals` body in the column of its `{`.
-    (": zero (forall ρ; ρ n:Int -- ρ r:Int)\n  locals { n }\n  { n 0 prim =\n  [ 1 ]\n  [ n ] if ;", [
-      ⟨"firth.syntax.definition-ended-early", 5, 12, "the `{` of a `locals` body at line 3, column 3 is still open.",
-        "Likely one `}` is missing among the closing brackets that start at line 5, column 7: write them as `] if };`. With that, `zero` type-checks."⟩]),
-    -- Three changes type-check, and leave 12, 11 and 1 for 0. No line is
-    -- indented, so nothing tells which is meant.
-    (": main (forall ρ; ρ n:Int -- ρ r:Int)\ndup 0 prim = [\ndrop 1 ] [\n1 prim = [ 2 ] [ 3 ] if\n10 prim + ;", [
-      ⟨"firth.syntax.definition-ended-early", 5, 11, "the `[` at line 3, column 10 is still open.",
-        "More than one single change of a closing bracket would make `main` type-check, so none is suggested. Close each open bracket first, innermost first. Open here: the `[` at line 3, column 10. If it is the `]` of the innermost that is missing, it belongs between there and here."⟩]),
-    -- Indented, the lines tell: `10 prim +` is not inside the second branch.
-    (": main (forall ρ; ρ n:Int -- ρ r:Int)\n  dup 0 prim =\n  [ drop 1 ]\n  [ 1 prim =\n    [ 2 ]\n    [ 3 ] if\n  10 prim + ;", [
-      ⟨"firth.syntax.definition-ended-early", 7, 13, "the `[` at line 4, column 3 is still open.",
-        "Likely one `] if` is missing among the closing brackets that start at line 6, column 9: write them as `] if ] if`. With that, `main` type-checks. It does with other single changes too; this one fits the indentation of the lines best."⟩]),
-    -- Indented, but no line tells which: the `] if` may go after the `if` or
-    -- before the `;`, and the same with a line that is deeper for no reason.
-    (": main (forall ρ; ρ n:Int -- ρ r:Int)\n  dup 0 prim =\n    [ drop 1 ]\n    [ 1 prim = [ 2 ] [ 3 ] if 10 prim + 20 prim + ;", [
-      ⟨"firth.syntax.definition-ended-early", 4, 51, "the `[` at line 4, column 5 is still open.",
-        "More than one single change of a closing bracket would make `main` type-check, so none is suggested."⟩]),
-    (": main (forall ρ; ρ n:Int -- ρ r:Int)\n  dup 0 prim = [ drop 1 ] [\n  1 prim = [ 2 ] [ 3 ] if\n    10 prim + ;", [
-      ⟨"firth.syntax.definition-ended-early", 4, 15, "the `[` at line 2, column 27 is still open.",
-        "More than one single change of a closing bracket would make `main` type-check, so none is suggested."⟩]),
-    -- The last line is deeper than the branch above it, which closed, so it
-    -- belongs inside the second one.
-    (": main (forall ρ; ρ n:Int -- ρ r:Int)\n  dup 0 prim =\n  [ drop 1 ]\n  [ 1 prim = [ 2 ] [ 3 ] if\n    10 prim + ;", [
-      ⟨"firth.syntax.definition-ended-early", 5, 15, "the `[` at line 4, column 3 is still open.",
-        "Likely one `] if` is missing after `+`, at line 5, column 14: write `] if` there."⟩]),
-    -- The last line is not as deep as the line of the open `[`, so it comes after it.
-    (": main (forall ρ; ρ n:Int -- ρ r:Int)\n  dup 0 prim =\n    [ drop 1 ]\n    [ 1 prim = [ 2 ] [ 3 ] if\n  10 prim + ;", [
-      ⟨"firth.syntax.definition-ended-early", 5, 13, "the `[` at line 4, column 5 is still open.",
-        "Likely one `] if` is missing among the closing brackets that start at line 4, column 26: write them as `] if ] if`."⟩]),
-    -- Refused for the instances it would need, which only the calls of the
-    -- word with its body show.
-    (": deeper (forall ρ T; ρ a:T n:Int -- ρ r:Int)\n  locals { a n }\n  { n 0 prim = [ 0 ] [ prim seq.empty a prim seq.push n 1 prim - deeper ] if;", [
-      ⟨"firth.syntax.definition-ended-early", 3, 77, "is still open.", "No single change of a closing bracket that was tried makes `deeper` type-check"⟩]),
-    (": back (forall ρ T; ρ a:T n:Int -- ρ r:Int) deeper ;\n: deeper (forall ρ T; ρ a:T n:Int -- ρ r:Int)\n  locals { a n }\n  { n 0 prim = [ 0 ] [ prim seq.empty a prim seq.push n 1 prim - back ] if;", [
-      ⟨"firth.syntax.definition-ended-early", 4, 75, "is still open.", "Close each open bracket first"⟩]),
-    -- Two closing brackets too many.
-    (": main (forall ρ; ρ n:Int -- ρ r:Int)\n  0 prim = [ 1 ] ] [ 2 ] if ] if ;", [
-      ⟨"firth.syntax.invalid-item", 2, 18, "`]` closes nothing", "No single change of a closing bracket that was tried makes `main` type-check"⟩]),
+      ⟨"firth.syntax.definition-ended-early", 3, 22, "the `{` of a `locals` body at line 3, column 18 is still open.", ""⟩]),
+    -- The other kinds of bracket: of a `match`, in an arm and after the arms, and
+    -- of a sequence and a list of names where the source ends.
+    (opt ++ ": f (o:Opt Int -- r:Int) Opt match { some { x } [ x } none [ 0 ] };", [
+      ⟨"firth.syntax.invalid-item", 2, 53, "`}` cannot close the `[` at line 2, column 49, which is still open.",
+        "Open here: the `[` at line 2, column 49; the `{` of a `match` at line 2, column 36."⟩]),
+    (opt ++ ": f (o:Opt Int -- r:Int) [ Opt match { some { x } [ x ] none [ 0 ] ] call ;", [
+      ⟨"firth.syntax.malformed-match", 2, 68, "`]` cannot close the `{` of a `match` at line 2, column 38, which is still open.",
+        "Open here: the `{` of a `match` at line 2, column 38; the `[` at line 2, column 26."⟩]),
+    (opt ++ ": f (o:Opt Int -- r:Int) Opt match { some { x } [ x ] none [ 0 ]\n: g ( -- r:Int) 1 ;", [
+      ⟨"firth.syntax.malformed-match", 3, 1, "no `;` has ended `f`, and the `{` of a `match` at line 2, column 36 is still open.", "Open here: the `{` of a `match`"⟩]),
+    (": f ( -- r:Seq Int) { 1 2", [
+      ⟨"firth.syntax.unexpected-eof", 1, 26, "The source ends here, but no `;` has ended `f`, and the `{` of a sequence at line 1, column 21 is still open.", "Open here: the `{` of a sequence"⟩]),
+    (": f (n:Int -- r:Int) [ { 1 } drop locals { n } { n", [
+      ⟨"firth.syntax.unexpected-eof", 1, 51, "the `{` of a `locals` body at line 1, column 48 is still open, and so is one bracket around it.", ""⟩]),
+    -- Sequences that are closed, and a quotation after them.
+    (": f (n:Int -- r:Int) { 1 } { 2 } [ n } ;", [
+      ⟨"firth.syntax.invalid-item", 1, 38, "`}` cannot close the `[` at line 1, column 34", "Open here: the `[` at line 1, column 34."⟩]),
     -- A label with a space before its `:` starts no definition.
     (": f (xs : Seq (Seq Int) -- ys : Seq (Seq Int)) } ;\n: g (x:Int -- y:Int) 1 prim + ;", [
-      ⟨"firth.syntax.invalid-item", 1, 48, "`}` closes nothing: every bracket that `f` opened is closed before it.",
-        "Likely the `}` at line 1, column 48 is one too many: remove it. With that, `f` type-checks."⟩]),
-    -- A type that is none in the stack effect, and a bracket in the body. No
-    -- body would do.
-    (": f (x:Foo -- y:Int) 1 ] ;", [
-      ⟨"firth.syntax.invalid-item", 1, 24, "`]` closes nothing: every bracket that `f` opened is closed before it.",
-        "No single change of a closing bracket that was tried makes `f` type-check: there may be another mistake in it."⟩]),
+      ⟨"firth.syntax.invalid-item", 1, 48, "`}` closes nothing: every bracket that `f` opened is closed before it.", "Remove a closing bracket"⟩]),
     -- The syntax error alone is reported, not the field's unknown type.
     ("record Aa { x:Foo }\n: f (-- r:Int) 1 ] ;", [
       ⟨"firth.syntax.invalid-item", 2, 18, "`]` closes nothing", ""⟩]),
-    -- A word without its `;`: where it ends is not certain, so its report is
-    -- the only one.
-    ("vocab m {\n  : a (forall ρ; ρ x:Int -- ρ y:Int) 1 prim +\n  : b (forall ρ; ρ x:Int -- ρ y:Int) dup ;\n  : c (forall ρ; ρ x:Int -- ρ y:Int) [ 1 ;\n}\n: main ( -- r:Int) true ;", [
+    -- A word without its `;`, before another and before the vocabulary's end.
+    ("vocab m {\n  : a (forall ρ; ρ x:Int -- ρ y:Int) 1 prim +\n  : b (forall ρ; ρ x:Int -- ρ y:Int) dup ;\n}\n: main ( -- r:Int) true ;", [
       ⟨"firth.syntax.invalid-item", 3, 3, "`:` starts the next definition here, but no `;` has ended `a`.", "End the word with `;` after `+`, at line 2, column 46."⟩]),
-    ("vocab m {\n  : b (forall ρ; ρ x:Int -- ρ y:Int) dup ;\n  : c (forall ρ; ρ x:Int -- ρ y:Int) 1 prim +\n}\n: main ( -- r:Int) true ;", [
-      ⟨"firth.syntax.invalid-item", 4, 1, "`}` closes nothing", "If the word ends here, write its `;` first."⟩]),
+    (": a ( -- r:Text) \"b\"\n: b ( -- r:Int) 1 ;", [
+      ⟨"firth.syntax.invalid-item", 2, 1, "no `;` has ended `a`.", "End the word with `;` after a literal, at line 1, column 21."⟩]),
+    ("vocab m {\n  : c (forall ρ; ρ x:Int -- ρ y:Int) 1 prim +\n}\n: main ( -- r:Int) true ;", [
+      ⟨"firth.syntax.invalid-item", 3, 1, "`}` closes nothing", "If this `}` closes the vocabulary, end the word with `;` before it."⟩]),
+    -- A `:` that no name and `(` follow starts no definition.
+    (": f ( -- r:Int) 1 :\n: g ( -- r:Int) f ;", [
+      ⟨"firth.syntax.invalid-item", 1, 19, "`:` cannot start an item in a word's body.", "A definition looks like"⟩]),
+    (": f (n:Int -- r:Int) n:Int ;", [
+      ⟨"firth.syntax.invalid-item", 1, 23, "`:` cannot start an item in a word's body.", "A definition looks like"⟩]),
+    (": f (n:Int -- r:Int) locals { n } { n:Int 1 prim + };", [
+      ⟨"firth.syntax.invalid-item", 1, 38, "`:` cannot start an item in a word's body.", "A definition looks like"⟩]),
     -- After an error in a stack effect no other word is checked either.
     ("vocab m {\n  : a (forall ρ; ρ x -- ρ y:Int) 1 prim +\n  : b (forall ρ; ρ x:Int -- ρ y:Int) dup ;\n}\n: main ( -- r:Int) true ;", [
       ⟨"firth.syntax.unexpected-token", 2, 22, "expected `:`", ""⟩]),
     -- A name cut by a space: who calls the whole name has no mistake.
-    (": sum list (forall ρ; ρ xs:Seq Int -- ρ n:Int)\n  0 [ prim + ] fold ;\n: main ( -- r:Int) { 1 2 3 } sum-list ;\n: twice ( -- r:Int) { 1 2 3 } sum-list 2 prim * ;", [
+    (": sum list (forall ρ; ρ xs:Seq Int -- ρ n:Int)\n  0 [ prim + ] fold ;\n: main ( -- r:Int) { 1 2 3 } sum-list ;", [
       ⟨"firth.syntax.unexpected-token", 1, 7, "Unexpected `list`, expected `(`.", ""⟩]),
-    (": f 1 prim + ;\n: h (n:Int -- r:Int) f ;\n: g (-- r:Int) true ;", [
-      ⟨"firth.syntax.unexpected-token", 1, 5, "Unexpected `1`, expected `(`.", ""⟩]),
-    -- A definition whose head is wrong, after a word that is broken itself.
-    (": f (forall ρ; ρ x:Int -- ρ y:Int) 1 ] prim + ;\ncounts-from (forall ρ; ρ x:Int -- ρ y:Int) 1 prim + ;\n: main ( -- r:Int) 1 counts-from f ;", [
-      ⟨"firth.syntax.invalid-item", 1, 38, "`]` closes nothing", ""⟩]),
-    ("vocab v {\n  : f (n:Int -- r:Int) [ 1 ;\n  fn g (n:Int -- r:Int) 1 prim + ;\n}", [
-      ⟨"firth.syntax.definition-ended-early", 2, 28, "is still open", ""⟩]),
-    -- The rest of a word after a `;` too early is no such definition.
-    (": f (n:Int -- r:Int)\n0 prim = [ 1 ;\n] [ 2 ] if ;", [
-      ⟨"firth.syntax.definition-ended-early", 2, 14, "is still open", ""⟩]),
+    -- The rest of a word after a `;` too early is no definition with an error.
     (": f (n:Int -- r:Int)\n0 prim = [ 1 ;\ndrop 2 ] [ 2 ] if ;", [
       ⟨"firth.syntax.definition-ended-early", 2, 14, "is still open", ""⟩]),
-    -- A mistyped first import and a mistyped vocabulary.
-    ("Import \"std:option.firth\";\nimport \"std:text.firth\";\n: f ( -- r:Int) 1 ;", [
-      ⟨"firth.syntax.invalid-declaration", 1, 1, "", ""⟩]),
-    ("vocabulary geo {\n  : f ( -- r:Int) 1 ;\n  : k ( -- r:Int) 2 ;\n}", [
-      ⟨"firth.syntax.invalid-declaration", 1, 1, "", ""⟩]),
-    -- A `;` or a `}` for the `:` of a definition, and one `:` too many.
+    -- A `;` or a `}` for the `:` of a definition.
     (": f ( -- r:Int) g ;\n; g ( -- r:Int) 1 ;", [⟨"firth.syntax.invalid-declaration", 2, 1, "", ""⟩]),
     ("vocab v {\n  : f ( -- r:Int) 1 ;\n  } g ( -- r:Int) 1 ;\n}", [
       ⟨"firth.syntax.invalid-declaration", 3, 5, "", ""⟩]),
-    (": f\n  (forall ρ; : a:Int b:Int -- ρ r:Int)\n  drop ;", [⟨"firth.syntax.expected-name", 2, 14, "", ""⟩]),
-    -- One report for a mistake inside or at the end of a stack effect, and
-    -- where the input ends inside a vocabulary's word.
-    (": f (a:Seq My_type -- r:Int) drop 1 ;", [⟨"firth.syntax.underscore-in-name", 1, 12, "`My_type`", ""⟩]),
-    (": main ( -- r:Int)", [⟨"firth.syntax.unexpected-eof", 1, 19, "expected `;`", ""⟩]),
-    ("vocab v {\n  : f ( -- r:Int) 1 ;\n  : g ( -- r:Int)", [⟨"firth.syntax.unexpected-eof", 3, 18, "expected `;`", ""⟩]),
-    (": f (n:Int^banana -- r:Int) 1;\n: h (-- r:Int) true;", [
-      ⟨"firth.syntax.invalid-usage", 1, 12, "", ""⟩]),
-    (": lo ( n_max:Int -- r:Int ) 1 ;\n: hi ( n_max:Int -- r:Int ) 1 ;\n: a ( -- r:Int ) 1 lo ;\n: b ( -- r:Int ) 1 hi ;", [
-      ⟨"firth.syntax.underscore-in-name", 1, 8, "`n_max`", ""⟩]),
-    -- Two mistakes: no one change closes every bracket, and none is suggested.
+    -- A word with no body yet.
+    (": main ( -- r:Int)", [⟨"firth.syntax.unexpected-eof", 1, 19, "The source ends here, but no `;` has ended `main`.", "after `)`, at line 1, column 19."⟩]),
+    -- Where the source ends for want of something else, that is said.
+    (": main ( -- r:Int) 1 locals { n }", [⟨"firth.syntax.unexpected-eof", 1, 34, "The input ends here, expected `{`.", ""⟩]),
+    -- Two mistakes: the brackets around are listed, innermost first.
     (": f (forall ρ; ρ n:Int -- ρ r:Int)\n  locals { n }\n  { n 0 prim =\n    [ n 1 prim = [ 1 ] [ 2 ] ]\n    [ [ 3 } ] if ;", [
       ⟨"firth.syntax.invalid-item", 5, 11, "`}` cannot close the `[` at line 5, column 7, which is still open.",
-        "Close each open bracket first, innermost first. Open here: the `[` at line 5, column 7; the `[` at line 5, column 5; the `{` of a `locals` body at line 3, column 3."⟩]),
-    (": one (forall ρ; ρ -- ρ r:Int) 1\n: two (forall ρ; ρ -- ρ r:Int) one true ;", [
-      ⟨"firth.syntax.invalid-item", 2, 1, "`:` starts the next definition here, but no `;` has ended `one`.",
-        "End the word with `;` after `1`, at line 1, column 33."⟩]),
-    -- No other word is checked, as `h` shows: it has a type error.
-    (": f (forall ρ; ρ n:Int -- ρ r:Int) [ ;\n: g (forall ρ; ρ -- ρ r:Int) 1 f ;\n: h (forall ρ; ρ -- ρ r:Int) true f ;", [
-      ⟨"firth.syntax.definition-ended-early", 1, 38, "the `[` at line 1, column 36 is still open", ""⟩]),
-    (": f (forall ρ; ρ n Int -- ρ r:Int) ;\n: g (forall ρ; ρ -- ρ r:Int) 1 f ;\n: h (forall ρ; ρ -- ρ r:Int) true ;", [
-      ⟨"firth.syntax.unexpected-token", 1, 20, "expected `:`", ""⟩]),
-    -- No word is checked where a type is not known.
-    ("record Ab { x }\n: f (forall ρ; ρ a:Ab -- ρ) Ab.x drop ;\n: g (forall ρ; ρ -- ρ r:Int) true ;", [
-      ⟨"firth.syntax.field-without-type", 1, 13, "", ""⟩]),
-    -- Two bad words and a duplicate name.
-    (": f (forall ρ; ρ -- ρ) [ ;\n: g (forall ρ; ρ -- ρ) ;\n: g (forall ρ; ρ -- ρ) ;", [
-      ⟨"firth.syntax.definition-ended-early", 1, 26, "", ""⟩])] ++ stops ++ searched ++ single
+        "Close each open bracket first, innermost first. Open here: the `[` at line 5, column 7; the `[` at line 5, column 5; the `{` of a `locals` body at line 3, column 3."⟩])] ++ stops ++ single
   for (source, expected) in cases do
     if let some wrong := misreported (reportsOf source) expected then
       fail s!"brackets: {source}\n{wrong}"
-  -- The comparison refuses a report one line or one column off, one that
-  -- counts otherwise, one too many and one too few.
+  -- The comparison refuses a report one line or one column off, one that names
+  -- another bracket, one too many and one too few.
   let source := sum "] if }" ++ twice
-  let right : Told := ⟨"firth.syntax.invalid-item", 6, 36, "", "Likely one `}` is missing"⟩
+  let right : Told := ⟨"firth.syntax.invalid-item", 6, 36, "line 6, column 7", "Open here"⟩
+  if let some wrong := misreported (reportsOf source) [right] then fail wrong
   for planted in [[{ right with line := 5 }], [{ right with column := 37 }],
-      [{ right with hint := "Likely 2 `}` are missing" }], [], [right, right]] do
+      [{ right with message := "line 5, column 5" }], [], [right, right]] do
     if (misreported (reportsOf source) planted).isNone then
       fail "brackets: a wrong expected report was not noticed"
-  -- A word that is too much work to try the changes on gets none, and one that is
-  -- nested very deeply still gets its report.
-  let chain := ": main (forall ρ; ρ n:Int -- ρ r:Int)\nlocals { n }\n{\nn 0 prim = [ 0 ]\n" ++
-    String.join ((List.range 200).map fun i => s!"[ n {i + 1} prim = [ {7 * i} ]\n") ++ "[ 0 " ++
-    String.join (List.replicate 200 "] if ") ++ "} ;"
-  let deep := ": main (forall ρ; ρ -- ρ) " ++ String.join (List.replicate 20000 "[ ") ++ "} " ++
-    String.join (List.replicate 20000 "] ") ++ ";"
-  for source in [chain, deep] do
-    match reportsOf source with
-    | [report] => if ((encode report).splitOn "Likely").length > 1 || ((encode report).splitOn "single change").length > 1 ||
-          ((encode report).splitOn "Open here").length < 2 then
-          fail s!"brackets: a very large word: {(encode report).take 600}"
-    | reports => fail s!"brackets: {reports.length} reports on a very large word"
-  let words (count : Nat) (one : Nat → String) := String.join ((List.range count).map one)
-  let hintOf (source : String) : IO String := match reportsOf source with
-    | [report] => pure (hintIn report)
-    | reports => fail s!"brackets: {reports.length} reports on {source.take 200}"
-  -- The sizes past which nothing is looked for: each is allowed, and one more
-  -- is not (`Brackets.Size.most` and the limits after it).
-  let last := ": last ( -- r:Int) 1 ] ;"
-  let ints (count : Nat) := words count fun i => s!" a{i}:Int"
-  let sizes : List (String × String × String) := [
-    ("compositions", ": last ( -- r:Int) [ ]" ++ words 4 (fun _ => " dup compose") ++ " drop 1 ] ;",
-      ": last ( -- r:Int) [ ]" ++ words 5 (fun _ => " dup compose") ++ " drop 1 ] ;"),
-    ("items in a body", ": last ( -- r:Int) 1" ++ words 748 (fun _ => " 1 drop") ++ " ] ;",
-      ": last ( -- r:Int) 1" ++ words 749 (fun _ => " 1 drop") ++ " ] ;"),
-    ("values on a stack", ": last ( -- r:Int)" ++ words 100 (fun _ => " 1") ++ words 99 (fun _ => " drop") ++ " ] ;",
-      ": last ( -- r:Int)" ++ words 101 (fun _ => " 1") ++ words 100 (fun _ => " drop") ++ " ] ;"),
-    -- The stack effect has three tokens for each input, and eight others.
-    ("a stack effect", s!": g (forall ρ; ρ{ints 78} -- ρ) ;\n{last}", s!": g (forall ρ; ρ{ints 82} -- ρ) ;\n{last}"),
-    ("fields", s!"record Wide \{{ints 331} }\n{last}", s!"record Wide \{{ints 333} }\n{last}"),
-    ("cases", "variant Wide {" ++ words 990 (fun i => s!" a{i}") ++ s!" }\n{last}",
-      "variant Wide {" ++ words 997 (fun i => s!" a{i}") ++ s!" }\n{last}"),
-    ("type parameters", "record Wide" ++ words 245 (fun i => s!" T{i}") ++ " {" ++ words 245 (fun i => s!" a{i}:T{i}") ++ s!" }\n{last}",
-      "record Wide" ++ words 251 (fun i => s!" T{i}") ++ " {" ++ words 251 (fun i => s!" a{i}:T{i}") ++ s!" }\n{last}"),
-    ("types that hold another", "record Aa0 { x:Int }\n" ++ words 124 (fun i => s!"record Aa{i + 1} \{ x:Aa{i} }\n") ++ last,
-      "record Aa0 { x:Int }\n" ++ words 143 (fun i => s!"record Aa{i + 1} \{ x:Aa{i} }\n") ++ last),
-    ("exports", words 100 (fun i => s!"export w{i};\n: w{i} ( -- r:Int) {i} ;\n") ++ last,
-      words 101 (fun i => s!"export w{i};\n: w{i} ( -- r:Int) {i} ;\n") ++ last),
-    ("`use` lines", words 8 (fun i => s!"vocab v{i} \{ : w ( -- r:Int) {i} ; }\nuse v{i} as a{i};\n") ++ last,
-      words 9 (fun i => s!"vocab v{i} \{ : w ( -- r:Int) {i} ; }\nuse v{i} as a{i};\n") ++ last),
-    ("a name", ": " ++ words 300 (fun _ => "n") ++ s!" ( -- ) ;\n{last}", ": " ++ words 301 (fun _ => "n") ++ s!" ( -- ) ;\n{last}"),
-    ("a number", ": last ( -- r:Int) 1" ++ words 299 (fun _ => "0") ++ " drop 1 ] ;", ": last ( -- r:Int) 1" ++ words 300 (fun _ => "0") ++ " drop 1 ] ;"),
-    -- Ten tokens each, and ten in the last word.
-    ("tokens", words 4160 (fun i => s!": w{i} ( -- r:Int) 1 ;\n") ++ last, words 5000 (fun i => s!": w{i} ( -- r:Int) 1 ;\n") ++ last),
-    ("characters", "\\ " ++ words 199000 (fun _ => "c") ++ s!"\n{last}", "\\ " ++ words 200000 (fun _ => "c") ++ s!"\n{last}")]
-  for (what, allowed, over) in sizes do
-    let (allowed, over) := (← hintOf allowed, ← hintOf over)
-    if !says allowed "single change" && !says allowed "Likely" then fail s!"brackets: no search with fewer {what}: {allowed}"
-    if says over "single change" || says over "Likely" then fail s!"brackets: a search with too many of {what}: {over}"
-  -- Files that took seconds or all memory before there were such sizes.
-  let call := ": h ( -- r:Int) 1 ;\n: last ( -- r:Int)"
-  let wide (count : Nat) := s!"({ints count} --{ints count})"
-  let long := words 1000 fun _ => "n"
-  for (what, source) in [
-      ("calls that pile up", call ++ words 10000 (fun _ => " h") ++ " ] ;"),
-      ("literals", ": last (n:Int -- r:Int) locals { n } { n" ++ words 40000 (fun _ => " 1") ++ " ;"),
-      ("wide calls", s!": g {wide 300} ;\n: last {wide 300}" ++ words 50000 (fun _ => " g") ++ " [ 1 ] ] drop ;"),
-      ("a wide type of its own", s!": nop ( -- ) ;\n: last (q:[{ints 1000} -- ] -- q:[{ints 1000} -- ] f:[ -- ]) [" ++ words 600 (fun _ => " nop") ++ " ;"),
-      ("a long name", s!": {long} ( -- ) ;\n: last ( -- f:[ -- ]) [" ++ words 850 (fun _ => s!" {long}") ++ " ;"),
-      ("a long number", ": last ( -- f:[ -- ]) [ " ++ words 20000 (fun _ => "9") ++ words 300 (fun _ => " drop 1") ++ " drop ;"),
-      ("a generic record", "record Wide" ++ words 2000 (fun i => s!" T{i}") ++ " {" ++ words 2000 (fun i => s!" a{i}:T{i}") ++ s!" }\n{last}"),
-      ("a large record", s!"record Wide \{{ints 8000} }\n{last}"),
-      ("records in records", "record Aa0 { x:Int }\n" ++ words 4000 (fun i => s!"record Aa{i + 1} \{ x:Aa{i} }\n") ++ last),
-      ("many exports", words 5000 (fun i => s!"export w{i};\n: w{i} ( -- r:Int) {i} ;\n") ++ last),
-      ("many `use` lines", words 300 (fun i => s!"vocab v{i} \{ : w ( -- r:Int) {i} ; }\nuse v{i} as a{i};\n") ++
-        words 300 (fun i => s!": x{i} ( -- r:Int) 0" ++ words 20 (fun j => s!" a{j}.w prim +") ++ " ;\n") ++ last),
-      ("many locals", ": last ( -- r:Int) locals {" ++ words 10000 (fun i => s!" n{i}") ++ " } {" ++ words 10000 (fun i => s!" n{i}") ++ " } ] ;")] do
-    let hint ← hintOf source
-    if says hint "single change" || says hint "Likely" then fail s!"brackets: a search with {what}: {hint}"
-  -- Each change is little work here, and all of them together too much. What is
-  -- counted for it is, in turn: what erasure refuses, what the type check refuses,
-  -- what is accepted, the lookup of names, and reading.
-  let nop := ": nop (forall ρ; ρ -- ρ) ;\n"
-  for (what, source) in [
-      ("refused by erasure", s!"{nop}: last ( -- r:Int)" ++ words 80 (fun _ => " 1") ++ words 80 (fun _ => " drop") ++ words 200 (fun _ => " 1 drop") ++
-        " drop [" ++ words 100 (fun _ => " nop") ++ " ;"),
-      ("refused by the check", s!"{nop}: last (b:Bool -- r:Int) [" ++ words 60 (fun _ => " true") ++ words 500 (fun _ => " nop") ++ " prim + ;"),
-      -- Too much only with the last change, which must not be checked first.
-      ("the last one", s!"{nop}: last (b:Bool -- r:Int) [" ++ words 60 (fun _ => " true") ++ words 180 (fun _ => " nop") ++ " prim + ;"),
-      -- Each is checked twice, and all of them once would do.
-      ("accepted", s!"{nop}: last (forall ρ; ρ -- ρ f:[ ρ -- ρ ])" ++ words 30 (fun _ => " 1") ++ words 250 (fun _ => " nop") ++
-        words 30 (fun _ => " drop") ++ " [" ++ words 60 (fun _ => " nop") ++ " ;"),
-      ("names", words 4000 (fun i => s!": w{i} ( -- r:Int) 1 ;\n") ++ ": last ( -- r:Int) [ 0" ++ words 40 (fun i => s!" w{i} prim +") ++ " ;"),
-      ("reading", ": last ( -- r:Int) [" ++ words 140 (fun _ => " \"" ++ words 290 (fun _ => "s") ++ "\" drop") ++ " ;"),
-      ("types of many parts", "record Two A B { x:A y:B }\n" ++ nop ++ ": last ( -- f:[ -- ] ) 1" ++ words 9 (fun _ => " dup Two.pack") ++
-        words 80 (fun _ => " dup") ++ words 81 (fun _ => " drop") ++ " [" ++ words 50 (fun _ => " nop") ++ " ;"),
-      ("effects of many values", ": p (forall ρ; ρ -- ρ" ++ ints 45 ++ s!") ;\n{nop}: last ( -- f:[ -- ]) [ p p ]" ++ words 20 (fun _ => " dup") ++
-        words 21 (fun _ => " drop") ++ " [" ++ words 50 (fun _ => " nop") ++ " ;")] do
-    let hint ← hintOf source
-    if says hint "single change" || says hint "Likely" then fail s!"brackets: too much work, {what}: {hint}"
-  -- What a hint says to do, done: the file is read to its end, and the word is accepted.
-  let rest := ": last ( -- r:Int) [ 1 ] locals { f } { [ f call ] call } 2 prim +;"
-  let goods := [sum "} ] if }" ++ rest, grade "] if ] if ] if }" ++ rest,
-    opt ++ ": get (o:Opt Int -- r:Int)\n  Opt match {\n    some { x } [ x 0 prim = [ 1 ] [ x ] if ]\n    none [ 0 [ 1 prim + ] call ]\n  };\n" ++ rest,
-    ": f (b:Bool -- r:Int)\n  locals { b }\n  { b [ 1 [ 4 prim + ] call ] [ b [ 2 ] [ 3 ] if ] if };\nvocab v {\n  : h (b:Bool -- r:Int) [ 1 ] [ 2 ] if 3 prim +;\n}\n: g ( -- r:Int) 2;"]
-  let mut followed := 0
-  let mut added := 0
-  for good in goods do
-    if let .failure reports := elaboratePipeline pipelineContext good agentConfig then fail s!"brackets: {good}\n{reports.map encode}"
-    for at_ in List.range good.length do
-      let character := ((good.toList[at_]?).map (·.toString)).getD ""
-      if !["]", "}", ";"].contains character then continue
-      for instead in ["", "]", "}", ";", character ++ character, "] if"] do
-        let broken := String.ofList (good.toList.take at_) ++ instead ++ String.ofList (good.toList.drop (at_ + 1))
-        let [report] := reportsOf broken | continue
-        let hint := hintIn report
-        if !says hint "Likely" then continue
-        let some changed := follow broken hint | fail s!"brackets: cannot do what the hint says: {hint}"
-        followed := followed + 1
-        if says hint "the word" then added := added + 1
-        if let .failure reports := elaboratePipeline pipelineContext changed agentConfig then
-          fail s!"brackets: {broken}\n{hint}\nleaves {changed}\n{reports.map encode}"
-  if followed < 100 || added < 20 then fail s!"brackets: only {followed} hints were followed, {added} with a `;`"
-  for (source, expected) in [
-      (": f ( -- r:Int ) 1 ]\n: g ( -- r:Int ) 2 ;", "Likely the `]` at line 1, column 20 stands where the `;` of the word belongs: write `;` in its place."),
-      (": g ( -- r:Int ) 2 ;\n: f ( -- r:Int ) 3 [ 4 prim + ] call }", "Likely the `}` at line 2, column 38 stands where the `;` of the word belongs: write `;` in its place."),
-      (": f ( -- r:Int ) [ 1 call 2 prim +\n: g ( -- r:Int ) 2 ;",
-        "Likely one `]` is missing after `1`, at line 1, column 21: write `]` there. End the word with `;` after `+`, at line 1, column 35."),
-      (": f ( -- r:Int ) 1 ] 2 prim +\n: g ( -- r:Int ) 2 ;",
-        "Likely the `]` at line 1, column 20 is one too many: remove it. End the word with `;` after `+`, at line 1, column 30.")] do
-    let hint ← hintOf source
-    if !says hint expected then fail s!"brackets: {source}\nexpected {expected}\n{hint}"
-    let some changed := follow source hint | fail s!"brackets: cannot do what the hint says: {hint}"
-    if let .failure reports := elaboratePipeline pipelineContext changed agentConfig then
-      fail s!"brackets: {hint}\nleaves {changed}\n{reports.map encode}"
-  -- With the change its hint gives, the word is accepted.
-  match elaboratePipeline pipelineContext (sum "} ] if }") agentConfig with
-  | .success _ => pure ()
-  | .failure reports => fail s!"brackets: the repaired word is refused: {reports.map encode}"
-where
-  hintIn (envelope : Envelope) : String := match envelope.body with
-    | .diagnostic body => ((body.messageParams.getObjValD "hint").getStr?.toOption).getD ""
-    | _ => ""
-  says (text part : String) : Bool := (text.splitOn part).length > 1
-  /-- `source` after the edit that `hint` names, by its words alone. -/
-  follow (source hint : String) : Option String := do
-    let between (text before after : String) : Option String := do
-      (((← (text.splitOn before)[1]?).splitOn after)[0]?)
-    let place (text : String) : Option Nat := do
-      let line ← (← between text "line " ",").toNat?
-      let column ← ((← (text.splitOn "column ")[1]?).takeWhile (·.isDigit)).toString.toNat?
-      pure ((((source.splitOn "\n").take (line - 1)).map (·.length + 1)).sum + column - 1)
-    let put (text : String) (from_ stop : Nat) (new : String) : String :=
-      String.ofList (text.toList.take from_) ++ new ++ String.ofList (text.toList.drop stop)
-    -- The later of two edits first, so that the other's place stays.
-    let source ← match (hint.splitOn "End the word with `;` after")[1]? with
-      | some rest => do let at_ ← place rest; pure (put source at_ at_ ";")
-      | none => pure source
-    let rest ← (hint.splitOn "Likely ")[1]?
-    let at_ ← place rest
-    let closer ← between rest "`" "`"
-    if says rest "one too many: remove it" then pure (put source at_ (at_ + closer.length) "")
-    else if says rest "write `;` in its place" then pure (put source at_ (at_ + closer.length) ";")
-    else if says rest "` there" then pure (put source at_ at_ s!" {← between rest "write `" "`"} ")
-    else
-      let run ← between rest "write them as `" "`"
-      -- The closing brackets there, each with its `if`, and the `;`.
-      let mut stop := at_
-      let text := source.toList.toArray
-      for i in [at_:text.size] do
-        let some c := text[i]? | break
-        if c == '[' || c == '{' || c.isDigit || c == ':' || (c.isAlpha && !(c == 'i' || c == 'f')) then break
-        if !c.isWhitespace then stop := i + 1
-        if c == ';' then break
-      pure (put source at_ stop run)
+  -- A word nested very deeply: the first six are listed.
+  let deep := ": main (forall ρ; ρ -- ρ) " ++ String.join (List.replicate 20000 "[ ") ++ "} ;"
+  if let some wrong := misreported (reportsOf deep) [⟨"firth.syntax.invalid-item", 1, 40027,
+      "`}` cannot close the `[` at line 1, column 40025, which is still open.", "the `[` at line 1, column 40015; and 19994 more."⟩] then
+    fail s!"brackets: a deep word: {wrong.take 900}"
 
 /-- What a hint says of a word that is too large to be checked with its edit:
 the search for the stacks of `q0` and `q1` stops within the limit of an edit,

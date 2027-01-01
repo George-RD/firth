@@ -1,5 +1,4 @@
 import Std.Data.HashMap
-import Std.Data.HashSet
 import elaborator.Firth.Parser
 
 namespace Firth.Elaborator
@@ -307,10 +306,10 @@ def typeKeys (declarations : List Declaration) : List (String × Span) :=
   ((ownNames declarations).filter (·.kind != .word)).map fun name => (name.key, name.span)
 
 private def checkUnique (values : List (String × Span)) : Except ParseError Unit := do
-  let mut seen : Std.HashSet String := {}
+  let mut seen : List String := []
   for (name, span) in values do
     if seen.contains name then throw (nameError "firth.name.duplicate-canonical" name span)
-    seen := seen.insert name
+    seen := name :: seen
 
 private def expandAlias (uses : List UseDecl) (name : String) : String :=
   match name.splitOn "." with
