@@ -56,17 +56,28 @@ call. Eight of run 11's nine voids were authors rewriting, editing or
 re-reading their own answer file, which the allowlist below would permit
 and the audit flags, so settling that rule matters for the void rate.
 
-No valid run has measured an author that runs the checker itself. Runs 12 and 13
-gave authors the checker, with no way to run a program, and ended without a result,
-mostly because authors made calls that the audit does not allow. The trial of whole
+Runs 12 and 13 gave authors the checker, with no way to run a program, and ended
+without a result, mostly because authors made calls that the audit does not allow. The trial of whole
 programs of December 2026 gave its authors no tool to check or run a program, and one
-round of feedback. The row "MVP agent authoring" of `docs/roadmap.md` still needs a
-run in which authors do both. So:
+round of feedback.
 
-- Once the allowlist is enforced, one valid run on a fixed task set, with its rules
-  written beforehand, lets each author check its program and run it, on the visible
-  cases or on inputs of its own, as often as it likes. Its rate is reported beside
-  those without the tool.
+The run of 1 January 2027 (`eval/s7/loop/results-2027-01-01.md`) is the valid run that
+this page asked for: each author checked and ran its own program as often as it liked.
+Its rate, 55 of 60, stands there beside December's, and the row "MVP agent authoring" of
+`docs/roadmap.md` rests on it. For its authors a hook (`eval/s7/loop/loop_hook.py`)
+refused every call that is not on the list, which is the second way below, and planted
+calls were shown to be refused. They could write their own program again as often as
+they liked, and that was no void.
+
+Left, so this stays open: that hook is for the authors of that kit alone. They had no
+sandbox around them, so the hidden cases, which are public, were kept from them by
+refused calls. And they reached the loop by reading a file, where `eval/s7/README.md`
+describes a command, `./try`, for an author in a sandbox.
+
+Some text still says that no run had such authors, or that the row "MVP agent authoring"
+is not met. It changes in a pull request of its own: rows S7 and R8 and "What comes next"
+in `docs/roadmap.md`, and "How well models write it" in `docs/status.md`, which also says
+that of the scored runs only December's measured Firth with records, input and output.
 
 The allowlist itself is done with one of:
 
