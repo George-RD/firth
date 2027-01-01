@@ -139,7 +139,7 @@ private def bracketParams (error : Firth.Elaborator.ParseError) (report : Firth.
     | [], none => s!"The source ends here, but no `;` has ended `{word}`."
     | one :: around, found =>
         let bracket := s!"{openBracket one} at {placeOf one.span.start}"
-        let still := s!"{bracket} is still open" ++ match around.length with
+        let still := s!"{bracket} is still open" ++ match around.length + report.more with
           | 0 => "."
           | 1 => ", and so is one bracket around it."
           | n => s!", and so are {n} brackets around it."
@@ -164,8 +164,8 @@ private def bracketParams (error : Firth.Elaborator.ParseError) (report : Firth.
         let (item, place) := report.after
         s!"End the word with `;` after {if item == "a literal" then item else s!"`{item}`"}, at {placeOf place}."
     | none, «open», found =>
-        let shown := (open.take 6).map fun one => s!"{openBracket one} at {placeOf one.span.start}"
-        let more := if open.length > 6 then s!"; and {open.length - 6} more" else ""
+        let shown := open.map fun one => s!"{openBracket one} at {placeOf one.span.start}"
+        let more := if report.more > 0 then s!"; and {report.more} more" else ""
         s!"{if found == some ";" then atSemicolon else ""}Close each open bracket first, innermost first. Open here: {"; ".intercalate shown}{more}."
   (message, hint)
 
